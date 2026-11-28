@@ -19,6 +19,7 @@ pixi install
 | Eén testbestand draaien | `pixi run pytest tests/test_python_examples.py` |
 | Python-code opmaken | `pixi run ruff format <bestand>` |
 | Python-code controleren | `pixi run ruff check <bestand>` |
+| Typen controleren | `pixi run mypy` |
 | Handleiding bekijken | `pixi run --environment docs docs-serve` |
 | Handleiding controleren | `pixi run --environment docs docs-build` |
 

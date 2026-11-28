@@ -198,6 +198,11 @@ jobs:
           cd production
           pixi install --locked
           pixi run --locked controleer
+          # Manual runs may combine newer scripts with an older package; every
+          # production command must still accept its own options.
+          for task in afwateringseenheden autos dem functioneel_landgebruik inwoners; do
+            pixi run --locked "$task" --help > /dev/null
+          done
           # Run the updater entry point without downloading or applying a release.
           if [ "$RUNNER_OS" = "Windows" ]; then
             MSYS_NO_PATHCONV=1 cmd.exe /d /c "code_bijwerken.bat --help"

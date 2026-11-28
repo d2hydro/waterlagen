@@ -49,6 +49,8 @@ Gebruik bijvoorbeeld `--area nederland`, `--waterbeheercode 38` (Aa en Maas) of 
     | `--bounds XMIN YMIN XMAX YMAX` | Kies een eigen rechthoek in het project-CRS. |
     | `--data-dir PAD` | Bronmap en productiemap onder `PAD/source_data` en `PAD/processed_data`. |
     | `--output-root PAD` | Productiemap, ook voor automatisch geproduceerde afhankelijkheden. |
+    | `--datastore BESTAND` | Gebruik de bron- en resultaatpaden uit dit datastorebestand. |
+    | `--ahn-download-dir PAD` | Sta downloads van ontbrekende AHN-tegels toe in `PAD/AHN4` tot en met `PAD/AHN6` als de gedeelde AHN-map alleen-lezen is. |
     | `--run-id NAAM` | Eigen runnaam; standaard een UTC-tijdstempel. |
     | `--resume` | Hervat de expliciet benoemde, compatibele run. |
     | `--overwrite` | Bereken de uitvoer van die compatibele run opnieuw. |

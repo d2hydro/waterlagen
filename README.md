@@ -24,13 +24,15 @@ Zorg voor een conda (of pixi) met de juiste ondersteunende packages zie [depende
 pip install waterlagen
 ```
 
+Zonder `.datastore` staan gegevens in `data/` onder de map waarin u Waterlagen start.
+
 ## Lagen
 Lagen worden altijd geconverteerd naar GeoTIFF (raster) en GeoPackage (features). Voor efficient gebruikt in de cloud wordt met Cloud-Optimized-GeoTiff (COG) en GeoParquet gewerkt.
 
 ### Bronlagen
-Bij het downloaden van  Vanaf [PDOK](https://www.pdok.nl/), [AHN.nl](https://www.ahn.nl/), [CBS](https://www.cbs.nl) en [NHI](https://nhi.nu/data/oppervlaktewater/hydamo-regionaal) kan worden gedownload:
+Vanaf [PDOK](https://www.pdok.nl/), [AHN.nl](https://www.ahn.nl/), [CBS](https://www.cbs.nl) en [NHI](https://nhi.nu/data/oppervlaktewater/hydamo-regionaal) kan worden gedownload:
 
-* AHN 4 t/m 6
+* AHN 3 t/m 6
 * BAG
 * Beheerregisters van de waterschappen
 * BGT

@@ -378,6 +378,8 @@ Run project commands from the repository root using pixi.
   `pixi run ruff format <file>`
 - Lint Python:
   `pixi run ruff check <file>`
+- Type check:
+  `pixi run mypy`
 - Build documentation:
   `pixi run --environment docs docs-build`
 - Serve documentation locally:

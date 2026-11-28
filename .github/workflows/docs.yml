@@ -20,4 +20,4 @@ jobs:
           cache: true
 
       - name: Deploy docs to gh-pages (Pixi docs env)
-        run: pixi run --environment docs docs-deploy
+        run: pixi run --locked --environment docs docs-deploy

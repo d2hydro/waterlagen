@@ -21,8 +21,11 @@ Voor het **terreinmodel (DTM)** vermeldt het Nationaal Georegister de **stuurgro
 ## Dataset of service
 
 De kaartbladindex bepaalt welke rastertegels voor een gebied worden gedownload.
-Voor AHN2 tot en met AHN5 gebruikt de index kaartbladen; AHN6 gebruikt een
-eigen bladwijzer. De gekozen versie, het model en de resolutie bepalen de bronbestanden.
+Downloads zijn mogelijk voor AHN3 tot en met AHN6. AHN4 komt van PDOK, AHN3,
+AHN5 en AHN6 van AHN.nl. AHN3 tot en met AHN5 gebruiken kaartbladen van
+6,25 × 5 km; AHN6 gebruikt kilometerbladen en een publicatielijst die
+aangeeft welke bladen al beschikbaar zijn. De gekozen versie, het model en de
+resolutie bepalen de bronbestanden.
 
 ## Gebruik in Waterlagen
 
@@ -32,5 +35,7 @@ AHN is invoer voor [DEM (WSWO)](../bewerkte-lagen/dem.md) en
 ## Externe verwijzingen
 
 - [AHN Dataroom](https://www.ahn.nl/dataroom)
-- [AHN-bladwijzer voor AHN2–AHN5](https://basisdata.nl/hwh-ahn/AUX/bladwijzer.gpkg)
+- [AHN4-kaartbladindex van PDOK](https://service.pdok.nl/rws/ahn/atom/downloads/dtm_05m/kaartbladindex.json)
+- [AHN-bladwijzer voor AHN3–AHN5](https://basisdata.nl/hwh-ahn/AUX/bladwijzer.gpkg)
 - [AHN6-bladwijzer](https://basisdata.nl/hwh-ahn/AUX/bladwijzer_AHN6.gpkg)
+- [AHN6-publicatielijst](https://basisdata.nl/hwh-portal/20230609_tmp/links/nationaal/Nederland/AHN6_KM_DTM05.json)
