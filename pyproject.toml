@@ -53,6 +53,7 @@ include = [
 ]
 
 [tool.pytest.ini_options]
+testpaths = ["tests"]
 markers = ["online: integration test that downloads from a live external service"]
 
 [tool.coverage.run]

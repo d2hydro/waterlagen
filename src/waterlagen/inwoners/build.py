@@ -7,7 +7,6 @@ from time import perf_counter
 import geopandas as gpd
 import numpy as np
 import pandas as pd
-import pyogrio
 
 from waterlagen import datastore
 from waterlagen._geopackage import write_geopackage_layer_atomically
@@ -21,6 +20,11 @@ from waterlagen.vbo_buurt.build import (
     CBS_BUURT_OUTPUT_LAYER,
     PAND_ID_COLUMN,
     VBO_ID_COLUMN,
+)
+from waterlagen.vbo_buurt.lezen import (
+    read_bag_vbo as _read_bag_vbo,
+    read_output_counts as _read_output_counts,
+    require_columns as _require_columns,
 )
 from waterlagen.vbo_buurt.verdeling import deel_buurtwaarde_per_vbo
 from waterlagen.vbo_buurt.hilbert import HILBERT_COLUMN, valideer_hilbert_volgorde
@@ -69,13 +73,6 @@ class InwonersBuild:
     buurten_without_woonvbo_control: int
     reused: bool
     geoparquet_path: Path | None = None
-
-
-def _require_columns(data: pd.DataFrame, columns: tuple[str, ...]) -> None:
-    missing = [column for column in columns if column not in data.columns]
-    if missing:
-        names = ", ".join(missing)
-        raise ValueError(f"Data contain no required column(s): {names}")
 
 
 def _cbs_values(cbs_buurten: pd.DataFrame) -> pd.DataFrame:
@@ -287,21 +284,6 @@ def bereken_inwoners_per_vbo(
     return result[output_columns].copy(), missing_count, buurten_without_woonvbo_control
 
 
-def _read_bag_vbo(path: Path, *, layer: str) -> gpd.GeoDataFrame:
-    """Read the selected BAG VBO fields used in the inwoners product."""
-    info = pyogrio.read_info(path, layer=layer)
-    available_columns = {str(column) for column in info["fields"]}
-    required_columns = {VBO_ID_COLUMN, CBS_BUURTCODE_COLUMN, HILBERT_COLUMN}
-    missing_columns = required_columns - available_columns
-    if missing_columns:
-        names = ", ".join(sorted(missing_columns))
-        raise ValueError(f"BAG VBO layer {layer} has no required column(s): {names}")
-    columns = [VBO_ID_COLUMN, CBS_BUURTCODE_COLUMN, HILBERT_COLUMN]
-    if PAND_ID_COLUMN in available_columns:
-        columns.append(PAND_ID_COLUMN)
-    return read_file(path, layer=layer, columns=columns)
-
-
 def _read_cbs_buurten(path: Path, *, layer: str) -> pd.DataFrame:
     """Read the CBS values and VBO counts without loading polygon geometries."""
     return read_file(
@@ -312,23 +294,12 @@ def _read_cbs_buurten(path: Path, *, layer: str) -> pd.DataFrame:
     )
 
 
-def _read_output_counts(path: Path, *, layer: str) -> tuple[int, int]:
-    """Read cached output counts without loading VBO geometries."""
-    output = read_file(
-        path,
-        layer=layer,
-        columns=[VBO_ID_COLUMN, CBS_BUURTCODE_COLUMN],
-        ignore_geometry=True,
-    )
-    return len(output), int(output[CBS_BUURTCODE_COLUMN].nunique())
-
-
 def bouw_inwoners(
-    bag_vbo_path: Path = datastore.bag_vbo_path,
-    cbs_buurt_path: Path = datastore.cbs_buurt_path,
+    bag_vbo_path: Path | None = None,
+    cbs_buurt_path: Path | None = None,
     *,
-    target_path: Path = datastore.inwoners_path,
-    geoparquet_path: Path = datastore.inwoners_parquet_path,
+    target_path: Path | None = None,
+    geoparquet_path: Path | None = None,
     bag_vbo_layer: str = BAG_VBO_LAYER,
     cbs_buurt_layer: str = CBS_BUURT_OUTPUT_LAYER,
     overwrite: bool = True,
@@ -360,6 +331,14 @@ def bouw_inwoners(
     InwonersBuild
         Samenvatting met het uitvoerpad (target_path), aantallen VBO’s en buurten, en de hergebruikstatus (reused).
     """
+    if bag_vbo_path is None:
+        bag_vbo_path = datastore.bag_vbo_path
+    if cbs_buurt_path is None:
+        cbs_buurt_path = datastore.cbs_buurt_path
+    if target_path is None:
+        target_path = datastore.inwoners_path
+    if geoparquet_path is None:
+        geoparquet_path = datastore.inwoners_parquet_path
     bag_vbo_path = Path(bag_vbo_path)
     cbs_buurt_path = Path(cbs_buurt_path)
     target_path = Path(target_path)

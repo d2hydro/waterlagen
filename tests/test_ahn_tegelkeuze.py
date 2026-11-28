@@ -179,7 +179,11 @@ def test_vrt_of_an_empty_download_folder_reports_missing_tiles(tmp_path):
 
 
 def test_ahn_metadata_cache_does_not_follow_the_results_folder(tmp_path):
-    shared = {"_env_file": (), "data_dir": tmp_path, "ahn_data_dir": tmp_path / "archief"}
+    shared = {
+        "_env_file": (),
+        "data_dir": tmp_path,
+        "ahn_data_dir": tmp_path / "archief",
+    }
     standard = DataStore(**shared)
     elsewhere = DataStore(**shared, processed_data_dir=tmp_path / "andere uitvoer")
     assert standard.ahn_cache() == elsewhere.ahn_cache()

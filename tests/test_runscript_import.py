@@ -23,11 +23,16 @@ def read(tmp_path, script):
 
 @pytest.mark.parametrize("extension", [".ps1", ".bat"])
 @pytest.mark.parametrize("height_source", ["ahn-version", "ahn-vrt"])
-def test_all_selected_options_survive_saving_and_loading(tmp_path, extension, height_source):
+def test_all_selected_options_survive_saving_and_loading(
+    tmp_path, extension, height_source
+):
     choices = []
     for layer, options in options_module.EXTRA_OPTIONS.items():
         for option in options:
-            if option.flag in {"ahn-version", "ahn-vrt"} and option.flag != height_source:
+            if (
+                option.flag in {"ahn-version", "ahn-vrt"}
+                and option.flag != height_source
+            ):
                 continue
             value = option.default
             if option.kind == "boolean":

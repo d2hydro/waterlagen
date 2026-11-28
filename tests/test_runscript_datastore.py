@@ -91,23 +91,23 @@ def test_relative_datastore_in_batch(tmp_path, monkeypatch):
     assert read_runfile(path, root).datastore_file == profile
 
 
-def test_shared_ahn_requires_explicit_consent(tmp_path,monkeypatch):
+def test_shared_ahn_requires_explicit_consent(tmp_path, monkeypatch):
     import pytest
     from waterlagen.ahn import storage
 
-    source=tmp_path/"team"
+    source = tmp_path / "team"
     source.mkdir()
-    store=DataStore(data_dir=tmp_path)
-    monkeypatch.delenv("WATERLAGEN_INTERACTIVE_DOWNLOAD",raising=False)
-    monkeypatch.setattr(storage,"writable",lambda path: path != source)
+    store = DataStore(data_dir=tmp_path)
+    monkeypatch.delenv("WATERLAGEN_INTERACTIVE_DOWNLOAD", raising=False)
+    monkeypatch.setattr(storage, "writable", lambda path: path != source)
     with pytest.raises(PermissionError, match="3 AHN6"):
-        storage.download_target(store,source,6,3)
+        storage.download_target(store, source, 6, 3)
     with pytest.raises(FileNotFoundError):
-        storage.reachable_source(tmp_path/"offline",6)
-    downloads=tmp_path/"local"
-    store.ahn_download_dir=downloads
-    assert storage.download_target(store,source,6,3)==downloads/"AHN6"
-    assert list(source.iterdir())==[]
+        storage.reachable_source(tmp_path / "offline", 6)
+    downloads = tmp_path / "local"
+    store.ahn_download_dir = downloads
+    assert storage.download_target(store, source, 6, 3) == downloads / "AHN6"
+    assert list(source.iterdir()) == []
 
 
 @pytest.mark.parametrize("confirm", [True, False], ids=["open", "cancel"])

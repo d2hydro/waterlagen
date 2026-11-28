@@ -15,7 +15,7 @@ DEFAULT_FILENAME = "hydamo.gpkg"
 
 
 def download_hydamo(
-    download_dir: Path = datastore.hydamo_dir,
+    download_dir: Path | None = None,
     *,
     target_path: Path | None = None,
     overwrite: bool = True,
@@ -51,6 +51,8 @@ def download_hydamo(
     GeoPackageDownload
         Output path and download metadata.
     """
+    if download_dir is None:
+        download_dir = datastore.hydamo_dir
     download_dir = Path(download_dir)
     if target_path is None:
         target_path = download_dir / DEFAULT_FILENAME

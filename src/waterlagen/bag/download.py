@@ -112,7 +112,7 @@ def get_bag_features_from_wfs(
 
 
 def download_bag_light(
-    download_dir: Path = datastore.bag_dir, overwrite: bool = True
+    download_dir: Path | None = None, overwrite: bool = True
 ) -> Path:
     """Download of hergebruik het landelijke BAG-light GeoPackage.
 
@@ -128,6 +128,8 @@ def download_bag_light(
     pathlib.Path
         Het lokale pad naar bag-light.gpkg.
     """
+    if download_dir is None:
+        download_dir = datastore.bag_dir
     download_dir = Path(download_dir)
 
     url = f"{ROOT_URL}/atom/downloads/bag-light.gpkg"
@@ -146,7 +148,7 @@ def get_bag_features(
     *,
     layer: Literal["pand", "verblijfsobject"] = "pand",
     source: Literal["bag-light", "wfs"] = "wfs",
-    bag_light_gpkg: Union[Path, str] = datastore.bag_dir.joinpath("bag-light.gpkg"),
+    bag_light_gpkg: Union[Path, str] | None = None,
     wfs_crs: int = 28992,
 ) -> gpd.GeoDataFrame:
     """Selecteer BAG-objecten voor een rechthoekig gebied.
@@ -169,6 +171,8 @@ def get_bag_features(
     geopandas.GeoDataFrame
         De geselecteerde BAG-objecten met hun geometrie en attributen.
     """
+    if bag_light_gpkg is None:
+        bag_light_gpkg = datastore.bag_dir.joinpath("bag-light.gpkg")
     # Download bag via WFS
     if source == "wfs":
         # get type_name and download via WFS

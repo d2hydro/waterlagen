@@ -337,12 +337,12 @@ def _cbs_buurt_has_current_schema(path: Path) -> bool:
 
 
 def bouw_vbo_buurt(
-    bag_path: Path = datastore.bag_dir / BAG_LIGHT_FILENAME,
+    bag_path: Path | None = None,
     buurtkaart_path: Path = wijk_buurtkaart_2025_path(),
     cbs_buurtgegevens_path: Path = buurtgegevens_2025_path(),
     *,
-    bag_vbo_path: Path = datastore.bag_vbo_path,
-    cbs_buurt_path: Path = datastore.cbs_buurt_path,
+    bag_vbo_path: Path | None = None,
+    cbs_buurt_path: Path | None = None,
     bag_vbo_layer: str = BAG_VERBLIJFSOBJECT_LAYER,
     overwrite: bool = True,
 ) -> VboBuurtBuild:
@@ -375,6 +375,12 @@ def bouw_vbo_buurt(
     VboBuurtBuild
         Output paths and source, selection and buurt counts.
     """
+    if bag_path is None:
+        bag_path = datastore.bag_dir / BAG_LIGHT_FILENAME
+    if bag_vbo_path is None:
+        bag_vbo_path = datastore.bag_vbo_path
+    if cbs_buurt_path is None:
+        cbs_buurt_path = datastore.cbs_buurt_path
     bag_path = Path(bag_path)
     buurtkaart_path = Path(buurtkaart_path)
     cbs_buurtgegevens_path = Path(cbs_buurtgegevens_path)

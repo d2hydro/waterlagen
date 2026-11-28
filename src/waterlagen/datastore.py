@@ -1,18 +1,21 @@
+"""Configured locations for downloaded sources and produced datasets."""
+
 import os
 from pathlib import Path
 
-from waterlagen_paths import ahn_tile_directory
-
 from dotenv import dotenv_values
-
 from pydantic import ValidationInfo, computed_field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from waterlagen.logger import get_logger
+from waterlagen_paths import ahn_tile_directory
 
 logger = get_logger(__name__)
 
-repo_root = Path(__file__).resolve().parents[2]
+_checkout = Path(__file__).resolve().parents[2]
+# A source checkout keeps data beside the code. An installed package uses the
+# folder it is started from, never a folder inside the Python environment.
+repo_root = _checkout if (_checkout / "pyproject.toml").is_file() else Path.cwd()
 default_data_path = repo_root / "data"
 
 
@@ -141,15 +144,14 @@ class DataStore(BaseSettings):
         return self.top10nl_file or self.top10nl_dir / "top10nl_Compleet.gpkg"
 
     @field_validator("source_data_dir", "processed_data_dir", mode="after")
-    def ensure_directory_exists(cls, v: Path | None, info: ValidationInfo) -> Path:
-        if v is None:
-            data_dir = info.data.get("data_dir") or default_data_path
-            if info.field_name == "source_data_dir":
-                v = Path(data_dir) / "source_data"
-            else:
-                v = Path(data_dir) / "processed_data"
-        v.mkdir(parents=True, exist_ok=True)
-        return v
+    def default_directory(cls, v: Path | None, info: ValidationInfo) -> Path:
+        """Derive missing folders from ``data_dir``; folders are created on use."""
+        if v is not None:
+            return v
+        data_dir = info.data.get("data_dir") or default_data_path
+        if info.field_name == "source_data_dir":
+            return Path(data_dir) / "source_data"
+        return Path(data_dir) / "processed_data"
 
     @computed_field
     @property
@@ -318,7 +320,7 @@ class DataStore(BaseSettings):
 
 
 datastore = DataStore()
-logger.info(
+logger.debug(
     "Initialized datastore with source_data_dir=%s and processed_data_dir=%s",
     datastore.source_data_dir,
     datastore.processed_data_dir,

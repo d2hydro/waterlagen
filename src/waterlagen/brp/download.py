@@ -258,7 +258,7 @@ def find_latest_brp_geopackage(
 
 
 def download_brp(
-    download_dir: Path = datastore.brp_dir,
+    download_dir: Path | None = None,
     *,
     filename: str | None = None,
     overwrite: bool = True,
@@ -282,6 +282,8 @@ def download_brp(
     BrpDownload
         path verwijst naar het GeoPackage en release bevat de leveringsgegevens.
     """
+    if download_dir is None:
+        download_dir = datastore.brp_dir
     release = find_latest_brp_geopackage(feed_url=feed_url)
 
     download_dir = Path(download_dir)

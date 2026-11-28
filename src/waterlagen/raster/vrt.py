@@ -3,9 +3,10 @@ from contextlib import nullcontext
 from math import isnan
 from pathlib import Path
 
-from osgeo import gdal, osr
+from osgeo import gdal
 from tqdm.auto import tqdm
 
+from waterlagen._crs import same_crs
 from waterlagen._filesystem import replace_file
 from waterlagen._production import _file_identity
 from waterlagen.logger import get_logger
@@ -154,19 +155,6 @@ def _open_gdal_dataset(path: Path):
     return dataset
 
 
-def _same_crs(left_wkt: str, right_wkt: str) -> bool:
-    if not left_wkt and not right_wkt:
-        return True
-    if not left_wkt or not right_wkt:
-        return False
-
-    left = osr.SpatialReference()
-    right = osr.SpatialReference()
-    if left.ImportFromWkt(left_wkt) != 0 or right.ImportFromWkt(right_wkt) != 0:
-        return left_wkt == right_wkt
-    return bool(left.IsSame(right))
-
-
 def _run_cog_validator(cog_file: Path) -> None:
     try:
         from osgeo_utils.samples.validate_cloud_optimized_geotiff import validate
@@ -207,8 +195,10 @@ def _validate_cog_file(cog_file: Path, vrt_dataset) -> None:
                 f"blocks, got {block_size[0]} x {block_size[1]}"
             )
 
-        if not _same_crs(
-            vrt_dataset.GetProjectionRef(), cog_dataset.GetProjectionRef()
+        vrt_wkt = vrt_dataset.GetProjectionRef()
+        cog_wkt = cog_dataset.GetProjectionRef()
+        if (vrt_wkt or cog_wkt) and not (
+            vrt_wkt and cog_wkt and same_crs(vrt_wkt, cog_wkt)
         ):
             raise ValueError(
                 f"COG validation failed for {cog_file}: CRS differs from VRT"

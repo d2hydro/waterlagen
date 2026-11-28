@@ -1,4 +1,3 @@
-# %%
 """Bekijk alle BAG-controlekeuzes in een bestand met een pandenlaag."""
 
 import tempfile

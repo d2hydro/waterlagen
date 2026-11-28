@@ -1,4 +1,3 @@
-# %%
 import gc
 import os
 import tempfile
@@ -759,7 +758,7 @@ def _ensure_bgt_archive(
 
 
 def download_bgt(
-    download_dir: Path = datastore.bgt_dir,
+    download_dir: Path | None = None,
     *,
     featuretypes: Iterable[str] = DEFAULT_FEATURETYPES,
     target_path: Path | None = None,
@@ -795,6 +794,8 @@ def download_bgt(
     BgtDownload
         Het GeoPackage staat in target_path. archive_path verwijst naar de ZIP en layer_count geeft het aantal lagen.
     """
+    if download_dir is None:
+        download_dir = datastore.bgt_dir
     download_dir = Path(download_dir)
     download_dir.mkdir(exist_ok=True, parents=True)
     archive_path = download_dir / _archive_name_from_url(url)
@@ -845,7 +846,7 @@ def download_bgt(
 
 
 def bgt_custom_download(
-    download_dir: Path = datastore.bgt_dir,
+    download_dir: Path | None = None,
     *,
     featuretypes: Iterable[str] = DEFAULT_FEATURETYPES,
     poly_mask: BaseGeometry | None = None,
@@ -872,6 +873,8 @@ def bgt_custom_download(
     BgtCustomDownload
         download_dir verwijst naar de uitvoermap. Bij een nieuwe aanvraag bevat het resultaat ook request_id en download_url.
     """
+    if download_dir is None:
+        download_dir = datastore.bgt_dir
     featuretypes = tuple(featuretypes)
     download_dir = Path(download_dir)
     download_dir.mkdir(exist_ok=True, parents=True)

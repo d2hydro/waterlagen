@@ -258,7 +258,9 @@ class RunApplication:
             for key in sorted(sources):
                 explicit = getattr(store, key + "_file")
                 if explicit and not explicit.is_file():
-                    raise ValueError(f"{key.upper()}-bestand ontbreekt: {explicit}. Kies een ander bestand in de datastore.")
+                    raise ValueError(
+                        f"{key.upper()}-bestand ontbreekt: {explicit}. Kies een ander bestand in de datastore."
+                    )
             commands = self.commands(values)
             path = self.dialogs.save("Run opslaan", ".bat", values["run_id"] + ".bat")
             if path is None:

@@ -80,7 +80,7 @@ def _download_from_mapserver(
 
 
 def download_dijkringen(
-    download_dir: Path = datastore.dijkringen_dir,
+    download_dir: Path | None = None,
     *,
     target_path: Path | None = None,
     overwrite: bool = True,
@@ -104,6 +104,8 @@ def download_dijkringen(
     GeoPackageDownload
         Het bestand staat in target_path. source_url vermeldt de gebruikte dienst.
     """
+    if download_dir is None:
+        download_dir = datastore.dijkringen_dir
     if target_path is None:
         target_path = Path(download_dir) / DEFAULT_FILENAME
     else:
@@ -137,7 +139,7 @@ def download_dijkringen(
 
 
 def download_dijkringen_historie(
-    download_dir: Path = datastore.dijkringen_dir,
+    download_dir: Path | None = None,
     *,
     target_path: Path | None = None,
     overwrite: bool = True,
@@ -161,6 +163,8 @@ def download_dijkringen_historie(
     GeoPackageDownload
         Het bestand staat in target_path. source_url vermeldt de gebruikte dienst.
     """
+    if download_dir is None:
+        download_dir = datastore.dijkringen_dir
     return download_dijkringen(
         download_dir=download_dir,
         target_path=target_path,

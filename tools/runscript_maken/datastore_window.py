@@ -64,7 +64,9 @@ def profile_paths(path: Path, values: dict) -> dict[str, Path]:
     }
     for version in (6, 5, 4):
         key = f"AHN{version}_DATA_DIR"
-        folder = ahn_tile_directory(sources, version, ahn if values.get("AHN_DATA_DIR") else None)
+        folder = ahn_tile_directory(
+            sources, version, ahn if values.get("AHN_DATA_DIR") else None
+        )
         result[key] = get(key, folder)
     for name in SOURCES.values():
         key = name.upper() + "_DATA_DIR"
@@ -106,7 +108,9 @@ def choose_profile(project: Path) -> Path | None:
 
     root = create_run_window()
     root.title("Waterlagen · Datastore kiezen")
-    root.geometry(f"{min(960, root.winfo_screenwidth()-50)}x{min(740, root.winfo_screenheight()-90)}")
+    root.geometry(
+        f"{min(960, root.winfo_screenwidth() - 50)}x{min(740, root.winfo_screenheight() - 90)}"
+    )
     root.minsize(620, 450)
     identity = hashlib.sha256(str(project.resolve()).encode()).hexdigest()[:12]
     prefs = (
@@ -139,8 +143,14 @@ def choose_profile(project: Path) -> Path | None:
     style.configure("TButton", padding=(10, 4), borderwidth=1, bordercolor=line)
     style.map("TButton", background=[("active", soft)])
     style.configure("Folder.TButton", padding=(6, 3), background=soft)
-    style.configure("Primary.TButton", background=action, foreground=paper, padding=(15, 7))
-    style.map("Primary.TButton", background=[("active", "#1b5374")], foreground=[("active", paper)])
+    style.configure(
+        "Primary.TButton", background=action, foreground=paper, padding=(15, 7)
+    )
+    style.map(
+        "Primary.TButton",
+        background=[("active", "#1b5374")],
+        foreground=[("active", paper)],
+    )
     style.configure("Path.TEntry", bordercolor=line, padding=(5, 3))
     style.map("Path.TEntry", fieldbackground=[("readonly", soft)])
     style.configure("Disclosure.TButton", anchor="w", borderwidth=0, foreground=action)
@@ -149,21 +159,29 @@ def choose_profile(project: Path) -> Path | None:
 
     icon = Image.new("RGBA", (80, 80))
     draw = ImageDraw.Draw(icon)
-    draw.line([(7,62),(7,20),(31,20),(38,28),(67,28),(67,36)], fill=action, width=6)
-    draw.line([(7,62),(18,36),(73,36),(62,62),(7,62)], fill=action, width=6)
+    draw.line(
+        [(7, 62), (7, 20), (31, 20), (38, 28), (67, 28), (67, 36)], fill=action, width=6
+    )
+    draw.line([(7, 62), (18, 36), (73, 36), (62, 62), (7, 62)], fill=action, width=6)
     size = round(18 * root.winfo_fpixels("1i") / 96)
-    folder = ImageTk.PhotoImage(icon.resize((size, size), Image.Resampling.LANCZOS), master=root)
+    folder = ImageTk.PhotoImage(
+        icon.resize((size, size), Image.Resampling.LANCZOS), master=root
+    )
     card = ttk.Frame(root, padding=(18, 13))
     card.pack(expand=True, fill="both")
     card.columnconfigure(0, weight=1)
     card.rowconfigure(3, weight=1)
-    ttk.Label(card, text="Datastore kiezen", style="Title.TLabel").grid(row=0, sticky="w")
+    ttk.Label(card, text="Datastore kiezen", style="Title.TLabel").grid(
+        row=0, sticky="w"
+    )
     profile = ttk.Frame(card)
     profile.grid(row=1, sticky="ew", pady=(8, 12))
     profile.columnconfigure(0, weight=1)
 
     def path_field(parent, variable):
-        return ttk.Entry(parent, textvariable=variable, state="readonly", style="Path.TEntry")
+        return ttk.Entry(
+            parent, textvariable=variable, state="readonly", style="Path.TEntry"
+        )
 
     path_field(profile, path_text).grid(row=0, column=0, sticky="ew")
     ttk.Separator(card).grid(row=2, sticky="ew")
@@ -180,7 +198,9 @@ def choose_profile(project: Path) -> Path | None:
     inner = canvas.create_window((0, 0), anchor="nw", window=rows)
     rows.columnconfigure(1, weight=1)
     canvas.bind("<Configure>", lambda e: canvas.itemconfigure(inner, width=e.width))
-    rows.bind("<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all")))
+    rows.bind(
+        "<Configure>", lambda e: canvas.configure(scrollregion=canvas.bbox("all"))
+    )
 
     def wheel(event):
         if rows.winfo_height() > canvas.winfo_height():
@@ -191,7 +211,9 @@ def choose_profile(project: Path) -> Path | None:
     buttons = ttk.Frame(card)
     buttons.grid(row=5, sticky="ew")
     buttons.columnconfigure(0, weight=1)
-    ttk.Label(buttons, textvariable=info, wraplength=360).grid(row=0, column=0, sticky="w")
+    ttk.Label(buttons, textvariable=info, wraplength=360).grid(
+        row=0, column=0, sticky="w"
+    )
     status_widgets = {}
 
     def inspect_files(paths, number):
@@ -237,7 +259,9 @@ def choose_profile(project: Path) -> Path | None:
             if details:
                 arrow = "▾" if key in expanded_sources else "▸"
                 name = ttk.Button(
-                    rows, text=f"{arrow}  {label}", style="Disclosure.TButton",
+                    rows,
+                    text=f"{arrow}  {label}",
+                    style="Disclosure.TButton",
                     command=lambda: toggle_source(key),
                 )
             else:
@@ -247,8 +271,13 @@ def choose_profile(project: Path) -> Path | None:
             field = path_field(rows, value)
             field.path_value = value
             field.grid(row=row, column=1, sticky="ew", pady=2)
-            choose = ttk.Button(rows, image=folder, text=f"{label} kiezen",
-                                style="Folder.TButton", command=lambda: change(key))
+            choose = ttk.Button(
+                rows,
+                image=folder,
+                text=f"{label} kiezen",
+                style="Folder.TButton",
+                command=lambda: change(key),
+            )
             choose.grid(row=row, column=2, padx=(4, 0))
             checks = (key,) if key in expanded_sources else (key, *details)
             for file_key in checks:
@@ -259,9 +288,9 @@ def choose_profile(project: Path) -> Path | None:
                 warning.grid(row=row, column=3, sticky="w", padx=(5, 0))
                 status_widgets[file_key] = warning
             if values.get(key) and (key != "DATA_DIR" or values[key] != "./data"):
-                ttk.Button(rows, text="Volg standaardpad", command=lambda: reset(key)).grid(
-                    row=row, column=4, sticky="w"
-                )
+                ttk.Button(
+                    rows, text="Volg standaardpad", command=lambda: reset(key)
+                ).grid(row=row, column=4, sticky="w")
             row += 1
 
         section("Opslag")
@@ -283,10 +312,16 @@ def choose_profile(project: Path) -> Path | None:
                     add(detail, indent=25)
         path_text.set(str(state["path"]))
         dirty = values != state["original"]
-        info.set("Gewijzigde paden" if dirty else "Deze mappen mogen leeg zijn. Ontbrekende openbare brongegevens worden zo nodig gedownload.")
+        info.set(
+            "Gewijzigde paden"
+            if dirty
+            else "Deze mappen mogen leeg zijn. Ontbrekende openbare brongegevens worden zo nodig gedownload."
+        )
         primary.configure(text="Opslaan en openen" if dirty else "Runmaker openen")
         if own_files:
-            threading.Thread(target=inspect_files, args=(own_files, revision), daemon=True).start()
+            threading.Thread(
+                target=inspect_files, args=(own_files, revision), daemon=True
+            ).start()
 
     def toggle_source(key):
         if key in expanded_sources:
@@ -342,10 +377,15 @@ def choose_profile(project: Path) -> Path | None:
     def change(key):
         effective = profile_paths(state["path"], state["values"])[key]
         file = key.endswith("_FILE")
-        options = dict(parent=root, title=LABELS[key].strip(),
-                       initialdir=str(effective.parent if file else effective))
+        options = dict(
+            parent=root,
+            title=LABELS[key].strip(),
+            initialdir=str(effective.parent if file else effective),
+        )
         if file:
-            selected = filedialog.askopenfilename(**options, filetypes=[("GeoPackage", "*.gpkg")])
+            selected = filedialog.askopenfilename(
+                **options, filetypes=[("GeoPackage", "*.gpkg")]
+            )
         else:
             selected = filedialog.askdirectory(**options)
         if selected:
@@ -394,7 +434,9 @@ def choose_profile(project: Path) -> Path | None:
         nonlocal result
         if state["values"] != state["original"] or not state["path"].is_file():
             if state["path"].is_file() and not messagebox.askokcancel(
-                "Datastore opslaan", f"Gewijzigde paden opslaan in {state['path']}?", parent=root
+                "Datastore opslaan",
+                f"Gewijzigde paden opslaan in {state['path']}?",
+                parent=root,
             ):
                 return
             if not save():
@@ -407,10 +449,15 @@ def choose_profile(project: Path) -> Path | None:
             pass
         close()
 
-    ttk.Button(profile, text="Datastore openen…", image=folder, compound="left",
-               command=browse).grid(row=0, column=1, padx=(8, 0))
-    ttk.Button(buttons, text="Opslaan als…", command=lambda: save(True)).grid(row=0, column=1, padx=8)
-    primary = ttk.Button(buttons, text="Runmaker openen", style="Primary.TButton", command=accept)
+    ttk.Button(
+        profile, text="Datastore openen…", image=folder, compound="left", command=browse
+    ).grid(row=0, column=1, padx=(8, 0))
+    ttk.Button(buttons, text="Opslaan als…", command=lambda: save(True)).grid(
+        row=0, column=1, padx=8
+    )
+    primary = ttk.Button(
+        buttons, text="Runmaker openen", style="Primary.TButton", command=accept
+    )
     primary.grid(row=0, column=2)
 
     def close():

@@ -155,7 +155,14 @@ class AHNService(BaseModel):
                     "dsm_5": ("03b_DSM_5m", "R5"),
                 }.items():
                     gdf[field] = (
-                        AHN6_ROOT_URL + folder + "/" + prefix + code + "_" + names + ".TIF"
+                        AHN6_ROOT_URL
+                        + folder
+                        + "/"
+                        + prefix
+                        + code
+                        + "_"
+                        + names
+                        + ".TIF"
                     )
                 gdf.set_index("bladnaam", inplace=True)
 

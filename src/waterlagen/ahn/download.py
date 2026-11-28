@@ -308,8 +308,85 @@ def create_download_dir(
     return download_dir
 
 
+def _download_with_retries(
+    url: str, file_path: Path, tile_index: str, retries: int, timeout: float
+) -> tuple[int | None, Exception | None]:
+    """Download, convert and validate one tile, replacing it only when valid.
+
+    Returns the successful attempt number, or None with the last error.
+    Certificate errors are raised at once; retrying cannot solve them.
+    """
+    last_error: Exception | None = None
+    for attempt in range(1, retries + 1):
+        temporary_path: Path | None = None
+        logger.info(
+            "Downloading AHN tile %s, attempt %s/%s, from %s to %s",
+            tile_index,
+            attempt,
+            retries,
+            url,
+            file_path,
+        )
+        try:
+            temporary_path = _temporary_tile_path(file_path)
+            response = http_get(url, timeout=timeout)
+            response.raise_for_status()
+            data_bytes = _tif_bytes_from_response(response, tile_index=tile_index)
+            _write_ahn_tile(temporary_path, data_bytes)
+            if not _is_valid_ahn_tile(temporary_path):
+                raise ValueError(
+                    f"Temporary AHN TIFF validation failed: {temporary_path}"
+                )
+            logger.info(
+                "Validated temporary AHN tile %s at %s", tile_index, temporary_path
+            )
+            temporary_path.replace(file_path)
+            logger.info(
+                "Successfully validated AHN tile %s at %s", tile_index, file_path
+            )
+            return attempt, None
+        except Exception as exc:  # noqa: BLE001 - GDAL/raster validation failures must enter the retry policy
+            if isinstance(exc, requests.exceptions.SSLError):
+                raise
+            last_error = exc
+            if attempt < retries:
+                logger.warning(
+                    "AHN tile %s, attempt %s/%s from %s to %s failed; retrying: %s",
+                    tile_index,
+                    attempt,
+                    retries,
+                    url,
+                    file_path,
+                    exc,
+                )
+            else:
+                logger.warning(
+                    "AHN tile %s, final attempt %s/%s from %s to %s failed: %s",
+                    tile_index,
+                    attempt,
+                    retries,
+                    url,
+                    file_path,
+                    exc,
+                )
+        finally:
+            if temporary_path is not None:
+                try:
+                    temporary_path.unlink(missing_ok=True)
+                except OSError as cleanup_error:
+                    logger.warning(
+                        "Could not remove temporary AHN tile %s: %s",
+                        temporary_path,
+                        cleanup_error,
+                    )
+        if attempt < retries:
+            # Give a busy server time to recover before the next attempt.
+            time.sleep(min(RETRY_DELAY_S * attempt, MAX_RETRY_DELAY_S))
+    return None, last_error
+
+
 def download_ahn(
-    ahn_dir: Path = datastore.ahn_dir,
+    ahn_dir: Path | None = None,
     poly_mask: Polygon | None = None,
     select_indices: list[str] | None = None,
     model: Literal["dtm", "dsm"] = "dtm",
@@ -372,6 +449,8 @@ def download_ahn(
         Bij create_vrt=True het pad naar het VRT-mozaïek, anders de map met de gedownloade tegels.
     """
 
+    if ahn_dir is None:
+        ahn_dir = datastore.ahn_dir
     _validate_retries(retries)
     if isinstance(timeout, bool) or not isinstance(timeout, (int, float)):
         raise TypeError("timeout must be a positive number")
@@ -464,88 +543,13 @@ def download_ahn(
                         )
                         continue
 
-            tile_was_retried = invalid_existing_tile
-            successful = False
-            last_error: Exception | None = None
-            for attempt in range(1, retries + 1):
-                temporary_path: Path | None = None
-                logger.info(
-                    "Downloading AHN tile %s, attempt %s/%s, from %s to %s",
-                    tile_index,
-                    attempt,
-                    retries,
-                    url,
-                    file_path,
-                )
-                try:
-                    temporary_path = _temporary_tile_path(file_path)
-                    response = http_get(url, timeout=timeout)
-                    response.raise_for_status()
-                    data_bytes = _tif_bytes_from_response(
-                        response,
-                        tile_index=str(tile_index),
-                    )
-                    _write_ahn_tile(temporary_path, data_bytes)
-                    if not _is_valid_ahn_tile(temporary_path):
-                        raise ValueError(
-                            f"Temporary AHN TIFF validation failed: {temporary_path}"
-                        )
-                    logger.info(
-                        "Validated temporary AHN tile %s at %s",
-                        tile_index,
-                        temporary_path,
-                    )
-                    temporary_path.replace(file_path)
-                    logger.info(
-                        "Successfully validated AHN tile %s at %s",
-                        tile_index,
-                        file_path,
-                    )
-                    valid_tiles += 1
-                    if tile_was_retried or attempt > 1:
-                        retried_tiles += 1
-                    successful = True
-                    break
-                except Exception as exc:  # noqa: BLE001 - GDAL/raster validation failures must enter the retry policy
-                    if isinstance(exc, requests.exceptions.SSLError):
-                        raise
-                    last_error = exc
-                    if attempt < retries:
-                        logger.warning(
-                            "AHN tile %s, attempt %s/%s from %s to %s failed; "
-                            "retrying: %s",
-                            tile_index,
-                            attempt,
-                            retries,
-                            url,
-                            file_path,
-                            exc,
-                        )
-                    else:
-                        logger.warning(
-                            "AHN tile %s, final attempt %s/%s from %s to %s failed: %s",
-                            tile_index,
-                            attempt,
-                            retries,
-                            url,
-                            file_path,
-                            exc,
-                        )
-                finally:
-                    if temporary_path is not None:
-                        try:
-                            temporary_path.unlink(missing_ok=True)
-                        except OSError as cleanup_error:
-                            logger.warning(
-                                "Could not remove temporary AHN tile %s: %s",
-                                temporary_path,
-                                cleanup_error,
-                            )
-                if not successful and attempt < retries:
-                    # Give a busy server time to recover before the next attempt.
-                    time.sleep(min(RETRY_DELAY_S * attempt, MAX_RETRY_DELAY_S))
-
-            if successful:
+            attempt, last_error = _download_with_retries(
+                url, file_path, str(tile_index), retries, timeout
+            )
+            if attempt is not None:
+                valid_tiles += 1
+                if invalid_existing_tile or attempt > 1:
+                    retried_tiles += 1
                 continue
 
             if last_error is None:

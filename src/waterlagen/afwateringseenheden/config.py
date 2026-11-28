@@ -180,7 +180,9 @@ def read_brandlagen_config(path: Path) -> BrandlagenConfig:
         if not isinstance(entry, dict):
             raise TypeError("Each lagen entry must be a TOML table")
         if "rol" in entry or "openbare_bron" in entry:
-            raise ValueError("Verouderd brandlagenbestand. Maak een nieuw bestand in de Run Maker.")
+            raise ValueError(
+                "Verouderd brandlagenbestand. Maak een nieuw bestand in de Run Maker."
+            )
         _check_keys(
             entry,
             {

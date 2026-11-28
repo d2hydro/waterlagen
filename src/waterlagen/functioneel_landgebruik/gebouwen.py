@@ -10,17 +10,12 @@ import numpy as np
 import rasterio
 
 from waterlagen._geopackage import write_geopackage_layer_atomically
-from waterlagen.functioneel_landgebruik.paths import building_paths as _building_paths
+from waterlagen.functioneel_landgebruik.paths import building_paths
 from waterlagen.functioneel_landgebruik.paths import source_path
 from waterlagen.logger import get_logger
 from waterlagen.raster.overviews import build_raster_overviews
 
 logger = get_logger(__name__)
-
-
-def building_paths(target: Path) -> tuple[Path, Path]:
-    """Return companion ID raster and complete prepared footprint paths."""
-    return _building_paths(target)
 
 
 def ensure_building_index(source: Path, target: Path, layer: str = "pand") -> Path:

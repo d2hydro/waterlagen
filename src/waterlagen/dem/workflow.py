@@ -205,26 +205,9 @@ def main(
             ahn_vrt = run.path / "input" / "ahn.vrt"
             version_vrt = ahn_vrt.with_name("ahn_versie.vrt")
             if not ahn_vrt.exists() or not version_vrt.exists():
-                margins = [
-                    geometry.buffer(
-                        config.interpolation_max_distance_m + dependency.resolution_m
-                    )
-                    for geometry in selected.geometry
-                ]
-                for path in paths:
-                    buildings = wgpd.read_file(
-                        building_paths(path)[1], layer="gebouwen"
-                    )
-                    if not buildings.empty:
-                        margins.append(
-                            box(*buildings.total_bounds).buffer(
-                                config.building_max_search_distance_m
-                                + dependency.resolution_m
-                            )
-                        )
                 prepare_ahn(
                     store,
-                    unary_union(margins),
+                    _ahn_search_area(selected, paths, config, dependency.resolution_m),
                     ahn_vrt,
                     preparation,
                     versions=versions,
@@ -249,64 +232,90 @@ def main(
         if version_vrt is not None:
             export_ahn_versions(version_vrt, paths, run.path)
             names.append("ahn_versie")
-        counts = np.zeros(7, dtype=np.int64)
-        boundary = prep(area.geometry)
-        for name in names:
-            with (
-                rasterio.open(run.path / f"{name}.vrt") as vrt,
-                rasterio.open(run.path / f"{name}.tif") as cog,
-            ):
-                if (
-                    vrt.shape,
-                    vrt.transform,
-                    vrt.crs,
-                    vrt.scales,
-                    vrt.offsets,
-                    vrt.units,
-                ) != (
-                    cog.shape,
-                    cog.transform,
-                    cog.crs,
-                    cog.scales,
-                    cog.offsets,
-                    cog.units,
-                ):
-                    raise ValueError(f"VRT/COG metadata wijkt af: {name}")
-                block_height, block_width = cog.block_shapes[0]
-                block_count = ceil(cog.height / block_height) * ceil(
-                    cog.width / block_width
-                )
-                for _, window in tqdm(
-                    cog.block_windows(1),
-                    total=block_count,
-                    desc=f"Controle {name}.vrt / {name}.tif",
-                    unit="blok",
-                ):
-                    values = cog.read(1, window=window)
-                    if name == "ahn_versie":
-                        extent = box(*window_bounds(window, cog.transform))
-                        if boundary.intersects(extent):
-                            inside = values.ravel()
-                            if not boundary.covers(extent):
-                                mask = geometry_mask(
-                                    [area.geometry],
-                                    values.shape,
-                                    cog.window_transform(window),
-                                    invert=True,
-                                )
-                                inside = values[mask]
-                            counts += np.bincount(inside.astype("uint8"), minlength=7)
-                    if not np.array_equal(
-                        vrt.read(1, window=window),
-                        values,
-                        equal_nan=True,
-                    ):
-                        raise ValueError(f"VRT/COG pixels wijken af: {name}")
+        counts = _verify_products(run.path, names, area.geometry)
         if version_vrt is not None:
             folders = {f"AHN{v}": str(store.ahn_tiles(v)) for v in versions}
             _write_ahn_summary(run, counts, ahn_version, folders)
         logger.info("DEM %s voltooid: identieke VRT/COG-pixels", area)
         return result
+
+
+def _ahn_search_area(
+    selected, paths: list[Path], config: DemConfig, resolution_m: float
+):
+    """Return the area needing AHN: tile cores plus interpolation and building search."""
+    margins = [
+        geometry.buffer(config.interpolation_max_distance_m + resolution_m)
+        for geometry in selected.geometry
+    ]
+    for path in paths:
+        buildings = wgpd.read_file(building_paths(path)[1], layer="gebouwen")
+        if not buildings.empty:
+            margins.append(
+                box(*buildings.total_bounds).buffer(
+                    config.building_max_search_distance_m + resolution_m
+                )
+            )
+    return unary_union(margins)
+
+
+def _verify_products(run_path: Path, names: list[str], area_geometry) -> np.ndarray:
+    """Require identical VRT and COG products; count AHN generations in the area.
+
+    Returns cell counts indexed by generation code (0 = no source height).
+    """
+    counts = np.zeros(7, dtype=np.int64)
+    boundary = prep(area_geometry)
+    for name in names:
+        with (
+            rasterio.open(run_path / f"{name}.vrt") as vrt,
+            rasterio.open(run_path / f"{name}.tif") as cog,
+        ):
+            if (
+                vrt.shape,
+                vrt.transform,
+                vrt.crs,
+                vrt.scales,
+                vrt.offsets,
+                vrt.units,
+            ) != (
+                cog.shape,
+                cog.transform,
+                cog.crs,
+                cog.scales,
+                cog.offsets,
+                cog.units,
+            ):
+                raise ValueError(f"VRT/COG metadata wijkt af: {name}")
+            block_height, block_width = cog.block_shapes[0]
+            block_count = ceil(cog.height / block_height) * ceil(
+                cog.width / block_width
+            )
+            for _, window in tqdm(
+                cog.block_windows(1),
+                total=block_count,
+                desc=f"Controle {name}.vrt / {name}.tif",
+                unit="blok",
+            ):
+                values = cog.read(1, window=window)
+                if name == "ahn_versie":
+                    extent = box(*window_bounds(window, cog.transform))
+                    if boundary.intersects(extent):
+                        inside = values.ravel()
+                        if not boundary.covers(extent):
+                            mask = geometry_mask(
+                                [area_geometry],
+                                values.shape,
+                                cog.window_transform(window),
+                                invert=True,
+                            )
+                            inside = values[mask]
+                        counts += np.bincount(inside.astype("uint8"), minlength=7)
+                if not np.array_equal(
+                    vrt.read(1, window=window), values, equal_nan=True
+                ):
+                    raise ValueError(f"VRT/COG pixels wijken af: {name}")
+    return counts
 
 
 def _write_ahn_summary(

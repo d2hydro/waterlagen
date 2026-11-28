@@ -1,3 +1,4 @@
+import os
 from importlib import import_module
 from pathlib import Path
 
@@ -126,3 +127,38 @@ def test_named_profile_uses_relative_shared_folders_and_file(tmp_path, monkeypat
     assert (
         store.source_file("bag", "default.gpkg") == tmp_path / "shared/buildings.gpkg"
     )
+
+
+def test_installed_package_import_creates_no_folders(tmp_path):
+    """An installed package must not write into its Python environment."""
+    import shutil
+    import subprocess
+    import sys
+
+    project = Path(__file__).resolve().parents[1]
+    site = tmp_path / "env" / "Lib" / "site-packages"
+    site.mkdir(parents=True)
+    shutil.copytree(
+        project / "src" / "waterlagen",
+        site / "waterlagen",
+        ignore=shutil.ignore_patterns("__pycache__"),
+    )
+    shutil.copy(project / "src" / "waterlagen_paths.py", site)
+    work = tmp_path / "werkmap"
+    work.mkdir()
+    code = (
+        "import sys; sys.path.insert(0, sys.argv[1]); import waterlagen; "
+        "print(waterlagen.datastore.data_dir)"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code, str(site)],
+        cwd=work,
+        capture_output=True,
+        text=True,
+        env={k: v for k, v in os.environ.items() if k != "WATERLAGEN_DATASTORE"},
+        timeout=120,
+    )
+    assert result.returncode == 0, result.stderr
+    assert Path(result.stdout.strip().splitlines()[-1]) == work / "data"
+    assert not (tmp_path / "env" / "Lib" / "data").exists()
+    assert not (work / "data").exists()

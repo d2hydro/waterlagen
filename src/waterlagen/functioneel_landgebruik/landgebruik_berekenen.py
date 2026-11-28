@@ -480,6 +480,98 @@ def _prepare_priority_sources(
     return prepared
 
 
+def _land_mask(
+    landgebied_path: Path | None, crs: str, shape: tuple[int, int], transform: Affine
+) -> np.ndarray:
+    """Return the cells inside the land boundary; gaps are only filled there."""
+    landgebied = (
+        read_landsgrens(path=landgebied_path)
+        if landgebied_path is not None
+        else read_landsgrens()
+    )
+    if landgebied.crs is None:
+        raise ValueError("Landgebied heeft geen CRS.")
+    if not same_crs(landgebied.crs, crs):
+        landgebied = landgebied.to_crs(crs)
+    geometries = [
+        geometry
+        for geometry in landgebied.geometry.make_valid()
+        if geometry is not None and not geometry.is_empty
+    ]
+    if not geometries:
+        return np.zeros(shape, dtype=bool)
+    return geometry_mask(geometries, shape, transform, invert=True)
+
+
+def _write_landuse_rasters(
+    target_path: Path,
+    raster: np.ndarray,
+    source_raster: np.ndarray,
+    profile: dict,
+    metadata: dict,
+    table,
+    output_config: RasterOutputConfig,
+    building_ids: np.ndarray | None,
+    building_records: gpd.GeoDataFrame,
+) -> None:
+    """Write land use, sources and buildings; the land-use tile is published last."""
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=f".{target_path.name}.",
+        suffix=target_path.suffix,
+        dir=target_path.parent,
+    )
+    os.close(fd)
+    tmp_path = Path(tmp_name)
+    tmp_path.unlink(missing_ok=True)
+    try:
+        with rio.open(tmp_path, "w", **profile) as dst:
+            dst.colorinterp = (rio.enums.ColorInterp.palette,)
+            dst.write_colormap(1, build_colormap(table))
+            dst.write(raster, 1)
+            build_raster_overviews(
+                dst,
+                factors=output_config.overview_factors,
+                resampling=Resampling.mode,
+            )
+            dst.set_band_description(1, "Landgebruik")
+            dst.update_tags(**metadata)
+
+        source_path = _source_path(target_path)
+        source_path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(
+            dir=source_path.parent, suffix=".tif", delete=False
+        ) as temporary:
+            source_tmp = Path(temporary.name)
+        try:
+            source_profile = dict(profile)
+            source_profile.pop("photometric", None)
+            with rio.open(source_tmp, "w", **source_profile) as dst:
+                dst.write(source_raster, 1)
+                dst.set_band_description(1, "Bron:laag")
+                dst.update_tags(**metadata)
+                build_raster_overviews(
+                    dst,
+                    factors=output_config.overview_factors,
+                    resampling=Resampling.nearest,
+                )
+            source_tmp.replace(source_path)
+        finally:
+            source_tmp.unlink(missing_ok=True)
+        if building_ids is not None:
+            write_buildings(
+                target_path,
+                building_ids,
+                building_records,
+                profile,
+                metadata,
+                output_config.overview_factors,
+            )
+        tmp_path.replace(target_path)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
 def bouw_functioneel_landgebruik(
     target_path: Path,
     *,
@@ -672,25 +764,7 @@ def bouw_functioneel_landgebruik(
             )
 
     if gap_fill_distance_m:
-        landgebied = (
-            read_landsgrens(path=landgebied_path)
-            if landgebied_path is not None
-            else read_landsgrens()
-        )
-        if landgebied.crs is None:
-            raise ValueError("Landgebied heeft geen CRS.")
-        if not same_crs(landgebied.crs, crs):
-            landgebied = landgebied.to_crs(crs)
-        geometries = [
-            geometry
-            for geometry in landgebied.geometry.make_valid()
-            if geometry is not None and not geometry.is_empty
-        ]
-        land = (
-            geometry_mask(geometries, raster.shape, work_transform, invert=True)
-            if geometries
-            else np.zeros_like(raster, dtype=bool)
-        )
+        land = _land_mask(landgebied_path, crs, raster.shape, work_transform)
         filled = _fill_gaps(
             raster,
             source_raster,
@@ -716,62 +790,17 @@ def bouw_functioneel_landgebruik(
     metadata = _fill_metadata(gap_fill_distance_m) | {"output_pair": uuid4().hex}
     if building_ids is not None:
         metadata["building_context_m"] = str(float(building_context_m))
-    fd, tmp_name = tempfile.mkstemp(
-        prefix=f".{target_path.name}.",
-        suffix=target_path.suffix,
-        dir=target_path.parent,
+    _write_landuse_rasters(
+        target_path,
+        raster,
+        source_raster,
+        profile,
+        metadata,
+        table,
+        output_config,
+        building_ids,
+        building_records,
     )
-    os.close(fd)
-    tmp_path = Path(tmp_name)
-    tmp_path.unlink(missing_ok=True)
-    try:
-        with rio.open(tmp_path, "w", **profile) as dst:
-            dst.colorinterp = (rio.enums.ColorInterp.palette,)
-            dst.write_colormap(1, build_colormap(table))
-            dst.write(raster, 1)
-            build_raster_overviews(
-                dst,
-                factors=output_config.overview_factors,
-                resampling=Resampling.mode,
-            )
-            dst.set_band_description(1, "Landgebruik")
-            dst.update_tags(**metadata)
-
-        source_path = _source_path(target_path)
-        source_path.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(
-            dir=source_path.parent, suffix=".tif", delete=False
-        ) as temporary:
-            source_tmp = Path(temporary.name)
-        try:
-            source_profile = dict(profile)
-            source_profile.pop("photometric", None)
-            with rio.open(source_tmp, "w", **source_profile) as dst:
-                dst.write(source_raster, 1)
-                dst.set_band_description(1, "Bron:laag")
-                dst.update_tags(**metadata)
-                build_raster_overviews(
-                    dst,
-                    factors=output_config.overview_factors,
-                    resampling=Resampling.nearest,
-                )
-            source_tmp.replace(source_path)
-        finally:
-            source_tmp.unlink(missing_ok=True)
-        if building_ids is not None:
-            write_buildings(
-                target_path,
-                building_ids,
-                building_records,
-                profile,
-                metadata,
-                output_config.overview_factors,
-            )
-        tmp_path.replace(target_path)
-    except Exception:
-        tmp_path.unlink(missing_ok=True)
-        raise
-
     write_qgis_style(target_path, table)
     if diagnostics is not None:
         diagnostics.write(

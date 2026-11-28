@@ -7,7 +7,9 @@ from rasterio.io import DatasetWriter
 def validate_overview_factors(factors: Sequence[int]) -> tuple[int, ...]:
     """Validate overview factors that are independent of raster dimensions."""
     result = tuple(factors)
-    if any(not isinstance(factor, int) or isinstance(factor, bool) for factor in result):
+    if any(
+        not isinstance(factor, int) or isinstance(factor, bool) for factor in result
+    ):
         raise TypeError("Overview factors must be integers")
     if any(factor <= 1 for factor in result):
         raise ValueError("Overview factors must be larger than 1")

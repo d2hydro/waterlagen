@@ -10,9 +10,7 @@ ROOT_URL = "https://service.pdok.nl/kadaster/brt-topnl"
 TOP10NL_FILENAME = "top10nl_Compleet.gpkg"
 
 
-def download_top10nl(
-    download_dir: Path = datastore.top10nl_dir, overwrite: bool = True
-) -> Path:
+def download_top10nl(download_dir: Path | None = None, overwrite: bool = True) -> Path:
     """Download TOP10NL for The Netherlands.
 
     Parameters
@@ -27,6 +25,8 @@ def download_top10nl(
     Path
         Path to TOP10NL GeoPackage
     """
+    if download_dir is None:
+        download_dir = datastore.top10nl_dir
     download_dir = Path(download_dir)
     url = f"{ROOT_URL}/atom/downloads/{TOP10NL_FILENAME}"
     top10nl_gpkg = download_dir / TOP10NL_FILENAME
