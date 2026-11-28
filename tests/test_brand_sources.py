@@ -1004,3 +1004,26 @@ def test_configured_top10nl_file_must_contain_selected_layer(store, tmp_path):
         prepare(selected, store, offline=True).config.lagen[0].path
         == store.top10nl_file
     )
+
+
+def test_configured_bgt_file_is_used_as_explicit_input(store, tmp_path):
+    """PR-review #121: an explicit BGT_FILE must not be replaced by a download."""
+    selected = config(store, "bgt", "bgt_waterdeel")
+    store.bgt_file = tmp_path / "eigen_bgt.gpkg"
+    with pytest.raises(FileNotFoundError, match="eigen_bgt.gpkg"):
+        prepare(selected, store, offline=True)
+    write(store.bgt_file, "overige", [box(-5, -5, 15, 15)])
+    with pytest.raises(ValueError, match="bgt_waterdeel"):
+        prepare(selected, store, offline=True)
+    write(store.bgt_file, "bgt_waterdeel", [box(-5, -5, 15, 15)])
+    prepared = prepare(selected, store, offline=True)
+    assert prepared.config.lagen[0].path == store.bgt_file
+
+
+def test_configured_bgt_file_must_reach_the_selection(store, tmp_path):
+    selected = config(store, "bgt", "bgt_waterdeel")
+    store.bgt_file = write(
+        tmp_path / "elders.gpkg", "bgt_waterdeel", [box(50, 50, 60, 60)]
+    )
+    with pytest.raises(ValueError, match="dekt het rekengebied niet"):
+        prepare(selected, store, offline=True)

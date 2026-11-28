@@ -228,6 +228,31 @@ def _archive(
     return path
 
 
+def _explicit_bgt_file(path: Path, layer: str, bounds: tuple) -> Path:
+    """Use a chosen BGT GeoPackage as is; it needs no cache manifest.
+
+    The layer must exist in the project CRS and its features must reach the
+    selection. A partial extent is logged, because the file is the user's choice.
+    """
+    if not path.is_file():
+        raise FileNotFoundError(f"BGT-bestand ontbreekt: {path}")
+    if not _layer_exists(path, layer):
+        raise ValueError(f"Laag {layer} ontbreekt in {path}")
+    info = pyogrio.read_info(path, layer=layer, force_total_bounds=True)
+    if not same_crs(info["crs"], settings.crs):
+        raise ValueError(f"Laag {layer} in {path} gebruikt niet het project-CRS")
+    extent = box(*info["total_bounds"])
+    selection = box(*bounds)
+    if not extent.intersects(selection) or extent.touches(selection):
+        raise ValueError(f"Laag {layer} in {path} dekt het rekengebied niet")
+    if not extent.covers(selection):
+        logger.warning(
+            "Laag %s in %s dekt het rekengebied %s gedeeltelijk", layer, path, bounds
+        )
+    logger.info("Gekozen BGT-bestand gebruiken: %s", path)
+    return path
+
+
 def _prepared_source(
     layer: Brandlaag,
     store: DataStore,
@@ -243,6 +268,8 @@ def _prepared_source(
         if not _layer_exists(store.top10nl_file, layer.layer):
             raise ValueError(f"Laag {layer.layer} ontbreekt in {store.top10nl_file}")
         return store.top10nl_file
+    if dataset != "top10nl" and store.bgt_file:
+        return _explicit_bgt_file(store.bgt_file, layer.layer, bounds)
     fallback = (
         store.source_folder("brandlagen")
         / dataset
@@ -458,13 +485,8 @@ def _osm(
     reuse_only: bool,
     scope: str | None = None,
 ) -> Path:
-    standard = (
-        store.source_folder("osm")
-        / (
-            "osm_culverts.gpkg"
-            if layer.layer == "osm_culvert"
-            else f"{layer.layer}.gpkg"
-        )
+    standard = store.source_folder("osm") / (
+        "osm_culverts.gpkg" if layer.layer == "osm_culvert" else f"{layer.layer}.gpkg"
     )
     fallback = standard.parent / "brandlagen" / standard.name
     target = layer.path
