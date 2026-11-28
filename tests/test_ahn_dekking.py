@@ -73,14 +73,18 @@ def test_changed_catalogue_is_saved_after_download(tmp_path: Path, monkeypatch):
     assert dekking.publication(tmp_path) == updated
 
 
-def test_pinned_version_requires_current_and_complete_coverage(tmp_path, monkeypatch):
+def test_pinned_version_requires_current_and_complete_coverage(
+    tmp_path, monkeypatch, caplog
+):
     area = box(111000, 515000, 112000, 516000)
     original = dekking.publication(tmp_path)
     monkeypatch.setattr(
         dekking.time, "time", lambda: original.checked + dekking.MAX_AGE + 1
     )
-    with pytest.raises(ValueError, match="dekking onbekend"):
+    # Offline, an old list is used with a warning instead of stopping the run.
+    with caplog.at_level("WARNING", logger="waterlagen.ahn.dekking"):
         dekking.check_version(area, "EPSG:28992", 6, tmp_path, offline=True)
+    assert "AHN6-publicatielijst van" in caplog.text
     fresh = replace(original, checked=dekking.time.time(), tiles=frozenset())
     monkeypatch.setattr(dekking, "refresh", lambda cache, progress: fresh)
     with pytest.raises(ValueError, match="0 van 1"):

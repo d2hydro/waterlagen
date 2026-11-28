@@ -840,10 +840,12 @@ def test_runmaker_relocated_datastore_preserves_dem(
     for version in (4, 5, 6):
         old = ahn_cache if version == 4 else ahn_cache / f"ahn{version}"
         (old / "dtm_05").rename(archive / f"AHN{version}")
-    cache_parent = chosen_output / ".waterlagen-cache"
-    cache_parent.mkdir(parents=True)
-    shutil.move(ahn_cache, cache_parent / "ahn")
+    # Indexes stay with the datastore's own source folder, not the results.
+    team_sources = profiles / "teamdata" / "source_data"
+    team_sources.mkdir(parents=True)
+    shutil.move(ahn_cache, team_sources / "ahn")
     produce(replace(options, datastore_file=profile, output_root=chosen_output))
+    assert not (chosen_output / ".waterlagen-cache").exists()
 
     run = Path("dem/nederland/proef")
     for name in ("dem", "dem_float", "dem_bron", "ahn_bron", "ahn_versie"):

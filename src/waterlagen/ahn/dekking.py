@@ -19,6 +19,9 @@ import shapely
 from shapely.geometry.base import BaseGeometry
 
 from waterlagen._http import get
+from waterlagen.logger import get_logger
+
+logger = get_logger(__name__)
 
 DATA = Path(__file__).with_name("bladindex")
 MANIFEST = "https://basisdata.nl/hwh-portal/20230609_tmp/links/nationaal/Nederland/AHN6_KM_DTM05.json"
@@ -177,12 +180,20 @@ def required(geometry: BaseGeometry) -> RequiredSheets:
 def check_version(
     geometry: BaseGeometry, crs: str, version: int, cache: Path, *, offline: bool
 ) -> None:
-    """Require every selected sheet when using a single AHN version."""
+    """Require every selected sheet when using a single AHN version.
+
+    Online, the AHN6 publication list is refreshed when older than 24 hours.
+    Offline, the last local list is used and its date is logged.
+    """
     published = publication(cache)
     if version == 6 and not offline:
         published = refresh(cache, lambda _: None)
     if version == 6 and not published.fresh:
-        raise ValueError("AHN6-dekking onbekend: controleer de publicatielijst online.")
+        logger.warning(
+            "AHN6-publicatielijst van %s gebruikt (offline); recent gepubliceerde "
+            "tegels kunnen ontbreken",
+            time.strftime("%d-%m-%Y %H:%M", time.localtime(published.checked)),
+        )
     rd = gpd.GeoSeries([geometry], crs=crs).to_crs(28992).iloc[0]
     available, total = required(rd).counts(version, published)
     if not total or available != total:

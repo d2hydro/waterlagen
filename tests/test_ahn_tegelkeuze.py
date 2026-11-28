@@ -176,3 +176,11 @@ def test_damaged_tile_is_not_reused(tmp_path):
 def test_vrt_of_an_empty_download_folder_reports_missing_tiles(tmp_path):
     with pytest.raises(FileNotFoundError, match="Geen AHN-tegels"):
         ahn_download.create_vrt_file(Path(tmp_path))
+
+
+def test_ahn_metadata_cache_does_not_follow_the_results_folder(tmp_path):
+    shared = {"_env_file": (), "data_dir": tmp_path, "ahn_data_dir": tmp_path / "archief"}
+    standard = DataStore(**shared)
+    elsewhere = DataStore(**shared, processed_data_dir=tmp_path / "andere uitvoer")
+    assert standard.ahn_cache() == elsewhere.ahn_cache()
+    assert standard.ahn_cache() == standard.source_data_dir / "ahn"

@@ -19,6 +19,8 @@ AHN4_DATA_DIR=P:/Archief/AHN4/dtm_05
 TOP10NL_FILE=P:/Basisdata/mijn_top10nl.gpkg
 ```
 
+`AHN_DATA_DIR` verwijst naar een map met de submappen `AHN4`, `AHN5` en `AHN6`. `AHN4_DATA_DIR` tot en met `AHN6_DATA_DIR` verwijzen direct naar de tegels van één generatie. Is een gedeelde map alleen-lezen, dan kiest u met `--ahn-download-dir MAP` waar ontbrekende tegels komen; ze staan dan in `MAP/AHN4` tot en met `MAP/AHN6`.
+
 Onder **Basisbronnen** kies je per bron de opslagmap. Klap **AHN** open voor de tegelmappen van AHN6, AHN5 en AHN4. Klap **BAG**, **BGT**, **BRP** of **TOP10NL** open om een eigen GeoPackage te kiezen. **Resultatenmap kiezen…** bij de runnaam geldt voor één run.
 
 ## Productiemappen

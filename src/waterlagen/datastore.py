@@ -117,12 +117,12 @@ class DataStore(BaseSettings):
         return ahn_tile_directory(self.source_data_dir, version, self.ahn_data_dir)
 
     def ahn_cache(self) -> Path:
-        """Keep publication metadata outside explicitly shared tile sources."""
-        if self.ahn_data_dir or any(
-            (self.ahn4_data_dir, self.ahn5_data_dir, self.ahn6_data_dir)
-        ):
-            return self.processed_data_dir / ".waterlagen-cache" / "ahn"
-        return self.ahn_dir
+        """Return the local folder for AHN indexes, publication lists and copies.
+
+        It stays in ``source_data_dir``, also with shared tile folders, so a
+        different results folder does not need a new cache.
+        """
+        return self.source_data_dir / "ahn"
 
     def source_file(self, source: str, filename: str) -> Path:
         """Resolve an explicit file and report a missing shared input."""
