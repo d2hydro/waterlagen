@@ -1,16 +1,22 @@
-"""Prepare a reusable AHN tile cache and a production-specific VRT."""
+"""Prepare a reusable AHN tile cache and a production-specific VRT.
+
+Tiles are chosen by coverage: the newest generation is used wherever it has
+a published tile, older generations only fill the remaining area. Within a
+chosen tile, older generations are never used, also not beneath NoData.
+"""
 
 from concurrent.futures import ThreadPoolExecutor
-from math import isclose
+from math import isclose, isnan
 from pathlib import Path
 from typing import Literal
 from urllib.parse import urljoin, urlsplit
 from xml.etree import ElementTree as ET
 
 import geopandas as gpd
+import numpy as np
 import rasterio
 from osgeo import gdal
-
+from rasterio.windows import Window
 from shapely.geometry.base import BaseGeometry
 
 from waterlagen._crs import same_crs
@@ -19,15 +25,42 @@ from waterlagen._geopandas import read_file
 from waterlagen._sources import SourcePreparation, prepare_cached
 from waterlagen.ahn import AHNService, dekking, download_ahn, get_tiles_features
 from waterlagen.ahn.api_config import AHN6_DTM_URL
+from waterlagen.ahn.download import (
+    CM_NODATA,
+    _is_reusable_ahn_tile,
+    array_float_m_to_cm_int,
+)
 from waterlagen.ahn.storage import download_target, reachable_source
-from waterlagen.ahn.download import _is_valid_ahn_tile
 from waterlagen.datastore import DataStore
+from waterlagen.logger import get_logger
 from waterlagen.raster.vrt import create_cog_file, create_vrt_file
 from waterlagen.settings import settings
 
+logger = get_logger(__name__)
 
 AHNVersion = Literal[4, 5, 6]
 LATEST_AHN: tuple[AHNVersion, ...] = (6, 5, 4)
+# One 0.5 m cell; smaller overlaps are rounding slivers along sheet borders.
+MIN_OVERLAP_M2 = 0.25
+# Stored height encoding: dtype, scale, offset and NoData.
+Encoding = tuple[str, float, float, float | None]
+INT16_CM: Encoding = ("int16", 0.01, 0.0, float(CM_NODATA))
+FLOAT32_M: Encoding = ("float32", 1.0, 0.0, -9999.0)
+
+
+def _overlapping(index: gpd.GeoDataFrame, geometry: BaseGeometry) -> gpd.GeoDataFrame:
+    """Select index sheets that share more than a sliver of area with geometry."""
+    candidates = index.loc[index.intersects(geometry)]
+    overlap = candidates.geometry.intersection(geometry).area
+    return candidates.loc[overlap > MIN_OVERLAP_M2].copy()
+
+
+def _version_cache(store: DataStore, version: AHNVersion) -> Path:
+    """Return the metadata cache for one generation."""
+    cache = store.ahn_cache()
+    if version != 4:
+        cache = cache / f"ahn{version}"
+    return cache
 
 
 def _published_tiles(
@@ -56,7 +89,7 @@ def _published_tiles(
     index = read_file(index_path, layer="tiles").set_index("tile_id")
     if not same_crs(index.crs, settings.crs):
         index = index.to_crs(settings.crs)
-    selected = index.loc[index.intersects(geometry)].copy()
+    selected = _overlapping(index, geometry)
     if version == 4 or selected.empty:
         return selected
     field = service.download_url_field(ahn_version=version)
@@ -102,44 +135,75 @@ def _published_tiles(
     return selected
 
 
-def _prepare_version(
+def _select_by_coverage(
     store: DataStore,
     geometry: BaseGeometry,
     preparation: SourcePreparation,
+    versions: tuple[AHNVersion, ...],
+) -> list[tuple[AHNVersion, gpd.GeoDataFrame]]:
+    """Choose published tiles newest first; older ones only fill uncovered area.
+
+    Sheet layouts differ between AHN6 and AHN4/5, so the uncovered area is the
+    geometric remainder after subtracting the chosen sheets.
+    """
+    remaining = geometry
+    chosen = []
+    for version in sorted(set(versions), reverse=True):
+        if remaining.is_empty or remaining.area <= MIN_OVERLAP_M2:
+            break
+        tiles = _published_tiles(
+            store, remaining, preparation, version, _version_cache(store, version)
+        )
+        if tiles.empty:
+            continue
+        chosen.append((version, tiles))
+        remaining = remaining.difference(tiles.geometry.union_all())
+    if not remaining.is_empty and remaining.area > MIN_OVERLAP_M2:
+        logger.info(
+            "Geen gepubliceerde AHN-tegel voor %.0f m2 van het rekengebied",
+            remaining.area,
+        )
+    return chosen
+
+
+def _find_local_tile(
+    store: DataStore, directory: Path, version: AHNVersion, name: str
+) -> Path | None:
+    """Return a reusable tile from the source folder or the local download folder."""
+    candidates = [directory / f"{name}.tif"]
+    if store.ahn_download_dir:
+        candidates.append(store.ahn_download_dir / f"AHN{version}" / f"{name}.tif")
+    for path in candidates:
+        if _is_reusable_ahn_tile(path):
+            return path
+    return None
+
+
+def _prepare_tiles(
+    store: DataStore,
+    preparation: SourcePreparation,
     version: AHNVersion,
+    selected: gpd.GeoDataFrame,
 ) -> list[Path]:
-    """Reuse validated tiles and download missing ones to the chosen directory."""
-    cache = store.ahn_cache()
-    if version != 4:
-        cache = cache / f"ahn{version}"
-    selected = _published_tiles(store, geometry, preparation, version, cache)
+    """Return reusable tile paths for one generation, downloading missing tiles.
+
+    Local tiles are looked up first, including the local download folder. A
+    shared source folder only has to be reachable when tiles are still missing.
+    """
     if selected.empty:
         return []
-
     directory = store.ahn_tiles(version)
-    override = getattr(store, f"ahn{version}_data_dir")
-    custom = bool(store.ahn_data_dir or override)
-    if store.ahn_data_dir and store.ahn_data_dir.is_dir() and not override:
-        try:
-            directory.mkdir(exist_ok=True)
-        except PermissionError:
-            pass
-    if custom and not directory.is_dir():
-        directory = reachable_source(directory, version)
+    custom = bool(store.ahn_data_dir or getattr(store, f"ahn{version}_data_dir"))
 
-    paths = {}
+    paths: dict[str, Path] = {}
     pending = []
     for name in selected.index:
-        path = directory / f"{name}.tif"
-        valid = _is_valid_ahn_tile(path)
-        if not valid and store.ahn_download_dir:
-            local = store.ahn_download_dir / f"AHN{version}" / path.name
-            if local != path and _is_valid_ahn_tile(local):
-                path, valid = local, True
-        paths[name] = path
-        if not valid or (
-            preparation.refresh and path.resolve() not in preparation.prepared
-        ):
+        found = _find_local_tile(store, directory, version, name)
+        paths[name] = found or directory / f"{name}.tif"
+        refresh = (
+            preparation.refresh and paths[name].resolve() not in preparation.prepared
+        )
+        if found is None or refresh:
             pending.append(name)
 
     if pending:
@@ -147,37 +211,185 @@ def _prepare_version(
             raise FileNotFoundError(
                 f"Geldige AHN-tegel ontbreekt in offline modus: {paths[pending[0]]}"
             )
-        destination = (
-            download_target(store, directory, version, len(pending))
-            if custom
-            else directory
-        )
+        destination = _download_directory(store, directory, version, custom, pending)
         for name in pending:
             paths[name] = destination / f"{name}.tif"
-
-        def download_batch(names: list[str]) -> None:
-            download_ahn(
-                ahn_dir=cache,
-                ahn_version=version,
-                service="ahn_pdok" if version == 4 else "ahn_nl",
-                tile_index=selected.loc[names],
-                tile_directory=destination,
-                missing_only=not preparation.refresh,
-                create_vrt=False,
-            )
-
-        if version == 6 and len(pending) > 1:
-            with ThreadPoolExecutor(max_workers=8) as pool:
-                batches = [pending[start::8] for start in range(min(8, len(pending)))]
-                list(pool.map(download_batch, batches))
-        else:
-            download_batch(pending)
+        _download_tiles(store, version, selected.loc[pending], destination, preparation)
     preparation.prepared.update(path.resolve() for path in paths.values())
     return list(paths.values())
 
 
+def _download_directory(
+    store: DataStore,
+    directory: Path,
+    version: AHNVersion,
+    custom: bool,
+    pending: list[str],
+) -> Path:
+    """Choose where missing tiles are written; shared folders must be reachable."""
+    if not custom:
+        return directory
+    override = getattr(store, f"ahn{version}_data_dir")
+    if store.ahn_data_dir and store.ahn_data_dir.is_dir() and not override:
+        try:
+            directory.mkdir(exist_ok=True)
+        except PermissionError:
+            pass
+    if not directory.is_dir():
+        directory = reachable_source(directory, version)
+    return download_target(store, directory, version, len(pending))
+
+
+def _download_tiles(
+    store: DataStore,
+    version: AHNVersion,
+    tiles: gpd.GeoDataFrame,
+    destination: Path,
+    preparation: SourcePreparation,
+) -> None:
+    """Download tiles; AHN6 sheets are small and fetched in parallel."""
+
+    def download_batch(names: list[str]) -> None:
+        download_ahn(
+            ahn_dir=_version_cache(store, version),
+            ahn_version=version,
+            service="ahn_pdok" if version == 4 else "ahn_nl",
+            tile_index=tiles.loc[names],
+            tile_directory=destination,
+            missing_only=not preparation.refresh,
+            create_vrt=False,
+        )
+
+    names = list(tiles.index)
+    if version == 6 and len(names) > 1:
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            batches = [names[start::8] for start in range(min(8, len(names)))]
+            list(pool.map(download_batch, batches))
+    else:
+        download_batch(names)
+
+
+def _prepare_version(
+    store: DataStore,
+    geometry: BaseGeometry,
+    preparation: SourcePreparation,
+    version: AHNVersion,
+) -> list[Path]:
+    """Return validated tile paths for one AHN generation."""
+    selected = _published_tiles(
+        store, geometry, preparation, version, _version_cache(store, version)
+    )
+    return _prepare_tiles(store, preparation, version, selected)
+
+
+def _encoding(raster: rasterio.io.DatasetReader) -> Encoding:
+    """Return dtype, scale, offset and NoData of the height band."""
+    nodata = raster.nodata
+    return (
+        raster.dtypes[0],
+        float(raster.scales[0]),
+        float(raster.offsets[0]),
+        None if nodata is None or isnan(nodata) else float(nodata),
+    )
+
+
+def _write_normalized(source: Path, target: Path, encoding: Encoding) -> None:
+    """Re-encode the heights of ``source``; the shared original stays intact."""
+    dtype, scale, offset, nodata = encoding
+    target.parent.mkdir(parents=True, exist_ok=True)
+    temporary = target.with_name(f".{target.name}.tmp.tif")
+    try:
+        with rasterio.open(source) as src:
+            profile = src.profile.copy()
+            profile.update(
+                driver="GTiff",
+                dtype=dtype,
+                nodata=nodata,
+                compress="deflate",
+                predictor=2,
+                tiled=True,
+                blockxsize=512,
+                blockysize=512,
+                bigtiff="IF_SAFER",
+            )
+            with rasterio.open(temporary, "w", **profile) as dst:
+                dst.scales, dst.offsets = (scale,), (offset,)
+                for row in range(0, src.height, 1024):
+                    window = Window(0, row, src.width, min(1024, src.height - row))
+                    stored = src.read(1, window=window, masked=True)
+                    metres = stored.astype("float64") * src.scales[0] + src.offsets[0]
+                    metres = metres.filled(np.nan)
+                    if (dtype, scale, offset) == ("int16", 0.01, 0.0):
+                        values, _ = array_float_m_to_cm_int(metres, nodata=None)
+                    else:
+                        values = ((metres - offset) / scale).astype(dtype)
+                        values[~np.isfinite(metres)] = nodata
+                    dst.write(values, 1, window=window)
+        temporary.replace(target)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _normalize_sources(
+    store: DataStore, sources: dict[Path, AHNVersion]
+) -> dict[Path, AHNVersion]:
+    """Give all tiles one height encoding, writing local copies where needed.
+
+    Shared originals are never changed. With a single encoding nothing is
+    copied. Mixed encodings become Int16 in centimetres (scale 0.01), or
+    Float32 metres when ``M_TO_CM`` is switched off.
+    """
+    encodings = {}
+    for path in sources:
+        with rasterio.open(path) as raster:
+            encodings[path] = _encoding(raster)
+    if len(set(encodings.values())) <= 1:
+        return sources
+    target = INT16_CM if settings.m_to_cm else FLOAT32_M
+    logger.info("AHN-tegels hebben verschillende hoogtecoderingen; lokaal omzetten")
+    normalized = {}
+    for path, version in sources.items():
+        if encodings[path] == target:
+            normalized[path] = version
+            continue
+        copy = store.ahn_cache() / "genormaliseerd" / f"AHN{version}" / path.name
+        prepare_cached(
+            copy,
+            {"bron": path},
+            lambda source=path, destination=copy: _write_normalized(
+                source, destination, target
+            ),
+        )
+        normalized[copy.resolve()] = version
+    return normalized
+
+
+def _version_lut(nodata: float, dtype: str, version: int) -> str:
+    """Map stored NoData to 0 and every other stored value to ``version``."""
+    if np.issubdtype(np.dtype(dtype), np.integer):
+        info = np.iinfo(dtype)
+        below, above = nodata - 1, nodata + 1
+    else:
+        info = np.finfo(dtype)
+        below = float(np.nextafter(np.float32(nodata), np.float32(-np.inf)))
+        above = float(np.nextafter(np.float32(nodata), np.float32(np.inf)))
+    low, high = float(info.min), float(info.max)
+    points = []
+    if nodata > low:
+        points += [(low, version), (below, version)]
+    points.append((nodata, 0))
+    if nodata < high:
+        points += [(above, version), (high, version)]
+    return ",".join(f"{value!r}:{code}" for value, code in points)
+
+
 def _mosaic(target: Path, sources: dict[Path, AHNVersion]) -> None:
-    """Overlay aligned tiles from oldest to newest, retaining older heights beneath NoData."""
+    """Stack aligned tiles oldest to newest; a newer tile hides older ones.
+
+    Sources are opaque: inside a newer tile, older generations are not used,
+    also not where the newer tile has NoData. ``ahn_versie.vrt`` uses the
+    same sources and gives the generation per cell, or 0 for NoData.
+    """
     target.parent.mkdir(parents=True, exist_ok=True)
     temporary = target.with_suffix(".tmp.vrt")
     if not sources:
@@ -203,16 +415,19 @@ def _mosaic(target: Path, sources: dict[Path, AHNVersion]) -> None:
                     transform.f * 2, round(transform.f * 2), rel_tol=0, abs_tol=1e-7
                 )
                 or raster.nodata is None
+                or isnan(raster.nodata)
             ):
                 raise ValueError(
                     f"AHN-tegel is geen uitgelijnd 0,5 m-raster met NoData: {path}"
                 )
-            current = (raster.dtypes[0], raster.scales[0], raster.offsets[0])
+            current = _encoding(raster)
             if encoding is not None and encoding != current:
                 raise ValueError(
-                    f"AHN-tegels gebruiken verschillende hoogteschalen: {path}"
+                    f"AHN-tegels gebruiken verschillende hoogtecoderingen: {path}"
                 )
             encoding = current
+    assert encoding is not None
+    dtype, scale, offset, nodata = encoding
 
     try:
         mosaic = gdal.BuildVRT(
@@ -223,19 +438,19 @@ def _mosaic(target: Path, sources: dict[Path, AHNVersion]) -> None:
                 bandList=[1],
                 allowProjectionDifference=True,
                 outputSRS=settings.crs,
+                srcNodata="None",
+                VRTNodata=nodata,
             ),
         )
-        assert encoding is not None
         band = mosaic.GetRasterBand(1)
-        band.SetScale(encoding[1])
-        band.SetOffset(encoding[2])
+        band.SetScale(scale)
+        band.SetOffset(offset)
         band.SetUnitType("m")
         band = None
         mosaic = None
         temporary.replace(target)
 
-        # Use the same VRT sources and masks for the generation map. The
-        # transform is applied only to valid source pixels by GDAL.
+        # The generation map reuses the opaque sources and maps their values.
         tree = ET.parse(target)
         band_xml = tree.getroot().find("VRTRasterBand")
         band_xml.set("dataType", "Byte")
@@ -248,10 +463,17 @@ def _mosaic(target: Path, sources: dict[Path, AHNVersion]) -> None:
             "SimpleSource"
         ):
             filename = source.find("SourceFilename")
-            path = (target.parent / filename.text).resolve()
+            path = Path(filename.text)
+            if filename.get("relativeToVRT") == "1":
+                path = target.parent / path
             source.tag = "ComplexSource"
-            ET.SubElement(source, "ScaleOffset").text = str(sources[path])
-            ET.SubElement(source, "ScaleRatio").text = "0"
+            for name in ("NODATA", "ScaleOffset", "ScaleRatio", "LUT"):
+                element = source.find(name)
+                if element is not None:
+                    source.remove(element)
+            ET.SubElement(source, "LUT").text = _version_lut(
+                nodata, dtype, sources[path.resolve()]
+            )
         tree.write(temporary, encoding="utf-8")
         temporary.replace(target.with_name("ahn_versie.vrt"))
     finally:
@@ -267,16 +489,24 @@ def prepare_ahn(
     versions: tuple[AHNVersion, ...] = (4,),
     include_version_raster: bool = False,
 ) -> Path:
-    """Build the height mosaic from the newest valid cell; default to AHN4.
+    """Build the height mosaic from tiles chosen by coverage; default AHN4 only.
 
-    Also write ahn_versie.vrt for multigeneration and AHN5/6 mosaics, or on request for AHN4."""
-    sources = {
-        path.resolve(): version
-        for version in sorted(set(versions))
-        for path in _prepare_version(store, geometry, preparation, version)
-    }
+    With several versions the newest published tile is used wherever it exists
+    (AHN6, then AHN5, then AHN4). Older tiles are only prepared for the area
+    that newer tiles leave uncovered. Tiles with different height encodings
+    are normalized to local copies.
+
+    ``ahn_versie.vrt`` is written next to the mosaic unless only AHN4 is used
+    without ``include_version_raster``; that case keeps a plain cached VRT.
+    """
+    chosen = _select_by_coverage(store, geometry, preparation, versions)
+    sources: dict[Path, AHNVersion] = {}
+    for version, tiles in reversed(chosen):
+        for path in _prepare_tiles(store, preparation, version, tiles):
+            sources[path.resolve()] = version
     if not sources:
         raise ValueError("Geen gepubliceerde AHN-tegels in het benodigde rekengebied")
+    sources = _normalize_sources(store, sources)
     if not include_version_raster and versions == (4,):
         return prepare_cached(
             target_vrt,

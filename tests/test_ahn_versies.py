@@ -7,11 +7,12 @@ from rasterio.transform import from_origin
 from waterlagen.ahn import productie
 
 
-def test_ahn_priority_and_version_map(tmp_path: Path) -> None:
+def test_newer_tile_hides_older_generations_and_maps_versions(tmp_path: Path) -> None:
+    # Tiles of decreasing width: AHN6 one cell, AHN5 three, AHN4 five cells.
     sources = {
-        4: [[400, 401, 402, -32768, 404]],
-        5: [[500, 501, -32768, -32768, 504]],
-        6: [[600, -32768, -32768, -32768, -32768]],
+        4: [400, 401, 402, -32768, 404],
+        5: [500, -32768, 502],
+        6: [600],
     }
     paths = {}
     for version, values in sources.items():
@@ -20,7 +21,7 @@ def test_ahn_priority_and_version_map(tmp_path: Path) -> None:
             path,
             "w",
             driver="GTiff",
-            width=5,
+            width=len(values),
             height=1,
             count=1,
             dtype="int16",
@@ -29,7 +30,7 @@ def test_ahn_priority_and_version_map(tmp_path: Path) -> None:
             nodata=-32768,
         ) as ds:
             ds.scales = (0.01,)
-            ds.write(np.array(values, dtype="int16"), 1)
+            ds.write(np.array([values], dtype="int16"), 1)
         paths[path] = version
 
     target = tmp_path / "ahn.vrt"
@@ -37,13 +38,14 @@ def test_ahn_priority_and_version_map(tmp_path: Path) -> None:
     with rasterio.open(target) as dem:
         assert dem.crs.to_epsg() == 28992
         assert dem.scales == (0.01,)
-        np.testing.assert_array_equal(dem.read(1), [[600, 501, 402, -32768, 504]])
+        # NoData inside the AHN5 tile is not filled from AHN4 (401).
+        np.testing.assert_array_equal(dem.read(1), [[600, -32768, 502, -32768, 404]])
     with rasterio.open(tmp_path / "ahn_versie.vrt") as source:
         assert source.nodata == 0
-        np.testing.assert_array_equal(source.read(1), [[6, 5, 4, 0, 5]])
+        np.testing.assert_array_equal(source.read(1), [[6, 0, 5, 0, 4]])
 
     result = productie.export_ahn_versions(
         tmp_path / "ahn_versie.vrt", [target], tmp_path / "export"
     )
     with rasterio.open(result) as source:
-        np.testing.assert_array_equal(source.read(1), [[6, 5, 4, 0, 5]])
+        np.testing.assert_array_equal(source.read(1), [[6, 0, 5, 0, 4]])

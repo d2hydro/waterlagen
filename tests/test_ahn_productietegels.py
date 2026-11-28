@@ -78,7 +78,7 @@ def test_reuse_validates_existing_tile_once(tmp_path, monkeypatch, tile):
     cached.parent.mkdir(parents=True)
     tile.rename(cached)
     with patch.object(
-        productie, "_is_valid_ahn_tile", wraps=productie._is_valid_ahn_tile
+        productie, "_is_reusable_ahn_tile", wraps=productie._is_reusable_ahn_tile
     ) as check:
         assert productie._prepare_version(store, area, SourcePreparation(), 4) == [
             cached

@@ -37,7 +37,7 @@ def cli() -> None:
     sources.add_argument(
         "--ahn-version",
         choices=("latest", "4", "5", "6"),
-        help="Nieuwste per cel of vaste AHN-versie",
+        help="Nieuwste generatie per tegel of vaste AHN-versie",
     )
     parser.add_argument(
         "--building-workers", type=positive_int, help="Werkprocessen voor gebouwhoogten"

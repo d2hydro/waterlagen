@@ -770,7 +770,8 @@ def test_runmaker_relocated_datastore_preserves_dem(
         boundary / "BestuurlijkeGebieden_2026.gpkg", layer="landgebied"
     )
 
-    # Three strips with known AHN6, AHN5 and AHN4 heights.
+    # Nested tiles: AHN6 covers x 0-20, AHN5 x 0-40 and AHN4 the whole extent.
+    # Tiles are chosen by coverage, so each generation supplies one strip.
     for version, field in ((4, "url"), (5, "AHN5_05M_M"), (6, "dtm_05")):
         cache = sources / "ahn"
         if version != 4:
@@ -778,18 +779,18 @@ def test_runmaker_relocated_datastore_preserves_dem(
         tiles = cache / "dtm_05"
         tiles.mkdir(parents=True)
         name = f"AHN{version}_2025_M_0_0"
+        width = {4: 128, 5: 80, 6: 40}[version]
         gpd.GeoDataFrame(
             {"tile_id": [name], field: [f"https://example.invalid/{name}.tif"]},
-            geometry=[extent],
+            geometry=[box(0, 0, width / 2, 64)],
             crs=28992,
         ).to_file(cache / "ahn_dtm_05_index.gpkg", layer="tiles")
-        heights = np.full((128, 128), version, dtype="float32")
-        heights[:, {4: 128, 5: 80, 6: 40}[version] :] = -9999
+        heights = np.full((128, width), version, dtype="float32")
         with rasterio.open(
             tiles / f"{name}.tif",
             "w",
             driver="GTiff",
-            width=128,
+            width=width,
             height=128,
             count=1,
             dtype="float32",

@@ -110,7 +110,7 @@ EXTRA_OPTIONS = {
             "ahn-version",
             "Hoogtebron",
             HelpText(
-                "Kies de nieuwste geldige hoogte per cel of één vaste AHN-versie.",
+                "Kies per tegel de nieuwste gepubliceerde AHN-generatie of één vaste AHN-versie.",
                 "dem",
                 "hoogtebron",
             ),

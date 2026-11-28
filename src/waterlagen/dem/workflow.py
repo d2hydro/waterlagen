@@ -81,7 +81,9 @@ def main(
         Override the DEM output location for Python callers. The CLI instead
         configures the datastore for both DEM and dependent productions.
     ahn_vrt : pathlib.Path, optional
-        Optional terrain-model VRT with ground elevations in metres relative to NAP. Otherwise use the newest valid AHN height per cell.
+        Optional terrain-model VRT with ground elevations in metres relative to
+        NAP. Otherwise AHN tiles are chosen by coverage: AHN6 where published,
+        then AHN5 and AHN4 for the remaining area.
     ahn_version : {4, 5, 6}, optional
         Pin the run to one AHN version. Cannot be combined with ahn_vrt.
     workers, building_workers : int, optional
@@ -137,7 +139,11 @@ def main(
         overwrite=overwrite,
         parameters={
             "workflow_version": 4 if ahn_vrt else 5,
-            **({"datastore": os.environ["WATERLAGEN_DATASTORE"]} if os.getenv("WATERLAGEN_DATASTORE") else {}),
+            **(
+                {"datastore": os.environ["WATERLAGEN_DATASTORE"]}
+                if os.getenv("WATERLAGEN_DATASTORE")
+                else {}
+            ),
             **({} if ahn_vrt else {"ahn_versions": list(versions)}),
             "area": area.identity,
             "config": json.loads(json.dumps(asdict(config))),
@@ -302,19 +308,17 @@ def main(
         return result
 
 
-def _write_ahn_summary(run: ProductionRun, counts: np.ndarray, version: AHNVersion | None) -> None:
+def _write_ahn_summary(
+    run: ProductionRun, counts: np.ndarray, version: AHNVersion | None
+) -> None:
     """Save cell counts and percentages per AHN generation inside the selected area."""
     total = int(counts.sum())
-    profile = os.getenv("WATERLAGEN_DATASTORE") or str(
-        Path.cwd() / ".datastore"
-    )
+    profile = os.getenv("WATERLAGEN_DATASTORE") or str(Path.cwd() / ".datastore")
     choice = f"AHN{version}" if version else "Nieuwste beschikbare AHN"
     shares = {
         str(v): {
             "cellen": int(counts[v]),
-            "percentage": round(100 * int(counts[v]) / total, 3)
-            if total
-            else 0,
+            "percentage": round(100 * int(counts[v]) / total, 3) if total else 0,
         }
         for v in (6, 5, 4, 0)
     }

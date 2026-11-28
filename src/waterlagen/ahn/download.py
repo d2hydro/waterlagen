@@ -1,8 +1,8 @@
-# %%
 import io
 import math
 import os
 import tempfile
+import time
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -16,6 +16,7 @@ import requests
 from osgeo import gdal
 from rasterio.enums import Resampling
 from rasterio.io import MemoryFile
+from rasterio.windows import Window
 from requests.models import Response
 from shapely.geometry import Polygon
 
@@ -23,9 +24,16 @@ from waterlagen import datastore, settings
 from waterlagen._http import get as http_get
 from waterlagen.ahn.api_config import DEFAULT_HTTP_TIMEOUT, AHNService
 from waterlagen.logger import get_logger
+from waterlagen.raster import vrt as raster_vrt
 
 logger = get_logger(__name__)
 gdal.UseExceptions()
+
+# Seconds to wait after the first failed attempt; later waits grow linearly.
+RETRY_DELAY_S = 2.0
+MAX_RETRY_DELAY_S = 30.0
+CM_NODATA = np.iinfo(np.int16).min
+_CONVERSION_ROWS = 1024
 
 
 def _is_zipfile(response: Response) -> bool:
@@ -69,6 +77,36 @@ def _is_valid_ahn_tile(path: Path) -> bool:
             src.read(1)
     except Exception as exc:  # noqa: BLE001 - GDAL/raster validation failures must enter the retry policy
         logger.debug("Invalid AHN TIFF %s: %s", path, exc)
+        return False
+    return True
+
+
+def _is_reusable_ahn_tile(path: Path) -> bool:
+    """Return whether an existing tile can be reused without decoding all cells.
+
+    Tiles are only published after a complete validation, so reuse checks the
+    metadata and the first and last block. A truncated or damaged file fails
+    one of these reads.
+    """
+    path = Path(path)
+    if not path.is_file():
+        return False
+    try:
+        with rasterio.open(path) as src:
+            if src.width <= 0 or src.height <= 0 or src.count < 1:
+                return False
+            if src.crs is None or src.transform is None or not src.dtypes[0]:
+                return False
+            block_height, block_width = src.block_shapes[0]
+            height = min(block_height, src.height)
+            width = min(block_width, src.width)
+            src.read(1, window=Window(0, 0, width, height))
+            src.read(
+                1,
+                window=Window(src.width - width, src.height - height, width, height),
+            )
+    except Exception as exc:  # noqa: BLE001 - GDAL/raster read failures mean "download again"
+        logger.debug("AHN TIFF cannot be reused %s: %s", path, exc)
         return False
     return True
 
@@ -180,70 +218,64 @@ def get_tiles_features(
     return gdf
 
 
-def create_vrt_file(download_dir: Path):
-    # List of your GeoTIFF files
+def create_vrt_file(download_dir: Path) -> Path:
+    """Mosaic the GeoTIFF tiles in ``download_dir`` as ``<dir>/<dir name>.vrt``.
+
+    Raises
+    ------
+    FileNotFoundError
+        If the directory contains no tiles.
+    """
     download_dir = Path(download_dir)
-    if download_dir.is_dir():
-        tif_files = [
-            i.absolute().resolve().as_posix() for i in download_dir.glob("*.tif")
-        ]
-        if len(tif_files) > 0:
-            # Output VRT filename
-            vrt_file = download_dir / f"{download_dir.name}.vrt"
-
-            # Build VRT
-            vrt_options = gdal.BuildVRTOptions(
-                resolution="average",
-                separate=False,
-                addAlpha=False,
-                bandList=[1],
-            )
-
-            ds = gdal.BuildVRT(
-                destName=vrt_file.as_posix(),
-                srcDSOrSrcDSTab=tif_files,
-                options=vrt_options,
-            )
-            ds.FlushCache()
-        else:
-            logger.warning(f"No vrt-file created as no files exist in {download_dir}")
-
-    return vrt_file
+    tiles = sorted(
+        path for path in download_dir.glob("*.tif") if not path.name.startswith(".")
+    )
+    if not tiles:
+        raise FileNotFoundError(f"Geen AHN-tegels voor een VRT in {download_dir}")
+    return raster_vrt.create_vrt_file(
+        download_dir / f"{download_dir.name}.vrt", files=tiles
+    )
 
 
 def array_float_m_to_cm_int(
-    data: npt.NDArray[np.int32], nodata: int
+    data: npt.NDArray[np.floating], nodata: float | None
 ) -> tuple[npt.NDArray[np.int16], int]:
-    """Create int16 numpy array from float32 numpy array
+    """Round heights in metres to the nearest centimetre as Int16.
 
     Parameters
     ----------
-    data : np.ndarray[np.int32]
-        array with float32 data
-    nodata : int
-        nodata value in data
+    data : numpy.ndarray
+        Heights in metres. Non-finite cells and ``nodata`` become NoData.
+    nodata : float or None
+        NoData value in ``data``.
 
     Returns
     -------
-    np.ndarray[np.int16], int
-        int16 array in cm
+    numpy.ndarray, int
+        Int16 heights in centimetres and the Int16 NoData value (-32768).
+
+    Raises
+    ------
+    ValueError
+        If a valid height is outside the Int16 range of -327.67 to 327.67 m.
     """
-    # define out nodata as min lower bounds of int 16
-    out_no_data = np.iinfo(np.int16).min
-
-    # define nodata mask
-    mask = ~np.isfinite(data) | (data == nodata)
-
-    # scale data to cm
-    scaled = np.empty_like(data, dtype=np.float32)
-    scaled[mask] = 0
-    scaled[~mask] = data[~mask] * 100
-
-    # convert to int 16 and set nodata
-    out = scaled.astype(np.int16)
-    out[mask] = out_no_data
-
-    return out, out_no_data
+    out = np.full(data.shape, CM_NODATA, dtype=np.int16)
+    limit = np.iinfo(np.int16).max
+    # Convert in row blocks to keep the float64 copy small for large tiles.
+    for start in range(0, data.shape[0], _CONVERSION_ROWS):
+        rows = slice(start, start + _CONVERSION_ROWS)
+        block = data[rows]
+        valid = np.isfinite(block)
+        if nodata is not None:
+            valid &= block != nodata
+        centimetres = np.rint(block[valid].astype(np.float64) * 100)
+        if centimetres.size and np.abs(centimetres).max() > limit:
+            raise ValueError(
+                "AHN-hoogte buiten het Int16-bereik (-327,67 t/m 327,67 m); "
+                "zet M_TO_CM=false om in meters op te slaan"
+            )
+        out[rows][valid] = centimetres.astype(np.int16)
+    return out, int(CM_NODATA)
 
 
 def create_download_dir(
@@ -393,7 +425,7 @@ def download_ahn(
             invalid_existing_tile = False
 
             if file_path.exists():
-                existing_tile_is_valid = _is_valid_ahn_tile(file_path)
+                existing_tile_is_valid = _is_reusable_ahn_tile(file_path)
                 if existing_tile_is_valid and missing_only:
                     logger.info(
                         "Reusing valid AHN tile %s from %s at %s",
@@ -509,6 +541,9 @@ def download_ahn(
                                 temporary_path,
                                 cleanup_error,
                             )
+                if not successful and attempt < retries:
+                    # Give a busy server time to recover before the next attempt.
+                    time.sleep(min(RETRY_DELAY_S * attempt, MAX_RETRY_DELAY_S))
 
             if successful:
                 continue

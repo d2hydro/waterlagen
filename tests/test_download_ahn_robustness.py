@@ -51,6 +51,14 @@ class FakeAHNService:
         return "download_url"
 
 
+@pytest.fixture(autouse=True)
+def _no_retry_wait(monkeypatch):
+    """Record retry pauses instead of sleeping."""
+    pauses: list[float] = []
+    monkeypatch.setattr(ahn_download.time, "sleep", pauses.append)
+    return pauses
+
+
 def _tiff_bytes(*, value: float = 1.25) -> bytes:
     data = np.full((32, 32), value, dtype=np.float32)
     profile = {
@@ -470,3 +478,22 @@ def test_logging_contains_tile_url_attempt_and_retry_reason(
     assert "attempt 1/2" in caplog.text
     assert "https://example.com/tile_1.tif" in caplog.text
     assert "retrying" in caplog.text
+
+
+def test_failed_attempts_wait_increasingly_before_retrying(
+    monkeypatch, tmp_path, _no_retry_wait
+):
+    _configure_download(monkeypatch, _tiles("tile_1"))
+    responses = iter([b"invalid", b"invalid", _tiff_bytes()])
+    monkeypatch.setattr(
+        ahn_download.requests,
+        "get",
+        lambda url, *, timeout, verify: FakeResponse(next(responses), url=url),
+    )
+
+    ahn_download.download_ahn(ahn_dir=tmp_path, create_vrt=False, retries=3)
+
+    assert _no_retry_wait == [
+        ahn_download.RETRY_DELAY_S,
+        2 * ahn_download.RETRY_DELAY_S,
+    ]
