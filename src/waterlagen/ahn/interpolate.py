@@ -1,4 +1,3 @@
-# %%
 from dataclasses import dataclass
 from math import ceil, isfinite
 from pathlib import Path
@@ -272,13 +271,12 @@ def interpolate_ahn_tiles(
     with rasterio.Env():
         tiles = _tiles_series_from_vrt(vrt_file=ahn_vrt_file, indices=indices)
         if missing_only:
-            indices = [
-                i
-                for i in tiles.index.values
-                if not dst_dir.joinpath(f"{dst_dir.name}.vrt").exists()
+            missing = [
+                index
+                for index in tiles.index.values
+                if not dst_dir.joinpath(f"{index}.tif").exists()
             ]
-
-            tiles = tiles[indices]
+            tiles = tiles[missing]
         with rasterio.open(ahn_vrt_file) as src:
             # get base profile for writing
             profile = src.profile.copy()

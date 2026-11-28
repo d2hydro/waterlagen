@@ -206,7 +206,10 @@ def find_landuse_input(
         except LanduseRunBusy:
             if directory.name == area.value:
                 raise
-            logger.info("Landgebruikrun uit ander gebied is bezig of vergrendeld, overslaan: %s", candidate)
+            logger.info(
+                "Landgebruikrun uit ander gebied is bezig of vergrendeld, overslaan: %s",
+                candidate,
+            )
             continue
         except (ValueError, KeyError, FileNotFoundError) as error:
             logger.info("Land-use production cannot supply DEM: %s", error)
@@ -234,7 +237,9 @@ def resolve_landuse(
         if dependency["created_by_dem"]:
             metadata_path = path / "run.json"
             metadata = (
-                json.loads(metadata_path.read_text()) if metadata_path.exists() else {}
+                json.loads(metadata_path.read_text(encoding="utf-8"))
+                if metadata_path.exists()
+                else {}
             )
             if metadata.get("status") != "complete":
                 if run_is_locked(path):

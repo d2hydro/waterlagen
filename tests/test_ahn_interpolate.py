@@ -144,3 +144,32 @@ def test_interpolate_ahn_tiles_calls_create_vrt(tmp_path, monkeypatch):
     assert calls["vrt_file"] == vrt_file
     assert calls["directory"] == tmp_path / "ahn_vrt_test"
     assert vrt_file.exists()
+
+
+def test_missing_only_interpolates_only_tiles_without_output(tmp_path, monkeypatch):
+    src_tif = tmp_path / "source.tif"
+    _write_raster(src_tif, np.full((32, 32), 3, dtype=np.int16), nodata=-9999)
+    monkeypatch.setattr(
+        interpolate,
+        "_tiles_series_from_vrt",
+        lambda vrt_file, indices=None: gpd.GeoSeries(
+            {"klaar": box(0, 0, 16, 32), "ontbreekt": box(16, 0, 32, 32)},
+            crs="EPSG:28992",
+        ),
+    )
+    monkeypatch.setattr(
+        interpolate, "datastore", SimpleNamespace(processed_data_dir=tmp_path)
+    )
+    out_dir = tmp_path / "gevuld"
+    out_dir.mkdir()
+    (out_dir / "klaar.tif").write_bytes(b"eerder resultaat")
+    # An existing mosaic must not hide a tile that still has to be produced.
+    (out_dir / "gevuld.vrt").write_text("vrt")
+
+    interpolate.interpolate_ahn_tiles(
+        ahn_vrt_file=src_tif, dir_name="gevuld", create_vrt=False, missing_only=True
+    )
+
+    assert (out_dir / "klaar.tif").read_bytes() == b"eerder resultaat"
+    with rasterio.open(out_dir / "ontbreekt.tif") as result:
+        assert result.width == 16

@@ -303,17 +303,24 @@ def main(
                     ):
                         raise ValueError(f"VRT/COG pixels wijken af: {name}")
         if version_vrt is not None:
-            _write_ahn_summary(run, counts, ahn_version)
+            folders = {f"AHN{v}": str(store.ahn_tiles(v)) for v in versions}
+            _write_ahn_summary(run, counts, ahn_version, folders)
         logger.info("DEM %s voltooid: identieke VRT/COG-pixels", area)
         return result
 
 
 def _write_ahn_summary(
-    run: ProductionRun, counts: np.ndarray, version: AHNVersion | None
+    run: ProductionRun,
+    counts: np.ndarray,
+    version: AHNVersion | None,
+    tile_folders: dict[str, str],
 ) -> None:
-    """Save cell counts and percentages per AHN generation inside the selected area."""
+    """Save cell counts per AHN generation and the tile folders that were used.
+
+    The datastore file is recorded only when one was selected explicitly.
+    """
     total = int(counts.sum())
-    profile = os.getenv("WATERLAGEN_DATASTORE") or str(Path.cwd() / ".datastore")
+    profile = os.getenv("WATERLAGEN_DATASTORE")
     choice = f"AHN{version}" if version else "Nieuwste beschikbare AHN"
     shares = {
         str(v): {
@@ -324,12 +331,13 @@ def _write_ahn_summary(
     }
     run.metadata["ahn_herkomst"] = {
         "datastore": profile,
+        "tegelmappen": tile_folders,
         "keuze": choice,
         "cellen_binnen_gebied": total,
         "verdeling": shares,
     }
     run._save()
-    headline = f"{Path(profile).name} · {choice}"
+    headline = f"{Path(profile).name if profile else 'Standaardopslag'} · {choice}"
     summary = " · ".join(
         f"{'Geen bronhoogte' if v == '0' else 'AHN' + v} {stats['percentage']:g}%"
         for v, stats in shares.items()
@@ -337,6 +345,6 @@ def _write_ahn_summary(
     get_logger(__name__).info("%s | %s", headline, summary)
     (run.path / "ahn_overzicht.html").write_text(
         '<!doctype html><meta charset="utf-8"><title>AHN-herkomst</title><style>body{font:18px system-ui;margin:3rem;color:#153446}</style>'
-        + f'<p title="{html.escape(profile, quote=True)}"><b>{html.escape(headline)}</b></p><p>{html.escape(summary)} · <a href="ahn_versie.tif">Open versiekaart</a></p>',
+        + f'<p title="{html.escape(profile or "", quote=True)}"><b>{html.escape(headline)}</b></p><p>{html.escape(summary)} · <a href="ahn_versie.tif">Open versiekaart</a></p>',
         encoding="utf-8",
     )
