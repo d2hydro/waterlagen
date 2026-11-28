@@ -228,6 +228,49 @@ def test_invalid_file_selection_does_not_start_production(tmp_path, arguments):
     assert not (tmp_path / "new").exists()
 
 
+@pytest.mark.parametrize("product", PRODUCTS)
+def test_runmaker_passes_selected_paths_to_each_workflow(
+    tmp_path, monkeypatch, product
+):
+    import runpy
+
+    project = Path(__file__).parents[1]
+    monkeypatch.syspath_prepend(str(project))
+    monkeypatch.syspath_prepend(str(project / "scripts"))
+    from tools.runscript_maken.script import read_commands
+    from tools.runscript_maken.waterlagen import RunSettings, _commands
+
+    profile = tmp_path / "Team Water.datastore"
+    profile.write_text(
+        "DATA_DIR=./data\nBAG_FILE=./bronnen/bag.gpkg\nTOP10NL_FILE=./kaarten/top10.gpkg\n",
+        encoding="utf-8",
+    )
+    output = tmp_path / "andere resultaten"
+    options = RunSettings(
+        (product,),
+        ("--area", "nederland"),
+        "proef",
+        output_root=output,
+        datastore_file=profile,
+    )
+    [command] = read_commands(_commands(options)[0])
+    assert command[:4] == ["pixi", "run", "--locked", product]
+    path = project / "scripts" / f"{product}.py"
+    module = "workflow" if product == "dem" else "productie"
+    workflow = Mock(return_value=output)
+    monkeypatch.setattr(f"waterlagen.{product}.{module}.main", workflow)
+    monkeypatch.setenv("WATERLAGEN_DATASTORE", "onjuist.datastore")
+    monkeypatch.setattr("sys.argv", [str(path), *command[4:]])
+    runpy.run_path(str(path), run_name="__main__")
+
+    workflow.assert_called_once()
+    store = workflow.call_args.kwargs["data_store"]
+    assert store.processed_data_dir == output
+    assert store.source_data_dir == tmp_path / "data/source_data"
+    assert store.bag_file == tmp_path / "bronnen/bag.gpkg"
+    assert store.top10nl_path == tmp_path / "kaarten/top10.gpkg"
+
+
 def test_cli_default_remains_nederland(tmp_path):
     main = Mock(return_value=tmp_path / "result")
     run_cli(production_parser("test"), main, ["--data-dir", str(tmp_path)])
