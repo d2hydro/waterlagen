@@ -145,6 +145,7 @@ def _write_ahn_tile(temporary_path: Path, data_bytes: bytes) -> None:
         profile = source.profile.copy()
         source_nodata = source.nodata
 
+    nodata: float
     if settings.m_to_cm:
         data, nodata = array_float_m_to_cm_int(data, nodata=source_nodata)
         scales = (0.01,)

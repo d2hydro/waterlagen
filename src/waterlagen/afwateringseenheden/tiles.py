@@ -8,7 +8,7 @@ from dataclasses import dataclass, replace
 from math import isclose, isfinite
 from pathlib import Path
 from time import perf_counter
-from typing import Literal
+from typing import Any, Literal
 
 import geopandas as gpd
 import numpy as np
@@ -743,7 +743,7 @@ def _calculate_tile(job: _TileJob) -> AfwateringseenhedenTileResult:
         calculation_geometry = _calculation_geometry(
             tile, tile_buffer_m=calculation_buffer_m
         )
-        raster_options = {
+        raster_options: dict[str, Any] = {
             "dem_resampling": job.dem_resampling,
             "burn_depth_m": job.burn_depth_m,
             "ahn_vrt_path": job.ahn_vrt_path,

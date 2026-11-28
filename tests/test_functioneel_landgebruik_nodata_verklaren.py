@@ -9,6 +9,8 @@ import pytest
 import rasterio
 from shapely.geometry import Point, box
 
+from waterlagen.raster.config import RasterOutputConfig
+
 from waterlagen.functioneel_landgebruik import (
     FunctioneelLandgebruikSources,
     bouw_functioneel_landgebruik,
@@ -83,9 +85,6 @@ def test_unused_bgt_before_top10_and_history_but_not_bag():
     assert "Historisch" not in result.reden.tolist()
     assert set(result.bron) == {"BAG", "BGT", "TOP10NL"}
     assert result.loc[result.bron.eq("BAG"), "reden"].tolist() == ["Functiekeuze open"]
-
-
-from waterlagen.raster.config import RasterOutputConfig
 
 
 def _write(path, layer, geometry, **columns):

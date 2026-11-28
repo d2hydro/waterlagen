@@ -1,6 +1,7 @@
 """Classify short parallel routes for target selection and burning."""
 
 from collections import defaultdict
+from collections.abc import Iterator
 from dataclasses import dataclass
 from itertools import combinations
 import json
@@ -47,16 +48,18 @@ class ComplexExclusions:
 
 def _blocks(adjacency: dict[int, list[int]], edges: list[_Edge]):
     """Yield vertex-biconnected edge blocks, preserving multiedges, iteratively."""
-    discovery = {}
-    low = {}
-    stack = []
+    discovery: dict[int, int] = {}
+    low: dict[int, int] = {}
+    stack: list[int] = []
     clock = 0
     for root in adjacency:
         if root in discovery:
             continue
         clock += 1
         discovery[root] = low[root] = clock
-        frames = [(root, None, iter(adjacency[root]))]
+        frames: list[tuple[int, int | None, Iterator[int]]] = [
+            (root, None, iter(adjacency[root]))
+        ]
         while frames:
             node, parent_edge, neighbors = frames[-1]
             edge_id = next(neighbors, None)
@@ -150,7 +153,7 @@ def excluded_complex_sources(
     def join(first, last):
         parents[root(first)] = root(last)
 
-    coordinates = {}
+    coordinates: dict[object, object] = {}
     endpoints = []
     keys = {}
     for index, row in pieces.iterrows():
@@ -202,7 +205,7 @@ def excluded_complex_sources(
     adjacency = defaultdict(list)
     source_edges = defaultdict(set)
     for index, row in pieces.iterrows():
-        works = set()
+        works: set[str] = set()
         for geometry, ids in culverts_by_source[str(row.bron_id)]:
             # Matched pieces may be collinear within floating-point precision
             # without producing a line-valued exact intersection.
@@ -238,7 +241,7 @@ def excluded_complex_sources(
             contacts = [
                 node for node in local if len(adjacency[node]) > len(local[node])
             ]
-            pairs = combinations(contacts, 2)
+            pairs = [list(pair) for pair in combinations(contacts, 2)]
         else:
             continue
         sources = {edges[index].source for index in block}

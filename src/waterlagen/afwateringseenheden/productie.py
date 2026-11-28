@@ -425,7 +425,10 @@ def main(
                 "Watersysteem sources changed during preparation; retry with stable sources"
             )
         inputs.update(
-            {f"brandlaag_{i}": source.path for i, source in enumerate(brandlagen.lagen)}
+            {
+                f"brandlaag_{i}": source.required_path
+                for i, source in enumerate(brandlagen.lagen)
+            }
         )
         run.record_inputs(inputs)
         bgt_selection = read_file(bgt_duikers, layer="bgt_duiker", bbox=context.bounds)

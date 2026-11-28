@@ -90,6 +90,7 @@ def interpolate_masked(
     )
     if max_distance_m and donors.any() and target_mask.any():
         if method == "nearest":
+            assert target_indices is not None and indices is not None
             pending = target_mask.copy()
             rows, cols = values.shape
             offsets = []

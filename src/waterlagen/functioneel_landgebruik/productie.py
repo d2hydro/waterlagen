@@ -163,7 +163,7 @@ def _produce(
     table: LanduseTable,
     bgt_path: Path | None,
     overwrite: bool,
-    area: str | Area | ProductionArea,
+    area: ProductionArea,
     workers: int,
     building_context_m: float,
     preparation: SourcePreparation,

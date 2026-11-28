@@ -137,7 +137,7 @@ def find_vbo_fids(index_path: Path, pand_ids: list[str]) -> list[int]:
     list[int]
         Unieke FID's in bronvolgorde, ook van gedeelde verblijfsobjecten.
     """
-    fids = set()
+    fids: set[int] = set()
     with closing(_read_connection(index_path)) as connection:
         for start in range(0, len(pand_ids), 500):
             batch = pand_ids[start : start + 500]

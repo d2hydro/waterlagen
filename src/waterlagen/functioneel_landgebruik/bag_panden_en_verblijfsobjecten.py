@@ -78,7 +78,7 @@ def read_bag_source_data(
         vbo = wgpd.read_file(path, layer=verblijfsobject_layer, where="1=0")
 
     # Behoud bronwaarden; splits alleen pand-ID's voor het overzicht.
-    overview = {pand_id: [] for pand_id in ids}
+    overview: dict[object, list] = {pand_id: [] for pand_id in ids}
     for _, row in vbo.iterrows():
         goals = (
             "ontbreekt" if pd.isna(row["gebruiksdoel"]) else str(row["gebruiksdoel"])

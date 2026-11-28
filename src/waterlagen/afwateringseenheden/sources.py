@@ -227,7 +227,8 @@ def read_watersysteem_sources(
     codes = (
         parse_authority_codes(waterbeheercode) if waterbeheercode is not None else ()
     )
-    if eigen_hydamo is not None:
+    # validate_authority_options requires a code together with eigen_hydamo.
+    if eigen_hydamo is not None and waterbeheercode is not None:
         _validate_own_source(eigen_hydamo, waterbeheercode)
     hydro = read_hydroobjecten(hydamo_path, spatial_selection=spatial_selection)
     points = read_puntobjecten(hydamo_path, spatial_selection=spatial_selection)

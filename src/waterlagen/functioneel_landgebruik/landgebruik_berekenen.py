@@ -103,17 +103,13 @@ class FunctioneelLandgebruikSources:
     @classmethod
     def from_datastore(cls, data_store: DataStore) -> "FunctioneelLandgebruikSources":
         """Create source paths rooted in an explicitly supplied datastore."""
-        gemalen_gpkg = data_store.source_folder("hydamo") / "hydamo.gpkg"
-        if not gemalen_gpkg.is_file():
-            gemalen_gpkg = None
-        rwzi_gpkg = data_store.source_folder("waterketen_damo") / "waterketen_damo.gpkg"
-        if not rwzi_gpkg.is_file():
-            rwzi_gpkg = None
-        drinking_water_gpkg = (
-            data_store.source_folder("osm") / "drinkwaterlocaties.gpkg"
-        )
-        if not drinking_water_gpkg.is_file():
-            drinking_water_gpkg = None
+        gemalen = data_store.source_folder("hydamo") / "hydamo.gpkg"
+        rwzi = data_store.source_folder("waterketen_damo") / "waterketen_damo.gpkg"
+        drinking_water = data_store.source_folder("osm") / "drinkwaterlocaties.gpkg"
+        # Optional sources are only used when they exist locally.
+        gemalen_gpkg = gemalen if gemalen.is_file() else None
+        rwzi_gpkg = rwzi if rwzi.is_file() else None
+        drinking_water_gpkg = drinking_water if drinking_water.is_file() else None
         return cls(
             bgt_gpkg=data_store.source_file("bgt", "bgt.gpkg"),
             bag_gpkg=data_store.source_file("bag", "bag-light.gpkg"),
@@ -755,6 +751,7 @@ def bouw_functioneel_landgebruik(
         )
         if (
             building_ids is not None
+            and building_index_path is not None
             and not data.empty
             and data["source_code"].eq(10).all()
         ):
@@ -802,7 +799,7 @@ def bouw_functioneel_landgebruik(
         building_records,
     )
     write_qgis_style(target_path, table)
-    if diagnostics is not None:
+    if diagnostics is not None and diagnostics_path is not None:
         diagnostics.write(
             diagnostics_path,
             raster_path=target_path,

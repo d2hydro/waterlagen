@@ -585,7 +585,7 @@ def _convert_bgt_zip_to_geopackage(
     feature_types = tuple(
         dict.fromkeys(str(feature_type) for feature_type in feature_types)
     )
-    gml_names_by_feature_type = {}
+    gml_names_by_feature_type: dict[str, str] = {}
     for gml_name in gml_names:
         gml_stem = PurePosixPath(gml_name).stem
         if gml_stem.lower().startswith("bgt_"):

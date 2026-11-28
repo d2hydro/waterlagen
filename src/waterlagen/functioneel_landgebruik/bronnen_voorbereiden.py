@@ -536,7 +536,7 @@ def classify_bag_panden(
         panden = determine_bag_floors(panden, source.verblijfsobjecten)
     if through_step >= 5:
         panden = determine_bag_classes(panden, table=table)
-    if through_step == 6:
+    if through_step == 6 and special_sources is not None:
         panden = apply_special_building_classes(panden, special_sources, table=table)
     return panden
 

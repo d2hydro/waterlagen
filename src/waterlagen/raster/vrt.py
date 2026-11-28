@@ -2,6 +2,7 @@ import json
 from contextlib import nullcontext
 from math import isnan
 from pathlib import Path
+from typing import Any
 
 from osgeo import gdal
 from tqdm.auto import tqdm
@@ -405,7 +406,7 @@ def create_cog_file(
             vrt_dataset = gdal.Translate("", vrt_dataset, format="VRT")
             vrt_dataset.GetRasterBand(1).SetDefaultRAT(raster_attribute_table)
         vrt_band = vrt_dataset.GetRasterBand(1)
-        translate_kwargs = {
+        translate_kwargs: dict[str, Any] = {
             "format": "COG",
             "creationOptions": list(COG_CREATION_OPTIONS),
         }

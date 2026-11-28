@@ -1,7 +1,7 @@
 """Vergrendel een run zolang het productieproces leeft."""
 
 import errno
-import os
+import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -17,7 +17,7 @@ def _guard(path: Path, *, read_only: bool = False) -> Iterator[bool]:
     # Dit bestand blijft bestaan, zodat alle processen hetzelfde slot gebruiken.
     with (path / ".run.guard").open("rb" if read_only else "a+b") as handle:
         try:
-            if os.name == "nt":
+            if sys.platform == "win32":
                 import msvcrt
 
                 handle.seek(0)
@@ -34,7 +34,7 @@ def _guard(path: Path, *, read_only: bool = False) -> Iterator[bool]:
         try:
             yield True
         finally:
-            if os.name == "nt":
+            if sys.platform == "win32":
                 handle.seek(0)
                 msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
             else:

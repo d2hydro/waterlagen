@@ -366,9 +366,9 @@ def _cast_dem_data(
         if nodata is not None and np.any((rounded == nodata) & ~missing):
             raise ValueError("Burned DEM values collide with NoData")
         return rounded.astype(target_dtype)
-    limits = np.finfo(target_dtype)
+    float_limits = np.finfo(target_dtype)
     finite = np.isfinite(data)
-    if np.any(np.abs(data[finite]) > limits.max):
+    if np.any(np.abs(data[finite]) > float_limits.max):
         raise ValueError(f"Burned DEM values do not fit in {target_dtype}")
     result = data.astype(target_dtype)
     if nodata is not None and np.any((result == nodata) & finite):
@@ -711,7 +711,7 @@ def _prepare_rasters(
             source_codes[primary_mask] = 1
             waternet = read_waternet(watersysteem_path, grid)
             excluded_targets = None
-            waternet_legend = {}
+            waternet_legend: dict[int, str] = {}
             if waternet is not None:
                 treatment, network_codes, excluded_targets, waternet_legend, shallow = (
                     waternet

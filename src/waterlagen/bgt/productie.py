@@ -6,6 +6,7 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 from datetime import datetime
 from multiprocessing import get_context
 from pathlib import Path
+from typing import Any
 
 from waterlagen._run_logging import executor_logging
 from waterlagen.bgt.download import DEFAULT_PREDEFINED_ARCHIVE
@@ -73,7 +74,7 @@ def main(
         return target
     if not archive.is_file():
         raise FileNotFoundError(archive)
-    status = {
+    status: dict[str, Any] = {
         "bron": str(archive),
         "gestart": datetime.now().astimezone().isoformat(),
         "status": "Bezig",

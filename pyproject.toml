@@ -65,3 +65,13 @@ relative_files = true
 [tool.coverage.report]
 fail_under = 90
 
+
+[tool.mypy]
+files = ["src/waterlagen", "src/waterlagen_paths.py"]
+python_version = "3.11"
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# requests has no inline types and types-requests is not a dependency.
+module = ["requests", "requests.*"]
+follow_untyped_imports = true

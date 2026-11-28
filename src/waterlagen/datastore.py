@@ -1,10 +1,12 @@
 """Configured locations for downloaded sources and produced datasets."""
 
 import os
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 from dotenv import dotenv_values
-from pydantic import ValidationInfo, computed_field, field_validator
+from pydantic import Field, ValidationInfo, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from waterlagen.logger import get_logger
@@ -52,8 +54,9 @@ class DataStore(BaseSettings):
     """
 
     data_dir: Path = default_data_path
-    source_data_dir: Path | None = None
-    processed_data_dir: Path | None = None
+    # Always a path after validation; None means 'derive from data_dir'.
+    source_data_dir: Path = Field(default=None, validate_default=True)
+    processed_data_dir: Path = Field(default=None, validate_default=True)
     bag_data_dir: Path | None = None
     bgt_data_dir: Path | None = None
     brp_data_dir: Path | None = None
@@ -79,15 +82,16 @@ class DataStore(BaseSettings):
         env_file=None, env_file_encoding="utf-8-sig", extra="ignore"
     )
 
-    def __init__(self, **values: object) -> None:
-        files = values.pop("_env_file", None)
-        if files is None:
-            files = _datastore_env_files()
-        if isinstance(files, (str, Path)):
-            files = (files,)
-        paths = {}
-        for config in files:
-            config = Path(config)
+    def __init__(self, **values: Any) -> None:
+        selected: str | Path | Sequence[str | Path] | None = values.pop(
+            "_env_file", None
+        )
+        if selected is None:
+            selected = _datastore_env_files()
+        files = (selected,) if isinstance(selected, (str, Path)) else tuple(selected)
+        paths: dict[str, Path | None] = {}
+        for entry in files:
+            config = Path(entry)
             for name, raw in dotenv_values(
                 config, encoding="utf-8-sig", interpolate=False
             ).items():
@@ -143,8 +147,9 @@ class DataStore(BaseSettings):
         """Return the configured TOP10NL file or the standard GeoPackage."""
         return self.top10nl_file or self.top10nl_dir / "top10nl_Compleet.gpkg"
 
-    @field_validator("source_data_dir", "processed_data_dir", mode="after")
-    def default_directory(cls, v: Path | None, info: ValidationInfo) -> Path:
+    @field_validator("source_data_dir", "processed_data_dir", mode="before")
+    @classmethod
+    def default_directory(cls, v: object, info: ValidationInfo) -> object:
         """Derive missing folders from ``data_dir``; folders are created on use."""
         if v is not None:
             return v
@@ -153,7 +158,6 @@ class DataStore(BaseSettings):
             return Path(data_dir) / "source_data"
         return Path(data_dir) / "processed_data"
 
-    @computed_field
     @property
     def ahn_dir(self) -> Path:
         if self.ahn_data_dir:
@@ -162,7 +166,6 @@ class DataStore(BaseSettings):
         ahn_dir.mkdir(exist_ok=True, parents=True)
         return ahn_dir
 
-    @computed_field
     @property
     def bgt_dir(self) -> Path:
         if self.bgt_data_dir:
@@ -171,7 +174,6 @@ class DataStore(BaseSettings):
         bgt_dir.mkdir(exist_ok=True, parents=True)
         return bgt_dir
 
-    @computed_field
     @property
     def bag_dir(self) -> Path:
         if self.bag_data_dir:
@@ -180,7 +182,6 @@ class DataStore(BaseSettings):
         bag_dir.mkdir(exist_ok=True, parents=True)
         return bag_dir
 
-    @computed_field
     @property
     def top10nl_dir(self) -> Path:
         if self.top10nl_data_dir:
@@ -189,7 +190,6 @@ class DataStore(BaseSettings):
         top10nl_dir.mkdir(exist_ok=True, parents=True)
         return top10nl_dir
 
-    @computed_field
     @property
     def brp_dir(self) -> Path:
         if self.brp_data_dir:
@@ -198,7 +198,6 @@ class DataStore(BaseSettings):
         brp_dir.mkdir(exist_ok=True, parents=True)
         return brp_dir
 
-    @computed_field
     @property
     def dijkringen_dir(self) -> Path:
         if self.dijkringen_data_dir:
@@ -207,7 +206,6 @@ class DataStore(BaseSettings):
         dijkringen_dir.mkdir(exist_ok=True, parents=True)
         return dijkringen_dir
 
-    @computed_field
     @property
     def hydamo_dir(self) -> Path:
         if self.hydamo_data_dir:
@@ -216,7 +214,6 @@ class DataStore(BaseSettings):
         hydamo_dir.mkdir(exist_ok=True, parents=True)
         return hydamo_dir
 
-    @computed_field
     @property
     def waterketen_damo_dir(self) -> Path:
         """Return the directory for the PDOK Waterketen DAMO source."""
@@ -226,14 +223,12 @@ class DataStore(BaseSettings):
         waterketen_damo_dir.mkdir(exist_ok=True, parents=True)
         return waterketen_damo_dir
 
-    @computed_field
     @property
     def afwateringseenheden_path(self) -> Path:
         afwateringseenheden_path = self.processed_data_dir / "afwateringseenheden"
         afwateringseenheden_path.mkdir(exist_ok=True, parents=True)
         return afwateringseenheden_path
 
-    @computed_field
     @property
     def administratieve_gebieden_dir(self) -> Path:
         if self.administratieve_gebieden_data_dir:
@@ -242,7 +237,6 @@ class DataStore(BaseSettings):
         administratieve_gebieden_dir.mkdir(exist_ok=True, parents=True)
         return administratieve_gebieden_dir
 
-    @computed_field
     @property
     def cbs_dir(self) -> Path:
         """Return the directory for source data published by CBS."""
@@ -252,13 +246,11 @@ class DataStore(BaseSettings):
         cbs_dir.mkdir(exist_ok=True, parents=True)
         return cbs_dir
 
-    @computed_field
     @property
     def vbo_buurt_path(self) -> Path:
         """Return the processed BAG VBO GeoPackage path for compatibility."""
         return self.bag_vbo_path
 
-    @computed_field
     @property
     def vbo_buurt_dir(self) -> Path:
         """Return the directory for shared BAG VBO and CBS-buurt outputs."""
@@ -266,19 +258,16 @@ class DataStore(BaseSettings):
         vbo_buurt_dir.mkdir(exist_ok=True, parents=True)
         return vbo_buurt_dir
 
-    @computed_field
     @property
     def bag_vbo_path(self) -> Path:
         """Return the selected BAG VBO GeoPackage path."""
         return self.vbo_buurt_dir / "bag_vbo.gpkg"
 
-    @computed_field
     @property
     def cbs_buurt_path(self) -> Path:
         """Return the CBS buurt polygon GeoPackage path."""
         return self.vbo_buurt_dir / "cbs_buurt.gpkg"
 
-    @computed_field
     @property
     def inwoners_dir(self) -> Path:
         """Return the directory for processed inwoners per woon-VBO data."""
@@ -286,19 +275,16 @@ class DataStore(BaseSettings):
         inwoners_dir.mkdir(exist_ok=True, parents=True)
         return inwoners_dir
 
-    @computed_field
     @property
     def inwoners_path(self) -> Path:
         """Return the processed inwoners per woon-VBO GeoPackage path."""
         return self.inwoners_dir / "inwoners.gpkg"
 
-    @computed_field
     @property
     def inwoners_parquet_path(self) -> Path:
         """Return the optional GeoParquet inwoners per woon-VBO output path."""
         return self.inwoners_dir / "inwoners.parquet"
 
-    @computed_field
     @property
     def autos_dir(self) -> Path:
         """Return the directory for processed personenauto's per woon-VBO data."""
@@ -306,13 +292,11 @@ class DataStore(BaseSettings):
         autos_dir.mkdir(exist_ok=True, parents=True)
         return autos_dir
 
-    @computed_field
     @property
     def autos_path(self) -> Path:
         """Return the processed personenauto's per woon-VBO GeoPackage path."""
         return self.autos_dir / "autos.gpkg"
 
-    @computed_field
     @property
     def autos_parquet_path(self) -> Path:
         """Return the optional GeoParquet personenauto output path."""

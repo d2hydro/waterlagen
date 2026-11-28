@@ -1,4 +1,10 @@
-"""Gebruik gedeelde AHN-tegels en vraag toestemming voor lokale downloads."""
+"""Gebruik gedeelde AHN-tegels en vraag toestemming voor lokale downloads.
+
+Zonder ``WATERLAGEN_INTERACTIVE_DOWNLOAD=1`` geven ontbrekende of alleen-lezen
+mappen een fout. De Runmaker zet deze variabele voor runs die hij start; dan
+vraagt een dialoogvenster om een andere map of toestemming om lokaal te
+downloaden. De gekozen map geldt voor de rest van de run.
+"""
 
 import os
 import tempfile

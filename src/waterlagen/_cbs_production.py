@@ -1,7 +1,7 @@
 """Shared source preparation and area context for inwoners and personenauto's."""
 
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from waterlagen._geopackage import write_geopackage_layer_atomically
 from waterlagen._geopandas import read_file
@@ -147,7 +147,7 @@ def produce(
             bag_vbo, cbs_buurt = select_buurt_context(
                 bag_vbo, cbs_buurt, selected_area, run.path / "input"
             )
-        kwargs = {
+        kwargs: dict[str, Any] = {
             "bag_vbo_path": bag_vbo,
             "cbs_buurt_path": cbs_buurt,
             "target_path": run.path / f"{dataset}.gpkg",

@@ -6,6 +6,7 @@ chosen tile, older generations are never used, also not beneath NoData.
 """
 
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from math import isclose, isnan
 from pathlib import Path
 from typing import Literal
@@ -354,11 +355,7 @@ def _normalize_sources(
             continue
         copy = store.ahn_cache() / "genormaliseerd" / f"AHN{version}" / path.name
         prepare_cached(
-            copy,
-            {"bron": path},
-            lambda source=path, destination=copy: _write_normalized(
-                source, destination, target
-            ),
+            copy, {"bron": path}, partial(_write_normalized, path, copy, target)
         )
         normalized[copy.resolve()] = version
     return normalized
@@ -367,13 +364,14 @@ def _normalize_sources(
 def _version_lut(nodata: float, dtype: str, version: int) -> str:
     """Map stored NoData to 0 and every other stored value to ``version``."""
     if np.issubdtype(np.dtype(dtype), np.integer):
-        info = np.iinfo(dtype)
+        integer = np.iinfo(dtype)
+        low, high = float(integer.min), float(integer.max)
         below, above = nodata - 1, nodata + 1
     else:
-        info = np.finfo(dtype)
+        floating = np.finfo(dtype)
+        low, high = float(floating.min), float(floating.max)
         below = float(np.nextafter(np.float32(nodata), np.float32(-np.inf)))
         above = float(np.nextafter(np.float32(nodata), np.float32(np.inf)))
-    low, high = float(info.min), float(info.max)
     points = []
     if nodata > low:
         points += [(low, version), (below, version)]
@@ -381,6 +379,14 @@ def _version_lut(nodata: float, dtype: str, version: int) -> str:
     if nodata < high:
         points += [(above, version), (high, version)]
     return ",".join(f"{value!r}:{code}" for value, code in points)
+
+
+def _child(element: ET.Element, name: str) -> ET.Element:
+    """Return a required VRT element; GDAL always writes these."""
+    child = element.find(name)
+    if child is None:
+        raise ValueError(f"VRT mist het element {name}")
+    return child
 
 
 def _mosaic(target: Path, sources: dict[Path, AHNVersion]) -> None:
@@ -428,6 +434,8 @@ def _mosaic(target: Path, sources: dict[Path, AHNVersion]) -> None:
             encoding = current
     assert encoding is not None
     dtype, scale, offset, nodata = encoding
+    if nodata is None:
+        raise ValueError("AHN-tegels hebben geen NoData-waarde")
 
     try:
         mosaic = gdal.BuildVRT(
@@ -452,18 +460,18 @@ def _mosaic(target: Path, sources: dict[Path, AHNVersion]) -> None:
 
         # The generation map reuses the opaque sources and maps their values.
         tree = ET.parse(target)
-        band_xml = tree.getroot().find("VRTRasterBand")
+        band_xml = _child(tree.getroot(), "VRTRasterBand")
         band_xml.set("dataType", "Byte")
         for name in ("Scale", "Offset", "UnitType", "Metadata"):
             element = band_xml.find(name)
             if element is not None:
                 band_xml.remove(element)
-        band_xml.find("NoDataValue").text = "0"
+        _child(band_xml, "NoDataValue").text = "0"
         for source in band_xml.findall("ComplexSource") + band_xml.findall(
             "SimpleSource"
         ):
-            filename = source.find("SourceFilename")
-            path = Path(filename.text)
+            filename = _child(source, "SourceFilename")
+            path = Path(filename.text or "")
             if filename.get("relativeToVRT") == "1":
                 path = target.parent / path
             source.tag = "ComplexSource"

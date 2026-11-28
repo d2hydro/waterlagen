@@ -199,7 +199,7 @@ def _read_buildings(
     tiles: list[Path], context_m: float
 ) -> tuple[gpd.GeoDataFrame, set[int]]:
     records = []
-    selected = set()
+    selected: set[int] = set()
     for tile in tiles:
         validate_buildings(tile, context_m)
         ids_path, geometries_path = building_paths(tile)
@@ -809,7 +809,7 @@ def _prepare_heights(
 
 
 def _tile_heights(tile: Path, height_path: Path) -> pd.DataFrame:
-    selected = set()
+    selected: set[int] = set()
     with rasterio.open(building_paths(tile)[0]) as ids:
         for _, window in ids.block_windows(1):
             selected.update(

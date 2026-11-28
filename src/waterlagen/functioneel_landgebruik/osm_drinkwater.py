@@ -173,8 +173,8 @@ def _polygon(element: OsmElement, objects: dict[str, OsmElement]) -> BaseGeometr
             raise ValueError(f"OSM-vlak is niet gesloten: {reference}")
         result: BaseGeometry = Polygon(coordinates)
     elif element.get("tags", {}).get("type") == "multipolygon":
-        outer = []
-        inner = []
+        outer: list = []
+        inner: list = []
         for member in element["members"]:
             if member["type"] == "way" and member.get("role", "") in {
                 "",

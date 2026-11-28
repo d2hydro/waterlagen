@@ -157,8 +157,9 @@ def _write_signals(signals: gpd.GeoDataFrame, target: Path) -> None:
     temporary.unlink(missing_ok=True)
     try:
         for index, (name, features) in enumerate(layers.items()):
-            mode = "w" if index == 0 else "a"
-            write_geopackage_layer(features, temporary, layer_name=name, mode=mode)
+            write_geopackage_layer(
+                features, temporary, layer_name=name, mode="w" if index == 0 else "a"
+            )
         validate_geopackage(temporary)
         for name, features in layers.items():
             written = read_file(temporary, layer=name)
