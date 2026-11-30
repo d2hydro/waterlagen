@@ -84,10 +84,8 @@ class FunctioneelLandgebruikSources:
         default_factory=lambda: default_datastore.source_file("bag", "bag-light.gpkg")
     )
     brp_gpkg: Path = field(
-        default_factory=lambda: (
-            default_datastore.source_file(
-                "brp", "brpgewaspercelen_definitief_2025.gpkg"
-            )
+        default_factory=lambda: default_datastore.source_file(
+            "brp", "brpgewaspercelen_definitief_2025.gpkg"
         )
     )
     top10nl_gpkg: Path = field(default_factory=lambda: default_datastore.top10nl_path)

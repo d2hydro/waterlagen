@@ -63,7 +63,12 @@ def download_target(store: DataStore, source: Path, version: int, missing: int) 
         )
         if allowed is None:
             raise OSError("Download geannuleerd.")
-        if allowed and writable(store.source_data_dir):
+        if allowed:
+            try:
+                default.mkdir(parents=True, exist_ok=True)
+            except OSError:
+                pass  # Fall back to the folder picker if the default cannot be used.
+        if allowed and writable(default):
             chosen = default
         else:
             choice = filedialog.askdirectory(title="Schrijfbare downloadmap kiezen")

@@ -14,8 +14,9 @@ SAMPLE_COORDS = [
     (112109.5, 512686.0),
 ]
 
-EXPECTED_SAMPLES_AHN4 = [99.0, -381.0, -29.0, -99.0, -239.0]
-EXPECTED_SAMPLES_AHN5 = [96.0, -388.0, -33.0, -102.0, 89.0]
+# Original heights rounded to the nearest centimetre.
+EXPECTED_SAMPLES_AHN4 = [100.0, -382.0, -30.0, -99.0, -240.0]
+EXPECTED_SAMPLES_AHN5 = [96.0, -389.0, -33.0, -103.0, 89.0]
 
 
 def _sample_raster(vrt_file, coords):

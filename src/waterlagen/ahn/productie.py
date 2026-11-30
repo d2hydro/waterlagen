@@ -7,7 +7,9 @@ chosen tile, older generations are never used, also not beneath NoData.
 
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
+from hashlib import sha256
 from math import isclose, isnan
+from os.path import normcase
 from pathlib import Path
 from typing import Literal
 from urllib.parse import urljoin, urlsplit
@@ -353,7 +355,16 @@ def _normalize_sources(
         if encodings[path] == target:
             normalized[path] = version
             continue
-        copy = store.ahn_cache() / "genormaliseerd" / f"AHN{version}" / path.name
+        stat = path.stat()
+        source = (normcase(str(path.resolve())), stat.st_mtime_ns, stat.st_size, target)
+        cache_key = sha256(repr(source).encode()).hexdigest()
+        copy = (
+            store.ahn_cache()
+            / "genormaliseerd"
+            / f"AHN{version}"
+            / cache_key
+            / path.name
+        )
         prepare_cached(
             copy, {"bron": path}, partial(_write_normalized, path, copy, target)
         )

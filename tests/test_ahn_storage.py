@@ -28,10 +28,19 @@ def test_local_download_choice_applies_to_this_run(tmp_path, monkeypatch, use_de
     assert storage.download_target(store, source, 6, 1) == source
     assert not storage.writable(tmp_path / "missing")
     monkeypatch.setenv("WATERLAGEN_INTERACTIVE_DOWNLOAD", "1")
-    monkeypatch.setattr(storage, "writable", lambda path: path != source)
+    assert not store.source_data_dir.exists()
+    monkeypatch.setattr(
+        storage, "writable", lambda path: path != source and path.is_dir()
+    )
     monkeypatch.setattr(messagebox, "askyesnocancel", lambda *args: use_default)
     chosen = tmp_path / "downloads"
-    monkeypatch.setattr(filedialog, "askdirectory", lambda **kwargs: str(chosen))
+
+    def choose_folder(**kwargs):
+        if use_default:
+            pytest.fail("the accepted default must open without a folder picker")
+        return str(chosen)
+
+    monkeypatch.setattr(filedialog, "askdirectory", choose_folder)
     expected = store.source_data_dir / "ahn_downloads" if use_default else chosen
     assert storage.download_target(store, source, 6, 1) == expected / "AHN6"
     assert (expected / "AHN6").is_dir()

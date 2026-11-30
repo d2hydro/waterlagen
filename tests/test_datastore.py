@@ -147,7 +147,10 @@ def test_installed_package_import_creates_no_folders(tmp_path):
     work = tmp_path / "werkmap"
     work.mkdir()
     code = (
-        "import sys; sys.path.insert(0, sys.argv[1]); import waterlagen; "
+        "import importlib, pkgutil, sys; "
+        "sys.path.insert(0, sys.argv[1]); import waterlagen; "
+        "for_modules = pkgutil.walk_packages(waterlagen.__path__, 'waterlagen.'); "
+        "[importlib.import_module(module.name) for module in for_modules]; "
         "print(waterlagen.datastore.data_dir)"
     )
     result = subprocess.run(

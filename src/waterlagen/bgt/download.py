@@ -1,5 +1,6 @@
 import gc
 import os
+import sys
 import tempfile
 import time
 import xml.etree.ElementTree as ET
@@ -343,7 +344,7 @@ def _release_geospatial_file_handles() -> None:
 
 def _assert_windows_target_replaceable(target_path: Path) -> None:
     """Check whether Windows will allow replacing an existing target file."""
-    if os.name != "nt":
+    if sys.platform != "win32":
         return
     if not target_path.exists():
         return

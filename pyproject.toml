@@ -21,6 +21,7 @@ dependencies = [
     "geopandas",
     "pydantic",
     "pydantic-settings",
+    "python-dotenv",
     "rasterio",
     "pyogrio",
     "pyproj",

@@ -1,6 +1,7 @@
 """Kies AHN-tegels op dekking en combineer verschillende hoogtecoderingen."""
 
 import hashlib
+import json
 from pathlib import Path
 
 import geopandas as gpd
@@ -13,7 +14,9 @@ from shapely.geometry import box
 from waterlagen._sources import SourcePreparation
 from waterlagen.ahn import dekking, productie
 from waterlagen.ahn import download as ahn_download
+from waterlagen.areas import area_from_bounds
 from waterlagen.datastore import DataStore
+from waterlagen.dem import workflow
 
 FIELDS = {4: "url", 5: "AHN5_05M_M", 6: "dtm_05"}
 
@@ -108,8 +111,30 @@ def test_older_generation_only_fills_area_outside_newer_tiles(tmp_path, monkeypa
         np.testing.assert_array_equal(versions.read(1)[0], [6, 0, 4, 0])
 
 
-def test_mixed_metre_and_centimetre_tiles_form_one_mosaic(tmp_path, monkeypatch):
-    """Daniel's review: a shared Float32 tile beside a downloaded Int16 tile."""
+def test_fixed_ahn6_leaves_empty_cells_unfilled(tmp_path, monkeypatch):
+    """A fixed generation needs no older indexes and leaves its NoData intact."""
+    store = DataStore(_env_file=(), data_dir=tmp_path)
+    name = "AHN6_2025_M_0_0"
+    write_index(store, 6, {name: (0, 2)})
+    write_tile(store.ahn_tiles(6) / f"{name}.tif", 0, [600, -32768, 602, 603])
+    publish_ahn6(monkeypatch, name)
+    target = productie.prepare_ahn(
+        store,
+        box(0, 0, 2, 1),
+        tmp_path / "run" / "ahn.vrt",
+        SourcePreparation(offline=True),
+        versions=(6,),
+        include_version_raster=True,
+    )
+    np.testing.assert_allclose(read_metres(target), [6.0, np.nan, 6.02, 6.03])
+
+
+@pytest.mark.parametrize("m_to_cm", [True, False])
+def test_mixed_metre_and_centimetre_tiles_form_one_mosaic(
+    tmp_path, monkeypatch, m_to_cm
+):
+    """Check the output encoding and version map for mixed height inputs."""
+    monkeypatch.setattr(productie.settings, "m_to_cm", m_to_cm)
     shared = tmp_path / "gedeeld"
     store = DataStore(_env_file=(), data_dir=tmp_path, ahn4_data_dir=shared)
     name = "AHN6_2025_M_1_0"
@@ -133,8 +158,10 @@ def test_mixed_metre_and_centimetre_tiles_form_one_mosaic(tmp_path, monkeypatch)
     )
     np.testing.assert_allclose(read_metres(target), [3.0, 3.0, 6.5, 6.5])
     with rasterio.open(target) as mosaic:
-        assert mosaic.dtypes[0] == "int16"
-        assert mosaic.scales == (0.01,)
+        assert mosaic.dtypes[0] == ("int16" if m_to_cm else "float32")
+        assert mosaic.scales == ((0.01,) if m_to_cm else (1.0,))
+    with rasterio.open(target.with_name("ahn_versie.vrt")) as versions:
+        np.testing.assert_array_equal(versions.read(1)[0], [4, 4, 6, 6])
     assert hashlib.sha256(original.read_bytes()).hexdigest() == before
 
 
@@ -188,3 +215,46 @@ def test_ahn_metadata_cache_does_not_follow_the_results_folder(tmp_path):
     elsewhere = DataStore(**shared, processed_data_dir=tmp_path / "andere uitvoer")
     assert standard.ahn_cache() == elsewhere.ahn_cache()
     assert standard.ahn_cache() == standard.source_data_dir / "ahn"
+
+
+def test_normalized_tiles_retain_their_archive_identity(tmp_path, monkeypatch):
+    store = DataStore(_env_file=(), data_dir=tmp_path)
+    monkeypatch.setattr(productie.settings, "m_to_cm", True)
+    first, second = (
+        write_tile(
+            tmp_path / archive / "M_01.tif",
+            0,
+            [height],
+            dtype="float32",
+            scale=1.0,
+            nodata=-9999,
+        )
+        for archive, height in [("archief_a", 1.5), ("archief_b", 4.5)]
+    )
+    newer = write_tile(tmp_path / "newer.tif", 0, [600])
+    first_sources = productie._normalize_sources(store, {first: 4, newer: 6})
+    second_sources = productie._normalize_sources(store, {second: 4, newer: 6})
+    first_copy = next(path for path, version in first_sources.items() if version == 4)
+    second_copy = next(path for path, version in second_sources.items() if version == 4)
+    assert first_copy != second_copy
+    np.testing.assert_allclose(read_metres(first_copy), [1.5])
+    np.testing.assert_allclose(read_metres(second_copy), [4.5])
+
+
+def test_dem_refuses_to_resume_with_the_previous_ahn_selection(tmp_path, monkeypatch):
+    store = DataStore(_env_file=(), data_dir=tmp_path)
+    area = area_from_bounds((100000, 510000, 100010, 510010))
+    options = dict(area=area, data_store=store, run_id="bronproef", offline=True)
+
+    def no_landuse(*args, **kwargs):
+        raise RuntimeError("stop before reading input data")
+
+    monkeypatch.setattr(workflow, "resolve_landuse", no_landuse)
+    with pytest.raises(RuntimeError, match="stop before reading"):
+        workflow.main(**options)
+    manifest = store.processed_data_dir / "dem" / area.value / "bronproef" / "run.json"
+    saved = json.loads(manifest.read_text(encoding="utf-8"))
+    saved["parameters"]["workflow_version"] = 6
+    manifest.write_text(json.dumps(saved), encoding="utf-8")
+    with pytest.raises(ValueError, match="andere instellingen"):
+        workflow.main(**options, resume=True)
