@@ -47,6 +47,7 @@ from waterlagen.raster.tiles import _tile_id
 from waterlagen.raster.vrt import create_cog_file, create_vrt_file
 from waterlagen.settings import settings
 
+from . import exports
 from .config import DemConfig
 from .exports import _create_dem_vrt, _validate_dem_metadata, create_float_dem
 from .gebouwen import aligned_window, calculate_building_elevations
@@ -859,6 +860,8 @@ def _reuse_complete_products(
         create_float_dem(target_dir / "dem.tif", float_path)
         previous["float_export"] = _file_identity(float_path)
         _save_json(completion, previous)
+    else:
+        exports.validate_float_dem(target_dir / "dem.tif", float_path)
     if not completion.exists():
         _save_json(completion, previous)
     _validate_dem_metadata(float_path, expected_scale=1.0)

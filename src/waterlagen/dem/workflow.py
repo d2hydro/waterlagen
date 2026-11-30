@@ -41,7 +41,6 @@ from waterlagen.areas import (
 )
 from waterlagen.datastore import DataStore
 from waterlagen.dem import DemConfig, bouw_dem_tiles
-from waterlagen.dem.exports import validate_float_dem
 from waterlagen.dem.inputs import resolve_landuse
 from waterlagen.functioneel_landgebruik.gebouwen import building_paths
 from waterlagen.functioneel_landgebruik.paths import source_path
@@ -82,8 +81,7 @@ def main(
         configures the datastore for both DEM and dependent productions.
     ahn_vrt : pathlib.Path, optional
         Optional terrain-model VRT with ground elevations in metres relative to
-        NAP. Otherwise AHN tiles are chosen by coverage: AHN6 where published,
-        then AHN5 and AHN4 for the remaining area.
+        NAP. Otherwise use the newest published AHN tile for each location.
     ahn_version : {4, 5, 6}, optional
         Pin the run to one AHN version. Cannot be combined with ahn_vrt.
     workers, building_workers : int, optional
@@ -227,7 +225,6 @@ def main(
                 download_dir=store.administratieve_gebieden_dir,
             ),
         )
-        validate_float_dem(result, run.path / "dem_float.tif")
         names = ["dem", "dem_bron", "ahn_bron"]
         if version_vrt is not None:
             export_ahn_versions(version_vrt, paths, run.path)

@@ -1094,8 +1094,16 @@ def test_landuse_writes_new_tile_folder_companions(tmp_path, landuse_inputs):
 def test_missing_float_export_repairs_without_rebuilding_integer_dem(
     tmp_path, landuse_inputs, monkeypatch
 ):
-    from waterlagen.dem import productie
-    from waterlagen.dem.exports import validate_float_dem
+    from waterlagen.dem import exports, productie
+
+    validations = []
+    validate = exports.validate_float_dem
+
+    def record_validation(source, target):
+        validate(source, target)
+        validations.append(target)
+
+    monkeypatch.setattr(exports, "validate_float_dem", record_validation)
 
     ahn = write_ahn(
         tmp_path / "float_ahn.tif",
@@ -1107,6 +1115,7 @@ def test_missing_float_export_repairs_without_rebuilding_integer_dem(
         tmp_path / "float_repair", ahn_vrt_path=ahn, landuse_tiles=landuse_inputs
     )
     float_path = result.with_name("dem_float.tif")
+    assert len(validations) == 1
     before = result.read_bytes(), result.stat().st_mtime_ns
     float_path.unlink()
     create = productie.create_float_dem
@@ -1130,7 +1139,10 @@ def test_missing_float_export_repairs_without_rebuilding_integer_dem(
     bouw_dem_tiles(result.parent, ahn_vrt_path=ahn, landuse_tiles=landuse_inputs)
     assert (result.read_bytes(), result.stat().st_mtime_ns) == before
     assert result.with_name("dem_complete.json").exists()
-    validate_float_dem(result, float_path)
+    assert len(validations) == 2
+    bouw_dem_tiles(result.parent, ahn_vrt_path=ahn, landuse_tiles=landuse_inputs)
+    assert len(validations) == 3
+    assert validations[-1] == float_path
 
 
 def test_tile_failure_finishes_other_dem_tiles_without_publication(

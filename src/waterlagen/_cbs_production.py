@@ -32,14 +32,16 @@ def select_buurt_context(
     ]
     if selected.empty:
         raise ValueError(f"Geen CBS-buurten in {area.value}")
-    bag = read_file(bag_path, layer=BAG_VBO_LAYER)
-    bag = bag.loc[bag.buurtcode.isin(selected.buurtcode)]
     target_dir.mkdir(parents=True, exist_ok=True)
     bag_target, buurt_target = (
         target_dir / "bag_vbo.gpkg",
         target_dir / "cbs_buurt.gpkg",
     )
     if not bag_target.exists():
+        bag = read_file(
+            bag_path, layer=BAG_VBO_LAYER, bbox=tuple(selected.total_bounds)
+        )
+        bag = bag.loc[bag.buurtcode.isin(selected.buurtcode)]
         write_geopackage_layer_atomically(bag, bag_target, layer_name=BAG_VBO_LAYER)
     if not buurt_target.exists():
         write_geopackage_layer_atomically(
