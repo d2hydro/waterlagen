@@ -252,7 +252,9 @@ def test_bgt_road_values_and_water_follow_csv(tmp_path):
         path, layer="bgt_waterdeel", driver="GPKG"
     )
     kwargs = {"bounds": (-1, -1, 30, 2), "buitendijks_area": box(-1, -1, 30, 5)}
-    assert prepare_wegen(path, layer="bgt_wegdeel", **kwargs)["code"].tolist() == [
+    assert prepare_wegen(path, layer="bgt_wegdeel", **kwargs).sort_index()[
+        "code"
+    ].tolist() == [
         198,
         199,
         202,

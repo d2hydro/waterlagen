@@ -330,6 +330,9 @@ def prepare_bgt_layer(
     mappings = table.source_values("BGT", mapping_layer)
     field = _mapping_field(mappings) or None
     columns = ["bgt-status", "eindRegistratie", "objectEindTijd", "geometry"]
+    road_layer = mapping_layer == "bgt_wegdeel"
+    if road_layer:
+        columns.extend(["identificatie.lokaalID", "lokaalID"])
     if field is not None:
         columns.append(field)
     data = wgpd.read_file(
@@ -370,7 +373,7 @@ def prepare_bgt_layer(
             value_column=field,
             details=details,
         )
-    return _assign_source_codes(
+    classified = _assign_source_codes(
         current,
         mappings,
         field=field,
@@ -380,6 +383,16 @@ def prepare_bgt_layer(
         source="BGT",
         source_path=bgt_gpkg,
     )
+    if road_layer:
+        # Adjacent road surfaces may both touch a boundary pixel.
+        for field_name in ("identificatie.lokaalID", "lokaalID"):
+            if field_name in current:
+                classified = classified.assign(local_id=current[field_name])
+                return classified.sort_values(
+                    ["local_id", "code"], na_position="first"
+                ).drop(columns="local_id")
+        return classified.sort_values("code")
+    return classified
 
 
 def prepare_water(

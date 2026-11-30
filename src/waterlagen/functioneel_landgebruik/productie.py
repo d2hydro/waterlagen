@@ -132,6 +132,7 @@ def main(
             "area": area.identity,
             "building_ids": True,
             "tile_layout_version": 2,
+            "bgt_road_order": "local_id_then_code",
             **context_parameters,
             "crs": settings.crs,
             "resolution_m": RESOLUTION_M,

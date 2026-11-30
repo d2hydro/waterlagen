@@ -48,6 +48,7 @@ def test_csv_mismatch_explains_runfolder_and_recovery(tmp_path, monkeypatch):
             "area": AREA.identity,
             "building_ids": True,
             "tile_layout_version": 2,
+            "bgt_road_order": "local_id_then_code",
             "building_context_m": 5.0,
             "crs": landgebruik.settings.crs,
             "resolution_m": landgebruik.RESOLUTION_M,

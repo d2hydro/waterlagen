@@ -1027,3 +1027,24 @@ def test_configured_bgt_file_must_reach_the_selection(store, tmp_path):
     )
     with pytest.raises(ValueError, match="dekt het rekengebied niet"):
         prepare(selected, store, offline=True)
+
+
+def test_explicit_bgt_culverts_are_used_with_partial_extent(store, tmp_path, caplog):
+    culvert = LineString([(2, 2), (3, 3)])
+    store.bgt_file = write(
+        tmp_path / "eigen_bgt.gpkg",
+        "bgt_kunstwerkdeel",
+        [culvert, LineString([(4, 4), (5, 5)])],
+        **{"plus-type": ["duiker", "brug"], "bgt-status": ["bestaand"] * 2},
+    )
+    selection = box(0, 0, 10, 10)
+    preparation = SourcePreparation(offline=True)
+    result = module.prepare_bgt_signal_source(store, selection, preparation)
+    assert "er kunnen objecten ontbreken" in caplog.text
+    assert gpd.read_file(result, layer="bgt_duiker").geometry.tolist() == [culvert]
+    assert (
+        module.prepare_bgt_signal_source(
+            store, selection, preparation, reuse_only=True, existing_path=result
+        )
+        == result
+    )

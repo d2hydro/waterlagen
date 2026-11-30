@@ -3,6 +3,7 @@
 import json
 import tempfile
 from dataclasses import dataclass, replace
+from hashlib import sha256
 from pathlib import Path
 
 import pyogrio
@@ -231,11 +232,13 @@ def _archive(
     return path
 
 
-def _explicit_bgt_file(path: Path, layer: str, bounds: tuple) -> Path:
+def _explicit_bgt_file(
+    path: Path, layer: str, bounds: tuple, *, allow_empty_selection: bool = False
+) -> Path:
     """Use a chosen BGT GeoPackage as is; it needs no cache manifest.
 
-    The layer must exist in the project CRS and its features must reach the
-    selection. A partial extent is logged, because the file is the user's choice.
+    Warn when the feature extent does not cover the selection. Sparse layers
+    such as culverts can legitimately have no features in the selection.
     """
     if not path.is_file():
         raise FileNotFoundError(f"BGT-bestand ontbreekt: {path}")
@@ -244,13 +247,19 @@ def _explicit_bgt_file(path: Path, layer: str, bounds: tuple) -> Path:
     info = pyogrio.read_info(path, layer=layer, force_total_bounds=True)
     if not same_crs(info["crs"], settings.crs):
         raise ValueError(f"Laag {layer} in {path} gebruikt niet het project-CRS")
-    extent = box(*info["total_bounds"])
+    extent = box(*info["total_bounds"]) if info["total_bounds"] else None
     selection = box(*bounds)
-    if not extent.intersects(selection) or extent.touches(selection):
+    if not allow_empty_selection and (
+        extent is None or not extent.intersects(selection) or extent.touches(selection)
+    ):
         raise ValueError(f"Laag {layer} in {path} dekt het rekengebied niet")
-    if not extent.covers(selection):
+    if extent is None or not extent.covers(selection):
         logger.warning(
-            "Laag %s in %s dekt het rekengebied %s gedeeltelijk", layer, path, bounds
+            "Controleer de dekking van laag %s in %s voor %s. "
+            "De objecten beslaan niet het hele rekengebied; er kunnen objecten ontbreken.",
+            layer,
+            path,
+            bounds,
         )
     logger.info("Gekozen BGT-bestand gebruiken: %s", path)
     return path
@@ -345,6 +354,33 @@ def _prepared_source(
     return target
 
 
+def _explicit_bgt_culverts(
+    store: DataStore,
+    source: Path,
+    bounds: tuple,
+    preparation: SourcePreparation,
+    reuse_only: bool,
+) -> Path:
+    """Prepare culverts from the selected BGT file and retain its provenance."""
+    source = _explicit_bgt_file(
+        source, "bgt_kunstwerkdeel", bounds, allow_empty_selection=True
+    )
+    identity = json.dumps([_identity(source), bounds], sort_keys=True)
+    cache_key = sha256(identity.encode()).hexdigest()
+    target = (
+        store.processed_data_dir
+        / "brandlagen"
+        / "eigen"
+        / cache_key
+        / "bgt_duikers.gpkg"
+    )
+    if not _reusable(target, "bgt_duiker", "bgt_duiker", bounds):
+        _require_preparation(target, preparation, reuse_only, download=False)
+        prepare_bgt_culverts(source, target, box(*bounds))
+        _save_manifest(target, "bgt_duiker", bounds, (source,))
+    return target
+
+
 def _bgt_culverts(
     layer: Brandlaag,
     store: DataStore,
@@ -356,6 +392,10 @@ def _bgt_culverts(
     dataset = "bgt_duiker"
     fallback = store.processed_data_dir / "brandlagen" / "openbaar" / "bgt_duikers.gpkg"
     bounds = selection.bounds
+    if store.bgt_file is not None:
+        return _explicit_bgt_culverts(
+            store, store.bgt_file, bounds, preparation, reuse_only
+        )
     target = layer.required_path
     if scope is not None:
         target = store.bgt_dir / scope / "bgt_duikers.gpkg"

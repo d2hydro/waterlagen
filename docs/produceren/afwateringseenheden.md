@@ -16,6 +16,8 @@ Kies **Afwateringseenheden** in de [Run Maker](index.md). De standaardbronnen wo
 
 ## Resultaten bekijken en controleren
 
+Gebruikt u `BGT_FILE` in de datastore? De duikers komen uit de laag `bgt_kunstwerkdeel`. Controleer de dekking bij een waarschuwing. Buiten het aangeleverde gebied kunnen BGT-objecten ontbreken.
+
 Open in QGIS de bestanden uit `data/processed_data/afwateringseenheden/<gebied>/<run-id>/`:
 
 1. Open `afwateringseenheden.gpkg` en `watersysteem.gpkg` samen. Koppel een vlak via `segment_id` aan `hydroobject_segment` uit **dezelfde run**.
