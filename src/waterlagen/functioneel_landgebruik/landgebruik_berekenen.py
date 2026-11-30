@@ -62,7 +62,10 @@ from waterlagen.functioneel_landgebruik.nodata_verklaren import (
     LanduseDiagnostics,
     validate_diagnostics,
 )
-from waterlagen.functioneel_landgebruik.rasteriseren import rasterize_features
+from waterlagen.functioneel_landgebruik.rasteriseren import (
+    rasterize_features,
+    rasterize_roads,
+)
 from waterlagen.logger import get_logger
 from waterlagen.raster.config import RasterOutputConfig
 from waterlagen.raster.grid import RasterGrid
@@ -743,7 +746,10 @@ def bouw_functioneel_landgebruik(
             else {}
         ),
     ):
-        rasterize_features(raster, data, work_transform)
+        if not data.empty and data["source_code"].iloc[0] == 9:  # BGT-wegdelen
+            rasterize_roads(raster, data, work_transform)
+        else:
+            rasterize_features(raster, data, work_transform)
         rasterize_features(
             source_raster, data, work_transform, value_column="source_code"
         )
