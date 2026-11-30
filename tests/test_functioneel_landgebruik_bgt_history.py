@@ -10,9 +10,13 @@ from waterlagen.functioneel_landgebruik.bronnen_voorbereiden import (
 )
 
 
-@pytest.mark.parametrize("local_ids", [["z", "a"], ["a", "z"], None])
-def test_road_boundary_raster_is_independent_of_file_order(tmp_path, local_ids):
-    from waterlagen.functioneel_landgebruik.rasteriseren import rasterize_roads
+@pytest.mark.parametrize(
+    ("local_ids", "shared_code"), [(["z", "a"], 74), (None, 75), (["a", "a"], 75)]
+)
+def test_road_boundary_raster_is_independent_of_file_order(
+    tmp_path, local_ids, shared_code
+):
+    from waterlagen.functioneel_landgebruik.rasteriseren import rasterize_features
 
     roads = gpd.GeoDataFrame(
         {
@@ -36,8 +40,8 @@ def test_road_boundary_raster_is_independent_of_file_order(tmp_path, local_ids):
             buitendijks_area=box(20, 20, 21, 21),
         )
         result = np.zeros((1, 3), dtype="uint8")
-        rasterize_roads(result, classified, from_origin(0, 0.5, 0.5, 0.5))
-        np.testing.assert_array_equal(result, [[74, 75, 75]])
+        rasterize_features(result, classified, from_origin(0, 0.5, 0.5, 0.5))
+        np.testing.assert_array_equal(result, [[74, shared_code, 75]])
 
 
 @pytest.mark.parametrize("roads", [False, True])

@@ -14,7 +14,7 @@ Kies **Functioneel landgebruik** in de [Run Maker](index.md). Ook voor een klein
 
     Een eigen BGT-GeoPackage moet de voorbereide wegdelen, ondersteunende wegdelen, begroeide en onbegroeide terreindelen en waterdelen met einddatumvelden bevatten. [BGT-vlakken voorbereiden](bgt-vlakken.md)
 
-    Raken verschillende wegklassen dezelfde cel? Dan bepaalt de klasse op het celmiddelpunt de uitkomst. Ligt het middelpunt op een grens, buiten de wegdelen of in meerdere klassen, dan wint de klasse met het grootste bedekte oppervlak. Overlap binnen een klasse telt slechts eenmaal. Bij gelijke oppervlakte wint de hoogste code. Kies een nieuwe runnaam om bestaande tegels opnieuw te berekenen.
+    Als twee BGT-wegdelen dezelfde cel raken, krijgt het wegdeel met de alfabetisch laatste lokale BGT-ID voorrang. Bij gelijke of ontbrekende ID’s geeft de hoogste landgebruikscode de doorslag. Een wegdeel met ID heeft voorrang op een wegdeel zonder ID. Kies een nieuwe runnaam om eerder gemaakte tegels met deze regel te berekenen.
 
     Met **Buurpanden meenemen tot (m)** neemt u ook panden buiten de tegel mee. Zo kan DEM die panden uitsluiten bij het zoeken naar maaiveld. Gebruik minstens de maximale zoekafstand rond een pand. Beide afstanden zijn standaard 5 m.
 

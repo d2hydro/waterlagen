@@ -244,7 +244,7 @@ Per tegel worden de landgebruiksklassen bepaald, buitendijkse codes toegekend en
 
     - Water heeft de hoogste voorrang. Het overschrijft ook gebouwen en gemaalpunten.
     - Een onopgelost BAG-pand schrijft NoData over eerder ingetekende terreinen. Later ingetekende gemaalpunten of water kunnen dit weer overschrijven.
-    - Bij overlap binnen dezelfde laag krijgt het laatst ingetekende object voorrang. Voor BGT-wegdelen bepaalt het celmiddelpunt de klasse. Bij twijfel wint de grootste bedekte oppervlakte, en bij gelijke oppervlakte de hoogste code.
+    - Bij overlap binnen dezelfde laag krijgt het laatst ingetekende object voorrang.
 
 <span id="4-gaten-aanvullen-en-controleren"></span>
 <a id="kleine-gaten-aanvullen-en-bronherkomst"></a>

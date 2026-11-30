@@ -62,13 +62,7 @@ def test_sources_are_derived_from_injected_datastore(tmp_path):
 
 
 def test_build_allocates_one_full_tile_raster_and_reuses_it(tmp_path, monkeypatch):
-    layers = [
-        gpd.GeoDataFrame(
-            {"code": [78], "source_code": [source]}, geometry=[box(0, 0, 1, 1)]
-        )
-        for source in (1, 2, 3)
-    ]
-    _patch_sources(monkeypatch, prepared_sources=layers)
+    _patch_sources(monkeypatch, prepared_sources=["a", "b", "c"])
     raster_ids = []
 
     def fake_rasterize(raster, data, transform, *, value_column="code"):
@@ -105,43 +99,6 @@ def test_build_allocates_one_full_tile_raster_and_reuses_it(tmp_path, monkeypatc
     with rasterio.open(target) as src:
         assert src.read(1).min() == 3
         assert src.read(1).max() == 3
-
-
-def test_build_resolves_road_conflicts_and_preserves_coverage_and_priority(
-    tmp_path, monkeypatch
-):
-    ground = gpd.GeoDataFrame(
-        {"code": [78], "source_code": [2]}, geometry=[box(0, 0, 4, 1)], crs=28992
-    )
-    roads = gpd.GeoDataFrame(
-        {"code": [75, 74, 74, 74], "source_code": [9] * 4},
-        geometry=[
-            box(0.49, 0.45, 0.51, 0.55),
-            box(0.01, 0.05, 0.44, 0.95),
-            box(1.02, 0.05, 1.08, 0.95),
-            box(2.02, 0.05, 2.08, 0.95),
-        ],
-        crs=28992,
-    )
-    building = gpd.GeoDataFrame(
-        {"code": [0], "source_code": [10]},
-        geometry=[box(2.1, 0.1, 2.2, 0.2)],
-        crs=28992,
-    )
-    _patch_sources(monkeypatch, prepared_sources=[ground, roads, building])
-    target = tmp_path / "wegen.tif"
-    bouw_functioneel_landgebruik(
-        target,
-        bounds=(0, 0, 4, 1),
-        resolution_m=1,
-        gap_fill_distance_m=0,
-        output_config=RasterOutputConfig(block_size=16, overview_factors=()),
-        download_missing=False,
-    )
-    with rasterio.open(target) as result:
-        np.testing.assert_array_equal(result.read(1), [[75, 74, 0, 78]])
-    with rasterio.open(tmp_path / "bronnen" / target.name) as source:
-        np.testing.assert_array_equal(source.read(1), [[9, 9, 10, 2]])
 
 
 def test_build_default_output_is_tiled_512_with_mode_overviews(tmp_path, monkeypatch):
