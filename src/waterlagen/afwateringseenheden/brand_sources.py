@@ -3,7 +3,6 @@
 import json
 import tempfile
 from dataclasses import dataclass, replace
-from hashlib import sha256
 from pathlib import Path
 
 import pyogrio
@@ -104,6 +103,10 @@ def _matching_coverage(path: Path, dataset: str, bounds: tuple | None) -> bool:
         return False
     upstream_sources = meta.get("sources", {})
     if not isinstance(upstream_sources, dict):
+        return False
+    # A culvert cache from BGT_FILE has one source. The separate culvert cache
+    # records both the mixed-geometry layer and its original archive.
+    if dataset == "bgt_duiker" and len(upstream_sources) == 1:
         return False
     for name, identity in upstream_sources.items():
         upstream = Path(name)
@@ -232,14 +235,8 @@ def _archive(
     return path
 
 
-def _explicit_bgt_file(
-    path: Path, layer: str, bounds: tuple, *, allow_empty_selection: bool = False
-) -> Path:
-    """Use a chosen BGT GeoPackage as is; it needs no cache manifest.
-
-    Warn when the feature extent does not cover the selection. Sparse layers
-    such as culverts can legitimately have no features in the selection.
-    """
+def _explicit_bgt_file(path: Path, layer: str, bounds: tuple) -> Path:
+    """Check the selected BGT surface layer and warn about partial coverage."""
     if not path.is_file():
         raise FileNotFoundError(f"BGT-bestand ontbreekt: {path}")
     if not _layer_exists(path, layer):
@@ -249,11 +246,9 @@ def _explicit_bgt_file(
         raise ValueError(f"Laag {layer} in {path} gebruikt niet het project-CRS")
     extent = box(*info["total_bounds"]) if info["total_bounds"] else None
     selection = box(*bounds)
-    if not allow_empty_selection and (
-        extent is None or not extent.intersects(selection) or extent.touches(selection)
-    ):
+    if extent is None or not extent.intersects(selection) or extent.touches(selection):
         raise ValueError(f"Laag {layer} in {path} dekt het rekengebied niet")
-    if extent is None or not extent.covers(selection):
+    if not extent.covers(selection):
         logger.warning(
             "Controleer de dekking van laag %s in %s voor %s. "
             "De objecten beslaan niet het hele rekengebied; er kunnen objecten ontbreken.",
@@ -354,33 +349,6 @@ def _prepared_source(
     return target
 
 
-def _explicit_bgt_culverts(
-    store: DataStore,
-    source: Path,
-    bounds: tuple,
-    preparation: SourcePreparation,
-    reuse_only: bool,
-) -> Path:
-    """Prepare culverts from the selected BGT file and retain its provenance."""
-    source = _explicit_bgt_file(
-        source, "bgt_kunstwerkdeel", bounds, allow_empty_selection=True
-    )
-    identity = json.dumps([_identity(source), bounds], sort_keys=True)
-    cache_key = sha256(identity.encode()).hexdigest()
-    target = (
-        store.processed_data_dir
-        / "brandlagen"
-        / "eigen"
-        / cache_key
-        / "bgt_duikers.gpkg"
-    )
-    if not _reusable(target, "bgt_duiker", "bgt_duiker", bounds):
-        _require_preparation(target, preparation, reuse_only, download=False)
-        prepare_bgt_culverts(source, target, box(*bounds))
-        _save_manifest(target, "bgt_duiker", bounds, (source,))
-    return target
-
-
 def _bgt_culverts(
     layer: Brandlaag,
     store: DataStore,
@@ -393,8 +361,8 @@ def _bgt_culverts(
     fallback = store.processed_data_dir / "brandlagen" / "openbaar" / "bgt_duikers.gpkg"
     bounds = selection.bounds
     if store.bgt_file is not None:
-        return _explicit_bgt_culverts(
-            store, store.bgt_file, bounds, preparation, reuse_only
+        logger.info(
+            "Duikers komen uit de aparte BGT-bron voor kunstwerkdelen (lijnen en vlakken)."
         )
     target = layer.required_path
     if scope is not None:
@@ -491,7 +459,8 @@ def prepare_bgt_signal_source(
     if existing_path is not None:
         if not _reusable(existing_path, "bgt_duiker", "bgt_duiker", selection.bounds):
             raise ValueError(
-                "BGT-duikerbron van bestaande run ontbreekt of is gewijzigd"
+                "BGT-duikerbron van bestaande run ontbreekt, is gewijzigd of komt uit BGT_FILE. "
+                "Kies een nieuwe --run-id."
             )
         return existing_path
     scope = area_name(area) if area is not None else None
