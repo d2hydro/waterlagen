@@ -357,7 +357,7 @@ def _normalize_sources(
             continue
         stat = path.stat()
         source = (normcase(str(path.resolve())), stat.st_mtime_ns, stat.st_size, target)
-        cache_key = sha256(repr(source).encode()).hexdigest()
+        cache_key = sha256(repr(source).encode()).hexdigest()[:16]
         copy = (
             store.ahn_cache()
             / "genormaliseerd"

@@ -218,7 +218,9 @@ def test_ahn_metadata_cache_does_not_follow_the_results_folder(tmp_path):
 
 
 def test_normalized_tiles_retain_their_archive_identity(tmp_path, monkeypatch):
-    store = DataStore(_env_file=(), data_dir=tmp_path)
+    # Exercise the full temporary raster and manifest paths on Windows.
+    source_dir = tmp_path / "brongegevens".ljust(160 - len(str(tmp_path)) - 1, "_")
+    store = DataStore(_env_file=(), data_dir=tmp_path, source_data_dir=source_dir)
     monkeypatch.setattr(productie.settings, "m_to_cm", True)
     first, second = (
         write_tile(
@@ -237,6 +239,7 @@ def test_normalized_tiles_retain_their_archive_identity(tmp_path, monkeypatch):
     first_copy = next(path for path, version in first_sources.items() if version == 4)
     second_copy = next(path for path, version in second_sources.items() if version == 4)
     assert first_copy != second_copy
+    assert len(first_copy.parent.name) == 16
     np.testing.assert_allclose(read_metres(first_copy), [1.5])
     np.testing.assert_allclose(read_metres(second_copy), [4.5])
 
