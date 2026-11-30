@@ -62,13 +62,16 @@ def publish_kilometers(monkeypatch, *, locations, names):
     monkeypatch.setattr(
         dekking,
         "required",
-        lambda geometry, product: {
-            location: location
-            for location in locations
-            if dekking.tile_geometry(product, location).intersection(geometry).area > 0
-        }
-        if product.kilometer
-        else normal_required(geometry, product),
+        lambda geometry, product: (
+            {
+                location: location
+                for location in locations
+                if dekking.tile_geometry(product, location).intersection(geometry).area
+                > 0
+            }
+            if product.kilometer
+            else normal_required(geometry, product)
+        ),
     )
 
     def publication(cache, product):

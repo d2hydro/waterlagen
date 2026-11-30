@@ -1176,6 +1176,8 @@ def test_checked_fixed_script_can_be_resaved_after_a_new_buffer_gap(
     import sys
     from pathlib import Path
 
+    project = Path(__file__).resolve().parents[1]
+    monkeypatch.syspath_prepend(str(project))
     from scripts import dem
     from tools.runscript_maken.browser_app import RunApplication
     from tools.runscript_maken.script import read_commands
@@ -1262,7 +1264,6 @@ def test_checked_fixed_script_can_be_resaved_after_a_new_buffer_gap(
         def open(self, *args):
             return tmp_path / "produceren.bat"
 
-    project = Path(__file__).parents[1]
     app = RunApplication(project, Dialogs())
     form = {
         "layers": ["dem"],

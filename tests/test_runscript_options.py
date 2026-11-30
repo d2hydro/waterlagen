@@ -109,7 +109,10 @@ def test_all_layer_cli_options_are_available_and_commands_parse(
         for flag in action.option_strings
         if flag.startswith("--")
     } - common
-    assert {option.flag for option in options.EXTRA_OPTIONS[layer]} == flags
+    manual_flags = {option.flag for option in options.EXTRA_OPTIONS[layer]}
+    # The Run Maker attaches its own coverage report for a checked DEM version.
+    generated_flags = {"ahn-coverage-report"} if layer == "dem" else set()
+    assert manual_flags | generated_flags == flags
 
     # Exercise the custom VRT here; the fixed version is mutually exclusive.
     tested = [

@@ -5,12 +5,10 @@ import re
 import shutil
 import subprocess
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-
-from waterlagen._filesystem import replace_file
 
 SIBLING_FLAGS = {"--datastore", "--ahn-coverage-report"}
 
@@ -124,7 +122,12 @@ def build_batch_script(
 
 
 def save_script(
-    script: str, path: Path, project: Path, *, start: bool = False
+    script: str,
+    path: Path,
+    project: Path,
+    *,
+    start: bool = False,
+    replace_file: Callable[[Path, Path], object] = Path.replace,
 ) -> subprocess.Popen | None:
     """Bewaar een zelfstandige runfile en start die desgewenst."""
     suffix = path.suffix.lower()

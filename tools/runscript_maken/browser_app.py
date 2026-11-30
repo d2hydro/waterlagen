@@ -6,6 +6,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
+from waterlagen._filesystem import replace_file
 from waterlagen.areas import (
     area_file_layers,
     area_from_bounds,
@@ -281,7 +282,11 @@ class RunApplication:
             commands = _window_commands(options)
             script = build_batch_script(commands, self.project, path)
             process = save_script(
-                script, path, self.project, start=bool(values.get("start"))
+                script,
+                path,
+                self.project,
+                start=bool(values.get("start")),
+                replace_file=replace_file,
             )
             return {
                 "path": str(path),

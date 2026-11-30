@@ -1,4 +1,6 @@
 # %%
+from pathlib import Path
+
 import pytest
 import rasterio
 
@@ -119,5 +121,11 @@ def test_download_ahn6_ahn_nl(ahn_dir):
         save_tiles_index=True,
     )
     assert vrt_file.exists()
-    assert vrt_file.with_name("249000_466000.tif").exists()
+    with rasterio.open(vrt_file) as dataset:
+        tiles = [Path(name) for name in dataset.files if name.lower().endswith(".tif")]
+        assert len(tiles) == 1
+        tile = tiles[0]
+        assert tile.match("AHN6_[0-9][0-9][0-9][0-9]_M_249000_466000.tif")
+        assert tile.is_file()
+        assert dataset.bounds == (249000, 466000, 250000, 467000)
     assert vrt_file.with_suffix(".gpkg").exists()
