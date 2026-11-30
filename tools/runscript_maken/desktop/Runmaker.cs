@@ -72,8 +72,7 @@ internal static class Runmaker
                 {
                     if (window.IsDisposed) return;
                     result = 1;
-                    MessageBox.Show(window, "De kaart kan niet worden geopend. Controleer of Microsoft Edge WebView2 Runtime is geïnstalleerd.\n\n" +
-                        error.Message, window.Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    Trace.TraceError("WebView2 initialiseren mislukt: " + error.Message);
                     window.Close();
                 }
             };

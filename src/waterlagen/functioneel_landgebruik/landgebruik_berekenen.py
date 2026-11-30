@@ -97,6 +97,7 @@ class FunctioneelLandgebruikSources:
     rwzi_gpkg: Path | None = None
     drinking_water_gpkg: Path | None = None
     gemalen_gpkg: Path | None = None
+    bag_index_cache: Path | None = None
 
     @classmethod
     def from_datastore(cls, data_store: DataStore) -> "FunctioneelLandgebruikSources":
@@ -111,6 +112,9 @@ class FunctioneelLandgebruikSources:
         return cls(
             bgt_gpkg=data_store.source_file("bgt", "bgt.gpkg"),
             bag_gpkg=data_store.source_file("bag", "bag-light.gpkg"),
+            bag_index_cache=data_store.source_data_dir / "bag_zoekindex"
+            if data_store.bag_file is not None
+            else None,
             brp_gpkg=data_store.source_file(
                 "brp", "brpgewaspercelen_definitief_2025.gpkg"
             ),
@@ -214,7 +218,8 @@ def _validate_sources_exist(sources: FunctioneelLandgebruikSources) -> None:
     """Raise a clear error when one or more configured source datasets are absent."""
     missing = [
         path
-        for path in sources.__dict__.values()
+        for name, path in vars(sources).items()
+        if name != "bag_index_cache"
         if path is not None and not Path(path).exists()
     ]
     if missing:
@@ -271,6 +276,7 @@ def _prepare_buildings_and_pumps(
         special_sources=special_sources,
         include_details=True,
         diagnostics=diagnostics,
+        index_cache=sources.bag_index_cache,
     )
     gemalen = []
     if sources.gemalen_gpkg is not None:

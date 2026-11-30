@@ -2,15 +2,17 @@
 
 - Eén rij per koppeling tussen pand en verblijfsobject.
 - Gedeelde verblijfsobjecten krijgen een rij voor ieder pand.
-- Bewaar de index naast de BAG; wijzig de bron niet.
+- Hergebruik een geldige index naast de BAG of in de lokale broncache.
 """
 
 import json
 import sqlite3
 import tempfile
 from contextlib import closing
+from hashlib import sha256
 from pathlib import Path
 
+from waterlagen._run_lock import cache_lock
 from waterlagen.logger import get_logger
 
 logger = get_logger(__name__)
@@ -75,20 +77,27 @@ def _write_pand_vbo_links(
     return count
 
 
-def ensure_bag_link_index(path: Path, *, layer: str = "verblijfsobject") -> Path:
+def ensure_bag_link_index(
+    path: Path,
+    *,
+    layer: str = "verblijfsobject",
+    cache: Path | None = None,
+) -> Path:
     """Maak of hergebruik de zoekindex voor pand-ID's.
 
     Parameters
     ----------
     path : pathlib.Path
-        BAG-GeoPackage; de map moet schrijfbaar zijn voor de aparte index.
+        BAG-GeoPackage.
     layer : str, optional
         Verblijfsobjectenlaag met ``pand_identificatie`` als kommagescheiden lijst.
+    cache : pathlib.Path, optional
+        Lokale map voor een nieuwe index als er naast de BAG geen geldige index ligt.
 
     Returns
     -------
     pathlib.Path
-        - SQLite-index naast het bronbestand.
+        - SQLite-index naast het bronbestand of in de lokale cache.
         - Opnieuw opgebouwd bij gewijzigd bronpad, bestandsgrootte, datum of laag.
         - Pas vervangen na validatie; gedeeld door alle workers.
     """
@@ -100,6 +109,21 @@ def ensure_bag_link_index(path: Path, *, layer: str = "verblijfsobject") -> Path
     # 1. Een actuele index kan direct worden hergebruikt door alle workers.
     if _is_current(target, fingerprint):
         return target
+    if cache is not None:
+        key = sha256(fingerprint.encode()).hexdigest()
+        target = cache / f"{path.stem}.{key}.pand_vbo.sqlite"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with cache_lock(target):
+            if not _is_current(target, fingerprint):
+                _build_index(path, layer, target, fingerprint)
+        return target
+    with cache_lock(target):
+        if not _is_current(target, fingerprint):
+            _build_index(path, layer, target, fingerprint)
+    return target
+
+
+def _build_index(path: Path, layer: str, target: Path, fingerprint: str) -> None:
     logger.info("BAG pand-VBO-index opbouwen: %s", target)
     # 2. Bouw eerst een compleet nieuw zoekbestand naast het bestaande.
     with tempfile.TemporaryDirectory(prefix=".bag_index_", dir=target.parent) as work:
@@ -119,7 +143,6 @@ def ensure_bag_link_index(path: Path, *, layer: str = "verblijfsobject") -> Path
         # 3. Alleen een complete index van een ongewijzigde bron overnemen.
         temporary.replace(target)
     logger.info("BAG pand-VBO-index gereed: %s verblijfsobjecten", count)
-    return target
 
 
 def find_vbo_fids(index_path: Path, pand_ids: list[str]) -> list[int]:

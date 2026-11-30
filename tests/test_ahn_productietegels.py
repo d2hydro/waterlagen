@@ -95,9 +95,14 @@ def test_download_uses_actual_publication_url_and_year(tmp_path, monkeypatch, ti
         monkeypatch, "dtm_05", f"https://example.invalid/planning/{planned}.tif"
     )
     publication = dekking.Publication(
-        0, "", "", frozenset({planned, name}), {name: actual_url}
+        dekking.time.time(),
+        "",
+        dekking.Product.AHN6_KM,
+        {planned: f"https://example.invalid/planning/{planned}.TIF", name: actual_url},
+        {planned: "12000_377000", name: "12000_377000"},
     )
-    monkeypatch.setattr(dekking, "refresh", lambda *args: publication)
+    monkeypatch.setattr(dekking, "refresh", lambda *args, **kwargs: publication)
+    monkeypatch.setattr(dekking, "required", lambda *args: {"12000_377000": "blad"})
     serve_tile(monkeypatch, actual_url, tile)
     paths = productie._prepare_version(store, area, SourcePreparation(), 6)
     assert paths == [store.ahn_tiles(6) / f"{name}.tif"]
@@ -108,9 +113,11 @@ def test_unpublished_ahn6_stays_unavailable_offline(tmp_path, monkeypatch):
     store = DataStore(data_dir=tmp_path)
     name = "AHN6_2025_M_12000_377000"
     area = select_tile(monkeypatch, "dtm_05", f"https://example.invalid/{name}.tif")
-    empty = dekking.Publication(0, "", "", frozenset())
-    monkeypatch.setattr(dekking, "refresh", lambda *args: empty)
-    monkeypatch.setattr(dekking, "publication", lambda cache: empty)
+    empty = dekking.Publication(
+        dekking.time.time(), "", dekking.Product.AHN6_KM, {}, {}
+    )
+    monkeypatch.setattr(dekking, "refresh", lambda *args, **kwargs: empty)
+    monkeypatch.setattr(dekking, "publication", lambda cache, product: empty)
     assert productie._prepare_version(store, area, SourcePreparation(), 6) == []
     assert (
         productie._prepare_version(store, area, SourcePreparation(offline=True), 6)
@@ -132,3 +139,36 @@ def test_offline_shared_source_reuses_local_tile(tmp_path, monkeypatch, tile):
     cached.unlink()
     with pytest.raises(FileNotFoundError, match="offline"):
         productie._prepare_version(store, area, SourcePreparation(offline=True), 4)
+
+
+def test_readonly_shared_root_uses_local_download_if_generation_folder_is_absent(
+    tmp_path, monkeypatch, tile
+):
+    shared = tmp_path / "readonly"
+    shared.mkdir()
+    store = DataStore(
+        data_dir=tmp_path,
+        ahn_data_dir=shared,
+        ahn_download_dir=tmp_path / "local",
+    )
+    url = "https://example.invalid/M_01.tif"
+    area = select_tile(monkeypatch, "url", url)
+    serve_tile(monkeypatch, url, tile)
+    from pathlib import Path
+
+    mkdir = Path.mkdir
+
+    def readonly(path, *args, **kwargs):
+        if path == shared / "AHN4":
+            raise PermissionError(path)
+        return mkdir(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "mkdir", readonly)
+    expected = store.ahn_download_dir / "AHN4/M_01.tif"
+    assert productie._prepare_version(store, area, SourcePreparation(), 4) == [expected]
+    assert productie._prepare_version(
+        store, area, SourcePreparation(offline=True), 4
+    ) == [expected]
+    store.ahn_download_dir = None
+    with pytest.raises(PermissionError, match="alleen-lezen"):
+        productie._prepare_version(store, area, SourcePreparation(), 4)

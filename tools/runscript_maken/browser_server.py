@@ -162,17 +162,35 @@ def open_browser(project: Path) -> None:
 
     desktop = None
 
+    def open_standard_browser() -> None:
+        if not webbrowser.open(server.url, new=1):
+            raise RuntimeError("De browser kon niet worden geopend.")
+
+    browser_error = None
+
     def check_closed() -> None:
-        if desktop is not None:
-            closed = desktop.poll() is not None
-        else:
-            closed = (
-                not server.active_requests and time.monotonic() - server.last_seen > 120
-            )
-        if server.closing or closed:
+        nonlocal desktop, browser_error
+        if server.closing:
             root.quit()
-        else:
-            root.after(1000, check_closed)
+            return
+        if desktop is not None:
+            code = desktop.poll()
+            if code == 0:
+                root.quit()
+                return
+            if code is not None:
+                desktop = None
+                try:
+                    open_standard_browser()
+                except (RuntimeError, OSError) as error:
+                    browser_error = error
+                    root.quit()
+                    return
+                server.last_seen = time.monotonic()
+        elif not server.active_requests and time.monotonic() - server.last_seen > 120:
+            root.quit()
+            return
+        root.after(1000, check_closed)
 
     try:
         if sys.platform == "win32":
@@ -180,19 +198,22 @@ def open_browser(project: Path) -> None:
             startup = subprocess.STARTUPINFO()
             startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
             startup.wShowWindow = 1  # SW_SHOWNORMAL
-            desktop = subprocess.Popen(
-                [
-                    Path(__file__).with_name("desktop") / "Waterlagen.Runmaker.exe",
-                    server.url,
-                ],
-                startupinfo=startup,
-            )
-        elif not webbrowser.open(server.url, new=1):
-            raise RuntimeError("De browser kon niet worden geopend.")
+            try:
+                desktop = subprocess.Popen(
+                    [
+                        Path(__file__).with_name("desktop") / "Waterlagen.Runmaker.exe",
+                        server.url,
+                    ],
+                    startupinfo=startup,
+                )
+            except OSError:
+                open_standard_browser()
+        else:
+            open_standard_browser()
         root.after(1000, check_closed)
         root.mainloop()
-        if desktop is not None and desktop.poll() not in (None, 0):
-            raise RuntimeError("Het Waterlagen-venster is met een fout gesloten.")
+        if browser_error is not None:
+            raise browser_error
     finally:
         if desktop is not None and desktop.poll() is None:
             desktop.terminate()

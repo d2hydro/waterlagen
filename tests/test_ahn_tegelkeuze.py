@@ -56,9 +56,61 @@ def write_index(store, version, sheets):
     ).to_file(cache / "ahn_dtm_05_index.gpkg", layer="tiles")
 
 
-def publish_ahn6(monkeypatch, *names):
-    published = dekking.Publication(0, "", "", frozenset(names))
-    monkeypatch.setattr(dekking, "publication", lambda cache: published)
+def publish_kilometers(monkeypatch, *, locations, names):
+    """Publish named synthetic tiles independently of the expected sheet grid."""
+    normal_required = dekking.required
+    monkeypatch.setattr(
+        dekking,
+        "required",
+        lambda geometry, product: {
+            location: location
+            for location in locations
+            if dekking.tile_geometry(product, location).intersection(geometry).area > 0
+        }
+        if product.kilometer
+        else normal_required(geometry, product),
+    )
+
+    def publication(cache, product):
+        tiles = names.get(product, ())
+        return dekking.Publication(
+            dekking.time.time(),
+            "",
+            product,
+            {tile: f"https://example.invalid/{tile}.TIF" for tile in tiles},
+            {tile: dekking.sheet_location(tile) for tile in tiles},
+        )
+
+    monkeypatch.setattr(dekking, "publication", publication)
+
+
+def write_kilometer(store, version, name, height, *, masked=False, scale=0.01, shift=0):
+    left, bottom, _, top = dekking.kilometer_bounds(dekking.sheet_location(name))
+    path = store.ahn_tiles(version) / f"{name}.tif"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    dtype, nodata = ("int16", -32768) if scale == 0.01 else ("float32", -9999)
+    values = np.full((2000, 2000), height, dtype=dtype)
+    with rasterio.Env(GDAL_TIFF_INTERNAL_MASK=True):
+        with rasterio.open(
+            path,
+            "w",
+            driver="GTiff",
+            width=2000,
+            height=2000,
+            count=1,
+            dtype=dtype,
+            crs=28992,
+            nodata=nodata,
+            transform=from_origin(left + shift, top, 0.5, 0.5),
+            compress="deflate",
+        ) as raster:
+            raster.write(values, 1)
+            raster.scales = (scale,)
+            if masked:
+                mask = np.full(values.shape, 255, dtype="uint8")
+                mask[0, 1] = 0
+                raster.write_mask(mask)
+    return path
 
 
 def read_metres(path):
@@ -67,102 +119,145 @@ def read_metres(path):
         return data.filled(np.nan)[0]
 
 
-def test_latest_skips_older_generations_under_full_ahn6_coverage(tmp_path, monkeypatch):
-    """Daniel's review: older tiles must not be prepared where AHN6 covers."""
-    store = DataStore(_env_file=(), data_dir=tmp_path)
-    name = "AHN6_2025_M_0_0"
-    write_index(store, 6, {name: (0, 2)})
-    write_tile(store.ahn_tiles(6) / f"{name}.tif", 0, [600, -32768, 602, 603])
-    publish_ahn6(monkeypatch, name)
-    # No AHN4/AHN5 index or tile exists; touching them would fail offline.
-    target = productie.prepare_ahn(
-        store,
-        box(0, 0, 2, 1),
-        tmp_path / "run" / "ahn.vrt",
-        SourcePreparation(offline=True),
-        versions=productie.LATEST_AHN,
-        include_version_raster=True,
-    )
-    np.testing.assert_allclose(read_metres(target), [6.0, np.nan, 6.02, 6.03])
-
-
-def test_older_generation_only_fills_area_outside_newer_tiles(tmp_path, monkeypatch):
-    store = DataStore(_env_file=(), data_dir=tmp_path)
-    name = "AHN6_2025_M_0_0"
-    write_index(store, 6, {name: (0, 1)})
-    write_index(store, 5, {"far": (100, 101)})
-    write_index(store, 4, {"M_01": (0, 2)})
-    write_tile(store.ahn_tiles(6) / f"{name}.tif", 0, [600, -32768])
-    write_tile(store.ahn_tiles(4) / "M_01.tif", 0, [400, 401, 402, -32768])
-    publish_ahn6(monkeypatch, name)
-
-    target = productie.prepare_ahn(
-        store,
-        box(0, 0, 2, 1),
-        tmp_path / "run" / "ahn.vrt",
-        SourcePreparation(offline=True),
-        versions=productie.LATEST_AHN,
-        include_version_raster=True,
-    )
-    # The NoData cell inside the AHN6 tile is not filled with AHN4 height 4.01.
-    np.testing.assert_allclose(read_metres(target), [6.0, np.nan, 4.02, np.nan])
-    with rasterio.open(target.with_name("ahn_versie.vrt")) as versions:
-        assert versions.nodata == 0
-        np.testing.assert_array_equal(versions.read(1)[0], [6, 0, 4, 0])
-
-
-def test_fixed_ahn6_leaves_empty_cells_unfilled(tmp_path, monkeypatch):
-    """A fixed generation needs no older indexes and leaves its NoData intact."""
-    store = DataStore(_env_file=(), data_dir=tmp_path)
-    name = "AHN6_2025_M_0_0"
-    write_index(store, 6, {name: (0, 2)})
-    write_tile(store.ahn_tiles(6) / f"{name}.tif", 0, [600, -32768, 602, 603])
-    publish_ahn6(monkeypatch, name)
-    target = productie.prepare_ahn(
-        store,
-        box(0, 0, 2, 1),
-        tmp_path / "run" / "ahn.vrt",
-        SourcePreparation(offline=True),
-        versions=(6,),
-        include_version_raster=True,
-    )
-    np.testing.assert_allclose(read_metres(target), [6.0, np.nan, 6.02, 6.03])
-
-
 @pytest.mark.parametrize("m_to_cm", [True, False])
-def test_mixed_metre_and_centimetre_tiles_form_one_mosaic(
+def test_latest_uses_disjoint_tiles_and_keeps_masked_cells(
     tmp_path, monkeypatch, m_to_cm
 ):
-    """Check the output encoding and version map for mixed height inputs."""
+    from xml.etree import ElementTree
+
     monkeypatch.setattr(productie.settings, "m_to_cm", m_to_cm)
-    shared = tmp_path / "gedeeld"
-    store = DataStore(_env_file=(), data_dir=tmp_path, ahn4_data_dir=shared)
-    name = "AHN6_2025_M_1_0"
-    write_index(store, 6, {name: (1, 2)})
-    write_index(store, 5, {"far": (100, 101)})
-    write_index(store, 4, {"M_01": (0, 1)})
-    original = write_tile(
-        shared / "M_01.tif", 0, [3.0, 3.0], dtype="float32", scale=1.0, nodata=-9999
+    share = tmp_path / "gedeeld"
+    store = DataStore(_env_file=(), data_dir=tmp_path, ahn6_data_dir=share)
+    older, newer = "AHN6_2025_M_0_0", "AHN6_2026_M_0_0"
+    ahn5_old, ahn5 = "AHN5_M_0_0", "AHN5_M_1000_0"
+    ahn4 = "AHN4_M_2000_0"
+    publish_kilometers(
+        monkeypatch,
+        locations=("0_0", "1000_0", "2000_0", "3000_0"),
+        names={
+            dekking.Product.AHN6_KM: (older, newer),
+            dekking.Product.AHN5_KM: (ahn5_old, ahn5),
+            dekking.Product.AHN4_KM: (ahn4,),
+        },
     )
+    original = write_kilometer(store, 6, newer, 6.0, scale=1.0, masked=True)
     before = hashlib.sha256(original.read_bytes()).hexdigest()
-    write_tile(store.ahn_tiles(6) / f"{name}.tif", 1, [650, 650])
-    publish_ahn6(monkeypatch, name)
+    write_kilometer(store, 5, ahn5, 500)
+    write_kilometer(store, 4, ahn4, 400)
 
     target = productie.prepare_ahn(
         store,
-        box(0, 0, 2, 1),
+        box(0, 0, 3000, 1000),
         tmp_path / "run" / "ahn.vrt",
         SourcePreparation(offline=True),
         versions=productie.LATEST_AHN,
         include_version_raster=True,
     )
-    np.testing.assert_allclose(read_metres(target), [3.0, 3.0, 6.5, 6.5])
-    with rasterio.open(target) as mosaic:
-        assert mosaic.dtypes[0] == ("int16" if m_to_cm else "float32")
-        assert mosaic.scales == ((0.01,) if m_to_cm else (1.0,))
-    with rasterio.open(target.with_name("ahn_versie.vrt")) as versions:
-        np.testing.assert_array_equal(versions.read(1)[0], [4, 4, 6, 6])
+    version_path = target.with_name("ahn_versie.vrt")
+    for vrt in (target, version_path):
+        sources = ElementTree.parse(vrt).findall("./VRTRasterBand/*[SourceFilename]")
+        assert {Path(source.findtext("SourceFilename")).name for source in sources} == {
+            name + ".tif" for name in (newer, ahn5, ahn4)
+        }
+        windows = sorted(
+            (
+                int(source.find("DstRect").get("xOff")),
+                int(source.find("DstRect").get("xSize")),
+            )
+            for source in sources
+        )
+        assert windows == [(0, 2000), (2000, 2000), (4000, 2000)]
+
+    cells = [0, 1, 1999, 2000, 3999, 4000]
+    np.testing.assert_allclose(read_metres(target)[cells], [6, np.nan, 6, 5, 5, 4])
+    with rasterio.open(target) as heights:
+        assert heights.dtypes[0] == ("int16" if m_to_cm else "float32")
+    with rasterio.open(version_path) as versions:
+        assert versions.read(1)[0, cells].tolist() == [6, 0, 6, 5, 5, 4]
     assert hashlib.sha256(original.read_bytes()).hexdigest() == before
+
+
+def test_latest_offline_uses_last_publication_and_requires_chosen_local_file(
+    tmp_path, monkeypatch
+):
+    store = DataStore(_env_file=(), data_dir=tmp_path)
+    ahn5 = "AHN5_M_0_0"
+    names = {
+        dekking.Product.AHN6_KM: ("AHN6_2026_M_1000_0",),
+        dekking.Product.AHN5_KM: (ahn5,),
+    }
+    publish_kilometers(monkeypatch, locations=("0_0",), names=names)
+    write_kilometer(store, 5, ahn5, 500)
+    target = tmp_path / "run" / "ahn.vrt"
+    args = (store, box(0, 0, 1000, 1000), target, SourcePreparation(offline=True))
+    productie.prepare_ahn(
+        *args, versions=productie.LATEST_AHN, include_version_raster=True
+    )
+    assert read_metres(target)[0] == 5
+    with rasterio.open(target.with_name("ahn_versie.vrt")) as versions:
+        assert versions.read(1)[0, 0] == 5
+
+    ahn6 = "AHN6_2026_M_0_0"
+    names[dekking.Product.AHN6_KM] = (ahn6,)
+    with pytest.raises(FileNotFoundError, match=ahn6):
+        productie.prepare_ahn(
+            *args, versions=productie.LATEST_AHN, include_version_raster=True
+        )
+
+
+def test_latest_requires_all_sheets_before_tile_download(tmp_path, monkeypatch):
+    locations = tuple(f"{i * 1000}_0" for i in range(10))
+    names = {
+        dekking.Product.AHN6_KM: tuple(
+            f"AHN6_2026_M_{location}" for location in locations[:-1]
+        )
+    }
+    publish_kilometers(monkeypatch, locations=locations, names=names)
+    monkeypatch.setattr(
+        productie,
+        "_prepare_tiles",
+        lambda *a, **k: pytest.fail("tile preparation begun"),
+    )
+    store = DataStore(_env_file=(), data_dir=tmp_path)
+    target = tmp_path / "run" / "ahn.vrt"
+    with pytest.raises(ValueError, match="9000_0"):
+        productie.prepare_ahn(
+            store,
+            box(0, 0, 10000, 1000),
+            target,
+            SourcePreparation(offline=True),
+            versions=productie.LATEST_AHN,
+        )
+    assert not target.parent.exists()
+
+    names.clear()
+    with pytest.raises(ValueError, match="0_0.*9000_0"):
+        productie.prepare_ahn(
+            store,
+            box(0, 0, 10000, 1000),
+            target,
+            SourcePreparation(offline=True),
+            versions=productie.LATEST_AHN,
+        )
+
+
+def test_shifted_kilometer_raster_is_rejected_before_mosaic(tmp_path, monkeypatch):
+    store = DataStore(_env_file=(), data_dir=tmp_path)
+    name = "AHN6_2026_M_0_0"
+    publish_kilometers(
+        monkeypatch, locations=("0_0",), names={dekking.Product.AHN6_KM: (name,)}
+    )
+    write_kilometer(store, 6, name, 600, shift=0.5)
+    target = tmp_path / "run" / "ahn.vrt"
+    with pytest.raises(ValueError, match="onjuiste RD-kilometergrenzen"):
+        productie.prepare_ahn(
+            store,
+            box(0, 0, 1000, 1000),
+            target,
+            SourcePreparation(offline=True),
+            versions=productie.LATEST_AHN,
+        )
+    assert not target.parent.exists()
 
 
 def test_unreachable_shared_folder_uses_local_download(tmp_path, monkeypatch):
@@ -257,7 +352,64 @@ def test_dem_refuses_to_resume_with_the_previous_ahn_selection(tmp_path, monkeyp
         workflow.main(**options)
     manifest = store.processed_data_dir / "dem" / area.value / "bronproef" / "run.json"
     saved = json.loads(manifest.read_text(encoding="utf-8"))
-    saved["parameters"]["workflow_version"] = 6
+    saved["parameters"].pop("ahn_sheet_layout")
     manifest.write_text(json.dumps(saved), encoding="utf-8")
     with pytest.raises(ValueError, match="andere instellingen"):
         workflow.main(**options, resume=True)
+
+
+def test_two_processes_share_normalized_cache_after_interrupted_writer(
+    tmp_path, monkeypatch
+):
+    import subprocess
+    import sys
+
+    store = DataStore(_env_file=(), data_dir=tmp_path)
+    monkeypatch.setattr(productie.settings, "m_to_cm", True)
+    old = write_tile(
+        tmp_path / "orig.tif", 0, [3], dtype="float32", scale=1, nodata=-9999
+    )
+    newer = write_tile(tmp_path / "new.tif", 1, [600])
+    original = old.read_bytes()
+    real_write = productie._write_normalized
+
+    def interrupted(*args):
+        real_write(*args)
+        raise RuntimeError("writer stopped before manifest")
+
+    monkeypatch.setattr(productie, "_write_normalized", interrupted)
+    with pytest.raises(RuntimeError, match="before manifest"):
+        productie._normalize_sources(store, {old: 4, newer: 6})
+    assert not list(store.ahn_cache().rglob("*.inputs.json"))
+
+    code = """
+from pathlib import Path
+import sys
+from waterlagen.ahn import productie
+from waterlagen.datastore import DataStore
+root = Path(sys.argv[1])
+store = DataStore(_env_file=(), data_dir=root)
+productie.settings.m_to_cm = True
+sources = productie._normalize_sources(store, {root/'orig.tif': 4, root/'new.tif': 6})
+productie._mosaic(root / sys.argv[2] / 'ahn.vrt', sources)
+"""
+    processes = [
+        subprocess.Popen(
+            [sys.executable, "-c", code, str(tmp_path), run],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        for run in ("run-a", "run-b")
+    ]
+    for process in processes:
+        stdout, stderr = process.communicate(timeout=30)
+        assert not process.returncode, stdout + stderr
+    for run in ("run-a", "run-b"):
+        np.testing.assert_allclose(
+            read_metres(tmp_path / run / "ahn.vrt"), [3, np.nan, 6]
+        )
+        with rasterio.open(tmp_path / run / "ahn_versie.vrt") as raster:
+            assert raster.read(1)[0].tolist() == [4, 0, 6]
+    assert len(list(store.ahn_cache().rglob("*.inputs.json"))) == 1
+    assert old.read_bytes() == original

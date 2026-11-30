@@ -8,6 +8,11 @@ import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from tempfile import NamedTemporaryFile
+
+from waterlagen._filesystem import replace_file
+
+SIBLING_FLAGS = {"--datastore", "--ahn-coverage-report"}
 
 
 @dataclass(frozen=True)
@@ -98,11 +103,12 @@ def build_batch_script(
     for command in commands:
         words = read_commands(command.removeprefix("& "))[0]
         encoded = [_batch_argument(word) for word in words]
-        if path is not None and "--datastore" in words:
-            index = words.index("--datastore") + 1
-            profile = Path(words[index]).resolve()
-            if profile.parent == path.parent.resolve():
-                encoded[index] = '"%~dp0' + profile.name.replace("%", "%%") + '"'
+        if path is not None:
+            for flag in SIBLING_FLAGS.intersection(words):
+                index = words.index(flag) + 1
+                sibling = Path(words[index]).resolve()
+                if sibling.parent == path.parent.resolve():
+                    encoded[index] = '"%~dp0' + sibling.name.replace("%", "%%") + '"'
         lines.append(" ".join(encoded))
         lines.append("if errorlevel 1 goto einde")
     lines.extend(
@@ -126,7 +132,13 @@ def save_script(
         raise ValueError("Sla het runscript op met de extensie .bat of .ps1.")
     # PowerShell gebruikt een BOM; BAT schakelt zelf naar UTF-8.
     encoding = "utf-8" if suffix == ".bat" else "utf-8-sig"
-    path.write_text(script, encoding=encoding)
+    with NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+        temporary = Path(stream.name)
+    try:
+        temporary.write_text(script, encoding=encoding)
+        replace_file(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
     if not start:
         return None
     try:
@@ -255,14 +267,15 @@ def read_batch_commands(text: str) -> list[list[str]]:
                 )
             word = match.group("word")
             if (
-                words[-1:] == ["--datastore"]
+                words
+                and words[-1] in SIBLING_FLAGS
                 and word.startswith('"%~dp0')
                 and word.endswith('"')
             ):
                 word = '"' + word[6:]
                 value = _read_batch_word(word)
                 if Path(value).name != value:
-                    raise ValueError("Ongeldige datastore naast het runscript.")
+                    raise ValueError("Ongeldig bestandspad naast het runscript.")
                 words.append("%~dp0" + value)
             else:
                 words.append(_read_batch_word(word))

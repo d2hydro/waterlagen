@@ -98,6 +98,8 @@ class RunSettings:
     output_root: Path | None = None
     datastore_file: Path | None = None
     download_root: Path | None = None
+    offline: bool = False
+    ahn_coverage_report: Path | None = None
 
     @property
     def results_directory(self) -> Path:
@@ -149,6 +151,19 @@ def _validate(options: RunSettings) -> None:
         raise ValueError("Workers moet minstens 1 zijn.")
     if options.refresh_sources and (options.resume or options.overwrite):
         raise ValueError("Bronnen opnieuw ophalen vereist een nieuwe run.")
+    if options.refresh_sources and options.offline:
+        raise ValueError("Kies offline werken of bronnen opnieuw ophalen.")
+    if (
+        options.ahn_coverage_report is not None
+        and "dem" in options.layers
+        and not any(
+            item.layer == "dem"
+            and item.flag == "ahn-version"
+            and item.value in {"4", "5", "6"}
+            for item in options.extra_options
+        )
+    ):
+        raise ValueError("Een AHN-dekkingsrapport vereist een vaste AHN-versie.")
     for layer in options.layers:
         extra_arguments(
             layer,
@@ -251,6 +266,8 @@ def _layer_flags(layer: str, options: RunSettings, *, resume: bool) -> list[str 
         for item in options.extra_options
     ):
         arguments.extend(["--ahn-version", "latest"])
+    if layer == "dem" and options.ahn_coverage_report is not None:
+        arguments.extend(["--ahn-coverage-report", options.ahn_coverage_report])
     if options.output_root is not None:
         arguments.extend(["--output-root", options.output_root.resolve()])
     if layer in WORKER_LAYERS:
@@ -259,6 +276,8 @@ def _layer_flags(layer: str, options: RunSettings, *, resume: bool) -> list[str 
         arguments.append("--resume")
     if options.refresh_sources:
         arguments.append("--refresh-sources")
+    if options.offline:
+        arguments.append("--offline")
     if options.overwrite:
         arguments.append("--overwrite")
     if options.debug:

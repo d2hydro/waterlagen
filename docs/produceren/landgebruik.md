@@ -5,7 +5,7 @@ editorial_status: ai
 # Functioneel landgebruik produceren
 
 
-Kies **Functioneel landgebruik** in de [Run Maker](index.md). Ook voor een klein gebied kunnen landelijke bronbestanden nodig zijn. Zorg dat de BAG-bronmap schrijfbaar is voor de pandindex.
+Kies **Functioneel landgebruik** in de [Run Maker](index.md). Ook voor een klein gebied kunnen landelijke bronbestanden nodig zijn. Bij een ingesteld `BAG_FILE` wordt een geldige zoekindex naast de BAG hergebruikt. Zo nodig wordt de index in `source_data/bag_zoekindex/` opgebouwd. De gedeelde BAG-map mag alleen-lezen zijn.
 
 ??? info "Een eigen BGT-bestand kiezen of buurpanden meenemen?"
 

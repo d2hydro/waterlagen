@@ -1676,6 +1676,7 @@ body {
 #run-map-preview .results-folder button { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; }
 #run-map-preview #rm-output-browse svg { order: -1; width: 16px; height: 16px; }
 #run-map-preview .results-folder output { flex-basis: 100%; overflow-wrap: anywhere; font-size: 12px; color: var(--sub); }
+#run-map-preview #rm-ahn-result-notice { flex-basis: 100%; font-size: 12px; overflow-wrap: anywhere; }
 #run-map-preview .run-caption { display: flex; align-items: center; gap: 3px; }
 #run-map-preview .execution-fields .run-caption { font-size: 13px; color: var(--sub); }
 #run-map-preview .run-field > p {

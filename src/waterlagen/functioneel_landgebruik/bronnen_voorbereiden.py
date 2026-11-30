@@ -565,6 +565,7 @@ def prepare_bag(
     table: LanduseTable | None = None,
     special_sources: SpecialBuildingSources | None = None,
     diagnostics: LanduseDiagnostics | None = None,
+    index_cache: Path | None = None,
 ) -> gpd.GeoDataFrame:
     """Prepare BAG using the same five steps as the control workflow.
 
@@ -591,6 +592,8 @@ def prepare_bag(
     diagnostics : LanduseDiagnostics, optional
         Bewaar afgewezen pandstatussen. Open klassen worden in de rasterbouw
         pas na de bijzondere gebouwen en gemaalkoppeling verzameld.
+    index_cache : pathlib.Path, optional
+        Lokale opslag voor een nieuwe BAG-zoekindex.
 
     Returns
     -------
@@ -607,6 +610,7 @@ def prepare_bag(
         pand_layer=pand_layer,
         verblijfsobject_layer=verblijfsobject_layer,
         bounds=bounds,
+        index_cache=index_cache,
     )
     # 2-6. Dezelfde stappen als in het controlescript, inclusief open keuzes.
     classes = classify_bag_panden(

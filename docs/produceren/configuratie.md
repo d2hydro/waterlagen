@@ -14,6 +14,8 @@ Open **Datastore kiezen** en kies een `.datastore`. Controleer de paden, wijzig 
 
 ```text
 DATA_DIR=./data
+SOURCE_DATA_DIR=${DATA_DIR}/source_data
+FUNCTIONEEL_LANDGEBRUIK_DATA_DIR=//server/archief/functioneel_landgebruik
 AHN_DATA_DIR=E:/Hoogtedata/AHN
 AHN4_DATA_DIR=P:/Archief/AHN4/dtm_05
 TOP10NL_FILE=P:/Basisdata/mijn_top10nl.gpkg
@@ -24,6 +26,8 @@ TOP10NL_FILE=P:/Basisdata/mijn_top10nl.gpkg
 Paden kunnen ook als omgevingsvariabele worden gezet, bijvoorbeeld `AHN_DATA_DIR`. Een relatief pad geldt dan vanaf de werkmap. Met een gekozen datastorebestand gelden alleen de paden uit dat bestand.
 
 Onder **Basisbronnen** kies je per bron de opslagmap. Klap **AHN** open voor de tegelmappen van AHN6, AHN5 en AHN4. Klap **BAG**, **BGT**, **BRP** of **TOP10NL** open om een eigen GeoPackage te kiezen. **Resultatenmap kiezen…** bij de runnaam geldt voor één run.
+
+Onder **Opslag ? Landgebruikarchief** kun je bestaande landgebruikruns aanwijzen. Een nieuwe DEM-run zoekt eerst in dit archief en daarna in de actieve resultatenmap. Als landgebruik automatisch wordt berekend, komt de nieuwe run in de actieve resultatenmap. Bij hervatten blijft de vastgelegde landgebruikrun gekoppeld. [DEM produceren](dem.md)
 
 ## Productiemappen
 

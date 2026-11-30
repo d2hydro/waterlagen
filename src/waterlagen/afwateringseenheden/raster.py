@@ -538,8 +538,7 @@ def prepare_watersysteem_rasters(
         Physical burn depth in metres. Primary hydroobjects are lowered by two
         times this value and secondary hydroobjects by one times this value.
     ahn_vrt_path : Path, optional
-        AHN source VRT. Defaults to ``datastore.ahn_dir / 'dtm_05' /
-        'dtm_05.vrt'``.
+        AHN source VRT. Defaults to the configured AHN4 DTM VRT.
     watersysteem_path : Path, optional
         GeoPackage containing ``hydroobject_primair``,
         ``hydroobject_secundair``, and ``hydroobject_segment``. Defaults to
@@ -589,7 +588,7 @@ def prepare_watersysteem_rasters(
     _validate_dem_resampling(dem_resampling)
     data_store = data_store or default_datastore
     grid = _grid_for_square(ruimtelijk_vierkant, resolution_m=resolution_m)
-    ahn_vrt_path = Path(ahn_vrt_path or data_store.ahn_dir / "dtm_05" / "dtm_05.vrt")
+    ahn_vrt_path = Path(ahn_vrt_path or data_store.ahn_vrt())
     watersysteem_path = Path(
         watersysteem_path or data_store.afwateringseenheden_path / "watersysteem.gpkg"
     )

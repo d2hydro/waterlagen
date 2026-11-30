@@ -199,6 +199,10 @@
                     </details>
                     <button id="rm-ahn-result" type="button">AHN-resultaat bekijken</button>
                     <output id="rm-output-path" aria-label="Resultatenmap"></output>
+                    <div id="rm-ahn-result-notice" hidden>
+                      <span id="rm-ahn-result-error" role="alert"></span>
+                      <button id="rm-ahn-result-dismiss" type="button" aria-label="Melding sluiten">Sluiten</button>
+                    </div>
                   </div>
                   <p id="rm-run-name-help" hidden>De naam van de uitvoermap voor deze run. Gebruik dezelfde naam om een bestaande run te hervatten.</p>
                 </div>
@@ -215,6 +219,7 @@
                 >
               </div>
               <div class="checks">
+                <label><input id="rm-offline" type="checkbox" /> Offline werken</label>
                 <div class="run-field">
                   <div class="run-caption"><label><input id="rm-refresh" type="checkbox" /> Bronnen opnieuw ophalen</label><button class="info" type="button" aria-label="Uitleg over bronnen opnieuw ophalen" aria-controls="rm-refresh-help" aria-expanded="false"></button></div>
                   <p id="rm-refresh-help" hidden>Haal de brongegevens opnieuw op voor een nieuwe run. Dit kan extra downloadtijd kosten.</p>

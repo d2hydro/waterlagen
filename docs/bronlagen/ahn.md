@@ -20,12 +20,9 @@ Voor het **terreinmodel (DTM)** vermeldt het Nationaal Georegister de **stuurgro
 
 ## Dataset of service
 
-De kaartbladindex bepaalt welke rastertegels voor een gebied worden gedownload.
-Downloads zijn mogelijk voor AHN3 tot en met AHN6. AHN4 komt van PDOK, AHN3,
-AHN5 en AHN6 van AHN.nl. AHN3 tot en met AHN5 gebruiken kaartbladen van
-6,25 × 5 km; AHN6 gebruikt kilometerbladen en een publicatielijst die
-aangeeft welke bladen al beschikbaar zijn. De gekozen versie, het model en de
-resolutie bepalen de bronbestanden.
+Voor maaiveldhoogtes op 0,5 m zijn AHN4 en AHN5 beschikbaar als TOP-kaartbladen van 5 ? 6,25 km en als kilometerbladen van 1 ? 1 km. De AHN4- en AHN5-kilometerproducten zijn opnieuw afgeleid uit de puntenwolk. AHN6 verschijnt per kilometerblad, met het opnamejaar in de bestandsnaam. Alleen de in de publicatielijst vermelde bladen zijn beschikbaar voor download.
+
+Vaste AHN4-productie gebruikt de TOP-kaartbladen van PDOK. Vaste AHN5-productie gebruikt de TOP-kaartbladen van AHN.nl. AHN6 en de generatiekeuze per kilometerblad gebruiken de kilometerproducten van AHN.nl.
 
 ## Gebruik in Waterlagen
 
@@ -38,4 +35,7 @@ AHN is invoer voor [DEM (WSWO)](../bewerkte-lagen/dem.md) en
 - [AHN4-kaartbladindex van PDOK](https://service.pdok.nl/rws/ahn/atom/downloads/dtm_05m/kaartbladindex.json)
 - [AHN-bladwijzer voor AHN3–AHN5](https://basisdata.nl/hwh-ahn/AUX/bladwijzer.gpkg)
 - [AHN6-bladwijzer](https://basisdata.nl/hwh-ahn/AUX/bladwijzer_AHN6.gpkg)
-- [AHN6-publicatielijst](https://basisdata.nl/hwh-portal/20230609_tmp/links/nationaal/Nederland/AHN6_KM_DTM05.json)
+- [AHN5-publicatielijst voor TOP-kaartbladen](https://basisdata.nl/hwh-portal/20230609_tmp/links/nationaal/Nederland/AHN5_DTM05.json)
+- [AHN4-publicatielijst voor kilometerbladen](https://basisdata.nl/hwh-portal/20230609_tmp/links/nationaal/Nederland/AHN4_KM_DTM05.json)
+- [AHN5-publicatielijst voor kilometerbladen](https://basisdata.nl/hwh-portal/20230609_tmp/links/nationaal/Nederland/AHN5_KM_DTM05.json)
+- [AHN6-publicatielijst voor kilometerbladen](https://basisdata.nl/hwh-portal/20230609_tmp/links/nationaal/Nederland/AHN6_KM_DTM05.json)

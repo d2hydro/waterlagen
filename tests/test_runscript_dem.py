@@ -6,6 +6,7 @@ from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
+from waterlagen.datastore import DataStore
 from waterlagen.dem import inputs
 from test_runscript_maken import generator
 
@@ -25,7 +26,7 @@ def options():
 
 @pytest.fixture
 def store(tmp_path, monkeypatch):
-    result = SimpleNamespace(processed_data_dir=tmp_path)
+    result = DataStore(_env_file=(), processed_data_dir=tmp_path)
     monkeypatch.setattr(preview, "DataStore", lambda: result)
     return result
 

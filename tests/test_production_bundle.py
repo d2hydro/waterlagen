@@ -271,3 +271,22 @@ def test_failed_artifact_replacement_keeps_the_previous_pair(
     else:
         assert not archive.exists()
         assert not standalone.exists()
+
+
+def test_compiled_runmaker_is_the_host_in_the_bundle(tmp_path, monkeypatch):
+    def local_lock(command, *, cwd, check):
+        (cwd / "pixi.lock").write_text(public_lock("2026.11.1"))
+
+    monkeypatch.setattr(builder.subprocess, "run", local_lock)
+    host = tmp_path / "compiled-runmaker.exe"
+    host.write_bytes(b"clean build")
+    archive_path = builder.build_bundle(
+        "2026.11.1", tmp_path / "bundle", runmaker_exe=host
+    )
+    with ZipFile(archive_path) as archive:
+        assert archive.read(builder.RUNMAKER_EXE) == host.read_bytes()
+        metadata = json.loads(archive.read("productiepakket.json"))
+        assert (
+            metadata["files"][builder.RUNMAKER_EXE]
+            == hashlib.sha256(host.read_bytes()).hexdigest()
+        )

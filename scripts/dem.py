@@ -40,6 +40,11 @@ def cli() -> None:
         help="Nieuwste generatie per tegel of vaste AHN-versie",
     )
     parser.add_argument(
+        "--ahn-coverage-report",
+        type=Path,
+        help="Gecontroleerde dekking voor een vaste AHN-versie",
+    )
+    parser.add_argument(
         "--building-workers", type=positive_int, help="Werkprocessen voor gebouwhoogten"
     )
     defaults = DemConfig()

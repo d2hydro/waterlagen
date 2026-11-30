@@ -8,7 +8,7 @@ from queue import Empty, Queue
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
-from waterlagen_paths import ahn_tile_directory
+from waterlagen_paths import ahn_tile_directory, profile_path, resolve_profile_values
 
 from dotenv import dotenv_values, set_key, unset_key
 
@@ -33,6 +33,7 @@ LABELS = {
     "DATA_DIR": "Basismap",
     "SOURCE_DATA_DIR": "Brongegevens",
     "PROCESSED_DATA_DIR": "Resultaten",
+    "FUNCTIONEEL_LANDGEBRUIK_DATA_DIR": "Landgebruikarchief",
     "AHN_DATA_DIR": "AHN-hoofdmap",
     **{f"AHN{v}_DATA_DIR": f"    AHN{v} · tegels" for v in (6, 5, 4)},
     **{name.upper() + "_DATA_DIR": label for label, name in SOURCES.items()},
@@ -45,15 +46,12 @@ LABELS = {
 
 def profile_paths(path: Path, values: dict) -> dict[str, Path]:
     """Toon de effectieve paden ten opzichte van het datastorebestand."""
+    values = resolve_profile_values(values, {"DATA_DIR": "./data"})
 
     def get(key: str, default: Path) -> Path:
-        return (
-            Path(os.path.abspath(path.parent / values[key]))
-            if values.get(key)
-            else default
-        )
+        return profile_path(path, values[key]) if values.get(key) else default
 
-    base = get("DATA_DIR", path.parent / "data")
+    base = get("DATA_DIR", profile_path(path, "data"))
     sources = get("SOURCE_DATA_DIR", base / "source_data")
     ahn = get("AHN_DATA_DIR", sources / "ahn")
     result = {
@@ -62,6 +60,10 @@ def profile_paths(path: Path, values: dict) -> dict[str, Path]:
         "PROCESSED_DATA_DIR": get("PROCESSED_DATA_DIR", base / "processed_data"),
         "AHN_DATA_DIR": ahn,
     }
+    result["FUNCTIONEEL_LANDGEBRUIK_DATA_DIR"] = get(
+        "FUNCTIONEEL_LANDGEBRUIK_DATA_DIR",
+        result["PROCESSED_DATA_DIR"] / "functioneel_landgebruik",
+    )
     for version in (6, 5, 4):
         key = f"AHN{version}_DATA_DIR"
         folder = ahn_tile_directory(
@@ -81,6 +83,19 @@ def profile_paths(path: Path, values: dict) -> dict[str, Path]:
     result["TOP10NL_FILE"] = get(
         "TOP10NL_FILE", result["TOP10NL_DATA_DIR"] / "top10nl_Compleet.gpkg"
     )
+    return result
+
+
+def relocated_profile_values(source: Path, target: Path, values: dict) -> dict:
+    """Behoud de effectieve opslaglocaties bij opslaan in een andere map."""
+    if source.parent == target.parent:
+        return values.copy()
+    effective = profile_paths(source, values)
+    result = values.copy()
+    for key in LABELS.keys() & values.keys():
+        if values[key]:
+            result[key] = effective[key].as_posix()
+    result["DATA_DIR"] = effective["DATA_DIR"].as_posix()
     return result
 
 
@@ -294,7 +309,12 @@ def choose_profile(project: Path) -> Path | None:
             row += 1
 
         section("Opslag")
-        for key in ("DATA_DIR", "SOURCE_DATA_DIR", "PROCESSED_DATA_DIR"):
+        for key in (
+            "DATA_DIR",
+            "SOURCE_DATA_DIR",
+            "PROCESSED_DATA_DIR",
+            "FUNCTIONEEL_LANDGEBRUIK_DATA_DIR",
+        ):
             add(key)
         section("Basisbronnen")
         for label, name in sorted({"AHN": "ahn", **SOURCES}.items()):
@@ -406,16 +426,7 @@ def choose_profile(project: Path) -> Path | None:
                 return False
             target = Path(selected)
         try:
-            values = state["values"].copy()
-            if target.parent != state["path"].parent:
-                for key in LABELS.keys() & values.keys():
-                    if values[key] and not Path(values[key]).is_absolute():
-                        values[key] = str(
-                            (state["path"].parent / values[key]).resolve()
-                        )
-                values.setdefault(
-                    "DATA_DIR", str(profile_paths(state["path"], values)["DATA_DIR"])
-                )
+            values = relocated_profile_values(state["path"], target, state["values"])
             if (
                 target == state["path"]
                 and target.is_file()

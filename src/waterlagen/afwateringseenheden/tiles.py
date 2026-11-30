@@ -1140,7 +1140,7 @@ def calculate_afwateringseenheden_tiles(
         origin_y=origin_y,
     )
     data_store = data_store or default_datastore
-    ahn_vrt_path = Path(ahn_vrt_path or data_store.ahn_dir / "dtm_05" / "dtm_05.vrt")
+    ahn_vrt_path = Path(ahn_vrt_path or data_store.ahn_vrt())
     watersysteem_path = Path(
         watersysteem_path or data_store.afwateringseenheden_path / "watersysteem.gpkg"
     )

@@ -13,6 +13,7 @@ from rasterio.features import geometry_mask
 from rasterio.windows import bounds as window_bounds
 from shapely.prepared import prep
 from shapely.geometry import box
+from shapely.geometry.base import BaseGeometry
 from shapely.ops import unary_union
 from tqdm.auto import tqdm
 
@@ -25,6 +26,7 @@ from waterlagen.administratieve_gebieden import (
     bestuurlijke_gebieden_path,
 )
 from waterlagen.ahn import dekking
+from waterlagen.ahn.dekkingsrapport import CoverageReport, read_report, required_digest
 from waterlagen.ahn.productie import (
     AHNVersion,
     LATEST_AHN,
@@ -56,6 +58,7 @@ def main(
     output_root: Path | None = None,
     ahn_vrt: Path | None = None,
     ahn_version: AHNVersion | None = None,
+    ahn_coverage_report: Path | None = None,
     workers: int | None = None,
     building_workers: int | None = None,
     config: DemConfig | None = None,
@@ -84,6 +87,9 @@ def main(
         NAP. Otherwise use the newest published AHN tile for each location.
     ahn_version : {4, 5, 6}, optional
         Pin the run to one AHN version. Cannot be combined with ahn_vrt.
+    ahn_coverage_report : pathlib.Path, optional
+        Fixed-product coverage accepted with the script. Newly missing sheets
+        stop source preparation until the updated coverage is accepted.
     workers, building_workers : int, optional
         Override configured counts for tile and building processes.
     config : DemConfig, optional
@@ -107,15 +113,30 @@ def main(
         raise ValueError("De AHN-versie moet 4, 5 of 6 zijn")
     if ahn_version is not None and ahn_vrt is not None:
         raise ValueError("Kies een AHN-versie of een eigen VRT")
+    if ahn_coverage_report is not None and ahn_version is None:
+        raise ValueError("Een AHN-dekkingsrapport vereist een vaste AHN-versie.")
+    accepted = (
+        read_report(ahn_coverage_report) if ahn_coverage_report is not None else None
+    )
     versions = LATEST_AHN if ahn_version is None else (ahn_version,)
     store = data_store or DataStore()
+    results = output_root or store.processed_data_dir
+    config = config or DemConfig()
+    scope = area_name(area)
+    if run_id is not None and ahn_version is not None and not (resume or overwrite):
+        _show_pending_failure(
+            results,
+            scope,
+            run_id,
+            area,
+            store,
+            config,
+            ahn_version,
+            landuse_run,
+            accepted,
+        )
     validate_run_target(
-        output_root or store.processed_data_dir,
-        "dem",
-        area_name(area),
-        run_id,
-        resume=resume,
-        overwrite=overwrite,
+        results, "dem", scope, run_id, resume=resume, overwrite=overwrite
     )
     preparation = source_options(
         preparation,
@@ -125,41 +146,33 @@ def main(
         overwrite=overwrite,
     )
     area = resolve_area(area, store, preparation)
-    config = config or DemConfig()
+    if accepted is not None and (
+        ahn_version is None
+        or accepted.product != dekking.FIXED[ahn_version]
+        or accepted.area != area.identity
+    ):
+        raise ValueError(
+            "Het AHN-dekkingsrapport hoort bij een ander gebied of AHN-product."
+        )
     workers = resolve_workers(workers, settings.dem_workers)
     building_workers = resolve_workers(building_workers, settings.dem_building_workers)
+    parameters = dem_parameters(area, config, landuse_run, ahn_vrt, ahn_version)
+    if ahn_version is not None and run_id is not None and (resume or overwrite):
+        run_path = results / "dem" / area.value / run_id
+        if has_source_mosaic(run_path):
+            stored = json.loads((run_path / "run.json").read_text(encoding="utf-8"))
+            if stored.get("parameters") == parameters:
+                _verify_pinned_report(stored, accepted)
     with production_run(
-        output_root or store.processed_data_dir,
+        results,
         "dem",
         area.value,
         run_id=run_id,
         resume=resume,
         overwrite=overwrite,
-        parameters={
-            "workflow_version": 4 if ahn_vrt else 5,
-            **(
-                {"datastore": os.environ["WATERLAGEN_DATASTORE"]}
-                if os.getenv("WATERLAGEN_DATASTORE")
-                else {}
-            ),
-            **({} if ahn_vrt else {"ahn_versions": list(versions)}),
-            "area": area.identity,
-            "config": json.loads(json.dumps(asdict(config))),
-            "landuse_override": str(landuse_run.resolve()) if landuse_run else None,
-            "ahn_override": str(ahn_vrt.resolve()) if ahn_vrt else None,
-        },
+        parameters=parameters,
     ) as run:
         logger = get_logger(__name__)
-        if ahn_version is not None and not (
-            resume and (run.path / "input/ahn_versie.vrt").exists()
-        ):
-            dekking.check_version(
-                area.geometry,
-                area.crs,
-                ahn_version,
-                store.ahn_cache(),
-                offline=preparation.offline,
-            )
         dependency = resolve_landuse(
             store,
             run,
@@ -202,14 +215,35 @@ def main(
             # Keep a pinned VRT on resume; download_ahn validates/reuses its cache.
             ahn_vrt = run.path / "input" / "ahn.vrt"
             version_vrt = ahn_vrt.with_name("ahn_versie.vrt")
+            if ahn_version is not None and has_source_mosaic(run.path):
+                _verify_pinned_report(run.metadata, accepted)
             if not ahn_vrt.exists() or not version_vrt.exists():
+                search_area = _ahn_search_area(
+                    selected, paths, config, dependency.resolution_m
+                )
+                fixed_coverage = None
+                if ahn_version is not None:
+                    fixed_coverage = _check_fixed_coverage(
+                        run,
+                        store,
+                        area,
+                        search_area,
+                        ahn_version,
+                        preparation,
+                        accepted,
+                    )
                 prepare_ahn(
                     store,
-                    _ahn_search_area(selected, paths, config, dependency.resolution_m),
+                    search_area,
                     ahn_vrt,
                     preparation,
                     versions=versions,
                     include_version_raster=True,
+                    **(
+                        {"fixed_coverage": fixed_coverage}
+                        if fixed_coverage is not None
+                        else {}
+                    ),
                 )
         ensure_land_boundary(store, preparation)
         result = bouw_dem_tiles(
@@ -235,6 +269,162 @@ def main(
             _write_ahn_summary(run, counts, ahn_version, folders)
         logger.info("DEM %s voltooid: identieke VRT/COG-pixels", area)
         return result
+
+
+def dem_parameters(
+    area: ProductionArea,
+    config: DemConfig,
+    landuse_run: Path | None,
+    ahn_vrt: Path | None,
+    ahn_version: AHNVersion | None,
+) -> dict[str, object]:
+    """Match the persisted DEM inputs when looking up a failed coverage check."""
+    versions = LATEST_AHN if ahn_version is None else (ahn_version,)
+    return {
+        "workflow_version": 4 if ahn_vrt else 5,
+        **(
+            {"ahn_sheet_layout": "kilometer"}
+            if ahn_vrt is None and ahn_version is None
+            else {}
+        ),
+        **(
+            {"datastore": os.environ["WATERLAGEN_DATASTORE"]}
+            if os.getenv("WATERLAGEN_DATASTORE")
+            else {}
+        ),
+        **({} if ahn_vrt else {"ahn_versions": list(versions)}),
+        "area": area.identity,
+        "config": json.loads(json.dumps(asdict(config))),
+        "landuse_override": str(landuse_run.resolve()) if landuse_run else None,
+        "ahn_override": str(ahn_vrt.resolve()) if ahn_vrt else None,
+    }
+
+
+def pending_coverage(path: Path, parameters: dict[str, object]) -> dict | None:
+    """Find the matching failed coverage check with no published source VRT."""
+    if has_source_mosaic(path):
+        return None
+    try:
+        metadata = json.loads((path / "run.json").read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    if (
+        metadata.get("status") == "failed"
+        and metadata.get("dataset") == "dem"
+        and metadata.get("scope") == path.parent.name
+        and metadata.get("run_id") == path.name
+        and metadata.get("parameters") == parameters
+    ):
+        return metadata.get("ahn_coverage_pending")
+    return None
+
+
+def _show_pending_failure(
+    results: Path,
+    scope: str,
+    run_id: str,
+    area: str | Area | ProductionArea,
+    store: DataStore,
+    config: DemConfig,
+    version: AHNVersion,
+    landuse_run: Path | None,
+    accepted: CoverageReport | None,
+) -> None:
+    """Repeat the coverage error when the original script is started again."""
+    from waterlagen._production import validate_run_options
+
+    validate_run_options(run_id, resume=False, overwrite=False)
+    path = results / "dem" / scope / run_id
+    if not (path / "run.json").is_file():
+        return
+    try:
+        resolved = resolve_area(area, store, SourcePreparation(offline=True))
+        pending = pending_coverage(
+            path, dem_parameters(resolved, config, landuse_run, None, version)
+        )
+    except (OSError, ValueError):
+        return
+    if pending and pending["accepted_digest"] == (
+        accepted.digest if accepted is not None else None
+    ):
+        raise ValueError(pending["message"])
+
+
+def has_source_mosaic(path: Path) -> bool:
+    """Check whether either of the run's source VRTs is already published."""
+    return any(
+        (path / "input" / name).is_file() for name in ("ahn.vrt", "ahn_versie.vrt")
+    )
+
+
+def _verify_pinned_report(metadata: dict, accepted: CoverageReport | None) -> None:
+    recorded = metadata.get("ahn_coverage_report", {})
+    if recorded.get("digest") != (accepted.digest if accepted is not None else None):
+        raise ValueError(
+            "Deze DEM-run heeft een vastgelegd AHN-moza?ek. Gebruik het oorspronkelijke dekkingsrapport."
+        )
+
+
+def _check_fixed_coverage(
+    run: ProductionRun,
+    store: DataStore,
+    area: ProductionArea,
+    search_area: BaseGeometry,
+    version: AHNVersion,
+    preparation: SourcePreparation,
+    accepted: CoverageReport | None,
+) -> dekking.SheetCoverage:
+    product = dekking.FIXED[version]
+    needed = dekking.sheets_for_area(search_area, settings.crs, product)
+    observed = dekking.coverage(
+        store.ahn_cache(),
+        product,
+        needed,
+        offline=preparation.offline,
+        force=preparation.refresh,
+    )
+    shown = accepted.missing if accepted is not None else {}
+    new_missing = observed.missing.keys() - shown.keys()
+    observed_report = CoverageReport.from_coverage(
+        observed, area.identity, complete_area=True
+    )
+    message = ""
+    if new_missing:
+        ids = ", ".join(observed.missing[location] for location in sorted(new_missing))
+        message = f"AHN{version} mist nieuw benodigde kaartbladen: {ids}."
+    elif (
+        accepted is not None
+        and accepted.required_sha256 is not None
+        and accepted.required_sha256 != required_digest(needed)
+    ):
+        message = f"De benodigde AHN{version}-kaartbladen zijn veranderd."
+    if message:
+        message += (
+            " Controleer dekking opnieuw in de Runmaker en sla het script opnieuw op."
+        )
+        run.metadata["ahn_coverage_pending"] = {
+            "required": needed,
+            "observed": observed_report.model_dump(mode="json"),
+            "accepted_digest": accepted.digest if accepted is not None else None,
+            "message": message,
+        }
+        run._save()
+        raise ValueError(message)
+
+    if observed.missing:
+        get_logger(__name__).warning(
+            "AHN%s: bekende ontbrekende bladen blijven leeg: %s",
+            version,
+            ", ".join(observed.missing.values()),
+        )
+    run.metadata.pop("ahn_coverage_pending", None)
+    run.metadata["ahn_coverage_report"] = {
+        "digest": accepted.digest if accepted is not None else None,
+        "accepted": accepted.model_dump(mode="json") if accepted is not None else None,
+        "observed": observed_report.model_dump(mode="json"),
+    }
+    run._save()
+    return observed
 
 
 def _ahn_search_area(

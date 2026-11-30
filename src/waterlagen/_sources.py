@@ -4,9 +4,11 @@ import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 from waterlagen._filesystem import replace_file
 from waterlagen._production import _file_identity
+from waterlagen._run_lock import cache_lock
 from waterlagen.logger import get_logger
 
 logger = get_logger(__name__)
@@ -46,22 +48,28 @@ def prepare_cached(
     target: Path, inputs: dict[str, Path], prepare: Callable[[], object]
 ) -> Path:
     """Rebuild a derived cache when inputs change; record identity after success."""
-    identity = {name: _file_identity(path) for name, path in sorted(inputs.items())}
-    manifest = target.with_name(target.name + ".inputs.json")
-    if (
-        target.is_file()
-        and manifest.is_file()
-        and json.loads(manifest.read_text(encoding="utf-8")) == identity
-    ):
-        logger.info("Voorbereide bron hergebruiken: %s", target)
-        return target
-    logger.info("Bron voorbereiden: %s", target)
-    prepare()
-    if not target.is_file():
-        raise FileNotFoundError(f"Voorbereide bron ontbreekt: {target}")
-    temporary = manifest.with_suffix(".tmp.json")
-    temporary.write_text(json.dumps(identity, indent=2), encoding="utf-8")
-    replace_file(temporary, manifest)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with cache_lock(target):
+        identity = {name: _file_identity(path) for name, path in sorted(inputs.items())}
+        manifest = target.with_name(target.name + ".inputs.json")
+        try:
+            previous = json.loads(manifest.read_text(encoding="utf-8"))
+        except (FileNotFoundError, ValueError):
+            previous = None
+        if target.is_file() and previous == identity:
+            logger.info("Voorbereide bron hergebruiken: %s", target)
+            return target
+        logger.info("Bron voorbereiden: %s", target)
+        prepare()
+        if not target.is_file():
+            raise FileNotFoundError(f"Voorbereide bron ontbreekt: {target}")
+        with NamedTemporaryFile(dir=manifest.parent, delete=False) as file:
+            temporary = Path(file.name)
+        try:
+            temporary.write_text(json.dumps(identity, indent=2), encoding="utf-8")
+            replace_file(temporary, manifest)
+        finally:
+            temporary.unlink(missing_ok=True)
     return target
 
 

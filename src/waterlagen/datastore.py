@@ -10,7 +10,7 @@ from pydantic import Field, ValidationInfo, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from waterlagen.logger import get_logger
-from waterlagen_paths import ahn_tile_directory
+from waterlagen_paths import ahn_tile_directory, profile_path, resolve_profile_values
 
 logger = get_logger(__name__)
 
@@ -57,6 +57,7 @@ class DataStore(BaseSettings):
     # Always a path after validation; None means 'derive from data_dir'.
     source_data_dir: Path = Field(default=None, validate_default=True)
     processed_data_dir: Path = Field(default=None, validate_default=True)
+    functioneel_landgebruik_data_dir: Path | None = None
     bag_data_dir: Path | None = None
     bgt_data_dir: Path | None = None
     brp_data_dir: Path | None = None
@@ -86,25 +87,30 @@ class DataStore(BaseSettings):
         selected: str | Path | Sequence[str | Path] | None = values.pop(
             "_env_file", None
         )
+        explicit = selected is not None or bool(os.getenv("WATERLAGEN_DATASTORE"))
         if selected is None:
             selected = _datastore_env_files()
         files = (selected,) if isinstance(selected, (str, Path)) else tuple(selected)
         paths: dict[str, Path | None] = {}
         for entry in files:
             config = Path(entry)
-            for name, raw in dotenv_values(
-                config, encoding="utf-8-sig", interpolate=False
-            ).items():
+            raw_values = dotenv_values(config, encoding="utf-8-sig", interpolate=False)
+            defaults = {} if explicit else dict(os.environ)
+            defaults.setdefault("DATA_DIR", "./data")
+            for name, raw in resolve_profile_values(raw_values, defaults).items():
                 key = name.lower()
                 if key in type(self).model_fields and key != "ahn_download_dir" and raw:
-                    paths[key] = Path(os.path.abspath(config.parent / raw))
+                    paths[key] = profile_path(config, raw)
         # Explicitly selected profiles supply their own paths, also in child processes.
-        if not os.getenv("WATERLAGEN_DATASTORE"):
+        if not explicit:
             for key in type(self).model_fields:
                 if os.getenv(key.upper()):
                     paths[key] = Path(os.environ[key.upper()])
-        if os.getenv("WATERLAGEN_DATASTORE"):
-            paths.setdefault("data_dir", Path(files[-1]).parent / "data")
+        if explicit:
+            if files:
+                paths.setdefault("data_dir", Path(files[-1]).resolve().parent / "data")
+            else:
+                paths.setdefault("data_dir", default_data_path)
             for key in type(self).model_fields:
                 paths.setdefault(key, None)
         values = {**paths, **values, "_env_file": None}
@@ -118,10 +124,15 @@ class DataStore(BaseSettings):
 
     def ahn_tiles(self, version: int) -> Path:
         """Return the directory containing the GeoTIFFs for one generation."""
-        override = getattr(self, f"ahn{version}_data_dir")
+        override = getattr(self, f"ahn{version}_data_dir", None)
         if override is not None:
             return override
         return ahn_tile_directory(self.source_data_dir, version, self.ahn_data_dir)
+
+    def ahn_vrt(self, version: int = 4) -> Path:
+        """Return the default VRT path for a generation's standard DTM product."""
+        directory = self.ahn_tiles(version)
+        return directory / f"{directory.name}.vrt"
 
     def ahn_cache(self) -> Path:
         """Return the local folder for AHN indexes, publication lists and copies.

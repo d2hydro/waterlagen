@@ -210,3 +210,36 @@ def test_datastore_window_releases_tk_before_background_collection(tmp_path, con
     assert "Tcl_AsyncDelete" not in result.stderr
     assert "main thread is not in main loop" not in result.stderr
     assert profile.read_text(encoding="utf-8") == "DATA_DIR=./data\n"
+
+
+def test_relocated_profile_keeps_references_and_unc_paths(tmp_path, monkeypatch):
+    from tools.runscript_maken.datastore_window import (
+        profile_paths,
+        relocated_profile_values,
+        write_profile,
+    )
+
+    source = tmp_path / ".datastore"
+    target = tmp_path / "new" / "team.datastore"
+    target.parent.mkdir()
+    text = "# archief\nSOURCE_DATA_DIR=${DATA_DIR}/bronnen\nBAG_FILE=//server/share/bag.gpkg\n"
+    source.write_text(text, encoding="utf-8")
+    raw = dict(dotenv_values(source, interpolate=False))
+    expected = profile_paths(source, raw)
+    monkeypatch.setenv("DATA_DIR", str(tmp_path / "wrong"))
+    values = relocated_profile_values(source, target, raw)
+    write_profile(target, text, values, raw)
+    assert "# archief" in target.read_text(encoding="utf-8")
+    assert (
+        profile_paths(target, dict(dotenv_values(target, interpolate=False)))
+        == expected
+    )
+    store = DataStore(_env_file=target)
+    assert (
+        store.source_data_dir
+        == expected["SOURCE_DATA_DIR"]
+        == tmp_path / "data/bronnen"
+    )
+    assert store.bag_file == expected["BAG_FILE"]
+    if sys.platform == "win32":
+        assert store.bag_file.as_posix() == "//server/share/bag.gpkg"

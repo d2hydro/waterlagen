@@ -44,6 +44,7 @@ def read_runfile(path: Path, project: Path) -> RunSettings:
             "resume": 0,
             "overwrite": 0,
             "refresh-sources": 0,
+            "offline": 0,
             "debug": 0,
             "waterbeheercode": 1,
             "area": 1,
@@ -55,6 +56,8 @@ def read_runfile(path: Path, project: Path) -> RunSettings:
                 for flag, option in extra.items()
             },
         }
+        if layer == "dem":
+            lengths["ahn-coverage-report"] = 1
         values = {}
         position = 0
         while position < len(arguments):
@@ -127,14 +130,17 @@ def read_runfile(path: Path, project: Path) -> RunSettings:
             if option.kind in {"file", "directory", "toml"}:
                 value = str((project / value).resolve())
             choices.append(OptionValue(layer, flag, value))
-        profile = None
-        if "datastore" in values:
-            value = values["datastore"][0]
-            profile = (
+
+        def referenced_file(flag: str) -> Path | None:
+            if flag not in values:
+                return None
+            value = values[flag][0]
+            return (
                 path.parent / value[5:]
                 if value.startswith("%~dp0")
                 else project / value
             ).resolve()
+
         run = RunSettings(
             (layer,),
             area_arguments,
@@ -143,9 +149,11 @@ def read_runfile(path: Path, project: Path) -> RunSettings:
             resume="resume" in values,
             overwrite="overwrite" in values,
             refresh_sources="refresh-sources" in values,
+            offline="offline" in values,
             debug="debug" in values,
             extra_options=tuple(choices),
-            datastore_file=profile,
+            datastore_file=referenced_file("datastore"),
+            ahn_coverage_report=referenced_file("ahn-coverage-report"),
             download_root=(project / values["ahn-download-dir"][0]).resolve()
             if "ahn-download-dir" in values
             else None,
@@ -162,6 +170,7 @@ def read_runfile(path: Path, project: Path) -> RunSettings:
             run.run_id,
             run.debug,
             run.refresh_sources,
+            run.offline,
             run.output_root,
             run.datastore_file,
             run.download_root,
@@ -171,6 +180,7 @@ def read_runfile(path: Path, project: Path) -> RunSettings:
             first.run_id,
             first.debug,
             first.refresh_sources,
+            first.offline,
             first.output_root,
             first.datastore_file,
             first.download_root,
@@ -196,6 +206,10 @@ def read_runfile(path: Path, project: Path) -> RunSettings:
         resume=any(run.resume for run in runs),
         overwrite=any(run.overwrite for run in runs),
         extra_options=tuple(choice for run in runs for choice in run.extra_options),
+        ahn_coverage_report=next(
+            (run.ahn_coverage_report for run in runs if run.ahn_coverage_report),
+            None,
+        ),
     )
     _validate(combined)
     return combined

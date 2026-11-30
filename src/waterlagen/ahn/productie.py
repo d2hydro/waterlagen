@@ -11,13 +11,12 @@ from hashlib import sha256
 from math import isclose, isnan
 from os.path import normcase
 from pathlib import Path
-from typing import Literal
-from urllib.parse import urljoin, urlsplit
 from xml.etree import ElementTree as ET
 
 import geopandas as gpd
 import numpy as np
 import rasterio
+from rasterio.enums import MaskFlags
 from osgeo import gdal
 from rasterio.windows import Window
 from shapely.geometry.base import BaseGeometry
@@ -27,10 +26,11 @@ from waterlagen._geopackage import write_geopackage_layer_atomically
 from waterlagen._geopandas import read_file
 from waterlagen._sources import SourcePreparation, prepare_cached
 from waterlagen.ahn import AHNService, dekking, download_ahn, get_tiles_features
-from waterlagen.ahn.api_config import AHN6_DTM_URL
+from waterlagen.ahn.dekking import AHNVersion as AHNVersion
 from waterlagen.ahn.download import (
     CM_NODATA,
     _is_reusable_ahn_tile,
+    _temporary_tile_path,
     array_float_m_to_cm_int,
 )
 from waterlagen.ahn.storage import download_target, reachable_source
@@ -41,7 +41,6 @@ from waterlagen.settings import settings
 
 logger = get_logger(__name__)
 
-AHNVersion = Literal[4, 5, 6]
 LATEST_AHN: tuple[AHNVersion, ...] = (6, 5, 4)
 # One 0.5 m cell; smaller overlaps are rounding slivers along sheet borders.
 MIN_OVERLAP_M2 = 0.25
@@ -66,105 +65,58 @@ def _version_cache(store: DataStore, version: AHNVersion) -> Path:
     return cache
 
 
-def _published_tiles(
-    store: DataStore,
+def _pdok_tiles(
     geometry: BaseGeometry,
     preparation: SourcePreparation,
-    version: AHNVersion,
     cache: Path,
 ) -> gpd.GeoDataFrame:
-    """Select tile URLs for the area and resolve AHN6 against its publication list."""
-    service = AHNService(service="ahn_pdok" if version == 4 else "ahn_nl")
+    """Select tiles from the standard AHN4 index for drainage workflows."""
     index_path = cache / "ahn_dtm_05_index.gpkg"
 
     def download_index() -> None:
-        cache.mkdir(parents=True, exist_ok=True)
-        index = get_tiles_features(ahn_service=service, ahn_version=version)
+        index = get_tiles_features(
+            ahn_service=AHNService(service="ahn_pdok"), ahn_version=4
+        )
         index["tile_id"] = index.index.astype(str)
         write_geopackage_layer_atomically(
-            index.reset_index(drop=True), index_path, layer_name="tiles"
+            index.reset_index(drop=True),
+            index_path,
+            layer_name="tiles",
         )
 
-    policy = preparation
-    if version == 6 and not preparation.offline:
-        policy = SourcePreparation(refresh=True, prepared=preparation.prepared)
-    policy.ensure(index_path, download_index)
+    preparation.ensure(index_path, download_index)
     index = read_file(index_path, layer="tiles").set_index("tile_id")
     if not same_crs(index.crs, settings.crs):
         index = index.to_crs(settings.crs)
-    selected = _overlapping(index, geometry)
-    if version == 4 or selected.empty:
-        return selected
-    field = service.download_url_field(ahn_version=version)
-    if version == 5:
-        return selected.loc[selected[field].notna() & selected[field].ne("")]
-
-    published = (
-        dekking.publication(store.ahn_cache())
-        if preparation.offline
-        else dekking.refresh(store.ahn_cache(), lambda _: None)
-    )
-    markers = cache / "dtm_05"
-    tiles = {}
-    for sheet, planned_url in selected[field].items():
-        has_url = isinstance(planned_url, str) and bool(planned_url)
-        planned = Path(urlsplit(planned_url).path).stem if has_url else ""
-        location = dekking.sheet_location(planned or str(sheet))
-        name = published.by_location.get(location)
-        if name:
-            url = published.urls.get(name)
-            if not url:
-                # Older catalogues contain only filenames and use the AHN download directory.
-                url = (
-                    urljoin(planned_url, name + Path(urlsplit(planned_url).path).suffix)
-                    if has_url
-                    else AHN6_DTM_URL + name + ".TIF"
-                )
-        elif not planned:
-            continue
-        else:
-            marker = markers / (planned + ".unpublished")
-            if not preparation.offline:
-                markers.mkdir(parents=True, exist_ok=True)
-                marker.touch()
-                continue
-            if marker.exists():
-                continue
-            name, url = planned, planned_url
-        tiles[sheet] = (name, url)
-    selected = selected.loc[list(tiles)].copy()
-    selected.index = [name for name, url in tiles.values()]
-    selected[field] = [url for name, url in tiles.values()]
-    return selected
+    return _overlapping(index, geometry)
 
 
-def _select_by_coverage(
-    store: DataStore,
+def _select_latest(
+    cache: Path,
     geometry: BaseGeometry,
     preparation: SourcePreparation,
     versions: tuple[AHNVersion, ...],
 ) -> list[tuple[AHNVersion, gpd.GeoDataFrame]]:
-    """Choose published tiles newest first; older ones only fill uncovered area.
-
-    Sheet layouts differ between AHN6 and AHN4/5, so the uncovered area is the
-    geometric remainder after subtracting the chosen sheets.
-    """
-    remaining = geometry
+    remaining = set(dekking.required(geometry, dekking.Product.AHN6_KM))
     chosen = []
     for version in sorted(set(versions), reverse=True):
-        if remaining.is_empty or remaining.area <= MIN_OVERLAP_M2:
+        if not remaining:
             break
-        tiles = _published_tiles(
-            store, remaining, preparation, version, _version_cache(store, version)
+        publication = dekking.available_publication(
+            cache,
+            dekking.KILOMETER[version],
+            offline=preparation.offline,
+            force=preparation.refresh,
         )
-        if tiles.empty:
-            continue
-        chosen.append((version, tiles))
-        remaining = remaining.difference(tiles.geometry.union_all())
-    if not remaining.is_empty and remaining.area > MIN_OVERLAP_M2:
-        logger.info(
-            "Geen gepubliceerde AHN-tegel voor %.0f m2 van het rekengebied",
-            remaining.area,
+        locations = sorted(remaining & publication.by_location.keys())
+        if locations:
+            chosen.append(
+                (version, dekking.tile_index(publication, locations, version))
+            )
+            remaining.difference_update(locations)
+    if remaining:
+        raise ValueError(
+            "AHN mist benodigde kilometerbladen: " + ", ".join(sorted(remaining))
         )
     return chosen
 
@@ -187,6 +139,8 @@ def _prepare_tiles(
     preparation: SourcePreparation,
     version: AHNVersion,
     selected: gpd.GeoDataFrame,
+    *,
+    kilometer: bool = False,
 ) -> list[Path]:
     """Return reusable tile paths for one generation, downloading missing tiles.
 
@@ -217,7 +171,14 @@ def _prepare_tiles(
         destination = _download_directory(store, directory, version, custom, pending)
         for name in pending:
             paths[name] = destination / f"{name}.tif"
-        _download_tiles(store, version, selected.loc[pending], destination, preparation)
+        _download_tiles(
+            store,
+            version,
+            selected.loc[pending],
+            destination,
+            preparation,
+            kilometer=kilometer,
+        )
     preparation.prepared.update(path.resolve() for path in paths.values())
     return list(paths.values())
 
@@ -237,7 +198,7 @@ def _download_directory(
         try:
             directory.mkdir(exist_ok=True)
         except PermissionError:
-            pass
+            return download_target(store, directory, version, len(pending))
     if not directory.is_dir():
         directory = reachable_source(directory, version)
     return download_target(store, directory, version, len(pending))
@@ -249,6 +210,8 @@ def _download_tiles(
     tiles: gpd.GeoDataFrame,
     destination: Path,
     preparation: SourcePreparation,
+    *,
+    kilometer: bool,
 ) -> None:
     """Download tiles; AHN6 sheets are small and fetched in parallel."""
 
@@ -256,7 +219,7 @@ def _download_tiles(
         download_ahn(
             ahn_dir=_version_cache(store, version),
             ahn_version=version,
-            service="ahn_pdok" if version == 4 else "ahn_nl",
+            service="ahn_pdok" if version == 4 and not kilometer else "ahn_nl",
             tile_index=tiles.loc[names],
             tile_directory=destination,
             missing_only=not preparation.refresh,
@@ -264,7 +227,7 @@ def _download_tiles(
         )
 
     names = list(tiles.index)
-    if version == 6 and len(names) > 1:
+    if kilometer and len(names) > 1:
         with ThreadPoolExecutor(max_workers=8) as pool:
             batches = [names[start::8] for start in range(min(8, len(names)))]
             list(pool.map(download_batch, batches))
@@ -279,10 +242,21 @@ def _prepare_version(
     version: AHNVersion,
 ) -> list[Path]:
     """Return validated tile paths for one AHN generation."""
-    selected = _published_tiles(
-        store, geometry, preparation, version, _version_cache(store, version)
-    )
-    return _prepare_tiles(store, preparation, version, selected)
+    if version == 4:
+        selected = _pdok_tiles(geometry, preparation, store.ahn_cache())
+    else:
+        product = dekking.FIXED[version]
+        needed = dekking.sheets_for_area(geometry, settings.crs, product)
+        publication = dekking.available_publication(
+            store.ahn_cache(),
+            product,
+            offline=preparation.offline,
+            force=preparation.refresh,
+        )
+        selected = dekking.tile_index(
+            publication, sorted(needed.keys() & publication.by_location.keys()), version
+        )
+    return _prepare_tiles(store, preparation, version, selected, kilometer=version == 6)
 
 
 def _encoding(raster: rasterio.io.DatasetReader) -> Encoding:
@@ -300,7 +274,7 @@ def _write_normalized(source: Path, target: Path, encoding: Encoding) -> None:
     """Re-encode the heights of ``source``; the shared original stays intact."""
     dtype, scale, offset, nodata = encoding
     target.parent.mkdir(parents=True, exist_ok=True)
-    temporary = target.with_name(f".{target.name}.tmp.tif")
+    temporary = _temporary_tile_path(target)
     try:
         with rasterio.open(source) as src:
             profile = src.profile.copy()
@@ -320,8 +294,13 @@ def _write_normalized(source: Path, target: Path, encoding: Encoding) -> None:
                 for row in range(0, src.height, 1024):
                     window = Window(0, row, src.width, min(1024, src.height - row))
                     stored = src.read(1, window=window, masked=True)
-                    metres = stored.astype("float64") * src.scales[0] + src.offsets[0]
-                    metres = metres.filled(np.nan)
+                    invalid = np.ma.getmaskarray(stored) | ~np.isfinite(stored.data)
+                    if src.nodata is not None:
+                        invalid |= stored.data == src.nodata
+                    metres = (
+                        stored.data.astype("float64") * src.scales[0] + src.offsets[0]
+                    )
+                    metres[invalid] = np.nan
                     if (dtype, scale, offset) == ("int16", 0.01, 0.0):
                         values, _ = array_float_m_to_cm_int(metres, nodata=None)
                     else:
@@ -333,30 +312,71 @@ def _write_normalized(source: Path, target: Path, encoding: Encoding) -> None:
         temporary.unlink(missing_ok=True)
 
 
+def _requires_validity_cleanup(raster: rasterio.io.DatasetReader) -> bool:
+    if raster.nodata is None or not np.isfinite(raster.nodata):
+        return True
+    if set(raster.mask_flag_enums[0]) - {MaskFlags.nodata, MaskFlags.all_valid}:
+        return True
+    if np.issubdtype(raster.dtypes[0], np.floating):
+        for row in range(0, raster.height, 1024):
+            window = Window(0, row, raster.width, min(1024, raster.height - row))
+            if not np.isfinite(raster.read(1, window=window)).all():
+                return True
+    return False
+
+
 def _normalize_sources(
     store: DataStore, sources: dict[Path, AHNVersion]
 ) -> dict[Path, AHNVersion]:
     """Give all tiles one height encoding, writing local copies where needed.
 
-    Shared originals are never changed. With a single encoding nothing is
-    copied. Mixed encodings become Int16 in centimetres (scale 0.01), or
-    Float32 metres when ``M_TO_CM`` is switched off.
+    Reuse shared originals whose encoding and NoData are suitable for the VRT.
+    Normalize mixed encodings to Int16 centimetres (scale 0.01), or Float32
+    metres when ``M_TO_CM`` is switched off. Local copies retain the source mask
+    by storing NoData for invalid cells.
     """
     encodings = {}
+    invalid_values = set()
     for path in sources:
         with rasterio.open(path) as raster:
             encodings[path] = _encoding(raster)
-    if len(set(encodings.values())) <= 1:
-        return sources
-    target = INT16_CM if settings.m_to_cm else FLOAT32_M
-    logger.info("AHN-tegels hebben verschillende hoogtecoderingen; lokaal omzetten")
+            if _requires_validity_cleanup(raster):
+                invalid_values.add(path)
+    common_encodings = set(encodings.values())
+    if len(common_encodings) == 1 and all(
+        encoding[3] is not None and np.isfinite(encoding[3])
+        for encoding in common_encodings
+    ):
+        target = common_encodings.pop()
+    else:
+        target = INT16_CM if settings.m_to_cm else FLOAT32_M
+    if invalid_values or any(encoding != target for encoding in encodings.values()):
+        logger.info(
+            "AHN-tegels lokaal omzetten voor gelijke hoogtecodering en geldigheid"
+        )
     normalized = {}
     for path, version in sources.items():
-        if encodings[path] == target:
+        if encodings[path] == target and path not in invalid_values:
             normalized[path] = version
             continue
         stat = path.stat()
-        source = (normcase(str(path.resolve())), stat.st_mtime_ns, stat.st_size, target)
+        mask = path.with_suffix(path.suffix + ".msk")
+        inputs = {"bron": path}
+        if mask.is_file():
+            inputs["masker"] = mask
+        mask_identity = (
+            (mask.stat().st_mtime_ns, mask.stat().st_size)
+            if "masker" in inputs
+            else None
+        )
+        source = (
+            2,
+            normcase(str(path.resolve())),
+            stat.st_mtime_ns,
+            stat.st_size,
+            mask_identity,
+            target,
+        )
         cache_key = sha256(repr(source).encode()).hexdigest()[:16]
         copy = (
             store.ahn_cache()
@@ -365,9 +385,7 @@ def _normalize_sources(
             / cache_key
             / path.name
         )
-        prepare_cached(
-            copy, {"bron": path}, partial(_write_normalized, path, copy, target)
-        )
+        prepare_cached(copy, inputs, partial(_write_normalized, path, copy, target))
         normalized[copy.resolve()] = version
     return normalized
 
@@ -499,6 +517,25 @@ def _mosaic(target: Path, sources: dict[Path, AHNVersion]) -> None:
         temporary.unlink(missing_ok=True)
 
 
+def _validate_kilometer(path: Path, expected: BaseGeometry) -> None:
+    with rasterio.open(path) as raster:
+        is_rd = same_crs(raster.crs, "EPSG:28992") or (
+            raster.crs is not None and raster.crs.to_epsg() == 7415
+        )
+        if (
+            not is_rd
+            or raster.count != 1
+            or raster.transform.a != 0.5
+            or raster.transform.e != -0.5
+            or raster.transform.b
+            or raster.transform.d
+            or tuple(raster.bounds) != expected.bounds
+        ):
+            raise ValueError(
+                f"AHN-tegel heeft onjuiste RD-kilometergrenzen of rasterindeling: {path}"
+            )
+
+
 def prepare_ahn(
     store: DataStore,
     geometry: BaseGeometry,
@@ -507,31 +544,60 @@ def prepare_ahn(
     *,
     versions: tuple[AHNVersion, ...] = (4,),
     include_version_raster: bool = False,
+    fixed_coverage: dekking.SheetCoverage | None = None,
 ) -> Path:
-    """Build the height mosaic from tiles chosen by coverage; default AHN4 only.
+    """Prepare a terrain mosaic from the selected AHN product.
 
-    With several versions the newest published tile is used wherever it exists
-    (AHN6, then AHN5, then AHN4). Older tiles are only prepared for the area
-    that newer tiles leave uncovered. Tiles with different height encodings
-    are normalized to local copies.
-
-    ``ahn_versie.vrt`` is written next to the mosaic unless only AHN4 is used
-    without ``include_version_raster``; that case keeps a plain cached VRT.
+    With multiple generations, require one tile per official kilometer sheet.
+    A fixed DEM generation uses the native TOP or kilometer product, with any
+    previously checked coverage passed in by the DEM workflow. The standard
+    AHN4 drainage mosaic retains its original cache and product.
     """
-    chosen = _select_by_coverage(store, geometry, preparation, versions)
+    versions = tuple(sorted(set(versions), reverse=True))
+    if not versions:
+        raise ValueError("Kies ten minste één AHN-versie.")
+    if not include_version_raster and versions == (4,):
+        paths = _prepare_version(store, geometry, preparation, 4)
+        if not paths:
+            raise ValueError(
+                "Geen gepubliceerde AHN-tegels in het benodigde rekengebied"
+            )
+        return prepare_cached(
+            target_vrt,
+            {path.name: path for path in paths},
+            lambda: create_vrt_file(target_vrt, files=paths),
+        )
+
+    kilometer = len(versions) > 1 or versions == (6,)
+    if len(versions) > 1:
+        rd = dekking.as_rd(geometry, settings.crs)
+        chosen = _select_latest(store.ahn_cache(), rd, preparation, versions)
+    else:
+        version = versions[0]
+        coverage = fixed_coverage or dekking.coverage(
+            store.ahn_cache(),
+            dekking.FIXED[version],
+            dekking.sheets_for_area(geometry, settings.crs, dekking.FIXED[version]),
+            offline=preparation.offline,
+            force=preparation.refresh,
+        )
+        chosen = [
+            (
+                version,
+                dekking.tile_index(coverage.publication, coverage.available, version),
+            )
+        ]
+
     sources: dict[Path, AHNVersion] = {}
-    for version, tiles in reversed(chosen):
-        for path in _prepare_tiles(store, preparation, version, tiles):
+    for version, tiles in chosen:
+        paths = _prepare_tiles(store, preparation, version, tiles, kilometer=kilometer)
+        for path, expected in zip(paths, tiles.geometry, strict=True):
+            if kilometer:
+                _validate_kilometer(path, expected)
             sources[path.resolve()] = version
     if not sources:
         raise ValueError("Geen gepubliceerde AHN-tegels in het benodigde rekengebied")
     sources = _normalize_sources(store, sources)
-    if not include_version_raster and versions == (4,):
-        return prepare_cached(
-            target_vrt,
-            {path.name: path for path in sources},
-            lambda: create_vrt_file(target_vrt, files=list(sources)),
-        )
     _mosaic(target_vrt, sources)
     return target_vrt
 

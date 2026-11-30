@@ -1,92 +1,168 @@
-"""Test the published AHN sheets and the daily refresh."""
+"""Test product-specific coverage and the last successful publication date."""
 
+import gzip
+import json
 from contextlib import nullcontext
 from dataclasses import replace
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 import requests
-from shapely.geometry import box
+from shapely.geometry import box, mapping
 
 from waterlagen.ahn import dekking
 
 
+def _response(product, *names):
+    return SimpleNamespace(
+        status_code=200,
+        url=product.url,
+        headers={"ETag": "new"},
+        raise_for_status=lambda: None,
+        json=lambda: {
+            "type": "FeatureCollection",
+            "crs": {"properties": {"name": "urn:ogc:def:crs:EPSG::28992"}},
+            "features": [
+                {
+                    "properties": {"file": f"https://example.org/{name}.TIF"},
+                    "geometry": mapping(
+                        box(*dekking.kilometer_bounds(dekking.sheet_location(name)))
+                    ),
+                }
+                for name in names
+            ],
+        },
+    )
+
+
 def test_alkmaar_and_touching_neighbor(tmp_path):
-    sheets = dekking.required(box(111250, 515750, 112250, 516750))
-    current = dekking.publication(tmp_path)
-    assert sheets.counts(6, current) == (4, 4)
-    assert sheets.counts(4, current) == sheets.counts(5, current) == (1, 1)
-    single = dekking.required(box(111000, 515000, 112000, 516000))
-    assert single.counts(6, current) == (1, 1)
-    rescheduled = replace(current, tiles=frozenset({"AHN6_2027_M_111000_515000"}))
-    assert single.counts(6, rescheduled) == (1, 1)
-    assert sheets.counts(6, replace(current, tiles=frozenset())) == (0, 4)
+    area = box(111000, 515000, 112000, 516000)
+    kilometer = dekking.required(area, dekking.Product.AHN6_KM)
+    assert kilometer == {"111000_515000": "111000_515000"}
+    assert dekking.available_publication(
+        tmp_path, dekking.Product.AHN6_KM, offline=True
+    ).by_location
+    assert len(dekking.required(area, dekking.Product.AHN4_TOP)) == 1
+    border = dekking._grid("kilometer.parquet").iloc[0]
+    assert border.geometry.area < 1_000_000
+    required = dekking.required(border.geometry, dekking.Product.AHN6_KM)
+    assert dekking.sheet_location(border.tile_id) in required
+    assert not dekking.required(box(-1000, 0, 0, 1000), dekking.Product.AHN4_KM)
 
 
-def test_refresh_304_reuses_list_and_needs_no_second_request(tmp_path, monkeypatch):
-    initial = dekking.publication(tmp_path)
-    now = initial.checked + 90000
-    monkeypatch.setattr(dekking.time, "time", lambda: now)
+def test_refresh_daily_and_http_304(tmp_path, monkeypatch):
+    product = dekking.Product.AHN5_KM
+    a, b = "AHN5_M_111000_515000", "AHN5_M_112000_515000"
+    monkeypatch.setattr(dekking, "DATA", tmp_path / "no-baseline")
+    initial = _response(product, a)
+    second = _response(product, a, b)
+    responses = iter((initial, second, SimpleNamespace(status_code=304)))
+    now = [dekking.time.time()]
+    monkeypatch.setattr(dekking.time, "time", lambda: now[0])
     calls = []
 
     def get(url, **kwargs):
         calls.append((url, kwargs["headers"]))
-        return nullcontext(SimpleNamespace(status_code=304, url=url))
+        return nullcontext(next(responses))
 
     monkeypatch.setattr(dekking, "get", get)
-    updated = dekking.refresh(tmp_path, lambda phase: pytest.fail(phase))
-    assert updated.tiles == initial.tiles and updated.checked == now
-    assert dekking.refresh(tmp_path, lambda _: None) == updated
-    assert calls == [(initial.url, {"If-None-Match": initial.etag})]
+    needed = {"111000_515000": "A", "112000_515000": "B"}
+
+    def check():
+        return dekking.coverage(tmp_path, product, needed, offline=False)
+
+    assert check().missing == {"112000_515000": "B"}
+    now[0] += 3600
+    assert check().missing == {"112000_515000": "B"}
+    now[0] += dekking.MAX_AGE
+    assert not check().missing
+    updated = dekking.refresh(tmp_path, lambda _: None, product=product, force=True)
+    assert updated.checked == now[0] and updated.by_location == {
+        "111000_515000": a,
+        "112000_515000": b,
+    }
+    assert calls == [
+        (product.url, {}),
+        (product.url, {"If-None-Match": "new"}),
+        (product.url, {"If-None-Match": "new"}),
+    ]
+    assert not dekking.coverage(tmp_path, product, needed, offline=True).missing
+    with pytest.raises(FileNotFoundError, match="ahn5-top"):
+        dekking.publication(tmp_path, dekking.Product.AHN5_TOP)
 
 
-def test_catalogue_failure_preserves_previous_list(tmp_path, monkeypatch):
-    initial = dekking.publication(tmp_path)
+def test_catalogue_failure_preserves_previous_list(tmp_path, monkeypatch, caplog):
+    product = dekking.Product.AHN6_KM
+    initial = dekking.publication(tmp_path, product)
+    now = initial.checked + dekking.MAX_AGE + 1
+    monkeypatch.setattr(dekking.time, "time", lambda: now)
 
     def failing(*args, **kwargs):
         raise requests.Timeout("Test")
 
     monkeypatch.setattr(dekking, "get", failing)
-    with pytest.raises(requests.Timeout):
-        dekking.refresh(tmp_path, lambda _: None, force=True)
+    assert dekking.refresh(tmp_path, lambda _: None, product=product) == initial
+    assert str(dekking._date(initial.checked)) in caplog.text
+    with pytest.raises(ValueError, match="ophalen mislukt"):
+        dekking.refresh(tmp_path, lambda _: None, product=product, force=True)
     assert dekking.publication(tmp_path) == initial
 
 
-def test_changed_catalogue_is_saved_after_download(tmp_path: Path, monkeypatch):
-    previous = dekking.publication(tmp_path)
-    filename = "AHN6_2027_M_111000_515000.TIF"
-    response = SimpleNamespace(
-        status_code=200,
-        url=previous.url,
-        headers={"ETag": "new"},
-        raise_for_status=lambda: None,
-        json=lambda: {
-            "features": [{"properties": {"file": "https://example.org/" + filename}}]
-        },
-    )
-    monkeypatch.setattr(dekking, "get", lambda *args, **kwargs: nullcontext(response))
-    phases = []
-    updated = dekking.refresh(tmp_path, phases.append, force=True)
-    assert phases == ["download"]
-    assert updated.tiles == {Path(filename).stem}
-    assert dekking.publication(tmp_path) == updated
-
-
-def test_pinned_version_requires_current_and_complete_coverage(
-    tmp_path, monkeypatch, caplog
+@pytest.mark.parametrize(
+    "payload",
+    [
+        b"not gzip",
+        b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff" + b"\xff" * 16,
+        gzip.compress(b"not JSON"),
+        gzip.compress(json.dumps({"product": "ahn4-km"}).encode()),
+    ],
+)
+def test_bad_publication_uses_valid_candidate_or_reports_missing(
+    tmp_path, monkeypatch, caplog, payload
 ):
-    area = box(111000, 515000, 112000, 516000)
-    original = dekking.publication(tmp_path)
-    monkeypatch.setattr(
-        dekking.time, "time", lambda: original.checked + dekking.MAX_AGE + 1
+    product = dekking.Product.AHN6_KM
+    baseline = dekking.publication(tmp_path, product)
+    bundle = tmp_path / "bundle"
+    bundle.mkdir()
+    monkeypatch.setattr(dekking, "DATA", bundle)
+    bad = tmp_path / f"publicatie-{product}.json.gz"
+    packaged = bundle / f"{product}.json.gz"
+
+    bad.write_bytes(payload)
+    dekking.write_publication(packaged, baseline)
+    assert dekking.publication(tmp_path, product) == baseline
+    assert "Ongeldige AHN-publicatielijst" in caplog.text
+
+    packaged.write_bytes(payload)
+    with pytest.raises(FileNotFoundError, match="Geen geldige AHN-publicatielijst"):
+        dekking.available_publication(tmp_path, product, offline=True)
+    dekking.write_publication(bad, replace(baseline, checked=baseline.checked + 1))
+    usable = dekking.publication(tmp_path, product)
+    assert usable.checked == baseline.checked + 1
+    broken = _response(product, "AHN5_M_111000_515000")
+    monkeypatch.setattr(dekking, "get", lambda *args, **kwargs: nullcontext(broken))
+    with pytest.raises(ValueError, match="ophalen mislukt"):
+        dekking.refresh(tmp_path, lambda _: None, product=product, force=True)
+    assert dekking.publication(tmp_path, product) == usable
+
+
+def test_hhnk_uses_unique_top_locations_with_the_dated_pdok_list(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    import geopandas as gpd
+
+    fixture_path = Path(__file__).with_name("data") / "ahn4-hhnk-2026-11-30.json"
+    fixture = json.loads(fixture_path.read_text("utf-8"))
+    grid = gpd.GeoDataFrame(
+        {"tile_id": [row["tile_id"] for row in fixture["sheets"]]},
+        geometry=[box(*row["bounds"]) for row in fixture["sheets"]],
+        crs=28992,
     )
-    # Offline, an old list is used with a warning instead of stopping the run.
-    with caplog.at_level("WARNING", logger="waterlagen.ahn.dekking"):
-        dekking.check_version(area, "EPSG:28992", 6, tmp_path, offline=True)
-    assert "AHN6-publicatielijst van" in caplog.text
-    fresh = replace(original, checked=dekking.time.time(), tiles=frozenset())
-    monkeypatch.setattr(dekking, "refresh", lambda cache, progress: fresh)
-    with pytest.raises(ValueError, match="0 van 1"):
-        dekking.check_version(area, "EPSG:28992", 6, tmp_path, offline=False)
-    dekking.check_version(area, "EPSG:28992", 4, tmp_path, offline=True)
+    monkeypatch.setattr(dekking, "_grid", lambda filename: grid)
+    product = dekking.Product.AHN4_TOP
+    needed = dekking.required(grid.geometry.union_all(), product)
+    observed = dekking.coverage(tmp_path, product, needed, offline=True)
+    assert dekking._date(observed.publication.checked) == fixture["publication"]
+    assert len(grid) == 108
+    assert (len(observed.available), len(needed)) == (104, 107)
+    assert set(observed.missing.values()) == {"M_09GZ2", "M_19HN2", "M_20AZ2"}

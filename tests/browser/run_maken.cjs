@@ -38,7 +38,11 @@ window.fetch=async(url,init)=>{
  else if(action==='appearance.json'){result=appearance;}
  else if(action==='preview'){result={commands:['pixi run --locked dem --waterbeheercode 12']};}
  else if(action==='ahn_coverage'){
-  result={phase:'ready',checked:Date.now()/1000,counts:{4:[4,4],5:[4,4],6:[2,4]},...window.ahnResult};
+  if(window.deferCoverage){
+   window.deferCoverage=false;
+   return new Promise(resolve=>window.finishCoverage=()=>resolve({ok:true,json:async()=>({state:'partial',checked:Date.now()/1000,available:3,total:4,missing:['M_OLD'],result_id:'old'})}));
+  }
+  result=window.ahnResult||{state:'complete',checked:Date.now()/1000,available:4,total:4,missing:[],result_id:'new'};
  }
  else if(action==='dem_landuse'){
   if(window.deferLanduse){
@@ -61,6 +65,7 @@ window.fetch=async(url,init)=>{
  }
  else if(action==='draw_save'){result={path:'D:\\eigen-gebied.gpkg',layer:'gebied',feature};}
  else if(action==='bounds'){result={feature};}
+ else if(action==='ahn_result'){return {ok:false,json:async()=>({error:'Er is nog geen AHN-overzicht voor deze run.'})};}
  else if(action==='choose_output_root'){result=window.outputChoice||{path:'D:/resultaten proef'};}
  else if(action==='save'){result={path:'D:\\proef.bat',started:!!values.start};}
  else if(action==='run_load'){result=window.loadedRun||{mode:'authorities',authorities:['38'],layers:['inwoners'],run_id:'aa-en-maas',workers:16,run_mode:'overwrite',extra_options:[],debug:true,refresh_sources:false,path:'D:\\vorige.bat'};}
@@ -97,6 +102,14 @@ const checks=`
  window.outputChoice={cancelled:true};
  q('#rm-output-browse').click();await settle();assert.equal(collectValues().output_root,'D:/resultaten proef');
  q('#rm-output-reset').click();assert.equal(collectValues().output_root,'');assert(q('#rm-output-reset').hidden);
+ q('#rm-ahn-result').click();await settle();
+ assert(!q('#rm-ahn-result-notice').hidden);
+ assert.equal(q('#rm-ahn-result-error').getAttribute('role'),'alert');
+ assert(q('#rm-ahn-result-error').textContent.includes('geen AHN-overzicht'));
+ q('#rm-output-browse').click();await settle();
+ assert(!q('#rm-ahn-result-notice').hidden);
+ q('#rm-ahn-result-dismiss').click();
+ assert(q('#rm-ahn-result-notice').hidden);
  assert.equal(root.querySelectorAll('[data-flag]').length,Object.values(data.options).flat().length);
  assert.equal(q('#rm-layers').children.length,5);
  assert.equal(q('#rm-background').getAttribute('aria-label'),'Luchtfoto tonen');
@@ -126,24 +139,26 @@ const checks=`
  const dtmField=dtmInput.closest('label');
  assert.equal(source.options[0].textContent,'Nieuwste beschikbare AHN');
  assert(dtmField.hidden);
- await new Promise(r=>setTimeout(r,250));
- assert(source.querySelector('option[value="6"]').disabled);
- assert(source.querySelector('option[value="6"]').textContent.includes('2 van 4'));
- window.ahnResult={phase:'checking'};
- scheduleCoverage(true);
- await new Promise(r=>setTimeout(r,3250));
- assert(q('.ahn-status').textContent.includes('Wachten op het AHN-portaal'));
- assert(!source.querySelector('option[value="5"]').disabled);
- window.ahnResult={phase:'download'};
- await new Promise(r=>setTimeout(r,850));
- assert(q('.ahn-status').textContent.includes('downloaden'));
- window.ahnResult={phase:'error',error:'timeout'};
- await new Promise(r=>setTimeout(r,850));
- assert(q('.ahn-status').textContent.includes('Dekking onbekend'));
- window.ahnResult={counts:{4:[4,4],5:[4,4],6:[4,4]}};
- q('.ahn-status button').click();await new Promise(r=>setTimeout(r,300));
- assert(!source.querySelector('option[value="6"]').disabled);
+ assert(q('.ahn-status').hidden);
+ if(!selected.has('12')) q('#rm-list input[value="12"]').click();
+ source.value='4';source.dispatchEvent(new Event('change'));
+ assert(!q('.ahn-status').hidden && !source.querySelector('option[value="4"]').disabled);
+ window.deferCoverage=true;
+ const previous=checkCoverage();
  source.value='6';source.dispatchEvent(new Event('change'));
+ await checkCoverage();
+ assert(q('.ahn-status').textContent.includes('AHN6 volledig'), q('.ahn-status').textContent);
+ window.finishCoverage();await previous;
+ assert(!q('.ahn-status').textContent.includes('M_OLD'));
+ assert.equal(runValues().ahn_coverage_result,'new');
+ q('#rm-offline').checked=true;q('#rm-offline').dispatchEvent(new Event('change',{bubbles:true}));
+ assert.equal(runValues().ahn_coverage_result,'');
+ window.ahnResult={state:'unknown',error:'timeout'};
+ await checkCoverage();
+ assert(q('.ahn-status').textContent.includes('Dekking onbekend'));
+ assert(window.requests.findLast(item=>item.action==='ahn_coverage').values.offline);
+ q('#rm-offline').checked=false;
+ q('#rm-list input[value="12"]').click();
  assert(collectValues().extra_options.some(o=>o.flag==='ahn-version' && o.value==='6'));
  await updateLandusePreview();
  assert.equal(landuseStatus.textContent,'Automatisch: landgebruikrun afgerond');

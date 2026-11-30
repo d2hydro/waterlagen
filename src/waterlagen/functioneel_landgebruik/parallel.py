@@ -240,7 +240,11 @@ def _prepare_sources_once(
     if download_missing_sources:
         _download_missing_sources(sources, layers)
     _validate_sources_exist(sources)
-    ensure_bag_link_index(sources.bag_gpkg, layer=layers.bag_verblijfsobject)
+    ensure_bag_link_index(
+        sources.bag_gpkg,
+        layer=layers.bag_verblijfsobject,
+        cache=sources.bag_index_cache,
+    )
 
 
 def bouw_functioneel_landgebruik_tiles(
