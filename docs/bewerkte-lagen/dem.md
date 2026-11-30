@@ -47,6 +47,8 @@ Gaten kunnen overblijven. Waar een vloerpeil ontbreekt, kan wel een terreinhoogt
 
 Ontbrekende terreinhoogtes worden per tegel aangevuld met hoogtes uit het gekozen terreinmodel, ook van buiten de tegelgrens. Op gebouwcellen krijgt het geschatte vloerpeil voorrang als het kon worden bepaald.
 
+Bij **Nieuwste beschikbare AHN** wordt voor elk benodigd vierkant van 1 × 1 km één bronblad gekozen: AHN6, anders AHN5, anders AHN4.
+
 <span id="ahn-interpoleren"></span>
 
 ??? info "Ontbrekende terreinhoogtes aanvullen"
@@ -72,8 +74,7 @@ Ontbrekende terreinhoogtes worden per tegel aangevuld met hoogtes uit het gekoze
 
 ??? info "Broncode per rastercel"
 
-    Per cel wordt de bron van de hoogte-waarde bijgehouden op twee niveaus:
-
+    - Bij gebruik van AHN geeft `ahn_versie` de AHN-versie van de bronhoogte (4, 5 of 6). Code 0 betekent geen bronhoogte.
     - `ahn_bron` geeft per rastercel aan waar de terreinhoogte vandaan komt: het gekozen terreinmodel (1), inverse-distance-interpolatie (3) of ontbrekend (0).
     - `dem_bron` geeft de herkomst van de hoogte in het uiteindelijke hoogtemodel. Daarin krijgen cellen met een geslaagde gebouwhoogte code 2. De overige cellen behouden de code uit ahn_bron.
 

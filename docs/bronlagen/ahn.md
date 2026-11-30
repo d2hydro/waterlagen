@@ -20,9 +20,9 @@ Voor het **terreinmodel (DTM)** vermeldt het Nationaal Georegister de **stuurgro
 
 ## Dataset of service
 
-Voor maaiveldhoogtes op 0,5 m zijn AHN4 en AHN5 beschikbaar als TOP-kaartbladen van 5 ? 6,25 km en als kilometerbladen van 1 ? 1 km. De AHN4- en AHN5-kilometerproducten zijn opnieuw afgeleid uit de puntenwolk. AHN6 verschijnt per kilometerblad, met het opnamejaar in de bestandsnaam. Alleen de in de publicatielijst vermelde bladen zijn beschikbaar voor download.
+Het maaiveldmodel (0,5 m) is voor AHN4 en AHN5 beschikbaar als TOP-bladen (5 × 6,25 km) en kilometerbladen (1 × 1 km). AHN6 verschijnt per kilometerblad.
 
-Vaste AHN4-productie gebruikt de TOP-kaartbladen van PDOK. Vaste AHN5-productie gebruikt de TOP-kaartbladen van AHN.nl. AHN6 en de generatiekeuze per kilometerblad gebruiken de kilometerproducten van AHN.nl.
+Bij een vaste keuze voor AHN4 of AHN5 worden TOP-bladen gebruikt, van PDOK voor AHN4 en van AHN.nl voor AHN5. Een vaste keuze voor AHN6 en **Nieuwste beschikbare AHN** gebruiken de gepubliceerde kilometerbladen van AHN.nl.
 
 ## Gebruik in Waterlagen
 
