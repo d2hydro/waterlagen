@@ -1,4 +1,3 @@
-# %%
 """Maak een testuitsnede van drie gemaalobjecten in hetzelfde pomphuis."""
 
 from dataclasses import replace

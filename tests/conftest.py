@@ -57,6 +57,17 @@ def pytest_configure(config):
 
 
 @pytest.fixture(autouse=True)
+def _isolate_datastore_env(monkeypatch):
+    """Keep a developer's datastore variables out of the tests."""
+    from waterlagen.datastore import DataStore
+
+    monkeypatch.delenv("WATERLAGEN_DATASTORE", raising=False)
+    monkeypatch.delenv("WATERLAGEN_INTERACTIVE_DOWNLOAD", raising=False)
+    for name in DataStore.model_fields:
+        monkeypatch.delenv(name.upper(), raising=False)
+
+
+@pytest.fixture(autouse=True)
 def _set_temp_env(monkeypatch):
     """Redirect temp dirs to a workspace location to avoid system temp permissions."""
     temp_root = Path(os.environ.get("PYTEST_TEMP_ROOT", _select_temp_root()))

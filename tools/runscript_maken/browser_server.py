@@ -4,6 +4,8 @@ import json
 import mimetypes
 import re
 import secrets
+import subprocess
+import sys
 import threading
 import time
 import webbrowser
@@ -143,12 +145,11 @@ def create_server(
 
 def open_browser(project: Path) -> None:
     """Open dezelfde kaartindeling als het ontwerp, met echte lokale functies."""
-    import tkinter as tk
     from waterlagen.datastore import DataStore
     from .browser_app import RunApplication
-    from .native_dialogs import NativeDialogs
+    from .native_dialogs import NativeDialogs, create_run_window
 
-    root = tk.Tk()
+    root = create_run_window()
     root.withdraw()
     dialogs = NativeDialogs(root, project)
     application = RunApplication(project, dialogs)
@@ -159,20 +160,65 @@ def open_browser(project: Path) -> None:
     thread.start()
     print(f"Run maken: {server.url}", flush=True)
 
-    def check_closed() -> None:
-        if server.closing or (
-            not server.active_requests and time.monotonic() - server.last_seen > 120
-        ):
-            root.quit()
-        else:
-            root.after(1000, check_closed)
+    desktop = None
 
-    try:
+    def open_standard_browser() -> None:
         if not webbrowser.open(server.url, new=1):
             raise RuntimeError("De browser kon niet worden geopend.")
+
+    browser_error = None
+
+    def check_closed() -> None:
+        nonlocal desktop, browser_error
+        if server.closing:
+            root.quit()
+            return
+        if desktop is not None:
+            code = desktop.poll()
+            if code == 0:
+                root.quit()
+                return
+            if code is not None:
+                desktop = None
+                try:
+                    open_standard_browser()
+                except (RuntimeError, OSError) as error:
+                    browser_error = error
+                    root.quit()
+                    return
+                server.last_seen = time.monotonic()
+        elif not server.active_requests and time.monotonic() - server.last_seen > 120:
+            root.quit()
+            return
+        root.after(1000, check_closed)
+
+    try:
+        if sys.platform == "win32":
+            # Pixi starts hidden. Show the independent map window normally.
+            startup = subprocess.STARTUPINFO()
+            startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+            startup.wShowWindow = 1  # SW_SHOWNORMAL
+            try:
+                desktop = subprocess.Popen(
+                    [
+                        Path(__file__).with_name("desktop") / "Waterlagen.Runmaker.exe",
+                        server.url,
+                    ],
+                    startupinfo=startup,
+                )
+            except OSError:
+                open_standard_browser()
+        else:
+            open_standard_browser()
         root.after(1000, check_closed)
         root.mainloop()
+        if browser_error is not None:
+            raise browser_error
     finally:
+        if desktop is not None and desktop.poll() is None:
+            desktop.terminate()
+            desktop.wait()
+
         server.shutdown()
         server.server_close()
         root.destroy()

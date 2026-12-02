@@ -396,6 +396,9 @@ def test_bgt_culverts_keep_valid_lines_polygons_and_attributes(tmp_path):
 def test_real_bgt_conversion_and_cache_invalidation(
     store, tmp_path, monkeypatch, bgt_requests
 ):
+    # A land-use file does not supply culverts, even with a long result path.
+    store.bgt_file = write(tmp_path / "landgebruik.gpkg", "bgt_waterdeel")
+    store.processed_data_dir = tmp_path / ("r" * max(1, 149 - len(str(tmp_path))))
     # Real GDAL conversion of a tiny mixed-geometry national-archive stand-in.
     gml = tmp_path / "bgt_kunstwerkdeel.gml"
     gpd.GeoDataFrame(
@@ -413,8 +416,11 @@ def test_real_bgt_conversion_and_cache_invalidation(
     with zipfile.ZipFile(archive, "w") as stream:
         stream.write(gml, gml.name)
     module._save_manifest(archive, "bgt_archive", None)
-    selected = config(store, "bgt", "bgt_duiker")
+    selected = config(
+        store, "bgt", "bgt_duiker", path=store.processed_data_dir / "duikers.gpkg"
+    )
     result = prepare(selected, store, offline=True)
+    assert result.config.lagen[0].path == store.processed_data_dir / "duikers.gpkg"
     assert len(gpd.read_file(result.config.lagen[0].path)) == 2
     # Inspection uses the same BGT source without adding it to the burn config.
     signal_source = module.prepare_bgt_signal_source(
@@ -989,3 +995,65 @@ def test_production_resume_keeps_original_fallback_after_new_area_download(
         )
     assert _file_identity(legacy) == original
     assert len(osm_download) == 2
+
+
+def test_configured_top10nl_file_must_contain_selected_layer(store, tmp_path):
+    selected = config(store, "top10nl", "top10nl_waterdeel_vlak")
+    store.top10nl_file = tmp_path / "team.gpkg"
+    with pytest.raises(FileNotFoundError, match="team.gpkg"):
+        prepare(selected, store, offline=True)
+    write(store.top10nl_file, "overige")
+    with pytest.raises(ValueError, match="top10nl_waterdeel_vlak"):
+        prepare(selected, store, offline=True)
+    write(store.top10nl_file, "top10nl_waterdeel_vlak")
+    assert (
+        prepare(selected, store, offline=True).config.lagen[0].path
+        == store.top10nl_file
+    )
+
+
+def test_configured_bgt_file_is_used_as_explicit_input(store, tmp_path):
+    """PR-review #121: an explicit BGT_FILE must not be replaced by a download."""
+    selected = config(store, "bgt", "bgt_waterdeel")
+    store.bgt_file = tmp_path / "eigen_bgt.gpkg"
+    with pytest.raises(FileNotFoundError, match="eigen_bgt.gpkg"):
+        prepare(selected, store, offline=True)
+    write(store.bgt_file, "overige", [box(-5, -5, 15, 15)])
+    with pytest.raises(ValueError, match="bgt_waterdeel"):
+        prepare(selected, store, offline=True)
+    write(store.bgt_file, "bgt_waterdeel", [box(-5, -5, 15, 15)])
+    prepared = prepare(selected, store, offline=True)
+    assert prepared.config.lagen[0].path == store.bgt_file
+
+
+def test_configured_bgt_file_must_reach_the_selection(store, tmp_path, caplog):
+    selected = config(store, "bgt", "bgt_waterdeel")
+    store.bgt_file = write(
+        tmp_path / "elders.gpkg", "bgt_waterdeel", [box(50, 50, 60, 60)]
+    )
+    with pytest.raises(ValueError, match="dekt het rekengebied niet"):
+        prepare(selected, store, offline=True)
+    store.bgt_file = write(tmp_path / "deel.gpkg", "bgt_waterdeel", [box(2, 2, 8, 8)])
+    assert prepare(selected, store, offline=True).config.lagen[0].path == store.bgt_file
+    assert "er kunnen objecten ontbreken" in caplog.text
+
+
+def test_surface_only_bgt_cannot_supply_or_resume_culverts(store, tmp_path):
+    selection = box(0, 0, 10, 10)
+    store.bgt_file = write(
+        tmp_path / "eigen_bgt.gpkg",
+        "bgt_kunstwerkdeel",
+        [selection],
+        **{"plus-type": ["duiker"], "bgt-status": ["bestaand"]},
+    )
+    preparation = SourcePreparation(offline=True)
+    with pytest.raises(FileNotFoundError, match="offline"):
+        module.prepare_bgt_signal_source(store, selection, preparation)
+
+    # Simulate a run recorded before the separate culvert source was restored.
+    old = prepare_bgt_culverts(store.bgt_file, tmp_path / "old.gpkg", selection)
+    module._save_manifest(old, "bgt_duiker", selection.bounds, (store.bgt_file,))
+    with pytest.raises(ValueError, match="nieuwe --run-id"):
+        module.prepare_bgt_signal_source(
+            store, selection, preparation, reuse_only=True, existing_path=old
+        )

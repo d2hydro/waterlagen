@@ -1,6 +1,6 @@
-# %%
 import gc
 import os
+import sys
 import tempfile
 import time
 import xml.etree.ElementTree as ET
@@ -344,7 +344,7 @@ def _release_geospatial_file_handles() -> None:
 
 def _assert_windows_target_replaceable(target_path: Path) -> None:
     """Check whether Windows will allow replacing an existing target file."""
-    if os.name != "nt":
+    if sys.platform != "win32":
         return
     if not target_path.exists():
         return
@@ -586,7 +586,7 @@ def _convert_bgt_zip_to_geopackage(
     feature_types = tuple(
         dict.fromkeys(str(feature_type) for feature_type in feature_types)
     )
-    gml_names_by_feature_type = {}
+    gml_names_by_feature_type: dict[str, str] = {}
     for gml_name in gml_names:
         gml_stem = PurePosixPath(gml_name).stem
         if gml_stem.lower().startswith("bgt_"):
@@ -759,7 +759,7 @@ def _ensure_bgt_archive(
 
 
 def download_bgt(
-    download_dir: Path = datastore.bgt_dir,
+    download_dir: Path | None = None,
     *,
     featuretypes: Iterable[str] = DEFAULT_FEATURETYPES,
     target_path: Path | None = None,
@@ -795,6 +795,8 @@ def download_bgt(
     BgtDownload
         Het GeoPackage staat in target_path. archive_path verwijst naar de ZIP en layer_count geeft het aantal lagen.
     """
+    if download_dir is None:
+        download_dir = datastore.bgt_dir
     download_dir = Path(download_dir)
     download_dir.mkdir(exist_ok=True, parents=True)
     archive_path = download_dir / _archive_name_from_url(url)
@@ -845,7 +847,7 @@ def download_bgt(
 
 
 def bgt_custom_download(
-    download_dir: Path = datastore.bgt_dir,
+    download_dir: Path | None = None,
     *,
     featuretypes: Iterable[str] = DEFAULT_FEATURETYPES,
     poly_mask: BaseGeometry | None = None,
@@ -872,6 +874,8 @@ def bgt_custom_download(
     BgtCustomDownload
         download_dir verwijst naar de uitvoermap. Bij een nieuwe aanvraag bevat het resultaat ook request_id en download_url.
     """
+    if download_dir is None:
+        download_dir = datastore.bgt_dir
     featuretypes = tuple(featuretypes)
     download_dir = Path(download_dir)
     download_dir.mkdir(exist_ok=True, parents=True)

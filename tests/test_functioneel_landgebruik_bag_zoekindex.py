@@ -84,3 +84,57 @@ def test_failed_rebuild_keeps_previous_index(tmp_path):
     with pytest.raises(sqlite3.OperationalError):
         ensure_bag_link_index(source)
     assert index.read_bytes() == previous
+
+
+def test_local_cache_reuses_external_bag_index_without_touching_archive(
+    tmp_path, monkeypatch
+):
+    from pathlib import Path
+
+    external = tmp_path / "share"
+    external.mkdir()
+    source = external / "bag.gpkg"
+    make_source(source)
+    adjacent = ensure_bag_link_index(source)
+    cache = tmp_path / "local"
+    assert ensure_bag_link_index(source, cache=cache) == adjacent
+    assert not cache.exists()
+    adjacent.write_bytes(b"stale")
+    original = source.read_bytes()
+    real_mkdir = Path.mkdir
+
+    def reject_archive_write(path, *args, **kwargs):
+        assert not path.is_relative_to(external)
+        return real_mkdir(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "mkdir", reject_archive_write)
+    index = ensure_bag_link_index(source, cache=cache)
+    assert index.parent == cache
+    assert find_vbo_fids(index, ["0012"]) == [1, 4]
+    assert ensure_bag_link_index(source, cache=cache) == index
+    other = tmp_path / "bag.gpkg"
+    make_source(other)
+    assert ensure_bag_link_index(other, cache=cache) != index
+    assert source.read_bytes() == original and adjacent.read_bytes() == b"stale"
+
+
+def test_local_cache_does_not_publish_index_when_bag_changes_during_build(
+    tmp_path, monkeypatch
+):
+    from waterlagen.functioneel_landgebruik import bag_zoekindex as index_module
+
+    source = tmp_path / "bag.gpkg"
+    make_source(source)
+    cache = tmp_path / "cache"
+    write_links = index_module._write_pand_vbo_links
+
+    def modify(*args):
+        count = write_links(*args)
+        stat = source.stat()
+        os.utime(source, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))
+        return count
+
+    monkeypatch.setattr(index_module, "_write_pand_vbo_links", modify)
+    with pytest.raises(RuntimeError, match="gewijzigd tijdens het opbouwen"):
+        ensure_bag_link_index(source, cache=cache)
+    assert not list(cache.glob("*.sqlite"))

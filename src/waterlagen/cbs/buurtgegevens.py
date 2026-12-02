@@ -65,8 +65,10 @@ class BuurtcodeSystematiek:
     geometry_codes_without_statline: int
 
 
-def buurtgegevens_2025_path(download_dir: Path = datastore.cbs_dir) -> Path:
+def buurtgegevens_2025_path(download_dir: Path | None = None) -> Path:
     """Return the datastore path for selected CBS buurtgegevens of 2025."""
+    if download_dir is None:
+        download_dir = datastore.cbs_dir
     return Path(download_dir) / CBS_BUURTGEGEVENS_2025_FILENAME
 
 
@@ -361,7 +363,7 @@ def validate_buurtcode_systematiek(
 
 
 def download_buurtgegevens_2025(
-    download_dir: Path = datastore.cbs_dir,
+    download_dir: Path | None = None,
     *,
     target_path: Path | None = None,
     overwrite: bool = True,
@@ -391,6 +393,8 @@ def download_buurtgegevens_2025(
     StatLineDownload
         Output path and provenance metadata, including the downloaded buurt count.
     """
+    if download_dir is None:
+        download_dir = datastore.cbs_dir
     if target_path is None:
         target_path = buurtgegevens_2025_path(download_dir=download_dir)
     else:

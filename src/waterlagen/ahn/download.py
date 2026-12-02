@@ -1,8 +1,8 @@
-# %%
 import io
 import math
 import os
 import tempfile
+import time
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -16,16 +16,29 @@ import requests
 from osgeo import gdal
 from rasterio.enums import Resampling
 from rasterio.io import MemoryFile
+from rasterio.windows import Window
 from requests.models import Response
 from shapely.geometry import Polygon
 
 from waterlagen import datastore, settings
 from waterlagen._http import get as http_get
+from waterlagen.ahn import dekking
 from waterlagen.ahn.api_config import DEFAULT_HTTP_TIMEOUT, AHNService
 from waterlagen.logger import get_logger
+from waterlagen.raster import vrt as raster_vrt
 
 logger = get_logger(__name__)
 gdal.UseExceptions()
+
+# Seconds to wait after the first failed attempt; later waits grow linearly.
+RETRY_DELAY_S = 2.0
+MAX_RETRY_DELAY_S = 30.0
+CM_NODATA = np.iinfo(np.int16).min
+_CONVERSION_ROWS = 1024
+
+
+class AHNHeightRangeError(ValueError):
+    """A valid elevation cannot be stored as Int16 centimetres."""
 
 
 def _is_zipfile(response: Response) -> bool:
@@ -73,6 +86,36 @@ def _is_valid_ahn_tile(path: Path) -> bool:
     return True
 
 
+def _is_reusable_ahn_tile(path: Path) -> bool:
+    """Return whether an existing tile can be reused without decoding all cells.
+
+    Tiles are only published after a complete validation, so reuse checks the
+    metadata and the first and last block. A truncated or damaged file fails
+    one of these reads.
+    """
+    path = Path(path)
+    if not path.is_file():
+        return False
+    try:
+        with rasterio.open(path) as src:
+            if src.width <= 0 or src.height <= 0 or src.count < 1:
+                return False
+            if src.crs is None or src.transform is None or not src.dtypes[0]:
+                return False
+            block_height, block_width = src.block_shapes[0]
+            height = min(block_height, src.height)
+            width = min(block_width, src.width)
+            src.read(1, window=Window(0, 0, width, height))
+            src.read(
+                1,
+                window=Window(src.width - width, src.height - height, width, height),
+            )
+    except Exception as exc:  # noqa: BLE001 - GDAL/raster read failures mean "download again"
+        logger.debug("AHN TIFF cannot be reused %s: %s", path, exc)
+        return False
+    return True
+
+
 def _temporary_tile_path(file_path: Path) -> Path:
     """Create an unused temporary TIFF path beside its final tile path."""
     fd, temporary_name = tempfile.mkstemp(
@@ -103,16 +146,30 @@ def _tif_bytes_from_response(response: Response, *, tile_index: str) -> bytes:
 def _write_ahn_tile(temporary_path: Path, data_bytes: bytes) -> None:
     """Write an AHN response to a temporary TIFF and build its overviews."""
     with MemoryFile(data_bytes) as memfile, memfile.open() as source:
-        data = source.read(1)
+        band = source.read(1, masked=True)
         profile = source.profile.copy()
         source_nodata = source.nodata
+        invalid = np.ma.getmaskarray(band) | ~np.isfinite(band.data)
+        if source_nodata is not None:
+            invalid |= band.data == source_nodata
+        data = band.data.astype("float32", copy=False)
+        data = data * source.scales[0] + source.offsets[0]
+        data[invalid] = np.nan
 
+    nodata: float
     if settings.m_to_cm:
-        data, nodata = array_float_m_to_cm_int(data, nodata=source_nodata)
+        data, nodata = array_float_m_to_cm_int(data, nodata=None)
         scales = (0.01,)
         profile.update(dtype=np.int16, nodata=nodata)
     else:
         scales = (1.0,)
+        nodata = (
+            source_nodata
+            if source_nodata is not None and math.isfinite(source_nodata)
+            else -9999.0
+        )
+        profile.update(dtype="float32", nodata=nodata)
+        data[~np.isfinite(data)] = nodata
 
     profile.update(compress="deflate", predictor=2, tiled=True)
     with rasterio.open(temporary_path, "w", **profile) as destination:
@@ -175,70 +232,64 @@ def get_tiles_features(
     return gdf
 
 
-def create_vrt_file(download_dir: Path):
-    # List of your GeoTIFF files
+def create_vrt_file(download_dir: Path) -> Path:
+    """Mosaic the GeoTIFF tiles in ``download_dir`` as ``<dir>/<dir name>.vrt``.
+
+    Raises
+    ------
+    FileNotFoundError
+        If the directory contains no tiles.
+    """
     download_dir = Path(download_dir)
-    if download_dir.is_dir():
-        tif_files = [
-            i.absolute().resolve().as_posix() for i in download_dir.glob("*.tif")
-        ]
-        if len(tif_files) > 0:
-            # Output VRT filename
-            vrt_file = download_dir / f"{download_dir.name}.vrt"
-
-            # Build VRT
-            vrt_options = gdal.BuildVRTOptions(
-                resolution="average",
-                separate=False,
-                addAlpha=False,
-                bandList=[1],
-            )
-
-            ds = gdal.BuildVRT(
-                destName=vrt_file.as_posix(),
-                srcDSOrSrcDSTab=tif_files,
-                options=vrt_options,
-            )
-            ds.FlushCache()
-        else:
-            logger.warning(f"No vrt-file created as no files exist in {download_dir}")
-
-    return vrt_file
+    tiles = sorted(
+        path for path in download_dir.glob("*.tif") if not path.name.startswith(".")
+    )
+    if not tiles:
+        raise FileNotFoundError(f"Geen AHN-tegels voor een VRT in {download_dir}")
+    return raster_vrt.create_vrt_file(
+        download_dir / f"{download_dir.name}.vrt", files=tiles
+    )
 
 
 def array_float_m_to_cm_int(
-    data: npt.NDArray[np.int32], nodata: int
+    data: npt.NDArray[np.floating], nodata: float | None
 ) -> tuple[npt.NDArray[np.int16], int]:
-    """Create int16 numpy array from float32 numpy array
+    """Round heights in metres to the nearest centimetre as Int16.
 
     Parameters
     ----------
-    data : np.ndarray[np.int32]
-        array with float32 data
-    nodata : int
-        nodata value in data
+    data : numpy.ndarray
+        Heights in metres. Non-finite cells and ``nodata`` become NoData.
+    nodata : float or None
+        NoData value in ``data``.
 
     Returns
     -------
-    np.ndarray[np.int16], int
-        int16 array in cm
+    numpy.ndarray, int
+        Int16 heights in centimetres and the Int16 NoData value (-32768).
+
+    Raises
+    ------
+    ValueError
+        If a valid height is outside the Int16 range of -327.67 to 327.67 m.
     """
-    # define out nodata as min lower bounds of int 16
-    out_no_data = np.iinfo(np.int16).min
-
-    # define nodata mask
-    mask = data == nodata
-
-    # scale data to cm
-    scaled = np.empty_like(data, dtype=np.float32)
-    scaled[mask] = 0
-    scaled[~mask] = data[~mask] * 100
-
-    # convert to int 16 and set nodata
-    out = scaled.astype(np.int16)
-    out[mask] = out_no_data
-
-    return out, out_no_data
+    out = np.full(data.shape, CM_NODATA, dtype=np.int16)
+    limit = np.iinfo(np.int16).max
+    # Convert in row blocks to keep the float64 copy small for large tiles.
+    for start in range(0, data.shape[0], _CONVERSION_ROWS):
+        rows = slice(start, start + _CONVERSION_ROWS)
+        block = data[rows]
+        valid = np.isfinite(block)
+        if nodata is not None:
+            valid &= block != nodata
+        centimetres = np.rint(block[valid].astype(np.float64) * 100)
+        if centimetres.size and np.abs(centimetres).max() > limit:
+            raise AHNHeightRangeError(
+                "AHN-hoogte buiten het Int16-bereik (-327,67 t/m 327,67 m); "
+                "zet M_TO_CM=false om in meters op te slaan"
+            )
+        out[rows][valid] = centimetres.astype(np.int16)
+    return out, int(CM_NODATA)
 
 
 def create_download_dir(
@@ -271,8 +322,110 @@ def create_download_dir(
     return download_dir
 
 
+def _download_with_retries(
+    url: str, file_path: Path, tile_index: str, retries: int, timeout: float
+) -> tuple[int, Exception | None]:
+    """Download, convert and validate one tile, replacing it only when valid.
+
+    Return the number of attempts and the final error, if any.
+    """
+    last_error: Exception | None = None
+    for attempt in range(1, retries + 1):
+        temporary_path: Path | None = None
+        logger.info(
+            "Downloading AHN tile %s, attempt %s/%s, from %s to %s",
+            tile_index,
+            attempt,
+            retries,
+            url,
+            file_path,
+        )
+        try:
+            temporary_path = _temporary_tile_path(file_path)
+            response = http_get(url, timeout=timeout)
+            response.raise_for_status()
+            data_bytes = _tif_bytes_from_response(response, tile_index=tile_index)
+            _write_ahn_tile(temporary_path, data_bytes)
+            if not _is_valid_ahn_tile(temporary_path):
+                raise ValueError(
+                    f"Temporary AHN TIFF validation failed: {temporary_path}"
+                )
+            logger.info(
+                "Validated temporary AHN tile %s at %s", tile_index, temporary_path
+            )
+            temporary_path.replace(file_path)
+            logger.info(
+                "Successfully validated AHN tile %s at %s", tile_index, file_path
+            )
+            return attempt, None
+        except Exception as exc:  # noqa: BLE001 - GDAL/raster validation failures must enter the retry policy
+            if isinstance(exc, requests.exceptions.SSLError):
+                raise
+            last_error = exc
+            if isinstance(exc, AHNHeightRangeError):
+                return attempt, exc
+            if attempt < retries:
+                logger.warning(
+                    "AHN tile %s, attempt %s/%s from %s to %s failed; retrying: %s",
+                    tile_index,
+                    attempt,
+                    retries,
+                    url,
+                    file_path,
+                    exc,
+                )
+            else:
+                logger.warning(
+                    "AHN tile %s, final attempt %s/%s from %s to %s failed: %s",
+                    tile_index,
+                    attempt,
+                    retries,
+                    url,
+                    file_path,
+                    exc,
+                )
+        finally:
+            if temporary_path is not None:
+                try:
+                    temporary_path.unlink(missing_ok=True)
+                except OSError as cleanup_error:
+                    logger.warning(
+                        "Could not remove temporary AHN tile %s: %s",
+                        temporary_path,
+                        cleanup_error,
+                    )
+        if attempt < retries:
+            # Give a busy server time to recover before the next attempt.
+            time.sleep(min(RETRY_DELAY_S * attempt, MAX_RETRY_DELAY_S))
+    return retries, last_error
+
+
+def _published_ahn6_index(
+    poly_mask: Polygon | None,
+    select_indices: list[str] | None,
+) -> gpd.GeoDataFrame:
+    """Use the same published AHN6 filenames as DEM source preparation."""
+    product = dekking.Product.AHN6_KM
+    publication = dekking.available_publication(
+        datastore.ahn_cache(), product, offline=False
+    )
+    locations = list(publication.by_location)
+    if poly_mask is not None:
+        locations = [
+            location
+            for location in locations
+            if dekking.tile_geometry(product, location).intersects(poly_mask)
+        ]
+    if select_indices is not None:
+        available = set(locations)
+        locations = [dekking.sheet_location(tile) for tile in select_indices]
+        if missing := set(locations) - available:
+            raise KeyError("AHN6-bladen ontbreken: " + ", ".join(sorted(missing)))
+    return dekking.tile_index(publication, locations, 6)
+
+
 def download_ahn(
-    ahn_dir: Path = datastore.ahn_dir,
+    ahn_dir: Path | None = None,
     poly_mask: Polygon | None = None,
     select_indices: list[str] | None = None,
     model: Literal["dtm", "dsm"] = "dtm",
@@ -284,6 +437,7 @@ def download_ahn(
     save_tiles_index: bool = False,
     *,
     tile_index: gpd.GeoDataFrame | None = None,
+    tile_directory: Path | None = None,
     retries: int = 10,
     timeout: float = DEFAULT_HTTP_TIMEOUT,
 ) -> Path:
@@ -298,7 +452,8 @@ def download_ahn(
     Parameters
     ----------
     ahn_dir : Path, optional
-        Directory to store ahn-files. Defaults to datastore.ahn_dir
+        Parent directory for an explicit destination. The standard terrain
+        product defaults to the configured AHN generation directory.
     poly_mask : Polygon | None, optional
         Mask to select ahn-tiles, by default None
     select_indices : list[str] | None, optional
@@ -344,7 +499,11 @@ def download_ahn(
     ahn_service = AHNService(service=service)
     ahn_service._validate_inputs(cell_size=cell_size, ahn_version=ahn_version)
     # get AHN tiles as gdf
-    if tile_index is None:
+    if tile_index is not None:
+        tiles_gdf = tile_index.copy()
+    elif ahn_version == 6 and model == "dtm" and cell_size == "05":
+        tiles_gdf = _published_ahn6_index(poly_mask, select_indices)
+    else:
         tiles_gdf = get_tiles_features(
             poly_mask=poly_mask,
             select_indices=select_indices,
@@ -354,11 +513,20 @@ def download_ahn(
             ahn_version=ahn_version,
             timeout=timeout,
         )
-    else:
-        tiles_gdf = tile_index.copy()
 
     # make download dir if not existing
-    download_dir = Path(ahn_dir).joinpath(f"{model}_{cell_size}")
+    if tile_directory is not None:
+        download_dir = tile_directory
+    elif ahn_dir is not None:
+        download_dir = Path(ahn_dir) / f"{model}_{cell_size}"
+    elif model == "dtm" and cell_size == "05":
+        download_dir = datastore.ahn_tiles(ahn_version)
+    elif ahn_version == 4:
+        download_dir = datastore.ahn_dir / f"{model}_{cell_size}"
+    else:
+        download_dir = create_download_dir(
+            datastore.ahn_dir, model, cell_size, ahn_version
+        )
     download_dir.mkdir(exist_ok=True, parents=True)
 
     # save index tiles
@@ -387,7 +555,7 @@ def download_ahn(
             invalid_existing_tile = False
 
             if file_path.exists():
-                existing_tile_is_valid = _is_valid_ahn_tile(file_path)
+                existing_tile_is_valid = _is_reusable_ahn_tile(file_path)
                 if existing_tile_is_valid and missing_only:
                     logger.info(
                         "Reusing valid AHN tile %s from %s at %s",
@@ -426,85 +594,13 @@ def download_ahn(
                         )
                         continue
 
-            tile_was_retried = invalid_existing_tile
-            successful = False
-            last_error: Exception | None = None
-            for attempt in range(1, retries + 1):
-                temporary_path: Path | None = None
-                logger.info(
-                    "Downloading AHN tile %s, attempt %s/%s, from %s to %s",
-                    tile_index,
-                    attempt,
-                    retries,
-                    url,
-                    file_path,
-                )
-                try:
-                    temporary_path = _temporary_tile_path(file_path)
-                    response = http_get(url, timeout=timeout)
-                    response.raise_for_status()
-                    data_bytes = _tif_bytes_from_response(
-                        response,
-                        tile_index=str(tile_index),
-                    )
-                    _write_ahn_tile(temporary_path, data_bytes)
-                    if not _is_valid_ahn_tile(temporary_path):
-                        raise ValueError(
-                            f"Temporary AHN TIFF validation failed: {temporary_path}"
-                        )
-                    logger.info(
-                        "Validated temporary AHN tile %s at %s",
-                        tile_index,
-                        temporary_path,
-                    )
-                    temporary_path.replace(file_path)
-                    logger.info(
-                        "Successfully validated AHN tile %s at %s",
-                        tile_index,
-                        file_path,
-                    )
-                    valid_tiles += 1
-                    if tile_was_retried or attempt > 1:
-                        retried_tiles += 1
-                    successful = True
-                    break
-                except Exception as exc:  # noqa: BLE001 - GDAL/raster validation failures must enter the retry policy
-                    if isinstance(exc, requests.exceptions.SSLError):
-                        raise
-                    last_error = exc
-                    if attempt < retries:
-                        logger.warning(
-                            "AHN tile %s, attempt %s/%s from %s to %s failed; "
-                            "retrying: %s",
-                            tile_index,
-                            attempt,
-                            retries,
-                            url,
-                            file_path,
-                            exc,
-                        )
-                    else:
-                        logger.warning(
-                            "AHN tile %s, final attempt %s/%s from %s to %s failed: %s",
-                            tile_index,
-                            attempt,
-                            retries,
-                            url,
-                            file_path,
-                            exc,
-                        )
-                finally:
-                    if temporary_path is not None:
-                        try:
-                            temporary_path.unlink(missing_ok=True)
-                        except OSError as cleanup_error:
-                            logger.warning(
-                                "Could not remove temporary AHN tile %s: %s",
-                                temporary_path,
-                                cleanup_error,
-                            )
-
-            if successful:
+            attempt, last_error = _download_with_retries(
+                url, file_path, str(tile_index), retries, timeout
+            )
+            if last_error is None and attempt:
+                valid_tiles += 1
+                if invalid_existing_tile or attempt > 1:
+                    retried_tiles += 1
                 continue
 
             if last_error is None:
@@ -516,7 +612,7 @@ def download_ahn(
                 tile_index,
                 url,
                 file_path,
-                retries,
+                attempt,
                 reason,
             )
             failed_tiles.append(
@@ -546,8 +642,13 @@ def download_ahn(
         retried_tiles,
     )
     if create_vrt:
-        vrt_file = create_vrt_file(download_dir)
-        return vrt_file
+        tiles = [download_dir / f"{name}.tif" for name in tiles_gdf.index]
+        if not tiles:
+            raise FileNotFoundError(f"Geen AHN-tegels voor een VRT in {download_dir}")
+        return raster_vrt.create_vrt_file(
+            download_dir / f"{download_dir.name}.vrt",
+            files=tiles,
+        )
     else:
         return download_dir
 

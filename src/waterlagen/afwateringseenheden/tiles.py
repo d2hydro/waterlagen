@@ -5,10 +5,10 @@ import multiprocessing
 from collections.abc import Collection, Iterable
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import dataclass, replace
-from math import ceil, floor, isclose, isfinite
+from math import isclose, isfinite
 from pathlib import Path
 from time import perf_counter
-from typing import Literal
+from typing import Any, Literal
 
 import geopandas as gpd
 import numpy as np
@@ -31,6 +31,7 @@ from waterlagen._run_logging import executor_logging
 from waterlagen.datastore import DataStore
 from waterlagen.logger import get_logger, tile_logging
 from waterlagen.raster.tiles import TILES_LAYER, Tile, read_tiles, tile_from_row
+from waterlagen.raster.tiles import _snap_bounds, _tile_id
 from waterlagen.settings import settings
 
 from ._coverage import _landsgrens_version
@@ -157,38 +158,6 @@ def _validate_tile_inputs(
         raise TypeError("origin_x must be an integer")
     if not isinstance(origin_y, int) or isinstance(origin_y, bool):
         raise TypeError("origin_y must be an integer")
-
-
-def _format_coordinate(value: int) -> str:
-    if value < 0 or value > 999999:
-        raise ValueError(
-            f"Tile coordinate {value} cannot be represented as exactly six digits"
-        )
-    return f"{value:06d}"
-
-
-def _tile_id(xmin: int, ymin: int, xmax: int, ymax: int) -> str:
-    return (
-        f"{_format_coordinate(xmin)}_"
-        f"{_format_coordinate(ymin)}_"
-        f"{_format_coordinate(xmax)}_"
-        f"{_format_coordinate(ymax)}"
-    )
-
-
-def _snap_bounds(
-    bounds: tuple[float, float, float, float],
-    *,
-    tile_size_m: int,
-    origin_x: int,
-    origin_y: int,
-) -> tuple[int, int, int, int]:
-    minx, miny, maxx, maxy = bounds
-    xmin = origin_x + floor((minx - origin_x) / tile_size_m) * tile_size_m
-    ymin = origin_y + floor((miny - origin_y) / tile_size_m) * tile_size_m
-    xmax = origin_x + ceil((maxx - origin_x) / tile_size_m) * tile_size_m
-    ymax = origin_y + ceil((maxy - origin_y) / tile_size_m) * tile_size_m
-    return int(xmin), int(ymin), int(xmax), int(ymax)
 
 
 def _tiles_for_gebied(
@@ -774,7 +743,7 @@ def _calculate_tile(job: _TileJob) -> AfwateringseenhedenTileResult:
         calculation_geometry = _calculation_geometry(
             tile, tile_buffer_m=calculation_buffer_m
         )
-        raster_options = {
+        raster_options: dict[str, Any] = {
             "dem_resampling": job.dem_resampling,
             "burn_depth_m": job.burn_depth_m,
             "ahn_vrt_path": job.ahn_vrt_path,
@@ -933,6 +902,108 @@ def _calculate_tiles_parallel(
     return [results[job.tile.tile_id] for job in jobs]
 
 
+def _run_tile_jobs(
+    jobs: list["_TileJob"], workers: int, ahn_vrt_path: Path, watersysteem_path: Path
+) -> list:
+    """Calculate all tiles; one failure is re-raised, several are combined."""
+    if workers > 1:
+        for path in (ahn_vrt_path, watersysteem_path):
+            if not path.is_file():
+                raise FileNotFoundError(path)
+        return _calculate_tiles_parallel(jobs, workers)
+    tile_results = []
+    failures = []
+    errors = []
+    for job in jobs:
+        try:
+            tile_results.append(_calculate_tile_timed(job))
+        except Exception as error:
+            logger.exception("Failed afwateringseenheden tile %s", job.tile.tile_id)
+            failures.append(f"{job.tile.tile_id}: {error}")
+            errors.append(error)
+    if len(errors) == 1:
+        raise errors[0]
+    if failures:
+        raise RuntimeError("Failed afwateringseenheden tiles: " + "; ".join(failures))
+    return tile_results
+
+
+def _merge_with_gap_fill(tile_results, output_area, resolution_m: float):
+    """Merge usable tile results and add gap fills without changing coverage."""
+    merged_subcatchments = _merge_subcatchments(
+        (result.usable_subcatchments for result in tile_results),
+        gebied=output_area,
+    )
+    gap_fill = _fill_gaps_from_neighbours(
+        merged_subcatchments,
+        tile_results=tile_results,
+        gebied=output_area,
+        resolution_m=resolution_m,
+    )
+    if not gap_fill.additions.empty:
+        expected_area = merged_subcatchments.area.sum() + gap_fill.additions.area.sum()
+        merged_subcatchments = _merge_subcatchments(
+            [merged_subcatchments, gap_fill.additions], gebied=output_area
+        )
+        if abs(merged_subcatchments.area.sum() - expected_area) > _AREA_TOLERANCE:
+            raise ValueError("Merging gap additions changed existing coverage")
+    return merged_subcatchments, gap_fill
+
+
+def _write_merged_outputs(
+    merged_path: Path, merged_subcatchments, gap_fill, watersysteem_path: Path
+):
+    """Write control layers and the merged result with segment provenance.
+
+    Returns the merged features and their path, or None when all tiles are empty.
+    """
+    control_path = merged_path.parent / "controle.gpkg"
+    for layer, features in (
+        ("aanvulling_buurtegels", gap_fill.additions),
+        ("niet_toegewezen", gap_fill.remaining),
+    ):
+        write_geopackage_layer_atomically(
+            features.set_crs(settings.crs),
+            control_path,
+            layer_name=layer,
+            preserve_other_layers=True,
+        )
+    if merged_subcatchments.empty:
+        logger.warning(
+            "No merged afwateringseenheden written because all selected tiles are empty"
+        )
+        return merged_subcatchments, None
+    if watersysteem_path.is_file():
+        segments = wgpd.read_file(watersysteem_path, layer="hydroobject_segment")
+        provenance = [
+            name
+            for name in (
+                "bron_id",
+                "waterbeheercode",
+                "nen3610id",
+                "globalid",
+                "bronbestand",
+                "bronlaag",
+                "bron_fid",
+            )
+            if name in segments
+        ]
+        if provenance:
+            merged_subcatchments = merged_subcatchments.merge(
+                segments[["segment_key", *provenance]],
+                on="segment_key",
+                how="left",
+                validate="many_to_one",
+            )
+    _write_merged_subcatchments(merged_path, merged_subcatchments)
+    logger.info(
+        "Wrote merged afwateringseenheden with %s feature(s) to %s",
+        len(merged_subcatchments),
+        merged_path,
+    )
+    return merged_subcatchments, merged_path
+
+
 def calculate_afwateringseenheden_tiles(
     gebied: BaseGeometry,
     *,
@@ -1069,7 +1140,7 @@ def calculate_afwateringseenheden_tiles(
         origin_y=origin_y,
     )
     data_store = data_store or default_datastore
-    ahn_vrt_path = Path(ahn_vrt_path or data_store.ahn_dir / "dtm_05" / "dtm_05.vrt")
+    ahn_vrt_path = Path(ahn_vrt_path or data_store.ahn_vrt())
     watersysteem_path = Path(
         watersysteem_path or data_store.afwateringseenheden_path / "watersysteem.gpkg"
     )
@@ -1128,28 +1199,7 @@ def calculate_afwateringseenheden_tiles(
         )
         for tile in selected_tiles
     ]
-    if workers == 1:
-        tile_results = []
-        failures = []
-        errors = []
-        for job in jobs:
-            try:
-                tile_results.append(_calculate_tile_timed(job))
-            except Exception as error:
-                logger.exception("Failed afwateringseenheden tile %s", job.tile.tile_id)
-                failures.append(f"{job.tile.tile_id}: {error}")
-                errors.append(error)
-        if len(errors) == 1:
-            raise errors[0]
-        if failures:
-            raise RuntimeError(
-                "Failed afwateringseenheden tiles: " + "; ".join(failures)
-            )
-    else:
-        for path in (ahn_vrt_path, watersysteem_path):
-            if not path.is_file():
-                raise FileNotFoundError(path)
-        tile_results = _calculate_tiles_parallel(jobs, workers)
+    tile_results = _run_tile_jobs(jobs, workers, ahn_vrt_path, watersysteem_path)
 
     boundary_issue_tile_ids = [
         result.tile.tile_id for result in tile_results if result.has_boundary_issue
@@ -1160,72 +1210,13 @@ def calculate_afwateringseenheden_tiles(
         if result.skipped_reason is not None
     ]
 
-    merged_subcatchments = _merge_subcatchments(
-        (result.usable_subcatchments for result in tile_results),
-        gebied=output_area,
+    merged_subcatchments, gap_fill = _merge_with_gap_fill(
+        tile_results, output_area, resolution_m
     )
-    gap_fill = _fill_gaps_from_neighbours(
-        merged_subcatchments,
-        tile_results=tile_results,
-        gebied=output_area,
-        resolution_m=resolution_m,
-    )
-    if not gap_fill.additions.empty:
-        expected_area = merged_subcatchments.area.sum() + gap_fill.additions.area.sum()
-        merged_subcatchments = _merge_subcatchments(
-            [merged_subcatchments, gap_fill.additions], gebied=output_area
-        )
-        if abs(merged_subcatchments.area.sum() - expected_area) > _AREA_TOLERANCE:
-            raise ValueError("Merging gap additions changed existing coverage")
     merged_path = None
     if merged_output_path is not None:
-        control_path = Path(merged_output_path).parent / "controle.gpkg"
-        for layer, features in (
-            ("aanvulling_buurtegels", gap_fill.additions),
-            ("niet_toegewezen", gap_fill.remaining),
-        ):
-            write_geopackage_layer_atomically(
-                features.set_crs(settings.crs),
-                control_path,
-                layer_name=layer,
-                preserve_other_layers=True,
-            )
-    if merged_output_path is not None and merged_subcatchments.empty:
-        logger.warning(
-            "No merged afwateringseenheden written because all selected tiles are empty"
-        )
-    elif merged_output_path is not None:
-        merged_path = Path(merged_output_path)
-        if watersysteem_path.is_file():
-            segments = wgpd.read_file(watersysteem_path, layer="hydroobject_segment")
-            provenance = [
-                name
-                for name in (
-                    "bron_id",
-                    "waterbeheercode",
-                    "nen3610id",
-                    "globalid",
-                    "bronbestand",
-                    "bronlaag",
-                    "bron_fid",
-                )
-                if name in segments
-            ]
-            if provenance:
-                merged_subcatchments = merged_subcatchments.merge(
-                    segments[["segment_key", *provenance]],
-                    on="segment_key",
-                    how="left",
-                    validate="many_to_one",
-                )
-        _write_merged_subcatchments(
-            merged_path,
-            merged_subcatchments,
-        )
-        logger.info(
-            "Wrote merged afwateringseenheden with %s feature(s) to %s",
-            len(merged_subcatchments),
-            merged_path,
+        merged_subcatchments, merged_path = _write_merged_outputs(
+            Path(merged_output_path), merged_subcatchments, gap_fill, watersysteem_path
         )
 
     return AfwateringseenhedenTilesResult(

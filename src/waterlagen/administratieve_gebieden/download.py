@@ -48,16 +48,18 @@ def bestuurlijke_gebieden_url(year: int) -> str:
 
 def bestuurlijke_gebieden_path(
     year: int,
-    download_dir: Path = datastore.administratieve_gebieden_dir,
+    download_dir: Path | None = None,
 ) -> Path:
     """Return the datastore path for one bestuurlijke gebieden year."""
+    if download_dir is None:
+        download_dir = datastore.administratieve_gebieden_dir
     _validate_year(year)
     return Path(download_dir) / f"BestuurlijkeGebieden_{year}.gpkg"
 
 
 def download_bestuurlijke_gebieden(
     year: int,
-    download_dir: Path = datastore.administratieve_gebieden_dir,
+    download_dir: Path | None = None,
     *,
     target_path: Path | None = None,
     overwrite: bool = True,
@@ -95,6 +97,8 @@ def download_bestuurlijke_gebieden(
     GeoPackageDownload
         Download metadata and the validated output path.
     """
+    if download_dir is None:
+        download_dir = datastore.administratieve_gebieden_dir
     _validate_year(year)
     if target_path is None:
         target_path = bestuurlijke_gebieden_path(year, download_dir=download_dir)
@@ -128,7 +132,7 @@ def download_bestuurlijke_gebieden(
 
 
 def download_waterschapsgrenzen(
-    download_dir: Path = datastore.administratieve_gebieden_dir,
+    download_dir: Path | None = None,
     *,
     target_path: Path | None = None,
     overwrite: bool = True,
@@ -165,6 +169,8 @@ def download_waterschapsgrenzen(
     GeoPackageDownload
         Download metadata and the validated output path.
     """
+    if download_dir is None:
+        download_dir = datastore.administratieve_gebieden_dir
     if target_path is None:
         target_path = Path(download_dir) / WATERSCHAPSGRENZEN_FILENAME
     else:
@@ -189,9 +195,11 @@ def download_waterschapsgrenzen(
 
 
 def wijk_buurtkaart_2025_path(
-    download_dir: Path = datastore.administratieve_gebieden_dir,
+    download_dir: Path | None = None,
 ) -> Path:
     """Return the datastore path for the CBS Wijk- en Buurtkaart 2025."""
+    if download_dir is None:
+        download_dir = datastore.administratieve_gebieden_dir
     return Path(download_dir) / CBS_WIJK_BUURTKAART_2025_FILENAME
 
 
@@ -216,7 +224,7 @@ def _validate_wijk_buurtkaart_2025(path: Path) -> None:
 
 
 def download_wijk_buurtkaart_2025(
-    download_dir: Path = datastore.administratieve_gebieden_dir,
+    download_dir: Path | None = None,
     *,
     target_path: Path | None = None,
     overwrite: bool = True,
@@ -253,6 +261,8 @@ def download_wijk_buurtkaart_2025(
     GeoPackageDownload
         Metadata for the validated, unmodified CBS GeoPackage.
     """
+    if download_dir is None:
+        download_dir = datastore.administratieve_gebieden_dir
     if target_path is None:
         target_path = wijk_buurtkaart_2025_path(download_dir=download_dir)
     else:

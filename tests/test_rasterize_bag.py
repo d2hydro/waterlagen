@@ -36,7 +36,9 @@ def test_rasterize_bag_applies_scale_offset(tmp_path):
     data = np.full((5, 5), 100, dtype=np.int16)
     _write_raster(dem, data, scale=0.01)
 
-    rasterize_bag(dem_raster=dem, bag_gdf=_make_gdf(), bag_pand_tif=out, buffer_step_m=0.1)
+    rasterize_bag(
+        dem_raster=dem, bag_gdf=_make_gdf(), bag_pand_tif=out, buffer_step_m=0.1
+    )
 
     with rasterio.open(out) as src:
         arr = src.read(1)
@@ -49,7 +51,9 @@ def test_rasterize_bag_no_scale_offset(tmp_path):
     data = np.full((5, 5), 100, dtype=np.int16)
     _write_raster(dem, data, scale=1.0)
 
-    rasterize_bag(dem_raster=dem, bag_gdf=_make_gdf(), bag_pand_tif=out, buffer_step_m=0.1)
+    rasterize_bag(
+        dem_raster=dem, bag_gdf=_make_gdf(), bag_pand_tif=out, buffer_step_m=0.1
+    )
 
     with rasterio.open(out) as src:
         arr = src.read(1)

@@ -129,6 +129,9 @@ def _damo_rwzi_sites(
     sources: SpecialBuildingSources, *, bounds: tuple, crs
 ) -> gpd.GeoDataFrame:
     """Keep complete TOP10NL treatment polygons intersecting DAMO RWZI features."""
+    if sources.rwzi_gpkg is None:
+        raise ValueError("DAMO-waterketenbron ontbreekt voor de RWZI-selectie")
+    rwzi_gpkg = sources.rwzi_gpkg
     data = _read_layer(
         sources.top10nl_gpkg, "top10nl_functioneel_gebied_vlak", bounds=bounds, crs=crs
     )
@@ -139,7 +142,7 @@ def _damo_rwzi_sites(
     sites = _polygons_with_source_ids(sites).rename(columns={"bron_id": "lokaalid"})
     # The confirming DAMO feature may be outside the building/tile extent.
     records = _read_layer(
-        sources.rwzi_gpkg, sources.rwzi_layer, bounds=tuple(sites.total_bounds), crs=crs
+        rwzi_gpkg, sources.rwzi_layer, bounds=tuple(sites.total_bounds), crs=crs
     )
     matches = gpd.sjoin(sites, records[["geometry"]], predicate="intersects")
     validated = sites.loc[sites.index.isin(matches.index)]
@@ -235,7 +238,7 @@ def apply_special_building_classes(
     reasons["TOP10NL-NGR-BAG-002"] = reasons["TOP10NL-NGR-BAG-001"]
     # 6d. CSV-codes toepassen. Bij verschillende klassen blijft de keuze open.
     # Maak één overzicht per pand, in plaats van elke selectie opnieuw te zoeken.
-    pand_matches = {}
+    pand_matches: dict[object, dict[str, object]] = {}
     for mapping_id, matches in candidates.items():
         for index, source_ids in matches.items():
             pand_matches.setdefault(index, {})[mapping_id] = source_ids

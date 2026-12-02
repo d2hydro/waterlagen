@@ -1,11 +1,47 @@
 import geopandas as gpd
+import numpy as np
 import pytest
+from rasterio.transform import from_origin
 from shapely.geometry import box
 
 from waterlagen.functioneel_landgebruik.bronnen_voorbereiden import (
     prepare_water,
     prepare_wegen,
 )
+
+
+@pytest.mark.parametrize(
+    ("local_ids", "shared_code"), [(["z", "a"], 74), (None, 75), (["a", "a"], 75)]
+)
+def test_road_boundary_raster_is_independent_of_file_order(
+    tmp_path, local_ids, shared_code
+):
+    from waterlagen.functioneel_landgebruik.rasteriseren import rasterize_features
+
+    roads = gpd.GeoDataFrame(
+        {
+            "bgt-functie": ["rijbaan lokale weg", "voetpad"],
+            "bgt-status": ["bestaand", "bestaand"],
+            "eindRegistratie": [None, None],
+            "objectEindTijd": [None, None],
+        },
+        geometry=[box(0, 0, 0.7, 0.5), box(0.7, 0, 1.5, 0.5)],
+        crs=28992,
+    )
+    if local_ids is not None:
+        roads["identificatie.lokaalID"] = local_ids
+    for name, data in [("forward", roads), ("reverse", roads.iloc[::-1])]:
+        path = tmp_path / f"{name}.gpkg"
+        data.to_file(path, layer="bgt_wegdeel", index=False)
+        classified = prepare_wegen(
+            path,
+            layer="bgt_wegdeel",
+            bounds=(0, 0, 1.5, 0.5),
+            buitendijks_area=box(20, 20, 21, 21),
+        )
+        result = np.zeros((1, 3), dtype="uint8")
+        rasterize_features(result, classified, from_origin(0, 0.5, 0.5, 0.5))
+        np.testing.assert_array_equal(result, [[74, shared_code, 75]])
 
 
 @pytest.mark.parametrize("roads", [False, True])

@@ -5,6 +5,7 @@ from collections.abc import Collection
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 from time import perf_counter
 
 import geopandas as gpd
@@ -104,6 +105,12 @@ def _run_tile_job(job: FunctioneelLandgebruikTileJob, started: float) -> Path:
     _write_tile_status(job, "running")
     try:
         logger.info("Start tegel %s; uitsnede %s", job.tile_id, job.bounds)
+        building_options: dict[str, Any] = {}
+        if job.building_index_path is not None:
+            building_options = {
+                "building_index_path": job.building_index_path,
+                "building_context_m": job.building_context_m,
+            }
         result = bouw_functioneel_landgebruik(
             target_path=job.target_path,
             bounds=job.bounds,
@@ -117,14 +124,7 @@ def _run_tile_job(job: FunctioneelLandgebruikTileJob, started: float) -> Path:
             download_missing_sources=False,
             mapping_csv=job.mapping_csv,
             diagnostics_path=job.diagnostics_path,
-            **(
-                {
-                    "building_index_path": job.building_index_path,
-                    "building_context_m": job.building_context_m,
-                }
-                if job.building_index_path is not None
-                else {}
-            ),
+            **building_options,
         )
         logger.info(
             "Tegel %s gereed in %.1f seconden", job.tile_id, perf_counter() - started
@@ -240,7 +240,11 @@ def _prepare_sources_once(
     if download_missing_sources:
         _download_missing_sources(sources, layers)
     _validate_sources_exist(sources)
-    ensure_bag_link_index(sources.bag_gpkg, layer=layers.bag_verblijfsobject)
+    ensure_bag_link_index(
+        sources.bag_gpkg,
+        layer=layers.bag_verblijfsobject,
+        cache=sources.bag_index_cache,
+    )
 
 
 def bouw_functioneel_landgebruik_tiles(
@@ -396,7 +400,7 @@ def bouw_functioneel_landgebruik_tiles(
             _validate_outputs(job.target_path, gap_fill_distance_m)
             if write_building_ids:
                 validate_buildings(job.target_path, building_context_m)
-            if job.diagnostics_path is not None:
+            if job.diagnostics_path is not None and diagnostics_path is not None:
                 if (
                     not job.diagnostics_path.exists()
                     and Path(diagnostics_path).exists()

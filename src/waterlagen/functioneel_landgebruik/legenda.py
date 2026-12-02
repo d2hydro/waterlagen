@@ -126,7 +126,10 @@ def write_raster_attribute_table(raster_path: Path, style_path: Path) -> Path:
         band = ET.SubElement(root, "PAMRasterBand", band="1")
     for previous in band.findall("GDALRasterAttributeTable"):
         band.remove(previous)
-    band.append(generated.find("./PAMRasterBand/GDALRasterAttributeTable"))
+    table = generated.find("./PAMRasterBand/GDALRasterAttributeTable")
+    if table is None:
+        raise ValueError("GDAL schreef geen rasterattribuuttabel")
+    band.append(table)
     temporary = sidecar.with_suffix(".tmp.xml")
     try:
         ET.ElementTree(root).write(temporary, encoding="utf-8", xml_declaration=False)
@@ -220,7 +223,7 @@ def build_colormap(table: LanduseTable) -> dict[int, tuple[int, int, int, int]]:
     colors = {0: (0, 0, 0, 0)}
     # Fixed source precedence preserves the bundled palette, regardless of CSV
     # order: water, buildings, BRP, TOP10NL, roads, other terrain/pumps.
-    candidates = {}
+    candidates: dict[int, tuple[int, tuple[int, int, int, int]]] = {}
     for row in table.rows:
         if row.layer == "bgt_waterdeel":
             priority = 0

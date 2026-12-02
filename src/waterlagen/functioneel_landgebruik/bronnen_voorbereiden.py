@@ -330,6 +330,9 @@ def prepare_bgt_layer(
     mappings = table.source_values("BGT", mapping_layer)
     field = _mapping_field(mappings) or None
     columns = ["bgt-status", "eindRegistratie", "objectEindTijd", "geometry"]
+    road_layer = mapping_layer == "bgt_wegdeel"
+    if road_layer:
+        columns.extend(["identificatie.lokaalID", "lokaalID"])
     if field is not None:
         columns.append(field)
     data = wgpd.read_file(
@@ -370,7 +373,7 @@ def prepare_bgt_layer(
             value_column=field,
             details=details,
         )
-    return _assign_source_codes(
+    classified = _assign_source_codes(
         current,
         mappings,
         field=field,
@@ -380,6 +383,16 @@ def prepare_bgt_layer(
         source="BGT",
         source_path=bgt_gpkg,
     )
+    if road_layer:
+        # Adjacent road surfaces may both touch a boundary pixel.
+        for field_name in ("identificatie.lokaalID", "lokaalID"):
+            if field_name in current:
+                classified = classified.assign(local_id=current[field_name])
+                return classified.sort_values(
+                    ["local_id", "code"], na_position="first"
+                ).drop(columns="local_id")
+        return classified.sort_values("code")
+    return classified
 
 
 def prepare_water(
@@ -536,7 +549,7 @@ def classify_bag_panden(
         panden = determine_bag_floors(panden, source.verblijfsobjecten)
     if through_step >= 5:
         panden = determine_bag_classes(panden, table=table)
-    if through_step == 6:
+    if through_step == 6 and special_sources is not None:
         panden = apply_special_building_classes(panden, special_sources, table=table)
     return panden
 
@@ -552,6 +565,7 @@ def prepare_bag(
     table: LanduseTable | None = None,
     special_sources: SpecialBuildingSources | None = None,
     diagnostics: LanduseDiagnostics | None = None,
+    index_cache: Path | None = None,
 ) -> gpd.GeoDataFrame:
     """Prepare BAG using the same five steps as the control workflow.
 
@@ -578,6 +592,8 @@ def prepare_bag(
     diagnostics : LanduseDiagnostics, optional
         Bewaar afgewezen pandstatussen. Open klassen worden in de rasterbouw
         pas na de bijzondere gebouwen en gemaalkoppeling verzameld.
+    index_cache : pathlib.Path, optional
+        Lokale opslag voor een nieuwe BAG-zoekindex.
 
     Returns
     -------
@@ -594,6 +610,7 @@ def prepare_bag(
         pand_layer=pand_layer,
         verblijfsobject_layer=verblijfsobject_layer,
         bounds=bounds,
+        index_cache=index_cache,
     )
     # 2-6. Dezelfde stappen als in het controlescript, inclusief open keuzes.
     classes = classify_bag_panden(

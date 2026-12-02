@@ -1,7 +1,8 @@
 """Vergrendel een run zolang het productieproces leeft."""
 
 import errno
-import os
+import sys
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -15,9 +16,15 @@ _MARKER = b"waterlagen-run-lock-v2\n"
 @contextmanager
 def _guard(path: Path, *, read_only: bool = False) -> Iterator[bool]:
     # Dit bestand blijft bestaan, zodat alle processen hetzelfde slot gebruiken.
-    with (path / ".run.guard").open("rb" if read_only else "a+b") as handle:
+    with _file_guard(path / ".run.guard", read_only=read_only) as acquired:
+        yield acquired
+
+
+@contextmanager
+def _file_guard(path: Path, *, read_only: bool = False) -> Iterator[bool]:
+    with path.open("rb" if read_only else "a+b") as handle:
         try:
-            if os.name == "nt":
+            if sys.platform == "win32":
                 import msvcrt
 
                 handle.seek(0)
@@ -34,11 +41,24 @@ def _guard(path: Path, *, read_only: bool = False) -> Iterator[bool]:
         try:
             yield True
         finally:
-            if os.name == "nt":
+            if sys.platform == "win32":
                 handle.seek(0)
                 msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
             else:
                 fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+
+
+@contextmanager
+def cache_lock(target: Path) -> Iterator[None]:
+    """Serialize preparation of a cache file until its writer releases the lock."""
+    guard = target.with_name(f".{target.name}.guard")
+    for _ in range(6000):
+        with _file_guard(guard) as acquired:
+            if acquired:
+                yield
+                return
+        time.sleep(0.1)
+    raise TimeoutError(f"Broncache is nog vergrendeld: {target}")
 
 
 def _legacy_marker(marker: Path) -> bool:

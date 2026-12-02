@@ -78,53 +78,48 @@ class FunctioneelLandgebruikSources:
     """Input GeoPackage paths for the functional land-use build workflow."""
 
     bgt_gpkg: Path = field(
-        default_factory=lambda: default_datastore.bgt_dir / "bgt.gpkg"
+        default_factory=lambda: default_datastore.source_file("bgt", "bgt.gpkg")
     )
     bag_gpkg: Path = field(
-        default_factory=lambda: default_datastore.bag_dir / "bag-light.gpkg"
+        default_factory=lambda: default_datastore.source_file("bag", "bag-light.gpkg")
     )
     brp_gpkg: Path = field(
-        default_factory=lambda: (
-            default_datastore.brp_dir / "brpgewaspercelen_definitief_2025.gpkg"
+        default_factory=lambda: default_datastore.source_file(
+            "brp", "brpgewaspercelen_definitief_2025.gpkg"
         )
     )
-    top10nl_gpkg: Path = field(
-        default_factory=lambda: default_datastore.top10nl_dir / "top10nl_Compleet.gpkg"
-    )
+    top10nl_gpkg: Path = field(default_factory=lambda: default_datastore.top10nl_path)
     buitendijks_gpkg: Path = field(
         default_factory=lambda: (
-            default_datastore.source_data_dir
-            / "liwo"
-            / "buitendijks_gebied_uit_liwo.gpkg"
+            default_datastore.source_folder("liwo") / "buitendijks_gebied_uit_liwo.gpkg"
         )
     )
     rwzi_gpkg: Path | None = None
     drinking_water_gpkg: Path | None = None
     gemalen_gpkg: Path | None = None
+    bag_index_cache: Path | None = None
 
     @classmethod
     def from_datastore(cls, data_store: DataStore) -> "FunctioneelLandgebruikSources":
         """Create source paths rooted in an explicitly supplied datastore."""
-        gemalen_gpkg = data_store.source_data_dir / "hydamo" / "hydamo.gpkg"
-        if not gemalen_gpkg.is_file():
-            gemalen_gpkg = None
-        rwzi_gpkg = (
-            data_store.source_data_dir / "waterketen_damo" / "waterketen_damo.gpkg"
-        )
-        if not rwzi_gpkg.is_file():
-            rwzi_gpkg = None
-        drinking_water_gpkg = (
-            data_store.source_data_dir / "osm" / "drinkwaterlocaties.gpkg"
-        )
-        if not drinking_water_gpkg.is_file():
-            drinking_water_gpkg = None
+        gemalen = data_store.source_folder("hydamo") / "hydamo.gpkg"
+        rwzi = data_store.source_folder("waterketen_damo") / "waterketen_damo.gpkg"
+        drinking_water = data_store.source_folder("osm") / "drinkwaterlocaties.gpkg"
+        # Optional sources are only used when they exist locally.
+        gemalen_gpkg = gemalen if gemalen.is_file() else None
+        rwzi_gpkg = rwzi if rwzi.is_file() else None
+        drinking_water_gpkg = drinking_water if drinking_water.is_file() else None
         return cls(
-            bgt_gpkg=data_store.bgt_dir / "bgt.gpkg",
-            bag_gpkg=data_store.bag_dir / "bag-light.gpkg",
-            brp_gpkg=data_store.brp_dir / "brpgewaspercelen_definitief_2025.gpkg",
-            top10nl_gpkg=data_store.top10nl_dir / "top10nl_Compleet.gpkg",
-            buitendijks_gpkg=data_store.source_data_dir
-            / "liwo"
+            bgt_gpkg=data_store.source_file("bgt", "bgt.gpkg"),
+            bag_gpkg=data_store.source_file("bag", "bag-light.gpkg"),
+            bag_index_cache=data_store.source_data_dir / "bag_zoekindex"
+            if data_store.bag_file is not None
+            else None,
+            brp_gpkg=data_store.source_file(
+                "brp", "brpgewaspercelen_definitief_2025.gpkg"
+            ),
+            top10nl_gpkg=data_store.top10nl_path,
+            buitendijks_gpkg=data_store.source_folder("liwo")
             / "buitendijks_gebied_uit_liwo.gpkg",
             drinking_water_gpkg=drinking_water_gpkg,
             gemalen_gpkg=gemalen_gpkg,
@@ -223,7 +218,8 @@ def _validate_sources_exist(sources: FunctioneelLandgebruikSources) -> None:
     """Raise a clear error when one or more configured source datasets are absent."""
     missing = [
         path
-        for path in sources.__dict__.values()
+        for name, path in vars(sources).items()
+        if name != "bag_index_cache"
         if path is not None and not Path(path).exists()
     ]
     if missing:
@@ -280,6 +276,7 @@ def _prepare_buildings_and_pumps(
         special_sources=special_sources,
         include_details=True,
         diagnostics=diagnostics,
+        index_cache=sources.bag_index_cache,
     )
     gemalen = []
     if sources.gemalen_gpkg is not None:
@@ -483,6 +480,98 @@ def _prepare_priority_sources(
     return prepared
 
 
+def _land_mask(
+    landgebied_path: Path | None, crs: str, shape: tuple[int, int], transform: Affine
+) -> np.ndarray:
+    """Return the cells inside the land boundary; gaps are only filled there."""
+    landgebied = (
+        read_landsgrens(path=landgebied_path)
+        if landgebied_path is not None
+        else read_landsgrens()
+    )
+    if landgebied.crs is None:
+        raise ValueError("Landgebied heeft geen CRS.")
+    if not same_crs(landgebied.crs, crs):
+        landgebied = landgebied.to_crs(crs)
+    geometries = [
+        geometry
+        for geometry in landgebied.geometry.make_valid()
+        if geometry is not None and not geometry.is_empty
+    ]
+    if not geometries:
+        return np.zeros(shape, dtype=bool)
+    return geometry_mask(geometries, shape, transform, invert=True)
+
+
+def _write_landuse_rasters(
+    target_path: Path,
+    raster: np.ndarray,
+    source_raster: np.ndarray,
+    profile: dict,
+    metadata: dict,
+    table,
+    output_config: RasterOutputConfig,
+    building_ids: np.ndarray | None,
+    building_records: gpd.GeoDataFrame,
+) -> None:
+    """Write land use, sources and buildings; the land-use tile is published last."""
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=f".{target_path.name}.",
+        suffix=target_path.suffix,
+        dir=target_path.parent,
+    )
+    os.close(fd)
+    tmp_path = Path(tmp_name)
+    tmp_path.unlink(missing_ok=True)
+    try:
+        with rio.open(tmp_path, "w", **profile) as dst:
+            dst.colorinterp = (rio.enums.ColorInterp.palette,)
+            dst.write_colormap(1, build_colormap(table))
+            dst.write(raster, 1)
+            build_raster_overviews(
+                dst,
+                factors=output_config.overview_factors,
+                resampling=Resampling.mode,
+            )
+            dst.set_band_description(1, "Landgebruik")
+            dst.update_tags(**metadata)
+
+        source_path = _source_path(target_path)
+        source_path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(
+            dir=source_path.parent, suffix=".tif", delete=False
+        ) as temporary:
+            source_tmp = Path(temporary.name)
+        try:
+            source_profile = dict(profile)
+            source_profile.pop("photometric", None)
+            with rio.open(source_tmp, "w", **source_profile) as dst:
+                dst.write(source_raster, 1)
+                dst.set_band_description(1, "Bron:laag")
+                dst.update_tags(**metadata)
+                build_raster_overviews(
+                    dst,
+                    factors=output_config.overview_factors,
+                    resampling=Resampling.nearest,
+                )
+            source_tmp.replace(source_path)
+        finally:
+            source_tmp.unlink(missing_ok=True)
+        if building_ids is not None:
+            write_buildings(
+                target_path,
+                building_ids,
+                building_records,
+                profile,
+                metadata,
+                output_config.overview_factors,
+            )
+        tmp_path.replace(target_path)
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
 def bouw_functioneel_landgebruik(
     target_path: Path,
     *,
@@ -666,6 +755,7 @@ def bouw_functioneel_landgebruik(
         )
         if (
             building_ids is not None
+            and building_index_path is not None
             and not data.empty
             and data["source_code"].eq(10).all()
         ):
@@ -675,25 +765,7 @@ def bouw_functioneel_landgebruik(
             )
 
     if gap_fill_distance_m:
-        landgebied = (
-            read_landsgrens(path=landgebied_path)
-            if landgebied_path is not None
-            else read_landsgrens()
-        )
-        if landgebied.crs is None:
-            raise ValueError("Landgebied heeft geen CRS.")
-        if not same_crs(landgebied.crs, crs):
-            landgebied = landgebied.to_crs(crs)
-        geometries = [
-            geometry
-            for geometry in landgebied.geometry.make_valid()
-            if geometry is not None and not geometry.is_empty
-        ]
-        land = (
-            geometry_mask(geometries, raster.shape, work_transform, invert=True)
-            if geometries
-            else np.zeros_like(raster, dtype=bool)
-        )
+        land = _land_mask(landgebied_path, crs, raster.shape, work_transform)
         filled = _fill_gaps(
             raster,
             source_raster,
@@ -719,64 +791,19 @@ def bouw_functioneel_landgebruik(
     metadata = _fill_metadata(gap_fill_distance_m) | {"output_pair": uuid4().hex}
     if building_ids is not None:
         metadata["building_context_m"] = str(float(building_context_m))
-    fd, tmp_name = tempfile.mkstemp(
-        prefix=f".{target_path.name}.",
-        suffix=target_path.suffix,
-        dir=target_path.parent,
+    _write_landuse_rasters(
+        target_path,
+        raster,
+        source_raster,
+        profile,
+        metadata,
+        table,
+        output_config,
+        building_ids,
+        building_records,
     )
-    os.close(fd)
-    tmp_path = Path(tmp_name)
-    tmp_path.unlink(missing_ok=True)
-    try:
-        with rio.open(tmp_path, "w", **profile) as dst:
-            dst.colorinterp = (rio.enums.ColorInterp.palette,)
-            dst.write_colormap(1, build_colormap(table))
-            dst.write(raster, 1)
-            build_raster_overviews(
-                dst,
-                factors=output_config.overview_factors,
-                resampling=Resampling.mode,
-            )
-            dst.set_band_description(1, "Landgebruik")
-            dst.update_tags(**metadata)
-
-        source_path = _source_path(target_path)
-        source_path.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(
-            dir=source_path.parent, suffix=".tif", delete=False
-        ) as temporary:
-            source_tmp = Path(temporary.name)
-        try:
-            source_profile = dict(profile)
-            source_profile.pop("photometric", None)
-            with rio.open(source_tmp, "w", **source_profile) as dst:
-                dst.write(source_raster, 1)
-                dst.set_band_description(1, "Bron:laag")
-                dst.update_tags(**metadata)
-                build_raster_overviews(
-                    dst,
-                    factors=output_config.overview_factors,
-                    resampling=Resampling.nearest,
-                )
-            source_tmp.replace(source_path)
-        finally:
-            source_tmp.unlink(missing_ok=True)
-        if building_ids is not None:
-            write_buildings(
-                target_path,
-                building_ids,
-                building_records,
-                profile,
-                metadata,
-                output_config.overview_factors,
-            )
-        tmp_path.replace(target_path)
-    except Exception:
-        tmp_path.unlink(missing_ok=True)
-        raise
-
     write_qgis_style(target_path, table)
-    if diagnostics is not None:
+    if diagnostics is not None and diagnostics_path is not None:
         diagnostics.write(
             diagnostics_path,
             raster_path=target_path,

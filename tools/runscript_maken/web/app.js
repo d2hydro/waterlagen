@@ -2,6 +2,7 @@ const { extent, geoMercator, geoPath } = window.d3;
 const root = document.getElementById("run-map-preview");
 const q = (s) => root.querySelector(s);
 const data = await loadApplication();
+let outputRoot = "";
 let filePath = "",
   fileLayer = "",
   fileFeature = null,
@@ -498,6 +499,7 @@ function toggleOptions(key) {
     closeAreaPopovers();
     closeSelectionPopup();
     panel.hidden = false;
+    if (key === "dem") updateCoverage();
     optionButtons.get(key).setAttribute("aria-expanded", "true");
     panel.querySelector("header button").focus();
   }
@@ -551,7 +553,7 @@ for (const [index, [key, name]] of layers.entries()) {
       for (const value of option.choices) {
         const choice = document.createElement("option");
         choice.value = value;
-        choice.textContent = value;
+        choice.textContent = option.flag === "ahn-version" ? (value ? "AHN" + value : "Nieuwste beschikbare AHN") : value;
         input.append(choice);
       }
     } else {
@@ -584,9 +586,25 @@ for (const [index, [key, name]] of layers.entries()) {
     }
     fields.append(label);
     addOptionActions(label, input, option, key);
-    if (ownDtm) {
-      addOptionGroup(fields, option.label, [option.flag]);
+    if (option.flag === "ahn-version") {
+      const custom = document.createElement("option");
+      custom.value = "vrt";
+      custom.textContent = "Eigen DTM (.vrt)";
+      input.append(custom);
+      input.id = "rm-ahn-source";
+      label.classList.add("option-wide");
+      const status = document.createElement("div");
+      status.className = "option-wide ahn-status";
+      status.innerHTML = '<button type="button">Controleer dekking</button> <span role="status"></span>';
+      status.querySelector("button").onclick = checkCoverage;
+      const hint = document.createElement("div");
+      hint.id = "rm-ahn-provenance";
+      hint.className = "hint option-wide";
+      hint.textContent = "Na de run toont ahn_versie.tif per cel de bron: AHN6, AHN5 of AHN4. Code 0 betekent geen bronhoogte.";
+      fields.append(status, hint);
+      input.onchange = () => { updateDtmField(); updateCoverage(); };
     }
+    if (ownDtm) label.hidden = true;
     if (option.hint) {
       const hint = document.createElement("div");
       hint.className = "hint";
@@ -644,6 +662,7 @@ function render() {
   renderDrawingControls();
   updateSelectionDetails();
   scheduleLandusePreview();
+  updateCoverage();
 }
 
 const selectionOutline = svgElement("g", { "pointer-events": "none", "aria-hidden": "true" }, geo);
@@ -1133,6 +1152,23 @@ async function api(action, values = {}) {
 
 async function loadApplication() {
   setInterval(() => api("heartbeat").catch(() => {}), 15000);
+  const label = document.getElementById("rm-startup-message");
+  const elapsed = document.getElementById("rm-startup-time");
+  const start = performance.now();
+  let pending = false;
+  const clock = setInterval(async () => {
+    elapsed.textContent = Math.floor((performance.now() - start) / 1000) + " s";
+    if (pending) return;
+    pending = true;
+    try {
+      const status = await api("startup_status");
+      if (status.message && label.textContent !== status.message) label.textContent = status.message;
+    } catch {
+      // Bootstrap reports connection failures and offers a retry.
+    } finally {
+      pending = false;
+    }
+  }, 1000);
   try {
     const [settings, appearance] = await Promise.all([
       api("bootstrap"),
@@ -1147,10 +1183,12 @@ async function loadApplication() {
     retry.onclick = () => location.reload();
     loading.append(retry);
     throw error;
+  } finally {
+    clearInterval(clock);
   }
 }
 
-async function act(button, operation) {
+async function act(button, operation, onError = error => message(error.message, { anchor: button })) {
   const runAction = button && ["rm-save", "rm-start", "rm-load", "rm-update"].includes(button.id);
   if (runAction && actionPending) {
     message("Rond de huidige run-opdracht eerst af.", { anchor: button });
@@ -1166,7 +1204,7 @@ async function act(button, operation) {
   try {
     await operation();
   } catch (error) {
-    message(error.message, { anchor: button });
+    onError(error);
   } finally {
     if (runAction) {
       actionPending = false;
@@ -1181,7 +1219,7 @@ function drawingIsSaved() {
   return finished && drawingPath && savedDrawing === JSON.stringify(points);
 }
 
-function collectValues() {
+function collectArea() {
   if (mode === "custom") {
     throw new Error("Kies hoe je het eigen gebied wilt opgeven.");
   }
@@ -1195,8 +1233,18 @@ function collectValues() {
   if (mode === "file" && !fileFeature) {
     throw new Error("Kies een polygoonbestand en een laag.");
   }
+  return {
+    mode, authorities: [...selected], bounds, area_file: mode === "draw" ? drawingPath : filePath,
+    area_layer: mode === "draw" ? "gebied" : fileLayer, drawing_saved: !!drawingIsSaved(),
+  };
+}
+
+function collectValues() {
+  const area = collectArea();
   const extra_options = [];
   for (const input of root.querySelectorAll("[data-flag]")) {
+    if (input.dataset.flag === "ahn-version" && input.value === "vrt") continue;
+    if (input.dataset.flag === "ahn-vrt" && q("#rm-ahn-source")?.value !== "vrt") continue;
     if (!input.disabled) {
       extra_options.push({
         layer: input.dataset.layer,
@@ -1206,17 +1254,15 @@ function collectValues() {
     }
   }
   return {
-    mode,
-    authorities: [...selected],
-    bounds,
-    area_file: mode === "draw" ? drawingPath : filePath,
-    area_layer: mode === "draw" ? "gebied" : fileLayer,
-    drawing_saved: !!drawingIsSaved(),
+    ...area,
     layers: [...q("#rm-layers").querySelectorAll("input:checked")].map((input) => input.value),
     run_id: q("#rm-run-name").value,
+    output_root: outputRoot,
+    download_root: q("#rm-download-path").textContent,
     workers: q("#rm-workers").value,
     run_mode: q("#rm-run-mode").value,
     refresh_sources: q("#rm-refresh").checked,
+    offline: q("#rm-offline").checked,
     debug: q("#rm-debug").checked,
     extra_options,
   };
@@ -1483,6 +1529,95 @@ function addOptionActions(label, input, option, layer) {
   }
 }
 
+function updateDtmField() {
+  const select = q("#rm-ahn-source");
+  const path = q('[data-flag="ahn-vrt"]');
+  if (!select || !path) return;
+  path.closest("label").hidden = select.value !== "vrt";
+  const hint = q("#rm-ahn-provenance");
+  if (hint) hint.hidden = select.value !== "";
+}
+
+let coverageKey = null;
+let coverageRevision = 0;
+let coverageResult = "";
+let coverageReport = "";
+
+function shownCoverage(result) {
+  const status = q(".ahn-status span");
+  if (result.state === "unknown") {
+    status.textContent = "Dekking onbekend. " + result.error;
+    return;
+  }
+  const state = {
+    complete: "volledig", partial: "gedeeltelijk", none: "geen gepubliceerde bladen",
+  }[result.state];
+  const when = new Date(result.checked * 1000).toLocaleString("nl-NL");
+  const version = q("#rm-ahn-source").value;
+  const area = result.complete_area ? " (incl. zoekruimte)" : "";
+  const missing = result.missing.length ? " Ontbreekt: " + result.missing.join(", ") + "." : "";
+  const error = result.error ? " Nieuwe controle mislukt. " + result.error : "";
+  status.textContent = `AHN${version} ${state}${area}. ${result.available} van ${result.total} bladen. Gecontroleerd ${when}.${missing}${error}`;
+}
+
+function updateCoverage() {
+  const select = q("#rm-ahn-source");
+  if (!select) return;
+  const status = q(".ahn-status");
+  const fixed = ["4", "5", "6"].includes(select.value)
+    && q('#rm-layers input[value="dem"]').checked;
+  status.hidden = !fixed;
+  let key = null;
+  if (fixed) {
+    try {
+      const values = collectValues();
+      const hasArea = values.mode !== "authorities" || values.authorities.length;
+      if (hasArea) {
+        key = JSON.stringify([
+          collectArea(), values.run_id, values.output_root, values.offline,
+          values.extra_options.filter(option => option.layer === "dem"),
+        ]);
+      }
+    } catch {
+      // Leave the check disabled until the area can be read.
+    }
+  }
+  if (key !== coverageKey) {
+    coverageKey = key;
+    coverageRevision++;
+    coverageResult = "";
+    coverageReport = "";
+    status.querySelector("span").textContent = "";
+    status.classList.remove("checking");
+  }
+  status.querySelector("button").disabled = !key || status.classList.contains("checking");
+}
+
+async function checkCoverage() {
+  updateCoverage();
+  if (!coverageKey) return;
+  const status = q(".ahn-status");
+  const revision = ++coverageRevision;
+  coverageResult = "";
+  status.classList.add("checking");
+  status.querySelector("button").disabled = true;
+  status.querySelector("span").textContent = "Dekking controleren?";
+  try {
+    const result = await api("ahn_coverage", collectValues());
+    updateCoverage();
+    if (revision !== coverageRevision) return;
+    shownCoverage(result);
+    coverageResult = result.result_id || "";
+  } catch (error) {
+    if (revision === coverageRevision) shownCoverage({ state: "unknown", error: error.message });
+  } finally {
+    if (revision === coverageRevision) {
+      status.classList.remove("checking");
+      status.querySelector("button").disabled = false;
+    }
+  }
+}
+
 let landuseTimer;
 let landuseRequest = 0;
 let landuseSignature = "";
@@ -1650,9 +1785,13 @@ async function loadRun() {
   q("#rm-methods").hidden = true;
   selected = new Set(run.authorities);
   q("#rm-run-name").value = run.run_id;
+  setOutputRoot(run.output_root || "");
+  q("#rm-download-path").textContent = run.download_root || "";
+  q("#rm-download-reset").hidden = !run.download_root;
   q("#rm-workers").value = run.workers;
   q("#rm-run-mode").value = run.run_mode;
   q("#rm-refresh").checked = run.refresh_sources;
+  q("#rm-offline").checked = Boolean(run.offline);
   q("#rm-debug").checked = run.debug;
   for (const input of q("#rm-layers").querySelectorAll("input")) {
     input.checked = run.layers.includes(input.value);
@@ -1668,6 +1807,10 @@ async function loadRun() {
       input.dispatchEvent(new Event("input"));
     }
   }
+  if (run.extra_options.some((field) => field.flag === "ahn-vrt" && field.value)) {
+    q("#rm-ahn-source").value = "vrt";
+  }
+  updateDtmField();
   for (const group of root.querySelectorAll("details.option-group")) {
     group.open = [...group.querySelectorAll("[data-flag]")].some((input) => {
       const value = input.type === "checkbox" ? String(input.checked) : input.value;
@@ -1691,11 +1834,27 @@ async function loadRun() {
   closeAreaPopovers();
   closeOptions();
   render();
+  updateCoverage();
+  coverageReport = run.ahn_coverage_report || "";
+  if (run.ahn_coverage) shownCoverage(run.ahn_coverage);
+}
+
+function runValues() {
+  updateCoverage();
+  const values = collectValues();
+  if (values.layers.includes("dem") && q("#rm-ahn-source").value === "vrt" && !q('[data-flag="ahn-vrt"]').value.trim()) {
+    throw new Error("Kies een VRT-bestand voor de eigen DTM.");
+  }
+  return { ...values, ahn_coverage_result: coverageResult, ahn_coverage_report: coverageReport };
 }
 
 async function saveRun(start) {
-  const result = await api("save", { ...collectValues(), start });
+  const result = await api("save", { ...runValues(), start });
   if (!result.cancelled) {
+    if (result.ahn_coverage_report) {
+      coverageReport = result.ahn_coverage_report;
+      coverageResult = "";
+    }
     showRunNotice(
       result.started ? "Opgeslagen en gestart" : "Opgeslagen",
       result.path,
@@ -1704,11 +1863,59 @@ async function saveRun(start) {
   }
 }
 
+function setOutputRoot(path) {
+  outputRoot = path;
+  q("#rm-output-path").textContent = path || "Standaard: " + data.default_output_root;
+  q("#rm-output-reset").hidden = !path;
+  updateCoverage();
+}
+
 function initializeForm() {
-  root.addEventListener("input", () => scheduleLandusePreview());
+  root.addEventListener("input", () => { scheduleLandusePreview(); updateCoverage(); });
   root.addEventListener("change", () => scheduleLandusePreview());
-  window.addEventListener("focus", () => scheduleLandusePreview(true));
+  root.addEventListener("change", () => updateCoverage());
+  window.addEventListener("focus", () => { scheduleLandusePreview(true); updateCoverage(); });
   q("#rm-run-name").value = data.run_id;
+  setOutputRoot("");
+  const browseOutput = q("#rm-output-browse");
+  const browseLabel = browseOutput.textContent;
+  addFileIcon(browseOutput, browseLabel);
+  browseOutput.append(browseLabel);
+  browseOutput.onclick = () => act(browseOutput, async () => {
+    const result = await api("choose_output_root", { current: outputRoot });
+    if (!result.cancelled) {
+      setOutputRoot(result.path);
+      scheduleLandusePreview();
+    }
+  });
+  const ahnNotice = q("#rm-ahn-result-notice");
+  const ahnResultButton = q("#rm-ahn-result");
+  q("#rm-ahn-result-dismiss").onclick = () => {
+    ahnNotice.hidden = true;
+    ahnResultButton.focus();
+  };
+  ahnResultButton.onclick = () => {
+    ahnNotice.hidden = true;
+    act(ahnResultButton, () => api("ahn_result", runValues()), error => {
+      ahnNotice.hidden = false;
+      q("#rm-ahn-result-error").textContent = error.message;
+    });
+  };
+  q("#rm-download-browse").onclick = () => act(q("#rm-download-browse"), async () => {
+    const result = await api("choose_download_root");
+    if (result.path) {
+      q("#rm-download-path").textContent = result.path;
+      q("#rm-download-reset").hidden = false;
+    }
+  });
+  q("#rm-download-reset").onclick = () => {
+    q("#rm-download-path").textContent = "";
+    q("#rm-download-reset").hidden = true;
+  };
+  q("#rm-output-reset").onclick = () => {
+    setOutputRoot("");
+    scheduleLandusePreview();
+  };
   q("#rm-file-demo").onclick = () => act(q("#rm-file-demo"), choosePolygon);
   q("#rm-file-layer").onchange = () => act(null, () => showFileLayer(q("#rm-file-layer").value));
   q("#rm-load").onclick = () => act(q("#rm-load"), loadRun);
@@ -1725,7 +1932,7 @@ function initializeForm() {
   });
   previewButton.onclick = () =>
     act(previewButton, async () => {
-      const result = await api("preview", collectValues());
+      const result = await api("preview", runValues());
       q("#rm-message").hidden = true;
       preview.querySelector("pre").textContent = result.commands.join("\n\n");
       preview.showModal();

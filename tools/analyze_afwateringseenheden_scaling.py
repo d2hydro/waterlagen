@@ -11,10 +11,12 @@ ROOT = Path("data/benchmark_afwateringseenheden_scaling")
 def main() -> None:
     summaries = []
     for batch_path in sorted(ROOT.glob("*/batch.json")):
-        batch = json.loads(batch_path.read_text())
+        batch = json.loads(batch_path.read_text(encoding="utf-8"))
         samples = [
             json.loads(line)
-            for line in (batch_path.parent / "samples.jsonl").read_text().splitlines()
+            for line in (batch_path.parent / "samples.jsonl")
+            .read_text(encoding="utf-8")
+            .splitlines()
         ]
         for result in batch["results"]:
             active = [
@@ -31,7 +33,7 @@ def main() -> None:
             events = [
                 json.loads(line)
                 for line in (Path(result["job"]["output"]) / "events.jsonl")
-                .read_text()
+                .read_text(encoding="utf-8")
                 .splitlines()
             ]
             ldd_start = next(

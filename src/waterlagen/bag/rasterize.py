@@ -97,7 +97,7 @@ def rasterize_bag(
 ):
     with rasterio.open(dem_raster) as raster_src:
         if raster_src.scales[0] == 0.01:
-            elevation_offset = round((elevation_offset_m * 100))
+            elevation_offset: float = round(elevation_offset_m * 100)
         else:
             elevation_offset = elevation_offset_m
         bag_gdf["vloerpeil"] = [

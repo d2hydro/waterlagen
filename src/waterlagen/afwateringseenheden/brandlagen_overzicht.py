@@ -1,6 +1,7 @@
 """Write the selected burn inputs together for inspection in QGIS."""
 
 from pathlib import Path
+from typing import Any
 
 import geopandas as gpd
 
@@ -42,7 +43,7 @@ def _write_brandlagen_overzicht(
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = _temporary_path(path, suffix=".gpkg")
     temporary.unlink(missing_ok=True)
-    expected = {}
+    expected: dict[str, Any] = {}
     try:
         for name, features in layers.items():
             if features is None:
@@ -61,7 +62,7 @@ def _write_brandlagen_overzicht(
         validate_geopackage(temporary)
         actual = {info.layer: info.crs for info in read_layer_crs_info(temporary)}
         if set(actual) != set(expected) or any(
-            actual[name] is None or not same_crs(actual[name], crs)
+            (layer_crs := actual[name]) is None or not same_crs(layer_crs, crs)
             for name, crs in expected.items()
         ):
             raise ValueError("Brandlagenoverzicht heeft afwijkende lagen of CRS")

@@ -1,18 +1,24 @@
 """Verbind het kaartvenster met de bestaande Pixi-opdrachten."""
 
-from dataclasses import asdict
+import os
+from dataclasses import asdict, replace
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
+from waterlagen._filesystem import replace_file
 from waterlagen.areas import (
     area_file_layers,
     area_from_bounds,
     area_from_file,
     parse_authority_codes,
 )
+from waterlagen.datastore import DataStore
+from waterlagen.ahn.dekking import AHNVersion
+from waterlagen.ahn.dekkingsrapport import CoverageReport, read_report, save_report
 from waterlagen.settings import settings
 
+from .ahn_preview import CoveragePreview, summary
 from .map_data import map_boundaries, map_feature, save_polygon
 from .script import build_batch_script, save_script
 from .waterlagen import (
@@ -21,6 +27,7 @@ from .waterlagen import (
     LAYERS,
     RunSettings,
     _existing_layers,
+    _scope,
     _start_code_update,
     _validate,
     _window_commands,
@@ -32,11 +39,14 @@ if TYPE_CHECKING:
     from .native_dialogs import NativeDialogs
 
 
-def run_settings(values: dict) -> RunSettings:
-    """Controleer formulierkeuzes vóór het maken van een commando."""
+def area_arguments(values: dict, *, validate_file: bool = True) -> tuple[str, ...]:
+    """Lees uitsluitend de gebiedskeuze, onafhankelijk van overige formuliervelden."""
     mode = values.get("mode")
     if mode == "authorities":
-        codes = parse_authority_codes(",".join(values.get("authorities", [])))
+        selected = values.get("authorities", [])
+        if not selected:
+            raise ValueError("Kies minstens één waterschap.")
+        codes = parse_authority_codes(",".join(selected))
         if not set(codes).issubset(AUTHORITIES.values()):
             raise ValueError("Kies een geldig waterschap.")
         area = ("--waterbeheercode", ",".join(codes))
@@ -51,10 +61,17 @@ def run_settings(values: dict) -> RunSettings:
             raise ValueError("Sla de getekende polygoon eerst op als GeoPackage.")
         path = Path(values.get("area_file", "")).resolve()
         layer = values.get("area_layer", "")
-        area_from_file(path, layer=layer)
+        if validate_file:
+            area_from_file(path, layer=layer)
         area = ("--area-file", str(path), "--area-layer", layer)
     else:
         raise ValueError("Kies een gebied.")
+    return area
+
+
+def run_settings(values: dict) -> RunSettings:
+    """Controleer formulierkeuzes vóór het maken van een commando."""
+    area = area_arguments(values)
     requested = values.get("layers", [])
     if any(layer not in LAYERS for layer in requested):
         raise ValueError("Onbekende basislaag.")
@@ -76,6 +93,19 @@ def run_settings(values: dict) -> RunSettings:
         refresh_sources=bool(values.get("refresh_sources")),
         debug=bool(values.get("debug")),
         extra_options=choices,
+        offline=bool(values.get("offline")),
+        ahn_coverage_report=Path(values["ahn_coverage_report"]).resolve()
+        if values.get("ahn_coverage_report")
+        else None,
+        download_root=Path(values["download_root"]).resolve()
+        if values.get("download_root")
+        else None,
+        datastore_file=Path(os.environ["WATERLAGEN_DATASTORE"])
+        if os.getenv("WATERLAGEN_DATASTORE")
+        else None,
+        output_root=Path(values["output_root"]).resolve()
+        if values.get("output_root")
+        else None,
     )
     _validate(options)
     return options
@@ -98,8 +128,14 @@ def form_values(run: RunSettings) -> dict:
         "area_layer": arguments[2] if mode == "file" else "",
         "layers": run.layers,
         "run_id": run.run_id,
+        "download_root": str(run.download_root) if run.download_root else "",
+        "output_root": str(run.output_root) if run.output_root else "",
         "workers": run.workers,
         "refresh_sources": run.refresh_sources,
+        "offline": run.offline,
+        "ahn_coverage_report": str(run.ahn_coverage_report)
+        if run.ahn_coverage_report
+        else "",
         "debug": run.debug,
         "run_mode": "overwrite" if run.overwrite else "resume",
         "extra_options": [asdict(item) for item in run.extra_options],
@@ -113,16 +149,20 @@ class RunApplication:
         self.project = project
         self.dialogs = dialogs
         self.boundaries = None
+        self.startup_message = "Gebiedsgrenzen opzoeken in de datastore…"
+        self.coverage = CoveragePreview()
 
     def bootstrap(self) -> dict:
         if self.boundaries is None:
             self.boundaries = map_boundaries(
-                {code: name for name, code in AUTHORITIES.items()}
+                {code: name for name, code in AUTHORITIES.items()},
+                self._startup_progress,
             )
         return {
             **self.boundaries,
             "layers": list(LAYERS.items()),
             "project": str(self.project),
+            "default_output_root": str(DataStore().processed_data_dir.resolve()),
             "crs": str(settings.crs),
             "run_id": datetime.now().strftime("proef-%Y%m%d-%H%M%S"),
             "options": {
@@ -135,10 +175,19 @@ class RunApplication:
             },
         }
 
-    def commands(self, values: dict) -> list[str]:
-        from dataclasses import replace
+    def _startup_progress(self, message: str) -> None:
+        self.startup_message = message
 
+    def _command_options(
+        self, values: dict
+    ) -> tuple[RunSettings, CoverageReport | None]:
         options = run_settings(values)
+        fixed = _fixed_ahn(options)
+        report = None
+        if fixed is not None:
+            report = self.coverage.selected(
+                options, fixed, values.get("ahn_coverage_result")
+            )
         existing = _existing_layers(options)
         if existing and values.get("run_mode") not in {"resume", "overwrite"}:
             raise ValueError("Deze run bestaat al. Kies hervatten of overschrijven.")
@@ -148,11 +197,54 @@ class RunApplication:
             overwrite=bool(existing) and values.get("run_mode") == "overwrite",
         )
         _validate(options)
+        return options, report
+
+    def commands(self, values: dict) -> list[str]:
+        options, report = self._command_options(values)
+        if report is not None and values.get("ahn_coverage_result"):
+            options = replace(options, ahn_coverage_report=Path(report.filename))
         return _window_commands(options)
 
     def dispatch(self, action: str, values: dict) -> dict:
+        if action == "startup_status":
+            return {"message": self.startup_message}
         if action == "bootstrap":
             return self.bootstrap()
+        if action == "ahn_result":
+            import webbrowser
+
+            run = run_settings(values)
+            report = (
+                run.results_directory
+                / "dem"
+                / _scope(run.area_arguments)
+                / run.run_id
+                / "ahn_overzicht.html"
+            )
+            if not report.is_file():
+                raise ValueError("Er is nog geen AHN-overzicht voor deze run.")
+            webbrowser.open(report.resolve().as_uri())
+            return {}
+        if action == "choose_download_root":
+            path = self.dialogs.directory(
+                "Sta ontbrekende AHN-tegels toe in deze map",
+                initialdir=DataStore().source_data_dir,
+            )
+            return {"path": str(path)} if path else {"cancelled": True}
+        if action == "choose_output_root":
+            initial = (
+                Path(values["current"])
+                if values.get("current")
+                else DataStore().processed_data_dir
+            )
+            path = self.dialogs.directory("Kies de resultatenmap", initialdir=initial)
+            return {"path": str(path)} if path else {"cancelled": True}
+        if action == "ahn_coverage":
+            options = run_settings(values)
+            version = _fixed_ahn(options)
+            if version is None:
+                raise ValueError("Kies een vaste AHN-versie voor de dekkingscontrole.")
+            return self.coverage.check(options, version)
         if action == "preview":
             return {"commands": self.commands(values)}
         if action == "dem_landuse":
@@ -166,22 +258,57 @@ class RunApplication:
                 return {"state": "error", "message": str(error), "path": ""}
             return asdict(result)
         if action == "save":
-            commands = self.commands(values)
+            store = DataStore()
+            layers = set(values.get("layers", []))
+            sources = {"bag"} if layers.intersection({"inwoners", "autos"}) else set()
+            if "functioneel_landgebruik" in layers:
+                sources.update({"bag", "brp", "bgt", "top10nl"})
+            for key in sorted(sources):
+                explicit = getattr(store, key + "_file")
+                if explicit and not explicit.is_file():
+                    raise ValueError(
+                        f"{key.upper()}-bestand ontbreekt: {explicit}. Kies een ander bestand in de datastore."
+                    )
+            self._command_options(values)
             path = self.dialogs.save("Run opslaan", ".bat", values["run_id"] + ".bat")
             if path is None:
                 return {"cancelled": True}
             if path.suffix.lower() != ".bat":
                 raise ValueError("Bewaar de run als .bat.")
+            options, report = self._command_options(values)
+            if report is not None:
+                report_path = save_report(report, path.parent)
+                options = replace(options, ahn_coverage_report=report_path)
+            commands = _window_commands(options)
             script = build_batch_script(commands, self.project, path)
             process = save_script(
-                script, path, self.project, start=bool(values.get("start"))
+                script,
+                path,
+                self.project,
+                start=bool(values.get("start")),
+                replace_file=replace_file,
             )
-            return {"path": str(path), "started": process is not None}
+            return {
+                "path": str(path),
+                "started": process is not None,
+                "ahn_coverage_report": str(options.ahn_coverage_report)
+                if options.ahn_coverage_report
+                else "",
+            }
         if action == "run_load":
             path = self.dialogs.open("Run laden", "*.bat *.ps1")
             if path is None:
                 return {"cancelled": True}
-            result = form_values(read_runfile(path, self.project))
+            run = read_runfile(path, self.project)
+            if run.datastore_file and str(run.datastore_file) != os.getenv(
+                "WATERLAGEN_DATASTORE"
+            ):
+                raise ValueError(
+                    f"Open de Runmaker met de datastore van dit script: {run.datastore_file}"
+                )
+            result = form_values(run)
+            if run.ahn_coverage_report is not None:
+                result["ahn_coverage"] = summary(read_report(run.ahn_coverage_report))
             result["path"] = str(path)
             return result
         if action == "polygon_file":
@@ -248,3 +375,14 @@ class RunApplication:
             _start_code_update(self.project)
             return {"closing": True}
         raise ValueError("Onbekende opdracht.")
+
+
+def _fixed_ahn(options: RunSettings) -> AHNVersion | None:
+    for item in options.extra_options:
+        if (
+            item.layer == "dem"
+            and item.flag == "ahn-version"
+            and item.value in {"4", "5", "6"}
+        ):
+            return cast(AHNVersion, int(str(item.value)))
+    return None

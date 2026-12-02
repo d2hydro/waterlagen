@@ -113,7 +113,7 @@ jobs:
     needs: publish
     # A manual run deliberately skips publication; a release run requires it.
     if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || needs.publish.result == 'success') }}
-    runs-on: ubuntu-latest
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v6
         with:
@@ -137,13 +137,28 @@ jobs:
           run-install: false
           cache: false
 
+      - name: Build Runmaker host from source in a clean directory
+        shell: pwsh
+        run: |
+          $work = Join-Path $env:RUNNER_TEMP "waterlagen-runmaker"
+          New-Item -ItemType Directory -Path "$work/desktop", "$work/web"
+          Copy-Item tools/runscript_maken/desktop/*.dll, tools/runscript_maken/desktop/Runmaker.cs, tools/runscript_maken/desktop/Runmaker.manifest, tools/runscript_maken/desktop/build.cmd "$work/desktop"
+          Copy-Item tools/runscript_maken/web/waterlagen.ico "$work/web"
+          & "$work/desktop/build.cmd"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $exe = Join-Path $work "desktop/Waterlagen.Runmaker.exe"
+          $sha = (Get-FileHash -Algorithm SHA256 -LiteralPath $exe).Hash
+          "RUNMAKER_EXE=$exe" >> $env:GITHUB_ENV
+          New-Item -ItemType Directory -Force -Path dist
+          $sha | Set-Content dist/runmaker.sha256
+
       - name: Build and lock against the published PyPI release
         shell: bash
         run: |
           # Allow time for PyPI index propagation after publication.
           for attempt in {1..10}; do
             echo "Building production bundle for $RELEASE_TAG (attempt $attempt/10)"
-            if python tools/build_production_bundle.py --tag "$RELEASE_TAG" --output-dir dist; then
+            if python tools/build_production_bundle.py --tag "$RELEASE_TAG" --output-dir dist --runmaker-exe "$RUNMAKER_EXE"; then
               exit 0
             fi
             if [ "$attempt" -lt 10 ]; then
@@ -162,6 +177,7 @@ jobs:
           path: |
             dist/waterlagen-productie.zip
             dist/waterlagen-updater.py
+            dist/runmaker.sha256
           if-no-files-found: error
 
   production-test:
@@ -198,12 +214,57 @@ jobs:
           cd production
           pixi install --locked
           pixi run --locked controleer
+          # Manual runs may combine newer scripts with an older package; every
+          # production command must still accept its own options.
+          for task in afwateringseenheden autos dem functioneel_landgebruik inwoners; do
+            pixi run --locked "$task" --help > /dev/null
+          done
           # Run the updater entry point without downloading or applying a release.
           if [ "$RUNNER_OS" = "Windows" ]; then
             MSYS_NO_PATHCONV=1 cmd.exe /d /c "code_bijwerken.bat --help"
           else
             sh ./code_bijwerken.sh --help
           fi
+
+      - name: Compare and start the bundled Windows host
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $exe = Resolve-Path production/tools/runscript_maken/desktop/Waterlagen.Runmaker.exe
+          $sha = (Get-FileHash -Algorithm SHA256 -LiteralPath $exe).Hash
+          if ($sha -ne (Get-Content dist/runmaker.sha256).Trim()) {
+            throw "Bundled Runmaker differs from the Windows build."
+          }
+          @'
+          from http.server import BaseHTTPRequestHandler, HTTPServer
+          from pathlib import Path
+          import subprocess
+          from threading import Event, Thread
+
+          loaded = Event()
+
+          class Page(BaseHTTPRequestHandler):
+              def do_GET(self):
+                  self.send_response(200)
+                  self.send_header("Content-Type", "text/html")
+                  self.end_headers()
+                  self.wfile.write(b"<!doctype html><title>Runmaker smoke test</title>")
+                  loaded.set()
+
+          with HTTPServer(("127.0.0.1", 0), Page) as server:
+              worker = Thread(target=server.serve_forever, daemon=True)
+              worker.start()
+              host = Path("production/tools/runscript_maken/desktop/Waterlagen.Runmaker.exe").resolve()
+              process = subprocess.Popen([host, f"http://127.0.0.1:{server.server_port}/"])
+              try:
+                  if not loaded.wait(30) or process.poll() is not None:
+                      raise SystemExit("Bundled Runmaker failed to load the local page.")
+              finally:
+                  if process.poll() is None:
+                      process.terminate()
+                  process.wait()
+                  server.shutdown()
+          '@ | python -
 
   production-upload:
     name: Attach tested production bundle and updater to the GitHub release

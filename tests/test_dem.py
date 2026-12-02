@@ -54,7 +54,7 @@ def read(path):
 
 
 @pytest.fixture
-def landuse_inputs(tmp_path, monkeypatch):
+def landuse_inputs(tmp_path, monkeypatch, request):
     # ID 1 crosses the four-tile junction; IDs 2 and 3 touch each other.
     buildings = gpd.GeoDataFrame(
         {
@@ -98,7 +98,7 @@ def landuse_inputs(tmp_path, monkeypatch):
             landuse.bouw_functioneel_landgebruik(
                 tile,
                 bounds=(x, y, x + 32, y + 32),
-                resolution_m=1,
+                resolution_m=getattr(request, "param", 1),
                 gap_fill_distance_m=0,
                 download_missing=False,
                 building_index_path=index,
@@ -623,16 +623,9 @@ def test_height_batches_reuse_legacy_partial_table(
     np.testing.assert_array_equal(heights.loc[[1, 2], "hoogte_m"], cached.hoogte_m)
 
 
-@pytest.mark.parametrize("nested", [False, True])
-def test_landuse_run_validation_checks_real_companions(
-    tmp_path, landuse_inputs, monkeypatch, nested
-):
+def _completed_landuse_run(tmp_path, landuse_inputs, nested):
     import hashlib
-    import json
     import shutil
-
-    from waterlagen.areas import Area
-    from waterlagen.dem import inputs
 
     run = tmp_path / "landuse_run"
     shutil.copytree(landuse_inputs[0].parent, run / "tiles")
@@ -640,6 +633,7 @@ def test_landuse_run_validation_checks_real_companions(
     for tile in landuse_inputs:
         with rasterio.open(tile) as src:
             x, y, xmax, ymax = map(int, src.bounds)
+            resolution = src.res[0]
         rows.append(
             {
                 "tile_id": tile.stem,
@@ -662,13 +656,12 @@ def test_landuse_run_validation_checks_real_companions(
                 "scope": "nederland",
                 "status": "complete",
                 "parameters": {
-                    "resolution_m": 1,
+                    "resolution_m": resolution,
                     "csv_sha256": hashlib.sha256(b"test mapping").hexdigest(),
                 },
             }
         )
     )
-    monkeypatch.setattr(inputs, "tile_filename", lambda _, tile: f"{tile.tile_id}.tif")
     if nested:
         from waterlagen.functioneel_landgebruik.paths import source_path
 
@@ -686,6 +679,19 @@ def test_landuse_run_validation_checks_real_companions(
         metadata = json.loads(metadata_path.read_text())
         metadata["parameters"]["tile_layout_version"] = 2
         metadata_path.write_text(json.dumps(metadata))
+    gpd.GeoDataFrame(rows, crs=28992).to_file(run / "grid.gpkg", layer="tiles")
+    return run
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_landuse_run_validation_checks_real_companions(
+    tmp_path, landuse_inputs, monkeypatch, nested
+):
+    from waterlagen.areas import Area
+    from waterlagen.dem import inputs
+
+    run = _completed_landuse_run(tmp_path, landuse_inputs, nested)
+    monkeypatch.setattr(inputs, "tile_filename", lambda _, tile: f"{tile.tile_id}.tif")
     selected = inputs.validate_landuse_run(run, Area.nederland, 5)
     assert len(selected.paths) == 4
     # Exercise the default Nederland entry point and its pinned resume metadata
@@ -694,7 +700,6 @@ def test_landuse_run_validation_checks_real_companions(
 
     from waterlagen.dem import workflow as script
 
-    gpd.GeoDataFrame(rows, crs=28992).to_file(run / "grid.gpkg", layer="tiles")
     boundary_dir = tmp_path / "boundaries"
     boundary_dir.mkdir()
     gpd.GeoDataFrame(geometry=[box(0, 0, 64, 64)], crs=28992).to_file(
@@ -732,6 +737,134 @@ def test_landuse_run_validation_checks_real_companions(
         ids.write(values, 1)
     with pytest.raises(ValueError, match="source code 10"):
         inputs.validate_landuse_run(run, Area.nederland, 5)
+
+
+@pytest.mark.parametrize("landuse_inputs", [0.5], indirect=True)
+def test_runmaker_relocated_datastore_preserves_dem(
+    tmp_path, landuse_inputs, monkeypatch
+):
+    import shutil
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    from waterlagen.datastore import DataStore
+
+    project = Path(__file__).resolve().parents[1]
+    monkeypatch.syspath_prepend(str(project))
+    from tools.runscript_maken.script import read_commands
+    from tools.runscript_maken.waterlagen import RunSettings, _commands
+
+    for key in DataStore.model_fields:
+        monkeypatch.delenv(key.upper(), raising=False)
+    monkeypatch.delenv("WATERLAGEN_DATASTORE", raising=False)
+    (tmp_path / ".datastore").write_text("DATA_DIR=./data\n", encoding="utf-8")
+    sources = tmp_path / "data/source_data"
+    standard_output = tmp_path / "data/processed_data"
+    chosen_output = tmp_path / "gekozen resultaten"
+    dependency = _completed_landuse_run(tmp_path, landuse_inputs, nested=True)
+    boundary = sources / "administratieve_gebieden"
+    boundary.mkdir(parents=True)
+    extent = box(0, 0, 64, 64)
+    gpd.GeoDataFrame(geometry=[extent], crs=28992).to_file(
+        boundary / "BestuurlijkeGebieden_2026.gpkg", layer="landgebied"
+    )
+
+    from waterlagen.ahn import dekking
+    from test_ahn_tegelkeuze import write_kilometer
+
+    store = DataStore(_env_file=(), source_data_dir=sources)
+    product = dekking.Product.AHN6_KM
+    name = "AHN6_2025_M_0_0"
+    write_kilometer(store, 6, name, 600)
+    published = dekking.Publication(
+        dekking.time.time(),
+        "",
+        product,
+        {name: f"https://example.invalid/{name}.TIF"},
+        {name: "0_0"},
+    )
+    dekking.write_publication(
+        store.ahn_cache() / f"publicatie-{product}.json.gz", published
+    )
+    entrypoint = (
+        "import geopandas as gpd, runpy, sys; "
+        "from shapely.geometry import box; "
+        "from waterlagen.ahn import dekking; "
+        "dekking._grid = lambda _: gpd.GeoDataFrame("
+        "{'tile_id': ['AHN6_2025_M_0_0']}, geometry=[box(0,0,1000,1000)], crs=28992); "
+        "sys.argv.pop(0); sys.path.insert(0, str(__import__('pathlib').Path(sys.argv[0]).parent)); "
+        "runpy.run_path(sys.argv[0], run_name='__main__')"
+    )
+
+    def produce(options):
+        [command] = read_commands(_commands(options)[0])
+        assert command[:4] == ["pixi", "run", "--locked", "dem"]
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                entrypoint,
+                str(project / "scripts/dem.py"),
+                *command[4:],
+                "--landuse-run",
+                str(dependency),
+                "--building-workers",
+                "1",
+                "--offline",
+            ],
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=120,
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+
+    options = RunSettings(("dem",), ("--area", "nederland"), "proef", workers=1)
+    produce(options)
+
+    profiles = tmp_path / "profielen"
+    profiles.mkdir()
+    profile = profiles / "Team Water.datastore"
+    profile.write_text(
+        "DATA_DIR=./teamdata\nAHN_DATA_DIR=../hoogte archief\n"
+        "ADMINISTRATIEVE_GEBIEDEN_DATA_DIR=../grenzen\n",
+        encoding="utf-8",
+    )
+    boundary.rename(tmp_path / "grenzen")
+    archive = tmp_path / "hoogte archief"
+    archive.mkdir()
+    ahn_cache = sources / "ahn"
+    (ahn_cache / "ahn6/dtm_05").rename(archive / "AHN6")
+    # Indexes stay with the datastore's own source folder, not the results.
+    team_sources = profiles / "teamdata" / "source_data"
+    team_sources.mkdir(parents=True)
+    shutil.move(ahn_cache, team_sources / "ahn")
+    produce(replace(options, datastore_file=profile, output_root=chosen_output))
+    assert not (chosen_output / ".waterlagen-cache").exists()
+
+    run = Path("dem/nederland/proef")
+    for name in ("dem", "dem_float", "dem_bron", "ahn_bron", "ahn_versie"):
+        with (
+            rasterio.open(standard_output / run / f"{name}.tif") as before,
+            rasterio.open(chosen_output / run / f"{name}.tif") as after,
+        ):
+            np.testing.assert_equal(dict(before.profile), dict(after.profile))
+            assert (before.scales, before.offsets, before.units) == (
+                after.scales,
+                after.offsets,
+                after.units,
+            )
+            np.testing.assert_array_equal(before.read(), after.read())
+            np.testing.assert_array_equal(before.read_masks(), after.read_masks())
+    heights = read(chosen_output / run / "dem_float.tif")
+    np.testing.assert_array_equal(heights[0, [0, 60, 100]], [6.0, 6.0, 6.0])
+    versions = read(chosen_output / run / "ahn_versie.tif")
+    np.testing.assert_array_equal(versions[0, [0, 60, 100]], [6, 6, 6])
+    metadata = json.loads((chosen_output / run / "run.json").read_text("utf-8"))
+    assert metadata["ahn_herkomst"]["datastore"] == str(profile)
+    assert not (profiles / "teamdata/processed_data" / run).exists()
 
 
 def test_dem_only_requires_coverage_inside_selected_cores(tmp_path, landuse_inputs):
@@ -958,8 +1091,16 @@ def test_landuse_writes_new_tile_folder_companions(tmp_path, landuse_inputs):
 def test_missing_float_export_repairs_without_rebuilding_integer_dem(
     tmp_path, landuse_inputs, monkeypatch
 ):
-    from waterlagen.dem import productie
-    from waterlagen.dem.exports import validate_float_dem
+    from waterlagen.dem import exports, productie
+
+    validations = []
+    validate = exports.validate_float_dem
+
+    def record_validation(source, target):
+        validate(source, target)
+        validations.append(target)
+
+    monkeypatch.setattr(exports, "validate_float_dem", record_validation)
 
     ahn = write_ahn(
         tmp_path / "float_ahn.tif",
@@ -971,6 +1112,7 @@ def test_missing_float_export_repairs_without_rebuilding_integer_dem(
         tmp_path / "float_repair", ahn_vrt_path=ahn, landuse_tiles=landuse_inputs
     )
     float_path = result.with_name("dem_float.tif")
+    assert len(validations) == 1
     before = result.read_bytes(), result.stat().st_mtime_ns
     float_path.unlink()
     create = productie.create_float_dem
@@ -994,7 +1136,10 @@ def test_missing_float_export_repairs_without_rebuilding_integer_dem(
     bouw_dem_tiles(result.parent, ahn_vrt_path=ahn, landuse_tiles=landuse_inputs)
     assert (result.read_bytes(), result.stat().st_mtime_ns) == before
     assert result.with_name("dem_complete.json").exists()
-    validate_float_dem(result, float_path)
+    assert len(validations) == 2
+    bouw_dem_tiles(result.parent, ahn_vrt_path=ahn, landuse_tiles=landuse_inputs)
+    assert len(validations) == 3
+    assert validations[-1] == float_path
 
 
 def test_tile_failure_finishes_other_dem_tiles_without_publication(
@@ -1022,3 +1167,187 @@ def test_tile_failure_finishes_other_dem_tiles_without_publication(
     assert not (target / "dem.tif").exists()
     assert not (target / "dem_complete.json").exists()
     assert _tile_paths(target, landuse_inputs[-1]).terrain.is_file()
+
+
+@pytest.mark.parametrize("landuse_inputs", [0.5], indirect=True)
+def test_checked_fixed_script_can_be_resaved_after_a_new_buffer_gap(
+    tmp_path, landuse_inputs, monkeypatch
+):
+    import sys
+    from pathlib import Path
+
+    project = Path(__file__).resolve().parents[1]
+    monkeypatch.syspath_prepend(str(project))
+    from scripts import dem
+    from tools.runscript_maken.browser_app import RunApplication
+    from tools.runscript_maken.script import read_commands
+    from tools.runscript_maken.waterlagen import _commands
+    from tools.runscript_maken.waterlagen_runfile import read_runfile
+    from waterlagen.ahn import dekking, productie
+    from waterlagen.ahn.dekkingsrapport import read_report
+    from waterlagen.areas import area_from_bounds
+    from waterlagen.datastore import DataStore
+    from waterlagen.dem import workflow
+
+    profile = tmp_path / "test.datastore"
+    profile.write_text("DATA_DIR=./data\n", "utf-8")
+    monkeypatch.setenv("WATERLAGEN_DATASTORE", str(profile))
+    store = DataStore()
+    area = area_from_bounds((1, 1, 63, 63))
+    dependency = _completed_landuse_run(tmp_path, landuse_inputs, nested=True)
+    boundary = store.administratieve_gebieden_dir / "BestuurlijkeGebieden_2026.gpkg"
+    gpd.GeoDataFrame(geometry=[box(0, 0, 64, 64)], crs=28992).to_file(
+        boundary, layer="landgebied"
+    )
+
+    shapes = {
+        "0_0_32_64": "M_01",
+        "32_0_40_64": "M_02",
+        "40_0_48_64": "M_03",
+        "48_0_56_64": "M_04",
+        "64_0_70_64": "M_05",
+    }
+    product = dekking.Product.AHN4_TOP
+
+    def required(geometry, wanted):
+        assert wanted == product
+        return {
+            key: name
+            for key, name in shapes.items()
+            if dekking.tile_geometry(product, key).intersection(geometry).area > 0
+        }
+
+    published = {"M_01": "0_0_32_64"}
+    monkeypatch.setattr(dekking, "required", required)
+    monkeypatch.setattr(
+        dekking,
+        "publication",
+        lambda cache, selected: dekking.Publication(
+            dekking.time.time(),
+            "",
+            selected,
+            {name: f"https://example.invalid/{name}.TIF" for name in published},
+            dict(published),
+        ),
+    )
+    monkeypatch.setattr(
+        productie, "download_ahn", lambda **_: pytest.fail("unexpected download")
+    )
+
+    def write_tile(name):
+        store.ahn_tiles(4).mkdir(parents=True, exist_ok=True)
+        left, bottom, right, top = dekking.tile_geometry(
+            product, published[name]
+        ).bounds
+        with rasterio.open(
+            store.ahn_tiles(4) / f"{name}.tif",
+            "w",
+            driver="GTiff",
+            width=int((right - left) * 2),
+            height=int((top - bottom) * 2),
+            count=1,
+            dtype="float32",
+            nodata=-9999,
+            crs=28992,
+            transform=from_origin(left, top, 0.5, 0.5),
+        ) as raster:
+            raster.write(
+                np.full((raster.height, raster.width), 4.0, dtype="float32"), 1
+            )
+
+    write_tile("M_01")
+
+    class Dialogs:
+        def save(self, *args):
+            return tmp_path / "produceren.bat"
+
+        def open(self, *args):
+            return tmp_path / "produceren.bat"
+
+    app = RunApplication(project, Dialogs())
+    form = {
+        "layers": ["dem"],
+        "mode": "bounds",
+        "bounds": [1, 1, 63, 63],
+        "offline": True,
+        "run_id": "vast",
+        "run_mode": "resume",
+        "extra_options": [
+            {"layer": "dem", "flag": "ahn-version", "value": "4"},
+            {"layer": "dem", "flag": "landuse-run", "value": str(dependency)},
+        ],
+    }
+    initial = app.dispatch("ahn_coverage", form)
+    assert (initial["available"], initial["total"], initial["missing"]) == (
+        1,
+        4,
+        ["M_02", "M_03", "M_04"],
+    )
+    form["ahn_coverage_result"] = initial["result_id"]
+    saved = app.dispatch("save", form)
+    batch = Path(saved["path"])
+    settings = read_runfile(batch, project)
+    old_report = settings.ahn_coverage_report
+    assert old_report is not None
+    previous_bytes = old_report.read_bytes()
+    old_script = batch.read_bytes()
+
+    def run_cli(options):
+        command = read_commands(_commands(options)[0])[0]
+        monkeypatch.setattr(sys, "argv", ["dem.py", *command[4:]])
+        dem.cli()
+
+    kwargs = dict(
+        area=area,
+        data_store=store,
+        ahn_version=4,
+        landuse_run=dependency,
+        offline=True,
+        run_id="vast",
+        ahn_coverage_report=old_report,
+    )
+    run = store.processed_data_dir / "dem" / area.value / "vast"
+    with pytest.raises(SystemExit) as failed:
+        run_cli(settings)
+    assert failed.value.code == 1
+    for mode in ({}, {"resume": True}):
+        with pytest.raises(ValueError, match="M_05.*Controleer dekking opnieuw"):
+            workflow.main(**kwargs, **mode)
+        assert not (run / "input/ahn.vrt").exists()
+        assert not (run / "input/ahn_versie.vrt").exists()
+        assert old_report.read_bytes() == previous_bytes
+    pending = json.loads((run / "run.json").read_text("utf-8"))["ahn_coverage_pending"]
+    assert pending["required"] == shapes
+    assert pending["accepted_digest"] == read_report(old_report).digest
+
+    published["M_02"] = "32_0_40_64"
+    write_tile("M_02")
+    reopened = app.dispatch("run_load", {})
+    assert reopened["ahn_coverage"]["missing"] == initial["missing"]
+    revised = app.dispatch("ahn_coverage", reopened)
+    assert revised["complete_area"] is True
+    assert (revised["available"], revised["total"], revised["missing"]) == (
+        2,
+        5,
+        ["M_03", "M_04", "M_05"],
+    )
+    reopened["ahn_coverage_result"] = revised["result_id"]
+    with pytest.raises(ValueError, match="veranderd"):
+        app.commands({**reopened, "run_id": "other"})
+    assert "ahn-dekking-" in app.commands(reopened)[0]
+    assert batch.read_bytes() == old_script
+
+    app.dispatch("save", reopened)
+    updated = read_runfile(batch, project)
+    assert updated.resume and updated.ahn_coverage_report != old_report
+    assert old_report.read_bytes() == previous_bytes
+    run_cli(updated)
+    assert (run / "dem.tif").is_file()
+    with rasterio.open(run / "input/ahn.vrt") as raster:
+        assert len(raster.files) == 3
+    with rasterio.open(run / "input/ahn_versie.vrt") as raster:
+        assert raster.read(1)[0, -1] == 4
+    assert "M_05" in (run / "productie.log").read_text("utf-8")
+    with pytest.raises(ValueError, match="oorspronkelijke dekkingsrapport"):
+        workflow.main(**kwargs, resume=True)
+    assert json.loads((run / "run.json").read_text("utf-8"))["status"] == "complete"

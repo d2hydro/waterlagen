@@ -47,7 +47,10 @@ class _RunWriter(logging.Handler):
             self.file.handle(record)
 
     def attach(self, path: Path) -> None:
-        with self.lock:
+        lock = self.lock
+        if lock is None:
+            raise RuntimeError("Logging handler has no lock")
+        with lock:
             if self.file is not None:
                 return
             path.parent.mkdir(parents=True, exist_ok=True)

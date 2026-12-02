@@ -193,24 +193,32 @@ def find_landuse_input(
     store: DataStore, area: Area | ProductionArea, context_m: float
 ) -> LanduseInput | None:
     """Zoek geschikte lokale invoer zonder een productie te starten."""
-    root = store.processed_data_dir / "functioneel_landgebruik"
-    directories = sorted(root.iterdir()) if root.exists() else []
-    directories.sort(key=lambda path: path.name != area.value)
-    for directory in directories:
-        candidate = latest_run(directory)
-        if candidate is None:
+    roots = (
+        store.functioneel_landgebruik_data_dir,
+        store.processed_data_dir / "functioneel_landgebruik",
+    )
+    for root in dict.fromkeys(path.resolve() for path in roots if path is not None):
+        if not root.is_dir():
             continue
-        logger.info("Checking land-use production %s", candidate)
-        try:
-            return validate_landuse_run(candidate, area, context_m)
-        except LanduseRunBusy:
-            if directory.name == area.value:
-                raise
-            logger.info("Landgebruikrun uit ander gebied is bezig of vergrendeld, overslaan: %s", candidate)
-            continue
-        except (ValueError, KeyError, FileNotFoundError) as error:
-            logger.info("Land-use production cannot supply DEM: %s", error)
-            continue
+        directories = sorted(
+            root.iterdir(), key=lambda path: (path.name != area.value, path.name)
+        )
+        for directory in directories:
+            candidate = latest_run(directory)
+            if candidate is None:
+                continue
+            logger.info("Checking land-use production %s", candidate)
+            try:
+                return validate_landuse_run(candidate, area, context_m)
+            except LanduseRunBusy:
+                if directory.name == area.value:
+                    raise
+                logger.info(
+                    "Landgebruikrun uit ander gebied is bezig of vergrendeld, overslaan: %s",
+                    candidate,
+                )
+            except (ValueError, KeyError, FileNotFoundError) as error:
+                logger.info("Land-use production cannot supply DEM: %s", error)
     return None
 
 
@@ -234,7 +242,9 @@ def resolve_landuse(
         if dependency["created_by_dem"]:
             metadata_path = path / "run.json"
             metadata = (
-                json.loads(metadata_path.read_text()) if metadata_path.exists() else {}
+                json.loads(metadata_path.read_text(encoding="utf-8"))
+                if metadata_path.exists()
+                else {}
             )
             if metadata.get("status") != "complete":
                 if run_is_locked(path):

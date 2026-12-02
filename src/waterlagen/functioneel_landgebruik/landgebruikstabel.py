@@ -295,8 +295,8 @@ def load_landuse_table(path: Path | None = None) -> LanduseTable:
         "LGB-code_buitendijks",
     }
     rows = []
-    seen_ids = set()
-    descriptions = {}
+    seen_ids: set[str] = set()
+    descriptions: dict[int, str] = {}
     with path.open(encoding="utf-8-sig", newline="") as stream:
         reader = csv.DictReader(stream, delimiter=";")
         headers = reader.fieldnames or []

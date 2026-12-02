@@ -81,6 +81,106 @@ def _compatible_run_parameters(
     return parameters
 
 
+def _recorded_public_paths(
+    brandlagen: BrandlagenConfig, previous_run: dict
+) -> BrandlagenConfig:
+    """Pin public burn sources to the paths recorded by the run being resumed."""
+    previous_layers = (
+        previous_run.get("parameters", {}).get("brandlagen", {}).get("lagen", [])
+    )
+    layers = list(brandlagen.lagen)
+    for index, layer in enumerate(layers):
+        if layer.openbare_bron is not None and index < len(previous_layers):
+            recorded_path = previous_layers[index].get("source", {}).get("path")
+            if recorded_path is not None:
+                layers[index] = replace(layer, path=Path(recorded_path))
+    return replace(brandlagen, lagen=tuple(layers))
+
+
+def _run_parameters(
+    selected: ProductionArea,
+    *,
+    tile_size: int,
+    tile_buffer: int,
+    code: str | None,
+    overige_waterschappen: bool,
+    eigen_hydamo: Path | None,
+    rijkswateren_url: str,
+    duiker_tolerance: float,
+    max_aansluitlengte: float | None,
+    max_complex_routelengte: float,
+    dem_resampling: str,
+    brandlagen: BrandlagenConfig,
+) -> dict[str, object]:
+    """Return the run identity; any change requires a new run ID."""
+    return {
+        "output_schema": "calculation_directory_v7",
+        "area": selected.identity,
+        "crs": settings.crs,
+        "tile_size_m": tile_size,
+        "tile_buffer_m": tile_buffer,
+        "burn_depth_m": 100,
+        "max_fill_depth_m": 50,
+        "random_seed": 12345,
+        "waterbeheercode": code,
+        "overige_waterschappen": overige_waterschappen,
+        "eigen_hydamo": str(Path(eigen_hydamo).resolve())
+        if eigen_hydamo is not None
+        else None,
+        "rijkswateren_url": rijkswateren_url,
+        "source_policy": SOURCE_POLICY,
+        "source_layers": {
+            "gkw": ["hydroobject", "gemaal", "stuw", "duikersifonhevel"],
+            "rws": ["hydroobject"],
+            "rws_optional": ["duikersifonhevel"],
+            "own": ["hydroobject", "gemaal", "stuw", "duikersifonhevel"]
+            if eigen_hydamo is not None
+            else [],
+        },
+        "duiker_policy": CULVERT_POLICY,
+        "duiker_gkw_excluded_codes": ["80"],
+        "duiker_tolerance": duiker_tolerance,
+        "max_aansluitlengte": max_aansluitlengte,
+        "max_complex_routelengte": max_complex_routelengte,
+        "complex_policy": COMPLEX_POLICY,
+        "secondary_connection_policy": CONNECTION_POLICY,
+        "secondary_connection_tolerance_m": 2.0,
+        "max_segment_length_m": 500.0,
+        "resolution_m": 2.0,
+        "dem_resampling": dem_resampling,
+        "burn_categories": ["optional", "secundair", "primair"],
+        "clip_to_area": False,
+        "waternet_policy": WATERNET_POLICY,
+        "brandlagen": _brand_identity(brandlagen),
+    }
+
+
+def _prepare_water_sources(
+    store: DataStore, preparation: SourcePreparation, rijkswateren_url: str
+) -> tuple[Path, Path]:
+    """Reuse or download the HyDAMO and Rijkswateren GeoPackages."""
+    hydamo = store.source_folder("hydamo") / "hydamo.gpkg"
+    preparation.ensure(
+        hydamo,
+        lambda: download_hydamo(
+            download_dir=hydamo.parent,
+            overwrite=preparation.refresh,
+            progress=False,
+        ),
+    )
+    rijkswateren = store.hydamo_dir / "rws_hydamo.gpkg"
+    preparation.ensure(
+        rijkswateren,
+        lambda: download_rijkswateren(
+            store.hydamo_dir,
+            source_url=rijkswateren_url,
+            overwrite=preparation.refresh,
+            progress=False,
+        ),
+    )
+    return hydamo, rijkswateren
+
+
 def main(
     data_store: DataStore | None = None,
     *,
@@ -201,7 +301,6 @@ def main(
         for layer in brandlagen.lagen
         if layer.openbare_bron is not None
     ]
-    previous_run = {}
     metadata_path = (
         store.processed_data_dir
         / "afwateringseenheden"
@@ -209,18 +308,10 @@ def main(
         / str(run_id)
         / "run.json"
     )
+    previous_run = {}
     if (resume or overwrite) and metadata_path.is_file():
         previous_run = json.loads(metadata_path.read_text(encoding="utf-8"))
-        previous_layers = (
-            previous_run.get("parameters", {}).get("brandlagen", {}).get("lagen", [])
-        )
-        layers = list(brandlagen.lagen)
-        for index, layer in enumerate(layers):
-            if layer.openbare_bron is not None and index < len(previous_layers):
-                recorded_path = previous_layers[index].get("source", {}).get("path")
-                if recorded_path is not None:
-                    layers[index] = replace(layer, path=Path(recorded_path))
-        brandlagen = replace(brandlagen, lagen=tuple(layers))
+        brandlagen = _recorded_public_paths(brandlagen, previous_run)
     public_sources = prepare_brand_sources(
         brandlagen,
         store,
@@ -230,46 +321,20 @@ def main(
         area=selected,
     )
     brandlagen = public_sources.config
-    parameters = {
-        "output_schema": "calculation_directory_v7",
-        "area": selected.identity,
-        "crs": settings.crs,
-        "tile_size_m": tile_size,
-        "tile_buffer_m": tile_buffer,
-        "burn_depth_m": 100,
-        "max_fill_depth_m": 50,
-        "random_seed": 12345,
-        "waterbeheercode": code,
-        "overige_waterschappen": overige_waterschappen,
-        "eigen_hydamo": str(Path(eigen_hydamo).resolve())
-        if eigen_hydamo is not None
-        else None,
-        "rijkswateren_url": rijkswateren_url,
-        "source_policy": SOURCE_POLICY,
-        "source_layers": {
-            "gkw": ["hydroobject", "gemaal", "stuw", "duikersifonhevel"],
-            "rws": ["hydroobject"],
-            "rws_optional": ["duikersifonhevel"],
-            "own": ["hydroobject", "gemaal", "stuw", "duikersifonhevel"]
-            if eigen_hydamo is not None
-            else [],
-        },
-        "duiker_policy": CULVERT_POLICY,
-        "duiker_gkw_excluded_codes": ["80"],
-        "duiker_tolerance": duiker_tolerance,
-        "max_aansluitlengte": max_aansluitlengte,
-        "max_complex_routelengte": max_complex_routelengte,
-        "complex_policy": COMPLEX_POLICY,
-        "secondary_connection_policy": CONNECTION_POLICY,
-        "secondary_connection_tolerance_m": 2.0,
-        "max_segment_length_m": 500.0,
-        "resolution_m": 2.0,
-        "dem_resampling": dem_resampling,
-        "burn_categories": ["optional", "secundair", "primair"],
-        "clip_to_area": False,
-        "waternet_policy": WATERNET_POLICY,
-        "brandlagen": _brand_identity(brandlagen),
-    }
+    parameters = _run_parameters(
+        selected,
+        tile_size=tile_size,
+        tile_buffer=tile_buffer,
+        code=code,
+        overige_waterschappen=overige_waterschappen,
+        eigen_hydamo=eigen_hydamo,
+        rijkswateren_url=rijkswateren_url,
+        duiker_tolerance=duiker_tolerance,
+        max_aansluitlengte=max_aansluitlengte,
+        max_complex_routelengte=max_complex_routelengte,
+        dem_resampling=dem_resampling,
+        brandlagen=brandlagen,
+    )
     if requested_public_sources:
         parameters["openbare_brandbronnen"] = requested_public_sources
         parameters["openbare_brandbron_metadata"] = {
@@ -312,24 +377,8 @@ def main(
             else None,
         )
         boundary = ensure_land_boundary(store, preparation)
-        hydamo = store.source_data_dir / "hydamo" / "hydamo.gpkg"
-        preparation.ensure(
-            hydamo,
-            lambda: download_hydamo(
-                download_dir=hydamo.parent,
-                overwrite=preparation.refresh,
-                progress=False,
-            ),
-        )
-        rijkswateren = store.hydamo_dir / "rws_hydamo.gpkg"
-        preparation.ensure(
-            rijkswateren,
-            lambda: download_rijkswateren(
-                store.hydamo_dir,
-                source_url=rijkswateren_url,
-                overwrite=preparation.refresh,
-                progress=False,
-            ),
+        hydamo, rijkswateren = _prepare_water_sources(
+            store, preparation, rijkswateren_url
         )
         source_paths = {
             "hydamo": hydamo,
@@ -376,7 +425,10 @@ def main(
                 "Watersysteem sources changed during preparation; retry with stable sources"
             )
         inputs.update(
-            {f"brandlaag_{i}": source.path for i, source in enumerate(brandlagen.lagen)}
+            {
+                f"brandlaag_{i}": source.required_path
+                for i, source in enumerate(brandlagen.lagen)
+            }
         )
         run.record_inputs(inputs)
         bgt_selection = read_file(bgt_duikers, layer="bgt_duiker", bbox=context.bounds)

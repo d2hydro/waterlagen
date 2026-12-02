@@ -337,12 +337,12 @@ def _cbs_buurt_has_current_schema(path: Path) -> bool:
 
 
 def bouw_vbo_buurt(
-    bag_path: Path = datastore.bag_dir / BAG_LIGHT_FILENAME,
-    buurtkaart_path: Path = wijk_buurtkaart_2025_path(),
-    cbs_buurtgegevens_path: Path = buurtgegevens_2025_path(),
+    bag_path: Path | None = None,
+    buurtkaart_path: Path | None = None,
+    cbs_buurtgegevens_path: Path | None = None,
     *,
-    bag_vbo_path: Path = datastore.bag_vbo_path,
-    cbs_buurt_path: Path = datastore.cbs_buurt_path,
+    bag_vbo_path: Path | None = None,
+    cbs_buurt_path: Path | None = None,
     bag_vbo_layer: str = BAG_VERBLIJFSOBJECT_LAYER,
     overwrite: bool = True,
 ) -> VboBuurtBuild:
@@ -375,9 +375,12 @@ def bouw_vbo_buurt(
     VboBuurtBuild
         Output paths and source, selection and buurt counts.
     """
-    bag_path = Path(bag_path)
-    buurtkaart_path = Path(buurtkaart_path)
-    cbs_buurtgegevens_path = Path(cbs_buurtgegevens_path)
+    if bag_path is None:
+        bag_path = datastore.bag_dir / BAG_LIGHT_FILENAME
+    if bag_vbo_path is None:
+        bag_vbo_path = datastore.bag_vbo_path
+    if cbs_buurt_path is None:
+        cbs_buurt_path = datastore.cbs_buurt_path
     bag_vbo_path = Path(bag_vbo_path)
     cbs_buurt_path = Path(cbs_buurt_path)
     output_paths = (bag_vbo_path, cbs_buurt_path)
@@ -404,12 +407,17 @@ def bouw_vbo_buurt(
             cbs_buurt_path,
         )
 
+    if buurtkaart_path is None:
+        buurtkaart_path = wijk_buurtkaart_2025_path()
+    if cbs_buurtgegevens_path is None:
+        cbs_buurtgegevens_path = buurtgegevens_2025_path()
+
     woonvbo, source_vbo_count = _read_bag_woonverblijfsobjecten(
-        bag_path,
+        Path(bag_path),
         layer=bag_vbo_layer,
     )
     buurten = read_file(
-        buurtkaart_path,
+        Path(buurtkaart_path),
         layer=CBS_BUURTEN_LAYER,
         columns=[CBS_BUURTCODE_COLUMN],
     )
@@ -422,7 +430,7 @@ def bouw_vbo_buurt(
     del woonvbo
     del gekoppeld
     bag_vbo = sorteer_op_hilbert(bag_vbo)
-    cbs_buurtgegevens = _read_cbs_buurtgegevens(cbs_buurtgegevens_path)
+    cbs_buurtgegevens = _read_cbs_buurtgegevens(Path(cbs_buurtgegevens_path))
     cbs_buurt = _bouw_cbs_buurt(buurten, bag_vbo, cbs_buurtgegevens)
     del buurten
     del cbs_buurtgegevens

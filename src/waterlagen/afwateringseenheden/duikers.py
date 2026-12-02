@@ -66,7 +66,7 @@ def _frame_identity(features: gpd.GeoDataFrame) -> str:
     columns = sorted(features.columns)
     digest.update(json.dumps(columns).encode())
     for index, row in features.iterrows():
-        values = [str(index)]
+        values: list[str | None] = [str(index)]
         for column in columns:
             value = row[column]
             if column == features.geometry.name:
@@ -152,8 +152,8 @@ def _match_culvert(
     local: dict[tuple, list[_Edge]] = defaultdict(list)
     for line, positions in cuts.items():
         original = lines.geometry.iloc[line]
-        positions = sorted({0.0, original.length, *positions})
-        for start, end in zip(positions, positions[1:]):
+        ordered = sorted({0.0, original.length, *positions})
+        for start, end in zip(ordered, ordered[1:]):
             if end - start <= _EPSILON:
                 continue
             edge = _edge(line, original, start, end)
@@ -169,7 +169,9 @@ def _match_culvert(
         return ("cut", line, position)
 
     destinations = {node(line, position) for line, position, _ in ends}
-    stack = [(node(line, position), (), frozenset()) for line, position, _ in starts]
+    stack: list[tuple[tuple, tuple[_Edge, ...], frozenset]] = [
+        (node(line, position), (), frozenset()) for line, position, _ in starts
+    ]
     routes: dict[tuple, tuple[_Edge, ...]] = {}
     visits = 0
     while stack:
@@ -191,16 +193,16 @@ def _match_culvert(
             coordinates = list(edge.geometry.coords)
             if not forward:
                 coordinates.reverse()
-            positions = [
+            progress = [
                 geometry.project(Point(coordinate)) for coordinate in coordinates
             ]
             # A route must advance along the supplied culvert. No corridor
             # buffer, authority preference or shortest-network-path rule is used.
-            if positions[-1] <= positions[0] + _EPSILON:
+            if progress[-1] <= progress[0] + _EPSILON:
                 continue
             if any(
                 second + _EPSILON < first
-                for first, second in zip(positions, positions[1:])
+                for first, second in zip(progress, progress[1:])
             ):
                 continue
             stack.append((following, (*route, edge), visited | {current}))

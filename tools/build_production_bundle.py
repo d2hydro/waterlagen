@@ -14,6 +14,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PRODUCTION_SCRIPTS = (
+    "_datastore_select.py",
     "afwateringseenheden.py",
     "autos.py",
     "dem.py",
@@ -22,9 +23,21 @@ PRODUCTION_SCRIPTS = (
 )
 UPDATER_FILES = ("tools/code_bijwerken.py", "code_bijwerken.bat", "code_bijwerken.sh")
 RUNSCRIPT_FILES = (
+    "tools/runscript_maken/datastore_window.py",
+    "tools/runscript_maken/desktop/LICENSE.txt",
+    "tools/runscript_maken/desktop/NOTICE.txt",
+    "tools/runscript_maken/desktop/Microsoft.Web.WebView2.Core.dll",
+    "tools/runscript_maken/desktop/Microsoft.Web.WebView2.WinForms.dll",
+    "tools/runscript_maken/desktop/WebView2Loader.dll",
+    "tools/runscript_maken/desktop/Waterlagen.Runmaker.exe",
+    "tools/runscript_maken/desktop/Runmaker.cs",
+    "tools/runscript_maken/desktop/Runmaker.manifest",
+    "tools/runscript_maken/desktop/build.cmd",
+    "tools/runscript_maken/web/waterlagen.ico",
     "tools/runscript_maken/web/LUCIDE-LICENSE.txt",
     "tools/runscript_maken/browser_app.py",
     "tools/runscript_maken/dem_preview.py",
+    "tools/runscript_maken/ahn_preview.py",
     "tools/runscript_maken/browser_server.py",
     "tools/runscript_maken/map_data.py",
     "tools/runscript_maken/map_tiles.py",
@@ -50,6 +63,7 @@ RUNSCRIPT_FILES = (
     "docs/icons/favicon.png",
 )
 STANDALONE_UPDATER = "waterlagen-updater.py"
+RUNMAKER_EXE = "tools/runscript_maken/desktop/Waterlagen.Runmaker.exe"
 
 
 def release_version(tag: str, repository: Path) -> str:
@@ -114,7 +128,13 @@ def validate_lock(lock_path: Path, version: str) -> None:
         raise ValueError("Pixi lock must contain the released Waterlagen wheel")
 
 
-def build_bundle(tag: str, output_dir: Path, repository: Path = REPO_ROOT) -> Path:
+def build_bundle(
+    tag: str,
+    output_dir: Path,
+    repository: Path = REPO_ROOT,
+    *,
+    runmaker_exe: Path | None = None,
+) -> Path:
     """Create waterlagen-productie.zip with project files at the archive root.
 
     Also write ``waterlagen-updater.py``, identical to the packaged updater.
@@ -161,7 +181,10 @@ def build_bundle(tag: str, output_dir: Path, repository: Path = REPO_ROOT) -> Pa
                 raise ValueError(f"Source must be a repository file: {relative_path}")
             target = project_dir / name
             target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(source, target)
+            shutil.copyfile(
+                runmaker_exe if name == RUNMAKER_EXE and runmaker_exe else source,
+                target,
+            )
         included.extend(UPDATER_FILES)
         included.extend(RUNSCRIPT_FILES)
 
@@ -201,6 +224,15 @@ def build_bundle(tag: str, output_dir: Path, repository: Path = REPO_ROOT) -> Pa
                     0o100755 if relative_path.endswith(".sh") else 0o100644
                 ) << 16
                 archive.writestr(info, (project_dir / relative_path).read_bytes())
+        if runmaker_exe is not None:
+            with ZipFile(temporary_zip) as archive:
+                if (
+                    hashlib.sha256(archive.read(RUNMAKER_EXE)).digest()
+                    != hashlib.sha256(runmaker_exe.read_bytes()).digest()
+                ):
+                    raise ValueError(
+                        "The bundled Runmaker differs from the Windows build"
+                    )
         temporary_updater = Path(temporary) / STANDALONE_UPDATER
         shutil.copyfile(project_dir / "tools/code_bijwerken.py", temporary_updater)
         # Houd beide releasebestanden bij dezelfde geslaagde pakketopbouw.
@@ -231,8 +263,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tag", required=True, help="Published Waterlagen release tag")
     parser.add_argument("--output-dir", type=Path, default=Path("dist"))
+    parser.add_argument(
+        "--runmaker-exe", type=Path, help="Runmaker host built from the Windows source"
+    )
     args = parser.parse_args()
-    print(build_bundle(args.tag, args.output_dir))
+    print(build_bundle(args.tag, args.output_dir, runmaker_exe=args.runmaker_exe))
 
 
 if __name__ == "__main__":

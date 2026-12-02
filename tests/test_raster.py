@@ -6,6 +6,7 @@ import pytest
 import rasterio
 
 import waterlagen.raster.vrt as vrt_mod
+from waterlagen._crs import same_crs
 
 
 def test_create_vrt_file_builds_from_tifs(tmp_path, monkeypatch):
@@ -251,7 +252,7 @@ def test_create_cog_file_writes_valid_cog_from_vrt(tmp_path):
         assert cog_band.GetOverviewCount() >= 1
         assert cog_band.DataType == vrt_band.DataType
         assert cog_band.GetNoDataValue() == 0
-        assert vrt_mod._same_crs(vrt_ds.GetProjectionRef(), cog_ds.GetProjectionRef())
+        assert same_crs(vrt_ds.GetProjectionRef(), cog_ds.GetProjectionRef())
     finally:
         vrt_ds = None
         cog_ds = None

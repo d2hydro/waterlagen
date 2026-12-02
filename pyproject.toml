@@ -21,6 +21,7 @@ dependencies = [
     "geopandas",
     "pydantic",
     "pydantic-settings",
+    "python-dotenv",
     "rasterio",
     "pyogrio",
     "pyproj",
@@ -44,14 +45,16 @@ tag-pattern = '^v?(?P<version>\d{4}\.\d{1,2}\.\d+(?:(?:a|b|rc)\d+)?(?:\.post\d+)
 version_scheme = "no-guess-dev"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/waterlagen"]
+packages = ["src/waterlagen", "src/waterlagen_paths.py"]
 include = [
   "src/waterlagen/styles/*.qml",
+  "src/waterlagen/ahn/bladindex/*",
   "src/waterlagen/functioneel_landgebruik/*.csv",
   "src/waterlagen/functioneel_landgebruik/drinkwater_beoordelingen.json",
 ]
 
 [tool.pytest.ini_options]
+testpaths = ["tests"]
 markers = ["online: integration test that downloads from a live external service"]
 
 [tool.coverage.run]
@@ -63,3 +66,13 @@ relative_files = true
 [tool.coverage.report]
 fail_under = 90
 
+
+[tool.mypy]
+files = ["src/waterlagen", "src/waterlagen_paths.py"]
+python_version = "3.11"
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# requests has no inline types and types-requests is not a dependency.
+module = ["requests", "requests.*"]
+follow_untyped_imports = true

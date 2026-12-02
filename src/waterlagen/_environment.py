@@ -40,6 +40,7 @@ def main() -> None:
                 runpy.run_path(str(script_path), run_name="_production_import_check")
 
     values = np.array([[1, 2], [3, 4]], dtype="float32")
+    datastore.data_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=datastore.data_dir) as temporary:
         raster_path = Path(temporary) / "check.tif"
         with rasterio.open(

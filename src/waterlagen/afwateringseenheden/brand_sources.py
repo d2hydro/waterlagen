@@ -104,6 +104,10 @@ def _matching_coverage(path: Path, dataset: str, bounds: tuple | None) -> bool:
     upstream_sources = meta.get("sources", {})
     if not isinstance(upstream_sources, dict):
         return False
+    # A culvert cache from BGT_FILE has one source. The separate culvert cache
+    # records both the mixed-geometry layer and its original archive.
+    if dataset == "bgt_duiker" and len(upstream_sources) == 1:
+        return False
     for name, identity in upstream_sources.items():
         upstream = Path(name)
         if upstream.exists() and _identity(upstream) != identity:
@@ -208,7 +212,10 @@ def _archive(
     selection = box(*bounds)
     if not same_crs(settings.crs, "EPSG:28992"):
         transformer = Transformer.from_crs(settings.crs, "EPSG:28992", always_xy=True)
-        selection = box(*transformer.transform_bounds(*bounds, densify_pts=101))
+        xmin, ymin, xmax, ymax = bounds
+        selection = box(
+            *transformer.transform_bounds(xmin, ymin, xmax, ymax, densify_pts=101)
+        )
     logger.info(
         "BGT-%s ophalen voor rekengebied inclusief buffers %s", feature_type, bounds
     )
@@ -228,6 +235,31 @@ def _archive(
     return path
 
 
+def _explicit_bgt_file(path: Path, layer: str, bounds: tuple) -> Path:
+    """Check the selected BGT surface layer and warn about partial coverage."""
+    if not path.is_file():
+        raise FileNotFoundError(f"BGT-bestand ontbreekt: {path}")
+    if not _layer_exists(path, layer):
+        raise ValueError(f"Laag {layer} ontbreekt in {path}")
+    info = pyogrio.read_info(path, layer=layer, force_total_bounds=True)
+    if not same_crs(info["crs"], settings.crs):
+        raise ValueError(f"Laag {layer} in {path} gebruikt niet het project-CRS")
+    extent = box(*info["total_bounds"]) if info["total_bounds"] else None
+    selection = box(*bounds)
+    if extent is None or not extent.intersects(selection) or extent.touches(selection):
+        raise ValueError(f"Laag {layer} in {path} dekt het rekengebied niet")
+    if not extent.covers(selection):
+        logger.warning(
+            "Controleer de dekking van laag %s in %s voor %s. "
+            "De objecten beslaan niet het hele rekengebied; er kunnen objecten ontbreken.",
+            layer,
+            path,
+            bounds,
+        )
+    logger.info("Gekozen BGT-bestand gebruiken: %s", path)
+    return path
+
+
 def _prepared_source(
     layer: Brandlaag,
     store: DataStore,
@@ -236,36 +268,45 @@ def _prepared_source(
     bounds: tuple,
     scope: str | None = None,
 ) -> Path:
-    dataset = "top10nl" if layer.openbare_bron == "top10nl" else layer.layer
+    dataset = "top10nl" if layer.openbare_bron == "top10nl" else layer.layer_name
+    if dataset == "top10nl" and store.top10nl_file:
+        if not store.top10nl_file.is_file():
+            raise FileNotFoundError(f"TOP10NL-bestand ontbreekt: {store.top10nl_file}")
+        if not _layer_exists(store.top10nl_file, layer.layer_name):
+            raise ValueError(
+                f"Laag {layer.layer_name} ontbreekt in {store.top10nl_file}"
+            )
+        return store.top10nl_file
+    if dataset != "top10nl" and store.bgt_file:
+        return _explicit_bgt_file(store.bgt_file, layer.layer_name, bounds)
     fallback = (
-        store.source_data_dir
-        / "brandlagen"
+        store.source_folder("brandlagen")
         / dataset
         / (TOP10NL_FILENAME if dataset == "top10nl" else f"{dataset}.gpkg")
     )
     standard = (
         store.top10nl_dir / TOP10NL_FILENAME
         if dataset == "top10nl"
-        else store.bgt_dir / "bgt.gpkg"
+        else store.source_file("bgt", "bgt.gpkg")
     )
     coverage = None if dataset == "top10nl" else bounds
-    target = layer.path
+    target = layer.required_path
     if scope is not None:
         if dataset == "top10nl":
             target = standard
         else:
-            target = store.bgt_dir / scope / PUBLIC_BRAND_SOURCES[layer.bron].filename
-    candidates = [target, layer.path, standard, fallback]
-    candidates.append(store.source_data_dir / "brandlagen" / "bgt" / f"{dataset}.gpkg")
+            target = store.bgt_dir / scope / layer.public_source.filename
+    candidates = [target, layer.required_path, standard, fallback]
+    candidates.append(store.source_folder("brandlagen") / "bgt" / f"{dataset}.gpkg")
     if scope is not None:
         candidates.append(store.bgt_dir / scope / f"{dataset}.gpkg")
     if reuse_only:
-        candidates.insert(0, layer.path)
+        candidates.insert(0, layer.required_path)
     if dataset == "top10nl":
         candidates.append(store.top10nl_dir / "openbaar" / TOP10NL_FILENAME)
     for candidate in dict.fromkeys(candidates):
         refreshed = preparation.refresh and candidate not in preparation.prepared
-        if not refreshed and _reusable(candidate, dataset, layer.layer, coverage):
+        if not refreshed and _reusable(candidate, dataset, layer.layer_name, coverage):
             logger.info("Openbare brandbron hergebruiken: %s", candidate)
             return candidate
     if scope is not None:
@@ -281,23 +322,27 @@ def _prepared_source(
             prefix=".top10nl_", dir=target.parent
         ) as folder:
             temporary = download_top10nl(download_dir=Path(folder), overwrite=True)
-            if not _layer_exists(temporary, layer.layer):
-                raise ValueError(f"TOP10NL bevat geen bruikbare laag {layer.layer}")
+            if not _layer_exists(temporary, layer.layer_name):
+                raise ValueError(
+                    f"TOP10NL bevat geen bruikbare laag {layer.layer_name}"
+                )
             replace_file(temporary, target)
-        upstream = ()
+        upstream: tuple[Path, ...] = ()
     else:
-        feature_type = layer.layer.removeprefix("bgt_")
+        feature_type = layer.layer_name.removeprefix("bgt_")
         archive = _archive(store, preparation, feature_type, bounds, scope)
         if _read_json(_manifest(archive)).get("coverage") == "national":
             coverage = None
-        logger.info("BGT-laag %s voorbereiden uit %s", layer.layer, archive)
+        logger.info("BGT-laag %s voorbereiden uit %s", layer.layer_name, archive)
         with tempfile.TemporaryDirectory(
-            prefix=f".{layer.layer}_", dir=target.parent
+            prefix=f".{layer.layer_name}_", dir=target.parent
         ) as folder:
-            temporary = prepare_surface_layer(archive, Path(folder), feature_type)
-            if temporary is None:
-                raise ValueError(f"BGT bevat geen actuele vlakken voor {layer.layer}")
-            replace_file(temporary, target)
+            surface = prepare_surface_layer(archive, Path(folder), feature_type)
+            if surface is None:
+                raise ValueError(
+                    f"BGT bevat geen actuele vlakken voor {layer.layer_name}"
+                )
+            replace_file(surface, target)
         upstream = (archive,)
     _save_manifest(target, dataset, coverage, upstream)
     preparation.prepared.add(target)
@@ -315,18 +360,22 @@ def _bgt_culverts(
     dataset = "bgt_duiker"
     fallback = store.processed_data_dir / "brandlagen" / "openbaar" / "bgt_duikers.gpkg"
     bounds = selection.bounds
-    target = layer.path
+    if store.bgt_file is not None:
+        logger.info(
+            "Duikers komen uit de aparte BGT-bron voor kunstwerkdelen (lijnen en vlakken)."
+        )
+    target = layer.required_path
     if scope is not None:
         target = store.bgt_dir / scope / "bgt_duikers.gpkg"
-    candidates = [target, layer.path, fallback]
-    candidates.append(store.source_data_dir / "brandlagen" / "bgt" / "bgt_duikers.gpkg")
+    candidates = [target, layer.required_path, fallback]
+    candidates.append(store.source_folder("brandlagen") / "bgt" / "bgt_duikers.gpkg")
     if scope is not None:
         candidates.append(store.processed_data_dir / "bgt" / scope / "bgt_duikers.gpkg")
     if reuse_only:
-        candidates.insert(0, layer.path)
+        candidates.insert(0, layer.required_path)
     for candidate in dict.fromkeys(candidates):
         refreshed = preparation.refresh and candidate not in preparation.prepared
-        if not refreshed and _reusable(candidate, dataset, layer.layer, bounds):
+        if not refreshed and _reusable(candidate, dataset, layer.layer_name, bounds):
             logger.info("BGT-duikerselectie hergebruiken: %s", candidate)
             return candidate
     if scope is not None:
@@ -410,7 +459,8 @@ def prepare_bgt_signal_source(
     if existing_path is not None:
         if not _reusable(existing_path, "bgt_duiker", "bgt_duiker", selection.bounds):
             raise ValueError(
-                "BGT-duikerbron van bestaande run ontbreekt of is gewijzigd"
+                "BGT-duikerbron van bestaande run ontbreekt, is gewijzigd of komt uit BGT_FILE. "
+                "Kies een nieuwe --run-id."
             )
         return existing_path
     scope = area_name(area) if area is not None else None
@@ -453,25 +503,21 @@ def _osm(
     reuse_only: bool,
     scope: str | None = None,
 ) -> Path:
-    standard = (
-        store.source_data_dir
-        / "osm"
-        / (
-            "osm_culverts.gpkg"
-            if layer.layer == "osm_culvert"
-            else f"{layer.layer}.gpkg"
-        )
+    standard = store.source_folder("osm") / (
+        "osm_culverts.gpkg"
+        if layer.layer_name == "osm_culvert"
+        else f"{layer.layer_name}.gpkg"
     )
     fallback = standard.parent / "brandlagen" / standard.name
-    target = layer.path
+    target = layer.required_path
     if scope is not None:
         target = standard.parent / scope / standard.name
-    candidates = [target, layer.path, standard, fallback]
+    candidates = [target, layer.required_path, standard, fallback]
     if reuse_only:
-        candidates.insert(0, layer.path)
+        candidates.insert(0, layer.required_path)
     for candidate in dict.fromkeys(candidates):
         refreshed = preparation.refresh and candidate not in preparation.prepared
-        if not refreshed and _osm_reusable(candidate, layer.layer, bounds):
+        if not refreshed and _osm_reusable(candidate, layer.layer_name, bounds):
             logger.info(
                 "OSM-brandbron hergebruiken, dekking inclusief buffers: %s", candidate
             )
@@ -482,13 +528,17 @@ def _osm(
     if target.exists():
         meta = _read_json(target.with_suffix(".json"))
         own_bounds = meta.get("selection", {}).get("bounds")
-        if not own_bounds or not _osm_reusable(target, layer.layer, tuple(own_bounds)):
+        if not own_bounds or not _osm_reusable(
+            target, layer.layer_name, tuple(own_bounds)
+        ):
             target = fallback
     if target.exists():
         own_bounds = (
             _read_json(target.with_suffix(".json")).get("selection", {}).get("bounds")
         )
-        if not own_bounds or not _osm_reusable(target, layer.layer, tuple(own_bounds)):
+        if not own_bounds or not _osm_reusable(
+            target, layer.layer_name, tuple(own_bounds)
+        ):
             raise ValueError(
                 f"Bestaand OSM-bestand heeft geen geldige herkomstmetadata: {target}"
             )
@@ -496,15 +546,15 @@ def _osm(
     logger.info(
         "OSM-brandbron ophalen voor rekengebied inclusief buffers %s: %s",
         bounds,
-        layer.layer,
+        layer.layer_name,
     )
-    if layer.layer == "osm_culvert":
+    if layer.layer_name == "osm_culvert":
         download_osm_culverts(
             bounds, target_path=target, data_store=store, overwrite=True
         )
     else:
         waterway = next(
-            key for key, name in WATERWAY_LAYERS.items() if name == layer.layer
+            key for key, name in WATERWAY_LAYERS.items() if name == layer.layer_name
         )
         download_osm_waterlopen(
             bounds,
@@ -513,7 +563,7 @@ def _osm(
             data_store=store,
             overwrite=True,
         )
-    if not _osm_reusable(target, layer.layer, bounds):
+    if not _osm_reusable(target, layer.layer_name, bounds):
         raise ValueError(
             f"OSM-download mist geldige laag of dekkingsmetadata: {target}"
         )
@@ -568,14 +618,14 @@ def prepare_brand_sources(
     for layer in config.lagen:
         if layer.bron is not None and layer.path is None:
             specification = PUBLIC_BRAND_SOURCES[layer.bron]
-            directory = store.source_data_dir / specification.provider
+            directory = store.source_folder(specification.provider)
             if specification.provider != "top10nl":
                 directory = directory / (scope or "brandlagen")
             layer = replace(layer, path=directory / specification.filename)
         resolved_layers.append(layer)
     config = replace(config, lagen=tuple(resolved_layers))
     for layer in config.lagen:
-        if layer.openbare_bron is None and not layer.path.is_file():
+        if layer.openbare_bron is None and not layer.required_path.is_file():
             raise FileNotFoundError(
                 f"Eigen lokale brandlaag ontbreekt: {layer.path} ({layer.layer}); geen download ingesteld"
             )
@@ -586,7 +636,7 @@ def prepare_brand_sources(
         if layer.openbare_bron is None:
             layers.append(layer)
             continue
-        key = (layer.openbare_bron, layer.path, layer.layer)
+        key = (layer.openbare_bron, layer.required_path, layer.layer_name)
         if key in resolved:
             target = resolved[key]
         elif layer.openbare_bron == "osm":

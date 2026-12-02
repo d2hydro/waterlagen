@@ -1,5 +1,4 @@
 import json
-from types import SimpleNamespace
 
 import geopandas as gpd
 import pytest
@@ -8,6 +7,7 @@ from shapely.geometry import box
 from waterlagen._production import production_run
 from waterlagen._run_lock import production_lock
 from waterlagen.areas import Area, area_from_bounds, resolve_workers, select_area_tiles
+from waterlagen.datastore import DataStore
 from waterlagen.dem import inputs
 
 
@@ -76,7 +76,7 @@ def test_latest_prefers_completed_unlocked_run(tmp_path, status, locked):
 
 def test_active_same_area_run_still_blocks_automatic_production(tmp_path):
     path = record(tmp_path, "alkmaar", "proef", status="running")
-    store = SimpleNamespace(processed_data_dir=tmp_path)
+    store = DataStore(_env_file=(), processed_data_dir=tmp_path)
     with (
         production_lock(path),
         pytest.raises(inputs.LanduseRunBusy, match="is vergrendeld"),
@@ -91,7 +91,7 @@ def test_dem_produces_landuse_beside_interrupted_run_with_same_name(
     (interrupted / ".run.guard").touch()
     (interrupted / ".run.lock").write_bytes(b"waterlagen-run-lock-v2\n")
     files = {p: p.read_bytes() for p in interrupted.iterdir()}
-    store = SimpleNamespace(processed_data_dir=tmp_path)
+    store = DataStore(_env_file=(), processed_data_dir=tmp_path)
     validate = inputs.validate_landuse_run
     produced = []
 
@@ -139,7 +139,7 @@ def test_dem_reuses_completed_landuse_beside_abandoned_run(tmp_path, monkeypatch
         tmp_path, "dem", "alkmaar", run_id="proef", parameters={}
     ) as run:
         result = inputs.resolve_landuse(
-            SimpleNamespace(processed_data_dir=tmp_path), run, Area.alkmaar, 5
+            DataStore(_env_file=(), processed_data_dir=tmp_path), run, Area.alkmaar, 5
         )
     assert result.path == completed
     assert checked == [completed]
@@ -203,7 +203,7 @@ def test_invalid_latest_produces_requested_area_and_pins_it(
 
     monkeypatch.setattr(inputs, "validate_landuse_run", validate)
     monkeypatch.setattr(inputs.landuse_production, "main", produce)
-    store = SimpleNamespace(processed_data_dir=tmp_path)
+    store = DataStore(_env_file=(), processed_data_dir=tmp_path)
     with production_run(
         tmp_path, "dem", area.value, run_id="test", parameters={}
     ) as run:
@@ -238,7 +238,7 @@ def test_alkmaar_prefers_local_then_reuses_national(tmp_path, monkeypatch):
         "main",
         lambda *a, **k: pytest.fail("Unexpected production"),
     )
-    store = SimpleNamespace(processed_data_dir=tmp_path)
+    store = DataStore(_env_file=(), processed_data_dir=tmp_path)
     with production_run(
         tmp_path, "dem", "alkmaar", run_id="local", parameters={}
     ) as run:
@@ -259,7 +259,7 @@ def test_alkmaar_prefers_local_then_reuses_national(tmp_path, monkeypatch):
 
 def test_failed_prerequisite_resumes_same_run(tmp_path, monkeypatch):
     attempts = []
-    store = SimpleNamespace(processed_data_dir=tmp_path)
+    store = DataStore(_env_file=(), processed_data_dir=tmp_path)
 
     def produce(store, **kwargs):
         attempts.append(kwargs)
@@ -314,7 +314,7 @@ def test_access_and_active_run_errors_do_not_trigger_production(
         pytest.raises(type(error)),
     ):
         inputs.resolve_landuse(
-            SimpleNamespace(processed_data_dir=tmp_path), run, Area.nederland, 5
+            DataStore(_env_file=(), processed_data_dir=tmp_path), run, Area.nederland, 5
         )
 
 
@@ -331,7 +331,7 @@ def test_explicit_invalid_dependency_does_not_fallback(tmp_path, monkeypatch):
         pytest.raises(ValueError, match="explicit"),
     ):
         inputs.resolve_landuse(
-            SimpleNamespace(processed_data_dir=tmp_path),
+            DataStore(_env_file=(), processed_data_dir=tmp_path),
             run,
             Area.alkmaar,
             5,
@@ -344,7 +344,7 @@ def test_automatic_search_skips_busy_other_scope(tmp_path, monkeypatch, locked):
     other = record(tmp_path, "waterschappen_12_25", "proef", status="running")
     if locked:
         (other / ".run.lock").touch()
-    store = SimpleNamespace(processed_data_dir=tmp_path)
+    store = DataStore(_env_file=(), processed_data_dir=tmp_path)
     area = Area.alkmaar
     assert inputs.find_landuse_input(store, area, 5) is None
     with pytest.raises(inputs.LanduseRunBusy if locked else ValueError):
@@ -359,3 +359,22 @@ def test_automatic_search_skips_busy_other_scope(tmp_path, monkeypatch, locked):
 
     monkeypatch.setattr(inputs, "validate_landuse_run", validate)
     assert inputs.find_landuse_input(store, area, 5).path == later
+
+
+def test_dem_uses_shared_landuse_archive_before_active_output_root(
+    tmp_path, monkeypatch
+):
+    archive = tmp_path / "archive"
+    archived_run = record(archive, "alkmaar", "historical")
+    output = tmp_path / "results"
+    record(output, "alkmaar", "local")
+    area = Area.alkmaar
+    store = DataStore(
+        _env_file=(),
+        processed_data_dir=output,
+        functioneel_landgebruik_data_dir=archive / "functioneel_landgebruik",
+    )
+    monkeypatch.setattr(
+        inputs, "validate_landuse_run", lambda path, *args: fake_input(path, area)
+    )
+    assert inputs.find_landuse_input(store, area, 5).path == archived_run

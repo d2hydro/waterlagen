@@ -53,9 +53,7 @@ def _layer_crs(path: Path, layer: str) -> str | None:
 
 def _spatial_crs_values(path: Path) -> dict[str, str | None]:
     return {
-        info.layer: info.crs
-        for info in read_layer_crs_info(path)
-        if info.is_spatial
+        info.layer: info.crs for info in read_layer_crs_info(path) if info.is_spatial
     }
 
 
@@ -106,9 +104,12 @@ def test_multiple_geopackage_layers_are_checked_and_reprojected(tmp_path):
         "wgs84": EXPECTED_CRS,
         "rd": EXPECTED_CRS,
     }
-    assert pyogrio.read_dataframe(gpkg, layer="metadata", read_geometry=False).loc[
-        0, "name"
-    ] == "preserved"
+    assert (
+        pyogrio.read_dataframe(gpkg, layer="metadata", read_geometry=False).loc[
+            0, "name"
+        ]
+        == "preserved"
+    )
 
 
 def test_conversion_failure_preserves_existing_file(tmp_path, monkeypatch):

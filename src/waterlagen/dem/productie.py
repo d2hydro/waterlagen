@@ -47,6 +47,7 @@ from waterlagen.raster.tiles import _tile_id
 from waterlagen.raster.vrt import create_cog_file, create_vrt_file
 from waterlagen.settings import settings
 
+from . import exports
 from .config import DemConfig
 from .exports import _create_dem_vrt, _validate_dem_metadata, create_float_dem
 from .gebouwen import aligned_window, calculate_building_elevations
@@ -199,7 +200,7 @@ def _read_buildings(
     tiles: list[Path], context_m: float
 ) -> tuple[gpd.GeoDataFrame, set[int]]:
     records = []
-    selected = set()
+    selected: set[int] = set()
     for tile in tiles:
         validate_buildings(tile, context_m)
         ids_path, geometries_path = building_paths(tile)
@@ -809,7 +810,7 @@ def _prepare_heights(
 
 
 def _tile_heights(tile: Path, height_path: Path) -> pd.DataFrame:
-    selected = set()
+    selected: set[int] = set()
     with rasterio.open(building_paths(tile)[0]) as ids:
         for _, window in ids.block_windows(1):
             selected.update(
@@ -828,6 +829,67 @@ def _build_tile_worker(
         rasterio.open(ahn_path) as ahn,
     ):
         return _build_tile(tile, ahn, heights, target_dir, config, overwrite)
+
+
+def _reuse_complete_products(
+    target_dir: Path, scale: float, expected: dict[str, object]
+) -> bool:
+    """Reuse matching mosaics and COGs; repair only a missing Float32 export.
+
+    ``expected`` holds the coverage, version, core and product identities that
+    the completion checkpoint must match.
+    """
+    completion = target_dir / "dem_complete.json"
+    base_completion = target_dir / "dem_base_complete.json"
+    float_path = target_dir / "dem_float.tif"
+    checkpoint = completion if completion.exists() else base_completion
+    if not checkpoint.exists():
+        return False
+    previous = json.loads(checkpoint.read_text(encoding="utf-8"))
+    if any(previous.get(key) != value for key, value in expected.items()):
+        return False
+    _validate_dem_metadata(target_dir / "dem.vrt", expected_scale=scale)
+    _validate_dem_metadata(target_dir / "dem.tif", expected_scale=scale)
+    # Export-only upgrades leave existing tiles and integer products intact.
+    if (
+        previous.get("float_export") != _file_identity(float_path)
+        or not float_path.is_file()
+    ):
+        _save_json(base_completion, previous)
+        completion.unlink(missing_ok=True)
+        create_float_dem(target_dir / "dem.tif", float_path)
+        previous["float_export"] = _file_identity(float_path)
+        _save_json(completion, previous)
+    else:
+        exports.validate_float_dem(target_dir / "dem.tif", float_path)
+    if not completion.exists():
+        _save_json(completion, previous)
+    _validate_dem_metadata(float_path, expected_scale=1.0)
+    logger.info("Reusing complete DEM mosaics and COGs in %s", target_dir)
+    return True
+
+
+def _merge_diagnostics(
+    paths: list[DemTilePaths], height_path: Path, crs, target: Path
+) -> None:
+    """Combine tile gaps with each unresolved building exactly once."""
+    diagnostics = [
+        wgpd.read_file(paths_for_tile.diagnostics, layer="nodata")
+        for paths_for_tile in paths
+    ]
+    unresolved = wgpd.read_file(height_path, layer="gebouwen", where="hoogte_m IS NULL")
+    unresolved["bron"] = "Gebouw"
+    unresolved["categorie"] = "Gebouw"
+    unresolved["reden"] = (
+        "Geen oorspronkelijke AHN-donor binnen maximale gebouwzoekafstand"
+    )
+    diagnostics = [frame[frame.bron != "Gebouw"] for frame in diagnostics]
+    diagnostics.append(unresolved.drop(columns="hoogte_m"))
+    merged = gpd.GeoDataFrame(pd.concat(diagnostics, ignore_index=True), crs=crs)
+    merged["zoekafstand_m"] = pd.to_numeric(merged.zoekafstand_m).astype("float64")
+    for column in ("gebouw_id", "donor_aantal"):
+        merged[column] = pd.to_numeric(merged[column]).astype("Int64")
+    write_geopackage_layer_atomically(merged, target, layer_name="nodata")
 
 
 def bouw_dem_tiles(
@@ -1021,64 +1083,22 @@ def bouw_dem_tiles(
         ]
         float_path = target_dir / "dem_float.tif"
         base_completion = target_dir / "dem_base_complete.json"
-        checkpoint = completion if completion.exists() else base_completion
-        if not overwrite and checkpoint.exists():
-            previous = json.loads(checkpoint.read_text(encoding="utf-8"))
-            if (
-                previous.get("coverage") == coverage_identity
-                and previous.get("metadata_version") == METADATA_VERSION
-                and previous.get("diagnostics_version") == DIAGNOSTICS_VERSION
-                and previous.get("cores") == core_identity
-                and previous.get("products")
-                == [_file_identity(path) for path in products]
-            ):
-                _validate_dem_metadata(
-                    target_dir / "dem.vrt", expected_scale=ahn.scales[0]
-                )
-                _validate_dem_metadata(
-                    target_dir / "dem.tif", expected_scale=ahn.scales[0]
-                )
-                # Export-only upgrades leave existing tiles and integer products intact.
-                if (
-                    previous.get("float_export") != _file_identity(float_path)
-                    or not float_path.is_file()
-                ):
-                    _save_json(base_completion, previous)
-                    completion.unlink(missing_ok=True)
-                    create_float_dem(target_dir / "dem.tif", float_path)
-                    previous["float_export"] = _file_identity(float_path)
-                    _save_json(completion, previous)
-                if not completion.exists():
-                    _save_json(completion, previous)
-                _validate_dem_metadata(float_path, expected_scale=1.0)
-                logger.info("Reusing complete DEM mosaics and COGs in %s", target_dir)
-                return target_dir / "dem.tif"
+        if not overwrite and _reuse_complete_products(
+            target_dir,
+            ahn.scales[0],
+            {
+                "coverage": coverage_identity,
+                "metadata_version": METADATA_VERSION,
+                "diagnostics_version": DIAGNOSTICS_VERSION,
+                "cores": core_identity,
+                "products": [_file_identity(path) for path in products],
+            },
+        ):
+            return target_dir / "dem.tif"
         completion.unlink(missing_ok=True)
         base_completion.unlink(missing_ok=True)
         logger.info("DEM: diagnostiek uit %s tegels samenvoegen", len(paths))
-        diagnostics = [
-            wgpd.read_file(paths_for_tile.diagnostics, layer="nodata")
-            for paths_for_tile in paths
-        ]
-        unresolved = wgpd.read_file(
-            height_path, layer="gebouwen", where="hoogte_m IS NULL"
-        )
-        unresolved["bron"] = "Gebouw"
-        unresolved["categorie"] = "Gebouw"
-        unresolved["reden"] = (
-            "Geen oorspronkelijke AHN-donor binnen maximale gebouwzoekafstand"
-        )
-        diagnostics = [frame[frame.bron != "Gebouw"] for frame in diagnostics]
-        diagnostics.append(unresolved.drop(columns="hoogte_m"))
-        merged = gpd.GeoDataFrame(
-            pd.concat(diagnostics, ignore_index=True), crs=ahn.crs
-        )
-        merged["zoekafstand_m"] = pd.to_numeric(merged.zoekafstand_m).astype("float64")
-        for column in ("gebouw_id", "donor_aantal"):
-            merged[column] = pd.to_numeric(merged[column]).astype("Int64")
-        write_geopackage_layer_atomically(
-            merged, target_dir / "nodata.gpkg", layer_name="nodata"
-        )
+        _merge_diagnostics(paths, height_path, ahn.crs, target_dir / "nodata.gpkg")
     counts = _check_coverage(paths, landuse_tiles, landgebied_path)
     _save_json(target_dir / "dem_coverage.json", asdict(counts))
     logger.info("DEM: VRT's en COG-eindbestanden samenstellen")
@@ -1095,10 +1115,10 @@ def bouw_dem_tiles(
     )
     # Repair changed/incomplete products; matching complete products returned above.
     create_cog_file(source_vrt, target_dir / "dem_bron.tif", overwrite=True)
-    result = create_cog_file(
+    dem_cog = create_cog_file(
         dem_vrt, target_dir / "dem.tif", overwrite=True, overview_resampling="average"
     )
-    _validate_dem_metadata(result)
+    _validate_dem_metadata(dem_cog)
     _save_json(
         base_completion,
         {
@@ -1109,7 +1129,7 @@ def bouw_dem_tiles(
             "products": [_file_identity(path) for path in products],
         },
     )
-    create_float_dem(result, float_path)
+    create_float_dem(dem_cog, float_path)
     _save_json(
         completion,
         {
@@ -1121,5 +1141,5 @@ def bouw_dem_tiles(
             "products": [_file_identity(path) for path in products],
         },
     )
-    logger.info("DEM production complete: %s", result)
-    return result
+    logger.info("DEM production complete: %s", dem_cog)
+    return dem_cog

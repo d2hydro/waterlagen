@@ -1,0 +1,30 @@
+name: Lint
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Pixi
+        uses: prefix-dev/setup-pixi@v0.9.6
+        with:
+          pixi-version: v0.70.1
+          cache: true
+
+      - name: Ruff lint
+        run: pixi run --locked ruff check src scripts tools tests
+
+      - name: Ruff format
+        run: pixi run --locked ruff format --check src scripts tools tests
+
+      - name: Mypy
+        run: pixi run --locked mypy

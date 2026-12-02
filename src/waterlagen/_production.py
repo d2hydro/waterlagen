@@ -4,12 +4,13 @@ import argparse
 import hashlib
 import json
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from importlib.metadata import version
 from pathlib import Path
+from typing import Any
 from xml.etree import ElementTree
 
 from waterlagen._filesystem import replace_file
@@ -93,7 +94,7 @@ class ProductionRun:
     """One run's directory and provenance; inputs are checked before output reuse."""
 
     path: Path
-    metadata: dict[str, object]
+    metadata: dict[str, Any]
 
     def _save(self) -> None:
         self.metadata["updated"] = datetime.now(UTC).isoformat()
@@ -103,7 +104,7 @@ class ProductionRun:
         )
         replace_file(temporary, self.path / "run.json")
 
-    def record_inputs(self, sources: dict[str, Path | None]) -> None:
+    def record_inputs(self, sources: Mapping[str, Path | None]) -> None:
         """Validate paths, sizes and modification times before producing outputs.
 
         VRTs use content hashes and include their referenced local files.

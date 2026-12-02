@@ -16,6 +16,8 @@ Kies **Afwateringseenheden** in de [Run Maker](index.md). De standaardbronnen wo
 
 ## Resultaten bekijken en controleren
 
+De signaalkaart en de openbare brandlaag `bgt_duikers` gebruiken de aparte BGT-bron voor kunstwerkdelen. Zo blijven duikers als lijn en als vlak behouden, ook als u voor de vlaklagen een eigen `BGT_FILE` kiest.
+
 Open in QGIS de bestanden uit `data/processed_data/afwateringseenheden/<gebied>/<run-id>/`:
 
 1. Open `afwateringseenheden.gpkg` en `watersysteem.gpkg` samen. Koppel een vlak via `segment_id` aan `hydroobject_segment` uit **dezelfde run**.

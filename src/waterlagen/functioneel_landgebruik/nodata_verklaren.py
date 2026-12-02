@@ -10,6 +10,7 @@ import os
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import geopandas as gpd
 import numpy as np
@@ -310,8 +311,8 @@ def _nodata_polygons(
 ) -> gpd.GeoDataFrame:
     """Ken uitleg toe aan lege cellen; bewaar meerdere aanwijzingen samen."""
     labels = np.ones(nodata.shape, dtype="int32")
-    combinations = [frozenset(), frozenset()]
-    ids = {frozenset(): 1}
+    combinations: list[frozenset] = [frozenset(), frozenset()]
+    ids: dict[frozenset, int] = {frozenset(): 1}
     # Direct leeggeschreven BAG-cellen hebben een bekende oorzaak. Andere
     # uitsluitingen op dezelfde plek verklaren die bewuste NoData niet.
     if unused_bgt is None:
@@ -494,7 +495,7 @@ def merge_diagnostics(
         temporary = Path(work) / target_path.name
         metadata = {}
         written = False
-        crs = None
+        crs: Any = None
         for path in paths:
             metadata.update(_read_metadata(path))
             data = wgpd.read_file(path, layer=LAYER)

@@ -5,8 +5,9 @@ from dataclasses import dataclass
 from math import isfinite
 from numbers import Real
 from pathlib import Path
+from typing import cast
 
-from ._public_brand_sources import PUBLIC_BRAND_SOURCES
+from ._public_brand_sources import PUBLIC_BRAND_SOURCES, PublicBrandSource
 
 DEFAULT_TILE_SIZE_M = 10000
 
@@ -15,11 +16,12 @@ def _brand_number(value: object, *, priority: bool = False) -> float | int:
     """Validate explicit values; booleans and numeric text are not numbers here."""
     if isinstance(value, bool) or not isinstance(value, Real) or not isfinite(value):
         raise ValueError("expected a finite number")
+    number = cast(float, value)
     if priority:
-        if int(value) != value or not -(2**63) <= value < 2**63:
+        if int(number) != number or not -(2**63) <= number < 2**63:
             raise ValueError("prioriteit must be an int64 integer")
-        return int(value)
-    return float(value)
+        return int(number)
+    return float(number)
 
 
 @dataclass(frozen=True)
@@ -69,6 +71,27 @@ class Brandlaag:
             object.__setattr__(self, "brandwaarde", float(self.brandwaarde))
         if self.prioriteit is not None:
             object.__setattr__(self, "prioriteit", int(self.prioriteit))
+
+    @property
+    def layer_name(self) -> str:
+        """Return the layer; always set after validation."""
+        if self.layer is None:
+            raise ValueError("Brandlaag heeft geen laagnaam")
+        return self.layer
+
+    @property
+    def required_path(self) -> Path:
+        """Return the GeoPackage path; public sources get one during preparation."""
+        if self.path is None:
+            raise ValueError(f"Brandlaag {self.bron or self.layer} heeft nog geen pad")
+        return self.path
+
+    @property
+    def public_source(self) -> PublicBrandSource:
+        """Return the specification of a public source."""
+        if self.bron is None:
+            raise ValueError(f"Brandlaag {self.layer} is geen openbare bron")
+        return PUBLIC_BRAND_SOURCES[self.bron]
 
     @property
     def openbare_bron(self) -> str | None:
@@ -180,7 +203,9 @@ def read_brandlagen_config(path: Path) -> BrandlagenConfig:
         if not isinstance(entry, dict):
             raise TypeError("Each lagen entry must be a TOML table")
         if "rol" in entry or "openbare_bron" in entry:
-            raise ValueError("Verouderd brandlagenbestand. Maak een nieuw bestand in de Run Maker.")
+            raise ValueError(
+                "Verouderd brandlagenbestand. Maak een nieuw bestand in de Run Maker."
+            )
         _check_keys(
             entry,
             {

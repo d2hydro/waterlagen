@@ -196,3 +196,42 @@ def test_dem_vrt_adds_nap_without_changing_horizontal_grid(tmp_path, crs):
         assert result.transform == original.transform
         assert result.nodata == original.nodata
         np.testing.assert_array_equal(result.read(1), original.read(1))
+
+
+def test_ahn_summary_matches_version_counts(tmp_path, monkeypatch):
+    import json
+
+    import numpy as np
+
+    from waterlagen._production import ProductionRun
+    from waterlagen.dem.workflow import _write_ahn_summary
+
+    monkeypatch.setenv("WATERLAGEN_DATASTORE", str(tmp_path / "gebied.datastore"))
+    folders = {"AHN6": str(tmp_path / "AHN6")}
+    _write_ahn_summary(
+        ProductionRun(tmp_path, {}), np.array([1, 0, 0, 0, 0, 0, 3]), None, folders
+    )
+    summary = json.loads((tmp_path / "run.json").read_text("utf-8"))["ahn_herkomst"]
+    assert summary["tegelmappen"] == folders
+    assert summary["cellen_binnen_gebied"] == 4
+    assert summary["verdeling"]["6"] == {"cellen": 3, "percentage": 75.0}
+    page = (tmp_path / "ahn_overzicht.html").read_text("utf-8")
+    assert "gebied.datastore" in page and "AHN6 75%" in page
+
+
+def test_ahn_summary_does_not_guess_a_datastore_file(tmp_path, monkeypatch):
+    import json
+
+    import numpy as np
+
+    from waterlagen._production import ProductionRun
+    from waterlagen.dem.workflow import _write_ahn_summary
+
+    monkeypatch.delenv("WATERLAGEN_DATASTORE", raising=False)
+    monkeypatch.chdir(tmp_path)
+    _write_ahn_summary(
+        ProductionRun(tmp_path, {}), np.array([1, 0, 0, 0, 0, 0, 3]), 6, {}
+    )
+    summary = json.loads((tmp_path / "run.json").read_text("utf-8"))["ahn_herkomst"]
+    assert summary["datastore"] is None
+    assert "Standaardopslag" in (tmp_path / "ahn_overzicht.html").read_text("utf-8")

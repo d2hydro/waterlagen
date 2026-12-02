@@ -20,9 +20,9 @@ Voor het **terreinmodel (DTM)** vermeldt het Nationaal Georegister de **stuurgro
 
 ## Dataset of service
 
-De kaartbladindex bepaalt welke rastertegels voor een gebied worden gedownload.
-Voor AHN2 tot en met AHN5 gebruikt de index kaartbladen; AHN6 gebruikt een
-eigen bladwijzer. De gekozen versie, het model en de resolutie bepalen de bronbestanden.
+Het maaiveldmodel (0,5 m) is voor AHN4 en AHN5 beschikbaar als TOP-bladen (5 × 6,25 km) en kilometerbladen (1 × 1 km). AHN6 verschijnt per kilometerblad.
+
+Bij een vaste keuze voor AHN4 of AHN5 worden TOP-bladen gebruikt, van PDOK voor AHN4 en van AHN.nl voor AHN5. Een vaste keuze voor AHN6 en **Nieuwste beschikbare AHN** gebruiken de gepubliceerde kilometerbladen van AHN.nl.
 
 ## Gebruik in Waterlagen
 
@@ -32,5 +32,10 @@ AHN is invoer voor [DEM (WSWO)](../bewerkte-lagen/dem.md) en
 ## Externe verwijzingen
 
 - [AHN Dataroom](https://www.ahn.nl/dataroom)
-- [AHN-bladwijzer voor AHN2–AHN5](https://basisdata.nl/hwh-ahn/AUX/bladwijzer.gpkg)
+- [AHN4-kaartbladindex van PDOK](https://service.pdok.nl/rws/ahn/atom/downloads/dtm_05m/kaartbladindex.json)
+- [AHN-bladwijzer voor AHN3–AHN5](https://basisdata.nl/hwh-ahn/AUX/bladwijzer.gpkg)
 - [AHN6-bladwijzer](https://basisdata.nl/hwh-ahn/AUX/bladwijzer_AHN6.gpkg)
+- [AHN5-publicatielijst voor TOP-kaartbladen](https://basisdata.nl/hwh-portal/20230609_tmp/links/nationaal/Nederland/AHN5_DTM05.json)
+- [AHN4-publicatielijst voor kilometerbladen](https://basisdata.nl/hwh-portal/20230609_tmp/links/nationaal/Nederland/AHN4_KM_DTM05.json)
+- [AHN5-publicatielijst voor kilometerbladen](https://basisdata.nl/hwh-portal/20230609_tmp/links/nationaal/Nederland/AHN5_KM_DTM05.json)
+- [AHN6-publicatielijst voor kilometerbladen](https://basisdata.nl/hwh-portal/20230609_tmp/links/nationaal/Nederland/AHN6_KM_DTM05.json)

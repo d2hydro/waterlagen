@@ -1,7 +1,7 @@
 """Shared source preparation and area context for inwoners and personenauto's."""
 
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from waterlagen._geopackage import write_geopackage_layer_atomically
 from waterlagen._geopandas import read_file
@@ -32,14 +32,16 @@ def select_buurt_context(
     ]
     if selected.empty:
         raise ValueError(f"Geen CBS-buurten in {area.value}")
-    bag = read_file(bag_path, layer=BAG_VBO_LAYER)
-    bag = bag.loc[bag.buurtcode.isin(selected.buurtcode)]
     target_dir.mkdir(parents=True, exist_ok=True)
     bag_target, buurt_target = (
         target_dir / "bag_vbo.gpkg",
         target_dir / "cbs_buurt.gpkg",
     )
     if not bag_target.exists():
+        bag = read_file(
+            bag_path, layer=BAG_VBO_LAYER, bbox=tuple(selected.total_bounds)
+        )
+        bag = bag.loc[bag.buurtcode.isin(selected.buurtcode)]
         write_geopackage_layer_atomically(bag, bag_target, layer_name=BAG_VBO_LAYER)
     if not buurt_target.exists():
         write_geopackage_layer_atomically(
@@ -96,17 +98,18 @@ def produce(
             "write_geoparquet": write_geoparquet,
         },
     ) as run:
-        bag = store.bag_dir / "bag-light.gpkg"
+        bag = store.source_file("bag", "bag-light.gpkg")
         buurt = wijk_buurtkaart_2025_path(
             download_dir=store.administratieve_gebieden_dir
         )
         cbs = buurtgegevens_2025_path(store.cbs_dir)
-        preparation.ensure(
-            bag,
-            lambda: download_bag_light(
-                download_dir=store.bag_dir, overwrite=preparation.refresh
-            ),
-        )
+        if not store.bag_file:
+            preparation.ensure(
+                bag,
+                lambda: download_bag_light(
+                    download_dir=store.bag_dir, overwrite=preparation.refresh
+                ),
+            )
         preparation.ensure(
             buurt,
             lambda: download_wijk_buurtkaart_2025(
@@ -146,7 +149,7 @@ def produce(
             bag_vbo, cbs_buurt = select_buurt_context(
                 bag_vbo, cbs_buurt, selected_area, run.path / "input"
             )
-        kwargs = {
+        kwargs: dict[str, Any] = {
             "bag_vbo_path": bag_vbo,
             "cbs_buurt_path": cbs_buurt,
             "target_path": run.path / f"{dataset}.gpkg",

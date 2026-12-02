@@ -57,6 +57,43 @@ def application(tmp_path, monkeypatch):
     return app.RunApplication(tmp_path, Dialogs(tmp_path / "run.bat"))
 
 
+def test_startup_status_follows_bootstrap(application, monkeypatch):
+    def read_boundaries(names, progress):
+        progress("Waterschapsgrenzen downloaden…")
+        assert (
+            application.dispatch("startup_status", {})["message"]
+            == "Waterschapsgrenzen downloaden…"
+        )
+        return {}
+
+    monkeypatch.setattr(app, "map_boundaries", read_boundaries)
+    assert "datastore" in application.dispatch("startup_status", {})["message"]
+    application.bootstrap()
+
+
+def test_output_root_is_saved_loaded_and_used_for_resume(application, values, tmp_path):
+    output = tmp_path / "gekozen resultaten"
+    layer = output / "dem/waterschappen_12_13/kaartproef"
+    layer.mkdir(parents=True)
+    (layer / "run.json").write_text("{}")
+    values["output_root"] = str(output)
+    commands = application.commands(values)
+    assert all(
+        "--output-root" in command and str(output) in command for command in commands
+    )
+    assert "--resume" not in commands[0]
+    assert "--resume" in commands[1]
+    application.dispatch("save", values)
+    loaded = application.dispatch("run_load", {})
+    assert loaded["output_root"] == str(output)
+    assert application.commands(loaded) == commands
+    values["output_root"] = ""
+    assert all(
+        "--output-root" not in cmd and "--resume" not in cmd
+        for cmd in application.commands(values)
+    )
+
+
 def test_main_opens_real_browser_layout(monkeypatch, tmp_path):
     (tmp_path / "pixi.toml").touch()
     monkeypatch.chdir(tmp_path)
@@ -75,8 +112,6 @@ def test_main_opens_real_browser_layout(monkeypatch, tmp_path):
 
 
 def test_failure_to_open_browser_closes_server(monkeypatch, tmp_path):
-    import tkinter as tk
-
     def unexpected_mainloop():
         pytest.fail("A failed browser launch should not start the main loop")
 
@@ -93,7 +128,9 @@ def test_failure_to_open_browser_closes_server(monkeypatch, tmp_path):
         shutdown=lambda: calls.append("shutdown"),
         server_close=lambda: calls.append("close"),
     )
-    monkeypatch.setattr(tk, "Tk", lambda: root)
+    native = importlib.import_module("runscript_tool_tests.native_dialogs")
+    monkeypatch.setattr(native, "create_run_window", lambda: root)
+    monkeypatch.setattr(server_module, "sys", SimpleNamespace(platform="linux"))
     monkeypatch.setattr(server_module, "create_server", lambda *_: server)
     monkeypatch.setattr(server_module.webbrowser, "open", lambda *_, **__: False)
     with pytest.raises(RuntimeError, match="browser kon niet worden geopend"):
@@ -480,3 +517,78 @@ def test_native_dialog_rejects_second_request_and_accepts_retry(monkeypatch):
         assert queued.wait(timeout=2)
         dialogs._poll()
         assert retry.result(timeout=2) is None
+
+
+@pytest.mark.parametrize("host_result", ["blocked", "uninitialized", "closed"])
+@pytest.mark.parametrize("browser_works", [True, False])
+def test_windows_host_uses_existing_session_on_fallback(
+    monkeypatch, tmp_path, host_result, browser_works
+):
+    native = importlib.import_module("runscript_tool_tests.native_dialogs")
+    original_server = server_module.create_server
+    pending = []
+    quitting = []
+    opened = []
+
+    def create_server(dispatch, cache):
+        server = original_server(dispatch, cache)
+        return server
+
+    def after(delay, callback):
+        pending.append(callback)
+
+    def mainloop():
+        while not quitting:
+            assert pending, "Session stopped scheduling lifecycle checks"
+            pending.pop(0)()
+
+    root = SimpleNamespace(
+        withdraw=lambda: None,
+        after=after,
+        mainloop=mainloop,
+        quit=lambda: quitting.append(True),
+        destroy=lambda: None,
+    )
+    monkeypatch.setattr(native, "create_run_window", lambda: root)
+    monkeypatch.setattr(server_module, "sys", SimpleNamespace(platform="win32"))
+    monkeypatch.setattr(server_module, "create_server", create_server)
+    monkeypatch.setattr(
+        server_module.subprocess,
+        "STARTUPINFO",
+        lambda: SimpleNamespace(dwFlags=0),
+        raising=False,
+    )
+    monkeypatch.setattr(
+        server_module.subprocess, "STARTF_USESHOWWINDOW", 1, raising=False
+    )
+
+    def host(args, **kwargs):
+        if host_result == "blocked":
+            raise PermissionError("start geblokkeerd")
+        return SimpleNamespace(poll=lambda: 0 if host_result == "closed" else 1)
+
+    def fallback(url, **kwargs):
+        opened.append(url)
+        with urlopen(url, timeout=3) as response:
+            assert response.status == 200
+        if browser_works:
+            root.after(0, root.quit)
+        return browser_works
+
+    monkeypatch.setattr(server_module.subprocess, "Popen", host)
+    monkeypatch.setattr(server_module.webbrowser, "open", fallback)
+    if host_result != "closed" and not browser_works:
+        with pytest.raises(RuntimeError, match="browser kon niet"):
+            server_module.open_browser(tmp_path)
+    else:
+        server_module.open_browser(tmp_path)
+    assert len(opened) == (0 if host_result == "closed" else 1)
+
+
+def test_empty_authority_selection_shows_runmaker_message(application, values):
+    with pytest.raises(ValueError, match="Kies minstens één waterschap"):
+        application.commands({**values, "authorities": []})
+    assert (
+        "--waterbeheercode"
+        in application.commands({**values, "authorities": ["12"]})[0]
+    )

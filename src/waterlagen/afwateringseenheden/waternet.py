@@ -456,8 +456,8 @@ def prepare_waternet(
             primary_culvert_pieces.brandgeschikt.astype(bool)
         ]
     components = _Components()
-    seeds = set()
-    tiles = []
+    seeds: set = set()
+    tiles: list = []
     legend = {1: "HYDAMO/RWS primair", 2: "HYDAMO secundair"}
     for row in optional.itertuples():
         legend[int(row.broncode)] = f"{row.bronbestand} / {row.bronlaag}"

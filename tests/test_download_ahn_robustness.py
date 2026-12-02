@@ -51,6 +51,14 @@ class FakeAHNService:
         return "download_url"
 
 
+@pytest.fixture(autouse=True)
+def _no_retry_wait(monkeypatch):
+    """Record retry pauses instead of sleeping."""
+    pauses: list[float] = []
+    monkeypatch.setattr(ahn_download.time, "sleep", pauses.append)
+    return pauses
+
+
 def _tiff_bytes(*, value: float = 1.25) -> bytes:
     data = np.full((32, 32), value, dtype=np.float32)
     profile = {
@@ -470,3 +478,104 @@ def test_logging_contains_tile_url_attempt_and_retry_reason(
     assert "attempt 1/2" in caplog.text
     assert "https://example.com/tile_1.tif" in caplog.text
     assert "retrying" in caplog.text
+
+
+def test_failed_attempts_wait_increasingly_before_retrying(
+    monkeypatch, tmp_path, _no_retry_wait
+):
+    _configure_download(monkeypatch, _tiles("tile_1"))
+    responses = iter([b"invalid", b"invalid", _tiff_bytes()])
+    monkeypatch.setattr(
+        ahn_download.requests,
+        "get",
+        lambda url, *, timeout, verify: FakeResponse(next(responses), url=url),
+    )
+
+    ahn_download.download_ahn(ahn_dir=tmp_path, create_vrt=False, retries=3)
+
+    assert _no_retry_wait == [
+        ahn_download.RETRY_DELAY_S,
+        2 * ahn_download.RETRY_DELAY_S,
+    ]
+
+
+def test_out_of_range_tile_is_attempted_once_and_keeps_valid_file(
+    tmp_path, monkeypatch, caplog, _no_retry_wait
+):
+    _configure_download(monkeypatch, _tiles("tile_1"))
+    monkeypatch.setattr(ahn_download.settings, "m_to_cm", True)
+    existing = _tile_path(tmp_path)
+    existing.parent.mkdir()
+    _write_valid_tiff(existing)
+    before = existing.read_bytes()
+    calls = []
+
+    def get(url, **kwargs):
+        calls.append(url)
+        return FakeResponse(_tiff_bytes(value=400))
+
+    monkeypatch.setattr(ahn_download, "http_get", get)
+    with pytest.raises(RuntimeError, match="tile_1.*Int16-bereik"):
+        ahn_download.download_ahn(
+            ahn_dir=tmp_path, missing_only=False, create_vrt=False, retries=5
+        )
+    assert len(calls) == 1
+    assert not _no_retry_wait
+    assert "after 1 attempts" in caplog.text
+    assert existing.read_bytes() == before
+    assert _temporary_tiles(existing) == []
+
+
+@pytest.mark.parametrize("m_to_cm", [True, False])
+def test_download_honors_internal_mask_and_finite_values(
+    tmp_path, monkeypatch, m_to_cm
+):
+    _configure_download(monkeypatch, _tiles("tile_1"))
+    monkeypatch.setattr(ahn_download.settings, "m_to_cm", m_to_cm)
+    data = np.full((32, 32), 2.4, dtype="float32")
+    data[0, :4] = [-327.67, 327.67, 400, np.inf]
+    valid = np.full(data.shape, 255, dtype="uint8")
+    valid[0, 2] = 0
+    with rasterio.Env(GDAL_TIFF_INTERNAL_MASK=True), MemoryFile() as file:
+        with file.open(
+            driver="GTiff",
+            width=32,
+            height=32,
+            count=1,
+            dtype="float32",
+            crs=28992,
+            transform=from_origin(0, 32, 0.5, 0.5),
+            nodata=-9999,
+        ) as raster:
+            raster.write(data, 1)
+            raster.write_mask(valid)
+        payload = file.read()
+    monkeypatch.setattr(ahn_download, "http_get", lambda *a, **k: FakeResponse(payload))
+    ahn_download.download_ahn(ahn_dir=tmp_path, create_vrt=False, retries=1)
+    with rasterio.open(_tile_path(tmp_path)) as raster:
+        stored = raster.read(1, masked=True)[0, :4]
+        np.testing.assert_allclose(stored[:2] * raster.scales[0], [-327.67, 327.67])
+        assert np.ma.getmaskarray(stored).tolist() == [False, False, True, True]
+
+
+def test_standard_download_uses_datastore_and_mosaics_only_selected_tiles(
+    tmp_path, monkeypatch
+):
+    from waterlagen.datastore import DataStore
+
+    store = DataStore(
+        _env_file=(), data_dir=tmp_path, ahn_data_dir=tmp_path / "archive"
+    )
+    generation = store.ahn_tiles(4)
+    generation.mkdir(parents=True)
+    _write_valid_tiff(generation / "AHN4_M_1000_1000.tif")
+    _write_valid_tiff(generation / "R_01.tif")
+    _configure_download(monkeypatch, _tiles("M_01"))
+    monkeypatch.setattr(ahn_download, "datastore", store)
+    monkeypatch.setattr(
+        ahn_download, "http_get", lambda *a, **k: FakeResponse(_tiff_bytes())
+    )
+    target = ahn_download.download_ahn(retries=1)
+    assert target == store.ahn_vrt()
+    with rasterio.open(target) as raster:
+        assert {Path(path).name for path in raster.files} == {target.name, "M_01.tif"}

@@ -25,7 +25,7 @@ mypy = "*"
 pip = "*"
 pytest = "*"
 pytest-cov = "*"
-ruff = "*"
+ruff = "==0.15.0"
 
 [feature.dev.tasks]
 controleer = 'python -c "from waterlagen._environment import main; main()"'

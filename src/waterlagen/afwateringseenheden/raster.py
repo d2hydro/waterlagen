@@ -366,9 +366,9 @@ def _cast_dem_data(
         if nodata is not None and np.any((rounded == nodata) & ~missing):
             raise ValueError("Burned DEM values collide with NoData")
         return rounded.astype(target_dtype)
-    limits = np.finfo(target_dtype)
+    float_limits = np.finfo(target_dtype)
     finite = np.isfinite(data)
-    if np.any(np.abs(data[finite]) > limits.max):
+    if np.any(np.abs(data[finite]) > float_limits.max):
         raise ValueError(f"Burned DEM values do not fit in {target_dtype}")
     result = data.astype(target_dtype)
     if nodata is not None and np.any((result == nodata) & finite):
@@ -538,8 +538,7 @@ def prepare_watersysteem_rasters(
         Physical burn depth in metres. Primary hydroobjects are lowered by two
         times this value and secondary hydroobjects by one times this value.
     ahn_vrt_path : Path, optional
-        AHN source VRT. Defaults to ``datastore.ahn_dir / 'dtm_05' /
-        'dtm_05.vrt'``.
+        AHN source VRT. Defaults to the configured AHN4 DTM VRT.
     watersysteem_path : Path, optional
         GeoPackage containing ``hydroobject_primair``,
         ``hydroobject_secundair``, and ``hydroobject_segment``. Defaults to
@@ -589,7 +588,7 @@ def prepare_watersysteem_rasters(
     _validate_dem_resampling(dem_resampling)
     data_store = data_store or default_datastore
     grid = _grid_for_square(ruimtelijk_vierkant, resolution_m=resolution_m)
-    ahn_vrt_path = Path(ahn_vrt_path or data_store.ahn_dir / "dtm_05" / "dtm_05.vrt")
+    ahn_vrt_path = Path(ahn_vrt_path or data_store.ahn_vrt())
     watersysteem_path = Path(
         watersysteem_path or data_store.afwateringseenheden_path / "watersysteem.gpkg"
     )
@@ -711,7 +710,7 @@ def _prepare_rasters(
             source_codes[primary_mask] = 1
             waternet = read_waternet(watersysteem_path, grid)
             excluded_targets = None
-            waternet_legend = {}
+            waternet_legend: dict[int, str] = {}
             if waternet is not None:
                 treatment, network_codes, excluded_targets, waternet_legend, shallow = (
                     waternet

@@ -7,6 +7,7 @@ from hashlib import sha256
 from itertools import groupby
 from math import ceil, floor
 from pathlib import Path
+from typing import Any
 
 import geopandas as gpd
 import numpy as np
@@ -73,8 +74,8 @@ def _brand_identity(config: BrandlagenConfig | None) -> dict:
         "geisoleerde_branddiepte_m": config.geisoleerde_branddiepte_m,
         "lagen": [
             {
-                "source": _file_identity(layer.path),
-                "wal": _file_identity(Path(str(layer.path) + "-wal")),
+                "source": _file_identity(layer.required_path),
+                "wal": _file_identity(Path(str(layer.required_path) + "-wal")),
                 "layer": layer.layer,
                 "brandwaarde": layer.brandwaarde,
                 "prioriteit": layer.prioriteit,
@@ -113,7 +114,7 @@ def _read_brandlagen(
     config: BrandlagenConfig, spatial_selection: BaseGeometry | None
 ) -> tuple[gpd.GeoDataFrame, list[str]]:
     records = []
-    errors = []
+    errors: list[str] = []
     if spatial_selection is not None and spatial_selection.is_empty:
         return _empty_brandlagen(), errors
     for source_code, source in enumerate(config.lagen, start=3):
@@ -129,7 +130,11 @@ def _read_brandlagen(
             fields = [
                 name for name in ("brandwaarde", "prioriteit") if name in info["fields"]
             ]
-            options = {"layer": source.layer, "fid_as_index": True, "columns": fields}
+            options: dict[str, Any] = {
+                "layer": source.layer,
+                "fid_as_index": True,
+                "columns": fields,
+            }
             if spatial_selection is not None:
                 selection = gpd.GeoSeries([spatial_selection], crs=settings.crs)
                 options["bbox"] = tuple(selection.to_crs(info["crs"]).total_bounds)

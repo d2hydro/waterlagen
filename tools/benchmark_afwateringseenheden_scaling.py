@@ -414,7 +414,7 @@ def main() -> None:
     if args.mode == "discover":
         discover(args.root)
         return
-    metadata = json.loads((args.root / "discovery.json").read_text())
+    metadata = json.loads((args.root / "discovery.json").read_text(encoding="utf-8"))
     batch = args.root / f"{time.strftime('%Y%m%d_%H%M%S')}_{args.mode}_{args.workers}w"
     batch.mkdir()
     if args.mode == "serial":

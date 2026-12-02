@@ -106,7 +106,9 @@ def test_init_logger_configures_level(monkeypatch, tmp_path, debug, expected_lev
 
     monkeypatch.setattr(logger_mod, "configure_logging", _fake_configure_logging)
 
-    logger = logger_mod.init_logger(name="waterlagen.test", log_file=log_file, debug=debug)
+    logger = logger_mod.init_logger(
+        name="waterlagen.test", log_file=log_file, debug=debug
+    )
 
     assert logger.name == "waterlagen.test"
     assert captured["log_file"] == log_file
