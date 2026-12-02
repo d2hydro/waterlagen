@@ -578,13 +578,18 @@ class UpstreamMap:
                     response["route"] = None
                     return response
                 route = {}
-                while step is not None:
-                    route[step] = selected[step]
-                    step = selected[step]
+                while selected[step] is not None:
+                    downstream = selected[step]
+                    route[step] = downstream
+                    step = downstream
+                route[step] = None
+                # A single route stops where it first reaches a target, including a partial one.
+                destination = active.loc[
+                    active.segment_id.eq(step) & ~active.heel_segment
+                ]
                 clipped = {
-                    segment: point
-                    for segment, point in limits.items()
-                    if segment in route
+                    step: Point(row.cel_x, row.cel_y)
+                    for row in destination.itertuples()
                 }
                 response["route"] = _map_layer(network.lines(route, clipped))
         return response

@@ -59,6 +59,31 @@ def _segments(lines: list[dict]) -> set[int]:
     return {feature["properties"]["segment_id"] for feature in lines}
 
 
+def test_uitgelichte_route_stopt_op_eigen_doelcel(completed_run, tmp_path):
+    dialogs = _Dialogs()
+    dialogs.run = completed_run
+    dialogs.source = tmp_path / "doelen.gpkg"
+    gpd.GeoDataFrame(
+        {"doel_id": ["beek", "beek"], "segment_id": [50, 60]},
+        geometry=[Point(7.6, 2.75), None],
+        crs="EPSG:28992",
+    ).to_file(dialogs.source, layer="doelen")
+    application = app.RunApplication(tmp_path, dialogs)
+    application.dispatch("upstream-open", {})
+    application.dispatch("upstream-goals-open", {})
+    result = application.dispatch(
+        "upstream-selection", {"active": "beek", "inspect": 50}
+    )
+    line = next(
+        feature
+        for feature in result["lines"]
+        if feature["properties"]["segment_id"] == 50
+    )
+    assert line["geometry"]["coordinates"][-1] == [9.5, 2.5]
+    assert _segments(result["route"]) == {50}
+    assert result["route"][0]["geometry"]["coordinates"][-1] == [7.5, 2.5]
+
+
 def test_kaartselectie_blijft_herhaalbaar_na_bewerken_van_puntenlaag(
     completed_run, tmp_path
 ):
