@@ -41,6 +41,10 @@ def test_all_selected_options_survive_saving_and_loading(
                 value = str(make_input(tmp_path, option))
             elif option.kind == "choice":
                 value = "6" if option.flag == "ahn-version" else "average"
+            elif option.flag == "classificatielaag":
+                value = "kunstwerken"
+            elif option.flag == "classificatieveld":
+                value = "functie"
             choices.append(options_module.OptionValue(layer, option.flag, value))
     original = generator.RunSettings(
         tuple(generator.LAYERS),
@@ -141,6 +145,82 @@ def test_unrepresentable_scripts_are_rejected_without_execution(
     )
     with pytest.raises(ValueError, match=message):
         read(tmp_path, script)
+
+
+def test_afwateringseenheden_uses_environment_only_in_repository(tmp_path):
+    settings = generator.RunSettings(
+        ("afwateringseenheden",), ("--waterbeheercode", "38"), "proef"
+    )
+    manifest = tmp_path / "pixi.toml"
+    manifest.write_text('[dependencies]\npcraster = "*"\n', encoding="utf-8")
+    released = generator._commands(settings, tmp_path)[0]
+    assert released.startswith("pixi run --locked afwateringseenheden ")
+    manifest.write_text(
+        '[environments]\nafwateringseenheden = ["dev"]\n', encoding="utf-8"
+    )
+    checkout = generator._commands(settings, tmp_path)[0]
+    assert checkout.startswith(
+        "pixi run --locked --environment afwateringseenheden afwateringseenheden "
+    )
+    assert read(tmp_path, released) == read(tmp_path, checkout) == settings
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="Git ontbreekt")
+def test_code_update_git_worktree_fast_forwards_and_protects_local_changes(tmp_path):
+    source = tmp_path / "bron"
+    source.mkdir()
+
+    def git(root, *args):
+        return subprocess.check_output(
+            ["git", "-C", str(root), *args], text=True, stderr=subprocess.PIPE
+        ).strip()
+
+    git(source, "init", "-b", "main")
+    tracked = source / "code.txt"
+    tracked.write_text("eerste", encoding="utf-8")
+    git(source, "add", "code.txt")
+    git(
+        source,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.com",
+        "commit",
+        "-m",
+        "Eerste",
+    )
+    clone = tmp_path / "clone"
+    git(tmp_path, "clone", str(source), str(clone))
+    worktree = tmp_path / "worktree"
+    git(clone, "worktree", "add", "-b", "feature/proef", str(worktree), "origin/main")
+    git(worktree, "branch", "--unset-upstream")
+    assert (
+        generator._start_code_update(worktree)["message"] == "De code is al bijgewerkt."
+    )
+
+    tracked.write_text("nieuwe code", encoding="utf-8")
+    git(source, "add", "code.txt")
+    git(
+        source,
+        "-c",
+        "user.name=Test",
+        "-c",
+        "user.email=test@example.com",
+        "commit",
+        "-m",
+        "Nieuwe code",
+    )
+    local = worktree / tracked.name
+    local.write_text("lokaal werk", encoding="utf-8")
+    with pytest.raises(ValueError, match="lokale codewijzigingen"):
+        generator._start_code_update(worktree)
+    assert local.read_text(encoding="utf-8") == "lokaal werk"
+
+    git(worktree, "restore", "code.txt")
+    result = generator._start_code_update(worktree)
+    assert "origin/main" in result["message"]
+    assert git(worktree, "branch", "--show-current") == "feature/proef"
+    assert local.read_text(encoding="utf-8") == "nieuwe code"
 
 
 def test_code_update_uses_existing_launcher_and_clean_environment(

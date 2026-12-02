@@ -1,10 +1,4 @@
-"""Gebruik gedeelde AHN-tegels en vraag toestemming voor lokale downloads.
-
-Zonder ``WATERLAGEN_INTERACTIVE_DOWNLOAD=1`` geven ontbrekende of alleen-lezen
-mappen een fout. De Runmaker zet deze variabele voor runs die hij start; dan
-vraagt een dialoogvenster om een andere map of toestemming om lokaal te
-downloaden. De gekozen map geldt voor de rest van de run.
-"""
+"""Lees gedeelde AHN-tegels en bewaar ontbrekende downloads in een schrijfbare map."""
 
 import os
 import tempfile
@@ -45,39 +39,40 @@ def writable(path: Path) -> bool:
         return False
 
 
+def _prepare_download_directory(path: Path) -> bool:
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return False
+    return writable(path)
+
+
 def download_target(store: DataStore, source: Path, version: int, missing: int) -> Path:
-    """Gebruik een lokale downloadmap na toestemming voor deze run."""
+    """Kies een schrijfbare map voor de ontbrekende AHN-tegels."""
     if writable(source):
         return source
-    if store.ahn_download_dir is None:
-        if os.getenv("WATERLAGEN_INTERACTIVE_DOWNLOAD") != "1":
-            raise PermissionError(
-                f"{missing} AHN{version}-tegels ontbreken in de alleen-lezen map {source}. Geef --ahn-download-dir MAP op om lokaal downloaden toe te staan."
-            )
-        from tkinter import filedialog, messagebox
 
-        default = store.source_data_dir / "ahn_downloads"
-        allowed = messagebox.askyesnocancel(
-            "AHN-tegels lokaal downloaden?",
-            f"{missing} AHN{version}-tegels ontbreken in {source}.\nDownloadmap: {default}\n\nJa: toestaan voor deze run. Nee: andere map kiezen.",
-        )
-        if allowed is None:
+    generation = f"AHN{version}"
+    target = store.ahn_download_directory / generation
+    if _prepare_download_directory(target):
+        return target
+
+    if (
+        store.ahn_download_dir is None
+        and os.getenv("WATERLAGEN_INTERACTIVE_DOWNLOAD") == "1"
+    ):
+        from tkinter import filedialog
+
+        choice = filedialog.askdirectory(title="Schrijfbare AHN-downloadmap kiezen")
+        if not choice:
             raise OSError("Download geannuleerd.")
-        if allowed:
-            try:
-                default.mkdir(parents=True, exist_ok=True)
-            except OSError:
-                pass  # Fall back to the folder picker if the default cannot be used.
-        if allowed and writable(default):
-            chosen = default
-        else:
-            choice = filedialog.askdirectory(title="Schrijfbare downloadmap kiezen")
-            if not choice:
-                raise OSError("Download geannuleerd.")
-            chosen = Path(choice)
-        store.ahn_download_dir = chosen
-    target = store.ahn_download_dir / f"AHN{version}"
-    target.mkdir(parents=True, exist_ok=True)
-    if not writable(target):
-        raise PermissionError(f"Downloadmap is niet schrijfbaar: {target}")
-    return target
+        chosen = Path(choice)
+        target = chosen / generation
+        if _prepare_download_directory(target):
+            store.ahn_download_dir = chosen
+            return target
+
+    raise PermissionError(
+        f"Downloadmap voor {missing} {generation}-tegels is niet schrijfbaar: {target}. "
+        "Kies een schrijfbare AHN-downloadmap in de datastore."
+    )

@@ -487,6 +487,108 @@ def test_file_dialog_disposes_owner_after_cancel_and_error(tmp_path, monkeypatch
         owner.destroy.assert_called_once_with()
 
 
+def test_save_dialog_shows_batch_type_and_extension(tmp_path, monkeypatch):
+    native = importlib.import_module("runscript_tool_tests.native_dialogs")
+    dialogs = native.NativeDialogs(Mock(), tmp_path)
+    monkeypatch.setattr(dialogs, "_call", lambda action: action())
+    monkeypatch.setattr(dialogs, "_file_dialog", lambda action: action(None))
+    filename = "bovenstrooms-gebied.bat"
+    choose = Mock(return_value=str(tmp_path / filename))
+    monkeypatch.setattr(native.filedialog, "asksaveasfilename", choose)
+
+    assert dialogs.save("Bewaar het runscript voor deze analyse", ".bat", filename) == (
+        tmp_path / filename
+    )
+    options = choose.call_args.kwargs
+    assert options["filetypes"] == [("Batchbestand (*.bat)", "*.bat")]
+    assert options["defaultextension"] == ".bat"
+    assert options["initialfile"] == filename
+
+
+def test_native_dialog_remembers_directory_by_purpose_after_restart(
+    tmp_path, monkeypatch
+):
+    native = importlib.import_module("runscript_tool_tests.native_dialogs")
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "preferences"))
+    monkeypatch.setattr(native.NativeDialogs, "_call", lambda self, action: action())
+    monkeypatch.setattr(
+        native.NativeDialogs, "_file_dialog", lambda self, action: action(None)
+    )
+    files = tmp_path / "invoer"
+    exports = tmp_path / "uitvoer"
+    files.mkdir()
+    exports.mkdir()
+
+    choose_open = Mock(side_effect=[str(files / "kunstwerken.gpkg"), "", "", "", ""])
+    choose_save = Mock(side_effect=[str(exports / "uitvoer.gpkg"), ""])
+    monkeypatch.setattr(native.filedialog, "askopenfilename", choose_open)
+    monkeypatch.setattr(native.filedialog, "asksaveasfilename", choose_save)
+    dialogs = native.NativeDialogs(Mock(), tmp_path)
+    title = "Open inlaten en doorlaten"
+
+    assert dialogs.open(title, "*.gpkg") == files / "kunstwerken.gpkg"
+    assert dialogs.save(title, ".gpkg", "uitvoer.gpkg") == exports / "uitvoer.gpkg"
+
+    dialogs = native.NativeDialogs(Mock(), tmp_path)
+    assert dialogs.open("Open doelen", "*.gpkg") is None
+    assert choose_open.call_args.kwargs["initialdir"] == tmp_path
+    assert dialogs.open(title, "*.gpkg") is None
+    assert choose_open.call_args.kwargs["initialdir"] == files
+    assert dialogs.open(title, "*.gpkg") is None
+    assert choose_open.call_args.kwargs["initialdir"] == files
+    assert dialogs.save(title, ".gpkg", "voorgestelde-naam.gpkg") is None
+    assert choose_save.call_args.kwargs["initialdir"] == exports
+    assert choose_save.call_args.kwargs["initialfile"] == "voorgestelde-naam.gpkg"
+
+    files.rmdir()
+    assert dialogs.open(title, "*.gpkg") is None
+    assert choose_open.call_args.kwargs["initialdir"] == tmp_path
+
+
+def test_native_directory_prefers_current_run_and_remembers_selected_folder(
+    tmp_path, monkeypatch
+):
+    native = importlib.import_module("runscript_tool_tests.native_dialogs")
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "preferences"))
+    monkeypatch.setattr(native.NativeDialogs, "_call", lambda self, action: action())
+    monkeypatch.setattr(
+        native.NativeDialogs, "_file_dialog", lambda self, action: action(None)
+    )
+    selected = tmp_path / "gekozen"
+    current = tmp_path / "huidige-run"
+    fallback = tmp_path / "standaard"
+    for folder in (selected, current, fallback):
+        folder.mkdir()
+    choose = Mock(side_effect=[str(selected), "", "", ""])
+    monkeypatch.setattr(native.filedialog, "askdirectory", choose)
+    dialogs = native.NativeDialogs(Mock(), tmp_path)
+    title = "Kies de resultatenmap"
+
+    assert dialogs.directory(title, fallback=fallback) == selected
+    assert choose.call_args.kwargs["initialdir"] == fallback
+    assert dialogs.directory(title, initialdir=current, fallback=fallback) is None
+    assert choose.call_args.kwargs["initialdir"] == current
+    assert dialogs.directory(title, fallback=fallback) is None
+    assert choose.call_args.kwargs["initialdir"] == selected
+    assert dialogs.directory("Kies een voltooide afwateringseenhedenrun") is None
+    assert choose.call_args.kwargs["initialdir"] == tmp_path
+
+
+def test_confirm_overwriting_defaults_to_no(tmp_path, monkeypatch):
+    native = importlib.import_module("runscript_tool_tests.native_dialogs")
+    dialogs = native.NativeDialogs(Mock(), tmp_path)
+    monkeypatch.setattr(dialogs, "_call", lambda action: action())
+    monkeypatch.setattr(dialogs, "_file_dialog", lambda action: action(None))
+    ask = Mock(side_effect=[native.messagebox.NO, native.messagebox.YES])
+    monkeypatch.setattr(native.messagebox, "askquestion", ask)
+
+    files = "afvoer.bat\nafvoer.doelen.gpkg"
+    assert not dialogs.confirm("Analyse overschrijven", "Bestanden vervangen?", detail=files)
+    assert dialogs.confirm("Analyse overschrijven", "Bestanden vervangen?", detail=files)
+    assert ask.call_args.kwargs["default"] == native.messagebox.NO
+    assert ask.call_args.kwargs["detail"] == files
+
+
 def test_native_dialog_rejects_second_request_and_accepts_retry(monkeypatch):
     native = importlib.import_module("runscript_tool_tests.native_dialogs")
     root = SimpleNamespace(after=lambda *_: None)

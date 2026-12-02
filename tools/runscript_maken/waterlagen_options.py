@@ -58,6 +58,15 @@ class OptionValue:
     value: str | bool
 
 
+CLASSIFICATION_FLAGS = ("inlaten-doorlaten", "classificatielaag", "classificatieveld")
+CLASSIFICATION_HELP = HelpText(
+    "Gebruik een puntlaag met een attribuut dat Inlaat, Doorlaat of Uitlaat bevat.",
+    "bovenstrooms-afvoergebied",
+    "inlaten-en-doorlaten",
+    category="bewerkte-lagen",
+)
+
+
 DEM = DemConfig()
 EXTRA_OPTIONS = {
     "functioneel_landgebruik": (
@@ -264,6 +273,25 @@ EXTRA_OPTIONS = {
             authority_only=True,
         ),
         ExtraOption(
+            "inlaten-doorlaten",
+            "Inlaten en doorlaten (.gpkg)",
+            CLASSIFICATION_HELP,
+            "file",
+            file_pattern="*.gpkg",
+        ),
+        ExtraOption(
+            "classificatielaag",
+            "Puntlaag",
+            CLASSIFICATION_HELP,
+            "text",
+        ),
+        ExtraOption(
+            "classificatieveld",
+            "Attribuut",
+            CLASSIFICATION_HELP,
+            "text",
+        ),
+        ExtraOption(
             "dem-resampling",
             "Hoogte kiezen per rekencel",
             HelpText(
@@ -426,6 +454,8 @@ def validate_option_path(option: ExtraOption, value: str | Path) -> Path:
     suffix = option.file_pattern.removeprefix("*")
     if path.suffix.lower() != suffix:
         raise ValueError(f"Kies een bestand van het type {suffix}.")
+    if option.flag == "inlaten-doorlaten":
+        return path
     if suffix == ".gpkg":
         _validate_geopackage(path, option.flag)
     elif suffix == ".vrt":
@@ -467,6 +497,7 @@ def extra_arguments(
     seen = set()
     arguments: list[str | Path] = []
     dem_numbers = {}
+    classifications: dict[str, str | Path] = {}
     for choice in selected:
         if choice.flag not in options or choice.flag in seen:
             raise ValueError(f"Onbekende of dubbele optie voor {layer}: {choice.flag}")
@@ -502,8 +533,21 @@ def extra_arguments(
                 raise ValueError(f"{option.label}: {error}") from error
         elif option.kind == "choice" and value not in option.choices:
             raise ValueError(f"Kies een geldige waarde voor {option.label.lower()}.")
+        if option.flag in CLASSIFICATION_FLAGS:
+            classifications[option.flag] = argument
         if not is_default or option.flag == "building-workers":
             arguments.extend(["--" + option.flag, argument])
+    if classifications:
+        from waterlagen.afwateringseenheden.classificatiebron import lees_classificaties
+
+        if set(classifications) != set(CLASSIFICATION_FLAGS):
+            raise ValueError(
+                "Kies bij Inlaten en doorlaten een GeoPackage, puntlaag en attribuut."
+            )
+        path, point_layer, field = (
+            classifications[flag] for flag in CLASSIFICATION_FLAGS
+        )
+        lees_classificaties(Path(path), str(point_layer), str(field))
     if layer == "dem":
         if "--ahn-version" in arguments and "--ahn-vrt" in arguments:
             raise ValueError("Kies één hoogtebron voor het DEM.")

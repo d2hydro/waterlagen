@@ -152,14 +152,15 @@ def test_normaliseer_waterschapsgrenzen_parses_missing_waterbeheercode(caplog):
         crs="EPSG:28992",
     )
     caplog.set_level(
-        logging.WARNING,
+        logging.INFO,
         logger="waterlagen.administratieve_gebieden.sources",
     )
 
-    result = normaliseer_waterschapsgrenzen(gebieden)
+    for _ in range(2):
+        result = normaliseer_waterschapsgrenzen(gebieden)
+        assert result.at[0, "waterbeheercode"] == "59"
 
-    assert result.at[0, "waterbeheercode"] == "59"
-    assert "parsed from NEN3610 ID" in caplog.text
+    assert "parsed from NEN3610 ID" not in caplog.text
 
 
 def test_normaliseer_waterschapsgrenzen_warns_for_invalid_nen3610id(caplog):

@@ -1,13 +1,66 @@
 """Windows-bestandskeuzes blijven op de hoofdthread van Tk."""
 
+import os
 import sys
 import tkinter as tk
 from collections.abc import Callable
 from concurrent.futures import Future
+from hashlib import sha256
 from pathlib import Path
 from queue import Empty, Queue
+from tempfile import NamedTemporaryFile
 from threading import Lock
-from tkinter import filedialog
+from typing import Literal
+from tkinter import filedialog, messagebox
+
+
+def choose_path(
+    dialog: Callable[..., str],
+    kind: Literal["open", "save", "directory"],
+    *,
+    title: str,
+    initialdir: Path | None = None,
+    preferred: Path | None = None,
+    key: str | None = None,
+    **options: object,
+) -> str:
+    """Onthoud de map van een bevestigde keuze per dialoog."""
+    identity = sha256(f"{kind}:{key or title}".encode()).hexdigest()[:20]
+    preference = (
+        Path(os.getenv("LOCALAPPDATA") or Path.home())
+        / "Waterlagen"
+        / "dialogen"
+        / f"{identity}.txt"
+    )
+    try:
+        remembered = Path(preference.read_text(encoding="utf-8"))
+        if remembered.is_absolute() and remembered.is_dir():
+            initialdir = remembered
+    except (OSError, ValueError):
+        pass
+    if preferred is not None and preferred.is_dir():
+        initialdir = preferred
+
+    selected = dialog(title=title, initialdir=initialdir, **options)
+    if selected:
+        path = Path(selected)
+        directory = path if kind == "directory" else path.parent
+        temporary = None
+        try:
+            preference.parent.mkdir(parents=True, exist_ok=True)
+            with NamedTemporaryFile(dir=preference.parent, delete=False) as file:
+                temporary = Path(file.name)
+                file.write(str(directory.absolute()).encode("utf-8"))
+            temporary.replace(preference)
+        except OSError:
+            pass
+        finally:
+            if temporary is not None:
+                try:
+                    temporary.unlink(missing_ok=True)
+                except OSError:
+                    pass
+    return selected
 
 
 def create_run_window() -> tk.Tk:
@@ -82,7 +135,9 @@ class NativeDialogs:
     def open(self, title: str, pattern: str) -> Path | None:
         value = self._call(
             lambda: self._file_dialog(
-                lambda owner: filedialog.askopenfilename(
+                lambda owner: choose_path(
+                    filedialog.askopenfilename,
+                    "open",
                     parent=owner,
                     title=title,
                     initialdir=self.project,
@@ -95,27 +150,60 @@ class NativeDialogs:
         )
         return Path(value).resolve() if value else None
 
-    def save(self, title: str, suffix: str, name: str) -> Path | None:
+    def save(
+        self, title: str, suffix: str, name: str, *, confirmoverwrite: bool = True
+    ) -> Path | None:
+        file_type = {
+            ".bat": "Batchbestand (*.bat)",
+            ".gpkg": "GeoPackage",
+        }.get(suffix, title)
         value = self._call(
             lambda: self._file_dialog(
-                lambda owner: filedialog.asksaveasfilename(
+                lambda owner: choose_path(
+                    filedialog.asksaveasfilename,
+                    "save",
                     parent=owner,
                     title=title,
                     initialdir=self.project,
                     initialfile=name,
                     defaultextension=suffix,
-                    filetypes=[(title, "*" + suffix)],
-                    confirmoverwrite=True,
+                    filetypes=[(file_type, "*" + suffix)],
+                    confirmoverwrite=confirmoverwrite,
                 ),
             )
         )
         return Path(value).resolve() if value else None
 
-    def directory(self, title: str, *, initialdir: Path | None = None) -> Path | None:
+    def confirm(self, title: str, message: str, *, detail: str) -> bool:
+        answer = self._call(
+            lambda: self._file_dialog(
+                lambda owner: messagebox.askquestion(
+                    title,
+                    message,
+                    detail=detail,
+                    default=messagebox.NO,
+                    parent=owner,
+                )
+            )
+        )
+        return answer == messagebox.YES
+
+    def directory(
+        self,
+        title: str,
+        *,
+        initialdir: Path | None = None,
+        fallback: Path | None = None,
+    ) -> Path | None:
         value = self._call(
             lambda: self._file_dialog(
-                lambda owner: filedialog.askdirectory(
-                    parent=owner, title=title, initialdir=initialdir or self.project
+                lambda owner: choose_path(
+                    filedialog.askdirectory,
+                    "directory",
+                    parent=owner,
+                    title=title,
+                    initialdir=fallback or self.project,
+                    preferred=initialdir,
                 ),
             )
         )

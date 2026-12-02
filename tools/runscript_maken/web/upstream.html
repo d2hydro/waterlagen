@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="nl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Waterlagen · Bovenstrooms gebied</title>
+  <link rel="icon" href="favicon.png">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="upstream.css">
+</head>
+<body>
+  <div id="upstream-app">
+    <header class="top">
+      <img alt="" id="analysis-logo" src="favicon.png">
+      <div>
+        <div class="brand">WATERLAGEN</div>
+        <h1>Bovenstrooms gebied</h1>
+      </div>
+      <a class="quiet-action back-link" href="./">Terug naar Run maken</a>
+      <button type="button" class="quiet-action" id="open-scenario" hidden>Scenario openen…</button>
+    </header>
+    <main class="upstream-layout">
+      <div class="analysis-map-pane">
+        <div class="upstream-map" id="map-panel" hidden>
+          <canvas id="map" aria-label="Kaart met waterloopsegmenten, kunstwerken en doelen" tabindex="0"></canvas>
+          <div class="analysis-map-controls" role="group" aria-label="Kaartweergave">
+            <button id="zoom-in" aria-label="Inzoomen" title="Inzoomen"><img alt="" data-icon="plus"></button>
+            <button id="zoom-out" aria-label="Uitzoomen" title="Uitzoomen"><img alt="" data-icon="minus"></button>
+            <button id="fit-map" aria-label="Hele run in beeld" title="Hele run in beeld"><img alt="" data-icon="expand"></button>
+          </div>
+          <button type="button" id="map-background-toggle" aria-label="Luchtfoto tonen" title="Luchtfoto tonen">
+            <img alt="" data-icon="satellite">
+            <img alt="" data-icon="map" hidden>
+          </button>
+          <details class="map-options" id="map-options">
+            <summary>Kaartlagen</summary>
+            <div class="map-options-content">
+              <label><input id="show-map-background" type="checkbox" checked> Kaartachtergrond</label>
+              <label><input id="show-objects" type="checkbox" checked> Kunstwerken</label>
+              <label id="analysis-area-toggle"><input id="show-analysis-area" type="checkbox"> Berekend afvoergebied</label>
+            </div>
+          </details>
+          <section id="result-panel" aria-label="Opgeslagen analyseresultaat" hidden>
+            <header><strong id="result-title">Resultaat voor</strong><button id="close-result" type="button" class="quiet-action" aria-label="Resultaat sluiten" title="Resultaat sluiten">×</button></header>
+            <div id="result-goals" aria-label="Afwateringsdoelen in dit resultaat"></div>
+            <details id="result-class-details">
+              <summary id="result-class-summary"></summary>
+              <div id="result-classes"></div>
+            </details>
+            <button type="button" id="result-edit" class="quiet-action" hidden>Scenario bewerken</button>
+          </section>
+          <div class="map-notices">
+            <p id="map-instruction" aria-live="polite" hidden></p>
+            <p id="background-error" role="status" hidden>De kaartachtergrond is tijdelijk niet volledig beschikbaar.</p>
+          </div>
+        </div>
+        <div class="upstream-legend" id="map-legend" aria-label="Legenda" hidden>
+          <span class="legend-stuw">Stuw</span><span class="legend-gemaal">Gemaal</span>
+          <span id="class-legend" hidden><span class="legend-inlaat">Inlaat</span> <span class="legend-doorlaat">Doorlaat / uitlaat</span></span>
+          <span class="legend-review" id="review-legend" hidden>Nog niet toegepast</span>
+          <a id="background-credit" target="_blank" rel="noopener noreferrer" hidden></a>
+        </div>
+        <div id="empty">Kies een voltooide afwateringseenhedenrun om de kaart te openen.</div>
+        <div id="status" role="status" aria-live="polite"></div>
+      </div>
+      <aside class="analysis-form" aria-label="Analyse instellen">
+        <div class="analysis-settings" id="analysis-settings">
+          <section class="settings-group" aria-labelledby="run-heading">
+            <h2 id="run-heading">Voltooide run</h2>
+            <div class="settings-content">
+              <p id="run-path" hidden></p>
+              <button id="open-run" class="primary">Voltooide run kiezen…</button>
+              <button id="choose-run" class="quiet-action" hidden>Andere map…</button>
+            </div>
+          </section>
+          <div id="controls" hidden>
+            <p id="scenario-current" hidden></p>
+            <p id="map-add-hint">Klik op de kaart om punten toe te voegen.</p>
+            <section class="settings-group" aria-labelledby="goals-heading">
+              <h2 class="heading-actions">
+                <button class="task-toggle" id="goals-heading" data-task="goals" aria-expanded="false" aria-controls="goals-task">Afwateringsdoelen</button>
+                <button id="open-goals" aria-label="Doelen openen">Doelen openen…</button>
+              </h2>
+              <p class="task-instruction" id="goals-task" hidden>Klik op de kaart om doelen toe te voegen.</p>
+              <div class="settings-content" id="goal-list" hidden>
+                <div id="goals" class="point-list"></div>
+                <p id="goal-feedback" role="status" hidden></p>
+              </div>
+            </section>
+            <section class="settings-group" aria-labelledby="classes-heading">
+              <h2 class="heading-actions">
+                <button class="task-toggle" id="classes-heading" data-task="classes" aria-expanded="false" aria-controls="classes-task">Inlaten en doorlaten</button>
+                <button id="open-classes" aria-label="Bestand met inlaten en doorlaten openen">Bestand openen…</button>
+              </h2>
+              <p class="task-instruction" id="classes-task" hidden>Klik op de kaart om inlaten en doorlaten te kiezen.</p>
+              <div class="settings-content">
+                <div class="class-overview">
+                  <div class="class-meta">
+                    <p id="class-file" hidden></p>
+                    <p id="class-summary" hidden></p>
+                  </div>
+                  <details id="class-options" hidden>
+                    <summary aria-label="Meer opties voor inlaten en doorlaten" title="Meer opties">⋯</summary>
+                    <div class="class-menu">
+                      <button id="new-classes" class="quiet-action">Lijst leegmaken…</button>
+                    </div>
+                  </details>
+                </div>
+                <p id="class-open-status" role="status" hidden></p>
+                <div id="class-import" hidden></div>
+                <div id="classes" class="point-list"></div>
+              </div>
+            </section>
+            <div id="editor-home"><section id="editor" hidden aria-labelledby="editor-heading"></section></div>
+          </div>
+          <pre id="command" hidden></pre>
+        </div>
+        <footer class="analysis-footer" id="analysis-actions" hidden>
+          <div class="analysis-file-actions">
+            <button id="export-goals" hidden>Doelen bewaren…</button>
+            <button id="export-classes" hidden>Inlaten en doorlaten bewaren…</button>
+          </div>
+          <div class="analysis-run-actions" id="analysis-run-actions" hidden>
+            <p id="analysis-inputs"></p>
+            <button id="save-script" class="quiet-action">Runscript opslaan…</button>
+            <button id="start-script" aria-describedby="analysis-inputs">Analyse starten…</button>
+          </div>
+        </footer>
+      </aside>
+    </main>
+    <dialog id="scenario-dialog" aria-labelledby="scenario-heading">
+      <form id="scenario-form">
+        <h2 id="scenario-heading">Analyse starten</h2>
+        <label for="scenario-name">Scenarionaam</label>
+        <div class="scenario-fields">
+          <input id="scenario-name" type="text" required autofocus>
+          <button type="button" id="scenario-folder" aria-label="Andere scenariomap kiezen">Andere map…</button>
+        </div>
+        <p id="scenario-path"></p>
+        <button type="button" id="scenario-default" class="quiet-action" hidden>Standaardmap gebruiken</button>
+        <p id="scenario-error" role="status" hidden></p>
+        <div class="scenario-actions">
+          <button type="button" id="scenario-cancel" class="quiet-action">Annuleren</button>
+          <button type="submit" id="scenario-submit" class="primary">Starten</button>
+        </div>
+      </form>
+    </dialog>
+  </div>
+  <script type="module" src="upstream.js"></script>
+</body>
+</html>

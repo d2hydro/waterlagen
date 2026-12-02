@@ -10,7 +10,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-SIBLING_FLAGS = {"--datastore", "--ahn-coverage-report"}
+SIBLING_FLAGS = {
+    "--datastore",
+    "--ahn-coverage-report",
+    "--bovenstrooms-gebied",
+    "--analyse-uitvoer",
+    "--kunstwerkclassificaties",
+}
 
 
 @dataclass(frozen=True)

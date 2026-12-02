@@ -4,7 +4,7 @@ import json
 import shutil
 
 import geopandas as gpd
-from shapely.geometry import box
+from shapely.geometry import Point, box
 
 from waterlagen.functioneel_landgebruik.landgebruikstabel import DEFAULT_MAPPING_CSV
 
@@ -30,6 +30,10 @@ def make_input(folder, option):
         path.write_text(
             '[[lagen]]\npath="bron.gpkg"\nlayer="correcties"\n', encoding="utf-8"
         )
+    elif option.flag == "inlaten-doorlaten":
+        gpd.GeoDataFrame(
+            {"functie": ["Inlaat"]}, geometry=[Point(10, 10)], crs=28992
+        ).to_file(path, layer="kunstwerken")
     elif option.flag == "ahn-vrt":
         path.write_text(
             '<VRTDataset rasterXSize="1" rasterYSize="1"><SRS>EPSG:28992</SRS>'

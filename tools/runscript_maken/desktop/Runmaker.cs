@@ -40,6 +40,7 @@ internal static class Runmaker
             window.StartPosition = FormStartPosition.CenterScreen;
             window.Size = new Size(1200, 820);
             window.MinimumSize = new Size(640, 480);
+            window.WindowState = FormWindowState.Maximized;
             view.Dock = DockStyle.Fill;
             view.CreationProperties = new CoreWebView2CreationProperties {
                 UserDataFolder = Path.Combine(Environment.GetFolderPath(

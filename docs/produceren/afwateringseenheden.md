@@ -26,6 +26,70 @@ Open in QGIS de bestanden uit `data/processed_data/afwateringseenheden/<gebied>/
 
 [Betekenis van de lagen en velden](../bewerkte-lagen/afwateringseenheden.md#uitvoer)
 
+## Potentieel bovenstrooms afvoergebied berekenen
+
+Open in de Runmaker het tabblad **Bovenstrooms gebied berekenen**. Gebruik **Basislagen maken** om een nieuwe afwateringseenhedenrun te starten. Gebruik **Voltooide run kiezen…** en wijs de map aan met `run.json`, `watersysteem.gpkg`, `afwateringseenheden.gpkg` en de tegelrasters onder `berekening/tegels/`.
+
+Kies **Vorige run openen** om verder te gaan met de laatst geopende run, of kies **Andere map…**.
+
+1. Klik op **Afwateringsdoelen** en klik de waterlopen, stuwen of gemalen aan die u als doel wilt gebruiken. De aanvoerende takken van een kunstwerk vormen samen één doel.
+2. Kies een bestaand doel op de kaart of in de lijst. Waterlopen die naar dat doel kunnen afwateren lichten geel op. Klik op een waterloop om één route uit te lichten.
+3. Controleer boven **Analyse starten…** hoeveel doelen, inlaten en doorlaten worden toegepast. Kies **Analyse starten…** of **Runscript opslaan…**. Geef het scenario een naam. Onder de naam staat de uitvoermap. Met het mapicoon kiest u een andere locatie.
+
+Standaard bewaart de Runmaker elke uitvoering onder `<resultatenmap>/bovenstrooms-afvoergebied/<gebied>/<basisrun>/<scenario>/<uitvoering>/`, met nummers zoals `001` en `002`. Daar staan `run.bat`, `doelen.gpkg`, eventueel `inlaten-en-doorlaten.gpkg`, `analyse.json` en na de berekening `afvoergebied.gpkg`. Via **Runscript opslaan…** bereidt u een uitvoering voor die u later met `run.bat` kunt starten. Bereken het scenario opnieuw vanuit de Runmaker voor een nieuwe genummerde uitvoering.
+
+Kies rechtsboven **Scenario openen…** en selecteer de scenariomap voor de nieuwste opgeslagen uitvoering, of kies de genummerde map van een specifieke uitvoering. Als er nog geen resultaat is, opent de Runmaker de opgeslagen doelen en classificaties. Bij een berekende uitvoering opent de resultaatkaart. Kies daar **Scenario bewerken** om de opgeslagen invoer aan te passen. Geef bij het opslaan of starten een andere naam op om een apart scenario te maken.
+
+Na de berekening opent de resultaatkaart. Onder **Kaartlagen → Berekend afvoergebied** kunt u het resultaat tonen of verbergen. Vinkt u dit aan terwijl er geen resultaat is geopend, dan kunt u een resultaat-GeoPackage kiezen. Bij meerdere doelen toont **Alle doelen** de gebieden samen. Doelpunt en gebiedsrand hebben dezelfde kleur. Kies een doel om in te zoomen en de andere gebieden te vervagen.
+
+Toegepaste inlaten hebben een blauwe markering op de kaart. Klap de regel met het aantal toegepaste inlaten uit voor de opgeslagen inlaten en doorlaten met hun status. Sluit het resultaat met **×** om terug te keren naar de analyse-instellingen.
+
+Als er geen taak actief is, opent een klik op een nieuwe locatie een kaartje met acties. Na het eerste doel of de eerste inlaat of doorlaat kunt u direct meer locaties van hetzelfde soort aanklikken. Klik opnieuw op de kop of druk op **Esc** om te stoppen met toevoegen.
+
+De kaart opent met **OpenStreetMap** als achtergrond. Wissel linksonder tussen OpenStreetMap en de **PDOK-luchtfoto**. De blauwe pijlen tonen de tekenrichting van de waterlopen. Onder **Kaartlagen** kunt u de kaartachtergrond uitzetten. Versleep een kaartvenster aan de titel om de waterlopen eronder vrij te maken.
+
+De betekenis van de gebiedsgrens, de afvoerrichting en de status aan de rand van de dekking staan bij [Potentieel bovenstrooms afvoergebied](../bewerkte-lagen/bovenstrooms-afvoergebied.md).
+
+### Inlaten en doorlaten instellen
+
+Klik op **Inlaten en doorlaten** en klik de locaties op de kaart aan. Kies per locatie **Inlaat** of **Doorlaat**. Klik op een locatie in de lijst om die op de kaart te openen. Gebruik de prullenbak om die te verwijderen. Onder **⋯** kunt u de lijst leegmaken.
+
+Open via het mapicoon bij **Inlaten en doorlaten** een GeoPackage. De Runmaker onthoudt de map voor de volgende keer dat u zo’n bestand opent. Kies de laag en het attribuut met de waarden `Inlaat` en `Doorlaat`, bijvoorbeeld `classificatie` of `RIBASIM`.
+
+- **Inlaat** sluit de afvoer naar alle direct aangesloten benedenstroomse waterlopen. Takken met een open omweg blijven bijdragen.
+- **Doorlaat** houdt de gekoppelde passage beschikbaar in de aangenomen afvoerrichting.
+- **Nog niet toegepast** markeert een inlaat met een onzekere koppeling. Controleer of de puntlocatie en het kunstwerk bij de gekozen run horen.
+
+Klik op een inlaat om alle afgesloten takken geel op de kaart te zien. Takken die bij de stuw of het gemaal beginnen, krijgen voorrang op waterlopen die de basisrun op enige afstand aan hetzelfde knooppunt heeft gekoppeld.
+
+Een ingevuld HyDAMO-ID (`nen3610id`) wordt op locatie gecontroleerd. Zonder dit ID koppelt de Runmaker op ligging aan een HyDAMO-kunstwerk van het opgegeven type binnen één rasterceldiagonaal. Dat kan een stuw, gemaal, sluis, afsluitmiddel of duiker/sifon/hevel zijn. Bij een punt zonder specifiek type (leeg, `Punt` of `Regelmiddel`) kiest de Runmaker automatisch het dichtstbijzijnde HyDAMO-kunstwerk binnen dezelfde afstand. Liggen meerdere kunstwerken even dichtbij, dan geeft één overeenkomende broncode de doorslag. Zonder eenduidige keuze vraagt de Runmaker om beoordeling. Bij **Nog niet toegepast** staat de oorzaak in het kaartvenster. De broncontrole gebruikt de beschikbare kunstwerklagen van HyDAMO en BGT uit de run. Bij bewaren bevat `nen3610id` het ID van het HyDAMO-object. `hydamo_id_nabij` en `bgt_id_nabij` identificeren afzonderlijk de dichtstbijzijnde gevonden kunstwerken bij een punt zonder passende objectkoppeling.
+
+De kaart toont eerst het HyDAMO-kunstwerk binnen de zoekafstand. Alleen als dat ontbreekt, toont de kaart een BGT-kandidaat. Kies **Koppel aan** bij een nabijgelegen kunstwerk om het type en de objectcode van dat kunstwerk over te nemen. Het gekoppelde ID staat in `nen3610id` (HyDAMO) of `bgt_id` (BGT). De brongegevens en de klasse van het punt blijven bewaard.
+
+Het gekozen attribuut bepaalt de klasse. Bronopmerkingen dienen als toelichting. Een doorlaat vraagt geen bevestiging.
+
+Een stuw heeft een groene driehoekrand. Een gemaal heeft een oranje cirkelrand. Beide symbolen hebben een witte binnenkant. Een rode ring markeert een inlaat. Een groene ring markeert een doorlaat. Een oranje stippelring geeft aan dat de locatie nog niet wordt toegepast.
+
+Bewaar de lijsten onderaan met **Doelen bewaren…** of **Inlaten en doorlaten bewaren…**. Beide knoppen schrijven een GeoPackage. Typ de naam van een doel direct in de lijst. Elke doelrij heeft een eigen prullenbak. Bij het laden bepaalt de analyse de afgaande takken opnieuw voor de gekozen run. Dat geldt ook voor een eerder opgeslagen inlaat met een enkele takkeuze.
+
+### Dezelfde analyse in de terminal uitvoeren
+
+```powershell
+pixi run --locked afwateringseenheden --bestaande-run "data/processed_data/afwateringseenheden/waterschap_38/aa-en-maas-metbgtduikers" --bovenstrooms-gebied doelen.gpkg --analyse-uitvoer bovenstrooms.gpkg
+```
+
+Gebruik de doelenlaag uit de Run Maker of maak in QGIS een laag `doelen` met per doel een `doel_id`, puntgeometrie en de gekozen `segment_id` uit dezelfde run. Zet `heel_segment` op `true` om de benedenstroomse doelcel en de bijdragen van het hele segment te gebruiken. Voeg voor de optionele puntenlaag `kunstwerkclassificaties` de optie `--kunstwerkclassificaties classificaties.gpkg` toe. Gebruik een nieuw uitvoerpad voor elke berekening.
+
+### Het resultaat in QGIS openen
+
+| Laag | Betekenis |
+| --- | --- |
+| `afvoergebied` | Potentieel bovenstrooms afvoergebied per `doel_id`. |
+| `waterlopen` | Waterloopdelen die via een toegestane route aan het doel bijdragen. |
+| `bijdragen` | De bijdragende vlakdelen met hun bronsegment. |
+| `doelcellen` | Cellen waarmee de berekening het doel begrenst. |
+| `dekkingsgrens` | Locaties waar een bijdragende route de beschikbare dekking raakt. Controleer daar of het gebied mogelijk onvolledig is. |
+
 <span id="signaalkaart-beoordelen"></span>
 
 **Signaalkaart.** Leg `signaalkaart.gpkg` over de afwateringseenheden. Beoordeel bij elke gemarkeerde BGT-duiker of er een verbinding in het watersysteem ontbreekt. De velden `id` en `bronhouder` verwijzen naar het BGT-object.

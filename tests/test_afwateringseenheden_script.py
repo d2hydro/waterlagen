@@ -495,3 +495,112 @@ def test_production_validates_dem_method_before_heavy_work(monkeypatch, method):
     )
     with pytest.raises(ValueError, match="nearest, bilinear"):
         production.main(dem_resampling=method)
+
+
+def test_pcraster_productie_schrijft_classificaties_voor_analyse(tmp_path, monkeypatch):
+    pytest.importorskip("pcraster")
+    from waterlagen.afwateringseenheden.upstream import analyze
+
+    store = DataStore(data_dir=tmp_path, _env_file=None)
+    area = ProductionArea("waterschap_38", box(2, 2, 46, 22), "EPSG:28992")
+    hydamo = store.hydamo_dir / "hydamo.gpkg"
+    rws = store.hydamo_dir / "rws_hydamo.gpkg"
+    hydro = gpd.GeoDataFrame(
+        {
+            "categorieoppwaterlichaam": ["primair", "primair"],
+            "nen3610id": ["NL.WBHCODE.38.A", "NL.WBHCODE.38.B"],
+        },
+        geometry=[
+            LineString([(3, 11), (11, 11)]),
+            LineString([(11, 11), (19, 11)]),
+        ],
+        crs=area.crs,
+    )
+    hydro.to_file(hydamo, layer="hydroobject")
+    stuw = gpd.GeoDataFrame(
+        {"nen3610id": ["NL.WBHCODE.38.Stuw.1"], "code": ["S1"]},
+        geometry=[Point(11, 11)],
+        crs=area.crs,
+    )
+    stuw.to_file(hydamo, layer="stuw")
+    for layer in ("gemaal", "duikersifonhevel"):
+        stuw.iloc[:0].to_file(hydamo, layer=layer)
+    hydro.iloc[:0].to_file(rws, layer="hydroobject")
+
+    classifications = tmp_path / "classificaties.gpkg"
+    stuw.assign(functie=" iNLAAT ").to_file(classifications, layer="kunstwerken")
+    boundary = tmp_path / "landsgrens.gpkg"
+    gpd.GeoDataFrame(geometry=[box(-8, -8, 56, 56)], crs=area.crs).to_file(
+        boundary, layer="landgebied"
+    )
+    bgt = tmp_path / "bgt.gpkg"
+    gpd.GeoDataFrame(
+        {"gml_id": [], "identificatie.lokaalID": []}, geometry=[], crs=area.crs
+    ).to_file(bgt, layer="bgt_duiker")
+    elevation = tmp_path / "ahn.tif"
+    with rasterio.open(
+        elevation,
+        "w",
+        driver="GTiff",
+        width=32,
+        height=32,
+        count=1,
+        dtype="float32",
+        crs=area.crs,
+        transform=rasterio.transform.from_origin(-8, 56, 2, 2),
+    ) as raster:
+        raster.write(np.full((32, 32), 10, dtype="float32"), 1)
+
+    monkeypatch.setattr(production, "ensure_land_boundary", lambda *_: boundary)
+    monkeypatch.setattr(production, "prepare_bgt_signal_source", lambda *_, **kw: bgt)
+    monkeypatch.setattr(production, "prepare_ahn", lambda *_: elevation)
+    monkeypatch.setattr(production, "DEFAULT_TILE_SIZE_M", 24)
+    geometry = production._calculation_geometry
+    calculate = production.calculate_afwateringseenheden_tiles
+
+    # Keep both the prepared context and real raster calculation within 32 cells.
+    monkeypatch.setattr(
+        production,
+        "_calculation_geometry",
+        lambda tile, **kw: geometry(tile, tile_buffer_m=4),
+    )
+
+    def small_tiles(*args, **kwargs):
+        kwargs["tile_buffer_m"] = 4
+        return calculate(*args, **kwargs)
+
+    monkeypatch.setattr(production, "calculate_afwateringseenheden_tiles", small_tiles)
+    output = production.main(
+        store,
+        area=area,
+        workers=1,
+        run_id="pcraster",
+        offline=True,
+        inlaten_doorlaten=classifications,
+        classificatielaag="kunstwerken",
+        classificatieveld="functie",
+    )
+
+    run = output.parent
+    manifest = json.loads((run / "run.json").read_text(encoding="utf-8"))
+    assert manifest["status"] == "complete"
+    assert len(manifest["tegels_zonder_doelcellen"]) == 1
+    assert manifest["kunstwerkclassificaties"]["geblokkeerde_passages"] == 1
+    snapshot = run / manifest["kunstwerkclassificaties"]["bestand"]
+    assessed = gpd.read_file(snapshot, layer="kunstwerkclassificaties")
+    assert assessed.classificatie.tolist() == ["Inlaat"]
+    [[upstream, downstream]] = json.loads(assessed.passages.iloc[0])
+
+    goals = tmp_path / "doelen.gpkg"
+    gpd.GeoDataFrame(
+        {"doel_id": ["beneden"], "segment_id": [downstream]},
+        geometry=[None],
+        crs=area.crs,
+    ).to_file(goals, layer="doelen")
+    inherited = analyze(run, goals)
+    open_network = analyze(run, goals, inherit_classifications=False)
+    assert set(gpd.read_file(inherited, layer="waterlopen").segment_id) == {downstream}
+    assert set(gpd.read_file(open_network, layer="waterlopen").segment_id) == {
+        upstream,
+        downstream,
+    }

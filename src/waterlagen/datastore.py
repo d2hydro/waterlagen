@@ -99,7 +99,7 @@ class DataStore(BaseSettings):
             defaults.setdefault("DATA_DIR", "./data")
             for name, raw in resolve_profile_values(raw_values, defaults).items():
                 key = name.lower()
-                if key in type(self).model_fields and key != "ahn_download_dir" and raw:
+                if key in type(self).model_fields and raw:
                     paths[key] = profile_path(config, raw)
         # Explicitly selected profiles supply their own paths, also in child processes.
         if not explicit:
@@ -133,6 +133,11 @@ class DataStore(BaseSettings):
         """Return the default VRT path for a generation's standard DTM product."""
         directory = self.ahn_tiles(version)
         return directory / f"{directory.name}.vrt"
+
+    @property
+    def ahn_download_directory(self) -> Path:
+        """Geef de map voor lokale kopieën van ontbrekende AHN-tegels."""
+        return self.ahn_download_dir or self.source_data_dir / "ahn_downloads"
 
     def ahn_cache(self) -> Path:
         """Return the local folder for AHN indexes, publication lists and copies.

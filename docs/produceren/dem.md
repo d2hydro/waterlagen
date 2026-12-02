@@ -20,7 +20,7 @@ DEM gebruikt het landgebruik voor de tegelindeling en de ligging van gebouwen. K
 Kies onder **DEM → Laagopties → Hoogtebron**:
 
 - **Nieuwste beschikbare AHN** (`--ahn-version latest`) gebruikt de [nieuwste versie per kilometerblad](../bewerkte-lagen/dem.md#werkwijze). De productie stopt als een blad voor het rekengebied of de zoekruimte in alle drie versies ontbreekt.
-- **Vaste AHN-versie** (`--ahn-version 4`, `5` of `6`). Klik op **Controleer dekking** om te zien hoeveel bladen beschikbaar zijn en welke ontbreken. Sla het script op om de getoonde dekking te accepteren en bewaar `ahn-dekking-*.json` naast het script. Meldt de productie een nieuw ontbrekend blad, open dan hetzelfde script via **Run laden…**, controleer opnieuw en sla het script opnieuw op.
+- **Vaste AHN-versie** (`--ahn-version 4`, `5` of `6`). Klik op **Controleer dekking** om te zien hoeveel bladen beschikbaar zijn en welke ontbreken. Sla het script op om de getoonde dekking te accepteren en bewaar `ahn-dekking-*.json` naast het script. Meldt de productie een nieuw ontbrekend blad, open dan hetzelfde script via **Bestaande run laden…**, controleer opnieuw en sla het script opnieuw op.
 - **Eigen DTM (.vrt)**. Gebruik één rasterband met hoogtes in meters boven NAP en hetzelfde coördinatenstelsel, dezelfde celgrootte en celuitlijning als het landgebruik. Zorg voor dekking van de volledige tegels en de zoekruimte eromheen.
 
 **Controleer dekking** vraagt online de actuele publicatielijst op. Een gewone productie ververst de lijst na 24 uur. Met **Offline werken** of bij een storing gebruikt de productie de laatst geldige lijst.
@@ -33,7 +33,7 @@ Open `dem_float.tif` voor hoogtes direct in meters. `dem.tif` bevat dezelfde hoo
 
 ## Controleren en hervatten
 
-- Klik na een AHN-run bij de runnaam op **AHN-resultaat bekijken** of open `ahn_overzicht.html` in de runmap. Het overzicht toont voor het gekozen gebied het percentage cellen per AHN-versie en zonder bronhoogte. Open `ahn_versie.tif` voor de [bronversie per cel](../bewerkte-lagen/dem.md#bronnen).
+- Klik na een AHN-run in de **Laagopties** van DEM op **AHN-resultaat bekijken** of open `ahn_overzicht.html` in de runmap. Het overzicht toont voor het gekozen gebied het percentage cellen per AHN-versie en zonder bronhoogte. Open `ahn_versie.tif` voor de [bronversie per cel](../bewerkte-lagen/dem.md#bronnen).
 - Bekijk `dem_bron.tif` om te zien of een hoogte uit het terreinmodel, interpolatie of een gebouwschatting komt.
 - Bekijk `nodata.gpkg` voor ontbrekende terrein- en gebouwhoogtes. In `dem_coverage.json` staat hoeveel cellen in het **eindraster** leeg zijn. Een afgeronde productie kan gaten bevatten.
 - Hervat met dezelfde runnaam, invoer en rekeninstellingen. Het aantal workers mag wijzigen. Gebruik een nieuwe runnaam voor een oude run met een andere AHN-selectiemethode.

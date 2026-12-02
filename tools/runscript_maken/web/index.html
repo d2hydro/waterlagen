@@ -6,6 +6,7 @@
     <title>Waterlagen · Run maken</title>
     <link rel="icon" href="favicon.png" />
     <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" href="upstream.css" />
   </head>
   <body>
     <div id="loading">
@@ -18,15 +19,20 @@
         <img alt="Waterlagen" id="rm-logo" />
         <div>
           <div class="brand">WATERLAGEN</div>
-          <h1>Run maken</h1>
+          <h1>Runmaker</h1>
         </div>
-        <div class="tools">
-          <button id="rm-load">Run laden…</button>
-          <button id="rm-update">Code bijwerken</button>
+        <div class="tools" id="rm-header-tools">
+          <button type="button" id="rm-update">Code bijwerken</button>
         </div>
+        <div class="tools" id="rm-analysis-tools" hidden></div>
       </header>
-      <div class="workspace">
+      <nav class="workspace-tabs" role="tablist" aria-label="Runmaker">
+        <button id="tab-production" type="button" role="tab" aria-selected="true" aria-controls="production-panel">Basislagen maken</button>
+        <a id="tab-upstream" href="upstream.html" role="tab" aria-selected="false" aria-controls="upstream-panel" tabindex="-1">Bovenstrooms gebied berekenen</a>
+      </nav>
+      <div class="workspace" id="production-panel" role="tabpanel" aria-labelledby="tab-production">
         <section class="area-setup" aria-labelledby="rm-area-title">
+          <button type="button" id="rm-load">Bestaande run laden…</button>
           <div class="settings-group area-box">
             <h2 id="rm-area-title">Welk gebied wil je gebruiken?</h2>
             <div class="area-choices" role="radiogroup" aria-labelledby="rm-area-title">
@@ -189,21 +195,6 @@
                 <div class="run-field">
                   <div class="run-caption"><label for="rm-run-name">Runnaam</label><button class="info" type="button" aria-label="Uitleg over runnaam" aria-controls="rm-run-name-help" aria-expanded="false"></button></div>
                   <input id="rm-run-name" type="text" value="" />
-                  <div class="results-folder">
-                    <button id="rm-output-browse" type="button">Resultatenmap kiezen…</button>
-                    <button id="rm-output-reset" type="button" hidden>Standaard herstellen</button>
-                    <details><summary>Gedeelde AHN-bron gebruiken</summary>
-                      <button id="rm-download-browse" type="button">Lokale downloads toestaan…</button>
-                      <button id="rm-download-reset" type="button" hidden>Toestemming intrekken</button>
-                      <output id="rm-download-path"></output>
-                    </details>
-                    <button id="rm-ahn-result" type="button">AHN-resultaat bekijken</button>
-                    <output id="rm-output-path" aria-label="Resultatenmap"></output>
-                    <div id="rm-ahn-result-notice" hidden>
-                      <span id="rm-ahn-result-error" role="alert"></span>
-                      <button id="rm-ahn-result-dismiss" type="button" aria-label="Melding sluiten">Sluiten</button>
-                    </div>
-                  </div>
                   <p id="rm-run-name-help" hidden>De naam van de uitvoermap voor deze run. Gebruik dezelfde naam om een bestaande run te hervatten.</p>
                 </div>
                 <div class="run-field">
@@ -218,17 +209,7 @@
                   </select></label
                 >
               </div>
-              <div class="checks">
-                <label><input id="rm-offline" type="checkbox" /> Offline werken</label>
-                <div class="run-field">
-                  <div class="run-caption"><label><input id="rm-refresh" type="checkbox" /> Bronnen opnieuw ophalen</label><button class="info" type="button" aria-label="Uitleg over bronnen opnieuw ophalen" aria-controls="rm-refresh-help" aria-expanded="false"></button></div>
-                  <p id="rm-refresh-help" hidden>Haal de brongegevens opnieuw op voor een nieuwe run. Dit kan extra downloadtijd kosten.</p>
-                </div>
-                <div class="run-field">
-                  <div class="run-caption"><label><input id="rm-debug" type="checkbox" /> Debug-optie</label><button class="info" type="button" aria-label="Uitleg over de debug-optie" aria-controls="rm-debug-help" aria-expanded="false"></button></div>
-                  <p id="rm-debug-help" hidden>Schrijf extra details naar het productielog om de oorzaak van een fout te achterhalen.</p>
-                </div>
-              </div>
+              <button id="rm-run-options" type="button" aria-controls="rm-run-details" aria-expanded="false">Meer runinstellingen</button>
             </section>
           </div>
           <footer class="footer">
@@ -237,7 +218,42 @@
             ><button class="primary" id="rm-start">Opslaan en starten</button>
           </footer>
         </section>
+        <section class="extra-panel" id="rm-run-details" role="dialog" aria-labelledby="rm-run-details-title" hidden>
+          <header>
+            <h3 id="rm-run-details-title">Meer runinstellingen</h3>
+            <button type="button" id="rm-run-details-close" aria-label="Runinstellingen sluiten">×</button>
+          </header>
+          <div class="extra-fields">
+            <div class="results-folder option-wide">
+              <button id="rm-output-browse" type="button">Resultatenmap kiezen…</button>
+              <button id="rm-output-reset" type="button" hidden>Standaard herstellen</button>
+              <output id="rm-output-path" aria-label="Resultatenmap"></output>
+            </div>
+            <div class="checks option-wide">
+              <label><input id="rm-offline" type="checkbox" /> Offline werken</label>
+              <div class="run-field">
+                <div class="run-caption"><label><input id="rm-refresh" type="checkbox" /> Bronnen opnieuw ophalen</label><button class="info" type="button" aria-label="Uitleg over bronnen opnieuw ophalen" aria-controls="rm-refresh-help" aria-expanded="false"></button></div>
+                <p id="rm-refresh-help" hidden>Haal de brongegevens opnieuw op voor een nieuwe run. Dit kan extra downloadtijd kosten.</p>
+              </div>
+              <div class="run-field">
+                <div class="run-caption"><label><input id="rm-debug" type="checkbox" /> Debug-optie</label><button class="info" type="button" aria-label="Uitleg over de debug-optie" aria-controls="rm-debug-help" aria-expanded="false"></button></div>
+                <p id="rm-debug-help" hidden>Schrijf extra details naar het productielog om de oorzaak van een fout te achterhalen.</p>
+              </div>
+            </div>
+          </div>
+        </section>
+        <div class="toast" id="rm-message" aria-live="polite" hidden></div>
+        <template id="rm-ahn-result-controls">
+          <div class="option-wide">
+            <button id="rm-ahn-result" type="button">AHN-resultaat bekijken</button>
+            <div id="rm-ahn-result-notice" hidden>
+              <span id="rm-ahn-result-error" role="alert"></span>
+              <button id="rm-ahn-result-dismiss" type="button" aria-label="Melding sluiten">Sluiten</button>
+            </div>
+          </div>
+        </template>
       </div>
+      <div id="upstream-panel" role="tabpanel" aria-labelledby="tab-upstream" hidden></div>
       <dialog id="rm-script-preview" aria-labelledby="rm-script-title">
         <section>
           <header>
@@ -247,9 +263,9 @@
           <pre tabindex="0" aria-label="Pixi-commando's"></pre>
         </section>
       </dialog>
-      <div class="toast" id="rm-message" aria-live="polite" hidden></div>
     </div>
     <script src="d3.min.js"></script>
     <script type="module" src="app.js"></script>
+    <script type="module" src="workspace_tabs.js"></script>
   </body>
 </html>

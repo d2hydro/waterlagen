@@ -8,10 +8,12 @@ editorial_status: ai
 
 ## Een productie starten
 
-1. Dubbelklik op **run-maken.bat**. Controleer de getoonde **datastore** of klik op **Datastore openen…**. Klik op **Runmaker openen**.
-2. Kies het gebied en vink de gewenste kaartlagen aan.
-3. Vul de **Runnaam** in. Kies zo nodig een andere uitvoermap met **Resultatenmap kiezen…**.
+1. Dubbelklik op **run-maken.bat**. Controleer de datastore en klik op **Runmaker openen**. Gebruik zo nodig **Andere kiezen…** of klap **Mappen en bestanden** open.
+2. Kies het gebied en vink de gewenste kaartlagen aan. Gebruik **Bestaande run laden…** als je een opgeslagen run wilt aanpassen.
+3. Vul de **Runnaam** in. Gebruik zo nodig **Resultatenmap kiezen…** onder **Meer runinstellingen**.
 4. Klik op **Opslaan en starten**. Kies **Alleen opslaan** om het `.bat`-bestand later te starten.
+
+De Runmaker onthoudt per bestands- of mapkeuze de laatst gekozen map, ook na een herstart. Als de huidige run al een resultatenmap heeft, opent de mapkeuze daar.
 
 Vanuit de terminal: voer `pixi run --locked run-maken` uit in de projectmap en laat de terminal open.
 

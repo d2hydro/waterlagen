@@ -1,0 +1,414 @@
+"""Link optional intake classifications to directed passages in one production."""
+
+import json
+from hashlib import file_digest
+from pathlib import Path
+
+import geopandas as gpd
+import pandas as pd
+from shapely.geometry import Point
+from shapely.ops import nearest_points
+
+from .classificatiebron import BASIS_BESTAND, CLASS_LAYER, lees_classificaties, normaliseer_klassen
+from .objects import read_puntobjecten
+from .upstream_network import CompletedRun
+from .upstream_source_check import nearest_reference
+
+
+def structures(run: CompletedRun) -> gpd.GeoDataFrame:
+    """Load the selected authorities' source objects, including unconnected objects."""
+    params = run.metadata["parameters"]
+    codes = str(params.get("waterbeheercode") or "").split(",")
+    codes = [v.strip() for v in codes if v.strip()]
+    own = params.get("eigen_hydamo")
+    source = run.metadata.get("inputs", {}).get("hydamo", {}).get("path")
+    frames = []
+    for path, replacement in ((source, False), (own, True)):
+        if not path or (
+            not replacement and own and not params.get("overige_waterschappen")
+        ):
+            continue
+        if not Path(path).is_file():
+            raise ValueError(f"HyDAMO-bron van de run ontbreekt: {path}")
+        frame = read_puntobjecten(
+            Path(path),
+            spatial_selection=run.coverage,
+            spatial_selection_crs=run.network.crs,
+            waterbeheercodes=codes
+            if replacement or not params.get("overige_waterschappen")
+            else None,
+        )
+        if not replacement and own:
+            frame = frame[~frame.waterbeheercode.isin(codes)]
+        frames.append(frame)
+    if frames:
+        frame = gpd.GeoDataFrame(
+            pd.concat(frames, ignore_index=True), crs=frames[0].crs
+        )
+        frame = frame.rename(
+            columns={"objecttype": "kunstwerktype", "code": "kunstwerkcode"}
+        ).to_crs(run.network.crs)
+    else:
+        frame = gpd.GeoDataFrame(geometry=[], crs=run.network.crs)
+    fields = [
+        "waterbeheercode",
+        "kunstwerktype",
+        "kunstwerkcode",
+        "nen3610id",
+        "naam",
+        "geometry",
+    ]
+    return frame.reindex(columns=fields)
+
+
+def _value(row: pd.Series, key: str) -> str:
+    value = row.get(key)
+    return "" if pd.isna(value) else str(value).strip()
+
+
+def _confirmed(row: pd.Series, field: str) -> bool:
+    return _value(row, field).lower() in {"true", "1", "1.0"}
+
+
+def _connections(run: CompletedRun, point: Point) -> gpd.GeoDataFrame:
+    rows = run.network.connections
+    nearby = rows.sindex.query(point.buffer(run.tolerance), predicate="intersects")
+    return rows.iloc[nearby]
+
+
+def _at_object(rows: gpd.GeoDataFrame, obj: pd.Series) -> gpd.GeoDataFrame:
+    nen = _value(obj, "nen3610id")
+    kind = _value(obj, "kunstwerktype").lower()
+    if nen:
+        key = kind + ":" + nen.removeprefix("NL.WBHCODE.")
+        return rows.loc[rows.kunstwerk_bron_id.eq(key)]
+    return rows.loc[
+        rows.objecttype.eq(kind)
+        & rows.kunstwerk_code.eq(_value(obj, "kunstwerkcode"))
+        & rows.kunstwerk_waterbeheercode.eq(_value(obj, "waterbeheercode"))
+    ]
+
+
+def _missing_object_reason(
+    objects: gpd.GeoDataFrame,
+    point: Point,
+    kind: str,
+    code: str,
+    authority: str,
+    nen: str,
+    radius: str,
+    describe_missing: bool,
+) -> str:
+    label = kind or "stuw of gemaal"
+    qualifier = " met dit HyDAMO-ID" if nen else ""
+    reason = (
+        f"Geen HyDAMO-{label}{qualifier} binnen {radius} m." if describe_missing else ""
+    )
+    field, value = ("nen3610id", nen) if nen else ("kunstwerkcode", code)
+    if value:
+        matches = objects[
+            objects[field].astype("string").str.casefold().eq(value.casefold())
+        ]
+        if kind:
+            matches = matches[matches.kunstwerktype.str.casefold().eq(kind)]
+        if authority:
+            matches = matches[matches.waterbeheercode.astype("string").eq(authority)]
+        if len(matches) == 1:
+            obj = matches.iloc[0]
+            distance = obj.geometry.distance(point)
+            if distance > 0:
+                name = f"{obj.kunstwerktype} {_value(obj, 'kunstwerkcode')}".strip()
+                reason += (
+                    f" {name[0].upper()}{name[1:]} ligt {distance:.0f} m verderop."
+                )
+    return reason.strip()
+
+
+def incoming_segments(run: CompletedRun, obj: pd.Series) -> list[int]:
+    """Get incoming ends of confirmed object nodes, also at terminal pump nodes."""
+    rows = _at_object(_connections(run, obj.geometry), obj)
+    result = set()
+    for row in rows.itertuples():
+        for identifier in (row.van_segment, row.naar_segment):
+            line = run.network.segments.at[identifier, "geometry"]
+            if Point(line.coords[-1]).distance(row.geometry) <= Point(
+                line.coords[0]
+            ).distance(row.geometry):
+                result.add(int(identifier))
+    return sorted(result)
+
+
+def assess(
+    run: CompletedRun, points: gpd.GeoDataFrame, objects: gpd.GeoDataFrame | None = None
+) -> tuple[gpd.GeoDataFrame, set[tuple[int, int]]]:
+    """Link the points and close every directly connected outlet at each intake."""
+    if points.crs is None or "classificatie" not in points:
+        raise ValueError("Puntenlaag vereist een CRS en het veld classificatie.")
+    frame = points.to_crs(run.network.crs).copy()
+    if not frame.geometry.geom_type.eq("Point").all() or frame.geometry.is_empty.any():
+        raise ValueError("Elke classificatie vereist een puntlocatie.")
+    normaliseer_klassen(frame, "classificatie")
+    if objects is None:
+        objects = structures(run)
+    closed_by_edge: dict[tuple[int, int], bool] = {}
+    radius = f"{run.tolerance:.2f}".replace(".", ",")
+    for index, row in frame.iterrows():
+        if not row.classificatie:
+            frame.at[index, "beoordelingsreden"] = row.klasse_opmerking
+            frame.at[index, "bronmelding"] = ""
+            frame.at[index, "koppelstatus"] = "overgeslagen"
+            frame.at[index, "kandidaten"] = "[]"
+            frame.at[index, "passages"] = "[]"
+            frame.at[index, "bronrun"] = run.identity
+            continue
+        near = objects.iloc[
+            objects.sindex.query(
+                row.geometry, predicate="dwithin", distance=run.tolerance
+            )
+        ]
+        local_objects = near
+        kind, code, authority, nen = (
+            _value(row, k)
+            for k in ("kunstwerktype", "kunstwerkcode", "waterbeheercode", "nen3610id")
+        )
+        kind = (kind or _value(row, "bron_type")).casefold()
+        generic = kind in {"", "punt", "regelmiddel"}
+        if kind == "gemaal beheerregister":
+            kind = "gemaal"
+        elif kind in {"duiker", "sifon", "hevel", "duikersifonhevel"}:
+            kind = "duiker/sifon/hevel"
+        for field, value in (
+            ("kunstwerktype", kind),
+            ("waterbeheercode", authority),
+            ("nen3610id", nen),
+        ):
+            if value:
+                near = near.loc[
+                    near[field].astype(str).str.casefold().eq(value.casefold())
+                ]
+        source = _value(row, "koppelbron")
+        selected_id = nen if source == "HyDAMO" else _value(row, "bgt_id")
+        evidence, unavailable = {}, []
+        selected = None
+        ambiguous = False
+        if generic or near.empty or source:
+            match_reference = not source and kind not in {"stuw", "gemaal"}
+            evidence, unavailable = nearest_reference(
+                run, row.geometry, local_objects, source or ("HyDAMO" if nen else ""),
+                selected_id or nen, source_code=code if match_reference else "",
+                hydamo_kind=kind if match_reference and not generic else "",
+            )
+            if match_reference:
+                reference = evidence.get("HyDAMO")
+                if (
+                    reference and (generic or reference.kind == kind)
+                    and (not nen or reference.identifier == nen)
+                ):
+                    ambiguous = reference.ambiguous
+                    if not ambiguous and pd.notna(reference.identifier) and reference.identifier:
+                        selected = reference
+                        source = "HyDAMO"
+                        if not _value(row, "bron_kunstwerkcode"):
+                            frame.at[index, "bron_kunstwerkcode"] = code or None
+                        if not _value(row, "bron_type"):
+                            frame.at[index, "bron_type"] = _value(row, "kunstwerktype") or None
+                        frame.at[index, "koppelbron"] = source
+                        frame.at[index, "kunstwerktype"] = selected.kind
+                        frame.at[index, "kunstwerkcode"] = selected.code
+                        frame.at[index, "nen3610id"] = selected.identifier
+            else:
+                reference = evidence.get(source)
+                if reference and selected_id and reference.identifier == selected_id:
+                    selected = reference
+        if selected and source == "HyDAMO":
+            near = local_objects.loc[local_objects.nen3610id.eq(selected.identifier)]
+        identified = len(near) == 1 and not ambiguous and (
+            not source or source == "HyDAMO" and selected is not None
+        )
+        point = near.iloc[0].geometry if identified else row.geometry
+        if selected:
+            point = nearest_points(row.geometry, selected.geometry)[1]
+        nearby_rows = _connections(run, point)
+        linked = (
+            _at_object(nearby_rows, near.iloc[0])
+            if identified
+            else nearby_rows.iloc[0:0]
+        )
+        if selected and linked.empty:
+            # At a line or polygon use the node on the chosen structure when available.
+            on_structure = nearby_rows.geometry.distance(selected.geometry).le(1e-6)
+            if on_structure.any():
+                nearby_rows = nearby_rows.loc[on_structure]
+        sites = set()
+        object_ends = set()
+        for connection in (linked if not linked.empty else nearby_rows).itertuples():
+            end = (connection.geometry.x, connection.geometry.y, connection.van_segment)
+            if not linked.empty or connection.geometry.distance(point) <= 1e-6:
+                object_ends.add(end)
+            passages = run.network.passages_at_end[end]
+            if passages:
+                sites.add(passages)
+        candidates = set().union(*sites)
+        manual = not source and _confirmed(row, "bevestigd")
+        location_only = not (nen or code or kind or ambiguous)
+        network_candidates = candidates
+        # A structure node can group endpoints metres apart. Prefer outlets
+        # starting at the structure itself, allowing only coordinate round-off.
+        downstream_segments = {target for _, target in candidates}
+        touching = {
+            target
+            for target in downstream_segments
+            if Point(run.network.segments.at[target, "geometry"].coords[0]).distance(
+                point
+            )
+            <= 1e-6
+        }
+        if touching:
+            candidates = {edge for edge in candidates if edge[1] in touching}
+            downstream_segments = touching
+        active: set[tuple[int, int]] = set()
+        requested = set()
+        if manual and _value(row, "bronrun") == run.identity:
+            requested = {
+                (int(source), int(target))
+                for source, target in json.loads(_value(row, "passages") or "[]")
+            }
+        if row.classificatie == "Inlaat":
+            # A saved branch selection may identify the site, but never limits
+            # the outlets closed at that site. Recompute from the current run.
+            possible_sites = [
+                edges & candidates for edges in sites if edges & candidates
+            ]
+            if len(possible_sites) > 1 and requested:
+                possible_sites = [
+                    edges for edges in possible_sites if requested <= edges
+                ]
+            if len(possible_sites) == 1:
+                site = possible_sites[0]
+                known_site = (
+                    selected is not None
+                    or not linked.empty
+                    or (not source and location_only and len(near) <= 1)
+                    or (identified and bool(touching))
+                )
+                if known_site or (requested and requested <= site):
+                    active = set(site)
+        elif requested and requested <= network_candidates:
+            active = requested
+            candidates = candidates | requested
+        elif (
+            not manual
+            and (selected is not None or not source and (not linked.empty or location_only))
+            and len(downstream_segments) == 1
+        ):
+            active = candidates.copy()
+        source_note = ""
+        if near.empty and not evidence and (not active or not generic):
+            if not run.coverage.covers(row.geometry):
+                source_note = "Het punt ligt buiten de dekking van deze run."
+            elif len(unavailable) == 2:
+                source_note = "HyDAMO en BGT konden niet volledig worden gecontroleerd."
+            elif unavailable:
+                checked = "HyDAMO" if "BGT" in unavailable else "BGT"
+                source_note = (
+                    f"Geen {checked}-kunstwerk binnen {radius} m gevonden. "
+                    f"{unavailable[0]} niet volledig gecontroleerd."
+                )
+            else:
+                source_note = f"Geen kunstwerk binnen {radius} m gevonden in HyDAMO of BGT."
+        reason = ""
+        if not active:
+            if source and selected is None:
+                reason = "Het gekozen object met dit ID is niet meer bij het bronpunt gevonden."
+            elif ambiguous:
+                reason = "Meerdere HyDAMO-kunstwerken liggen even dicht bij dit punt."
+            elif generic and not nen and not selected and source_note:
+                reason = ""
+            elif near.empty and not generic and not selected:
+                reason = _missing_object_reason(
+                    objects,
+                    row.geometry,
+                    kind,
+                    code,
+                    authority,
+                    nen,
+                    radius,
+                    not source_note,
+                )
+            elif len(near) > 1:
+                reason = f"{len(near)} passende HyDAMO-kunstwerken binnen {radius} m."
+            elif nearby_rows.empty:
+                reason = f"Binnen {radius} m is geen knooppunt waar waterloopsegmenten op elkaar aansluiten."
+            elif not candidates and object_ends and object_ends <= run.network.divide_ends:
+                reason = "Dit punt ligt op een waterscheiding. De waterlopen stromen hier volgens de kaart uit elkaar."
+            elif not candidates:
+                reason = "Hier is geen doorgaande afvoerverbinding."
+            elif identified and linked.empty and not touching:
+                obj = near.iloc[0]
+                name = f"{obj.kunstwerktype} {_value(obj, 'kunstwerkcode')}".strip()
+                reason = f"De waterloopverbinding bij dit punt vermeldt {name} niet."
+            elif len(sites) > 1:
+                reason = f"Bij dit punt liggen {len(sites)} verschillende netwerkknooppunten."
+            elif generic and not selected and not location_only and evidence:
+                reason = "Koppel dit punt aan het gevonden kunstwerk."
+            elif manual:
+                reason = "De opgeslagen passage is op dit punt niet teruggevonden."
+            else:
+                reason = "Op dit knooppunt beginnen meerdere afgaande waterlopen."
+        frame.at[index, "bronmelding"] = source_note
+        for source in ("HyDAMO", "BGT"):
+            item = evidence.get(source)
+            prefix = source.lower()
+            frame.at[index, prefix + "_id_nabij"] = item.identifier if item else None
+            frame.at[index, prefix + "_type_nabij"] = item.kind if item else None
+            frame.at[index, prefix + "_code_nabij"] = item.code if item else None
+            frame.at[index, prefix + "_afstand_m"] = item.distance if item else None
+        closed = row.classificatie == "Inlaat"
+        for edge in active:
+            if edge in closed_by_edge and closed_by_edge[edge] != closed:
+                raise ValueError(
+                    f"Tegenstrijdige klassen voor passage {edge[0]} → {edge[1]}."
+                )
+            closed_by_edge[edge] = closed
+        frame.at[index, "kandidaten"] = json.dumps(sorted(candidates))
+        frame.at[index, "passages"] = json.dumps(sorted(active))
+        frame.at[index, "bronrun"] = run.identity
+        status = "gekoppeld"
+        if not active:
+            status = "te beoordelen" if row.classificatie == "Inlaat" else "ongekoppeld"
+        frame.at[index, "koppelstatus"] = status
+        frame.at[index, "beoordelingsreden"] = reason
+        if identified and (
+            not location_only or not linked.empty or active and touching
+        ):
+            frame.at[index, "nen3610id"] = near.iloc[0].nen3610id
+    return frame, {edge for edge, closed in closed_by_edge.items() if closed}
+
+
+def basisclassificaties(
+    run: CompletedRun, objects: gpd.GeoDataFrame | None = None
+) -> tuple[gpd.GeoDataFrame | None, set[tuple[int, int]]]:
+    """Lees de vastgelegde afvoerbeslissingen uit de geopende basisrun."""
+    info = run.metadata.get("kunstwerkclassificaties")
+    if info is None:
+        return None, set()
+    if info.get("bestand") != BASIS_BESTAND or info.get("laag") != CLASS_LAYER:
+        raise ValueError("Ongeldige verwijzing naar inlaten en doorlaten in run.json.")
+    path = run.path / BASIS_BESTAND
+    if not path.is_file():
+        raise ValueError(f"Het bestand met inlaten en doorlaten van de basisrun ontbreekt: {path}")
+    if info.get("sha256"):
+        with path.open("rb") as stream:
+            if file_digest(stream, "sha256").hexdigest() != info["sha256"]:
+                raise ValueError(f"De inlaten en doorlaten van de basisrun zijn gewijzigd: {path}")
+    points = lees_classificaties(path, CLASS_LAYER, "classificatie")
+    evaluated = {"bronrun", "passages", "koppelstatus"} <= set(points)
+    if not evaluated or not points.bronrun.eq(run.identity).all():
+        return assess(run, points, objects)
+    inlets = points.classificatie.eq("Inlaat") & points.koppelstatus.eq("gekoppeld")
+    blocked = {
+        (int(source), int(target))
+        for passages in points.loc[inlets, "passages"]
+        for source, target in json.loads(passages)
+    }
+    return points.to_crs(run.network.crs), blocked

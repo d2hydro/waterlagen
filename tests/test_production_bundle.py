@@ -120,6 +120,16 @@ def test_bundle_is_standalone_and_contains_only_public_inputs(
             *builder.RUNSCRIPT_FILES,
             *(f"scripts/{name}" for name in builder.PRODUCTION_SCRIPTS),
         }
+        # The installed Runmaker must be able to load both tabs and their imports.
+        assert {
+            "tools/runscript_maken/upstream_map.py",
+            "tools/runscript_maken/web/classification_options.js",
+            "tools/runscript_maken/web/file_icon.js",
+            "tools/runscript_maken/web/upstream.css",
+            "tools/runscript_maken/web/upstream.html",
+            "tools/runscript_maken/web/upstream.js",
+            "tools/runscript_maken/web/workspace_tabs.js",
+        } <= members
         template = "docs/reference/voorbeelden/brandlagen.toml"
         assert archive.read(template) == (repository / template).read_bytes()
         assert archive.read(".datastore") == b"DATA_DIR=./data\n"

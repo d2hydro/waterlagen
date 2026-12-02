@@ -7,6 +7,7 @@ import os
 import re
 import subprocess
 import sys
+import tomllib
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -184,7 +185,7 @@ def _existing_layers(options: RunSettings) -> tuple[str, ...]:
     )
 
 
-def _window_commands(options: RunSettings) -> list[str]:
+def _window_commands(options: RunSettings, project: Path | None = None) -> list[str]:
     """Hervat of vervang bestaande lagen; ontbrekende lagen beginnen nieuw."""
     existing = _existing_layers(options)
     output_root = options.results_directory
@@ -209,7 +210,8 @@ def _window_commands(options: RunSettings) -> list[str]:
                     layers=(layer,),
                     resume=present and options.resume,
                     overwrite=present and options.overwrite,
-                )
+                ),
+                project,
             )
         )
     if not commands:
@@ -217,13 +219,88 @@ def _window_commands(options: RunSettings) -> list[str]:
     return commands
 
 
-def _start_code_update(project: Path) -> subprocess.Popen:
+def _update_checkout(project: Path) -> dict:
+    """Haal wijzigingen op en werk de huidige branch alleen met een fast-forward bij."""
+    environment = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+
+    def git(*args: str, required: bool = True) -> str:
+        try:
+            result = subprocess.run(
+                ["git", *args],
+                cwd=project,
+                env=environment,
+                capture_output=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=60,
+                check=False,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+        except subprocess.TimeoutExpired as error:
+            raise ValueError(
+                "Git reageerde niet binnen een minuut. Probeer opnieuw."
+            ) from error
+        if result.returncode:
+            if required:
+                detail = result.stderr.strip() or result.stdout.strip()
+                raise ValueError(f"Code bijwerken via Git is gestopt. {detail}")
+            return ""
+        return result.stdout.strip()
+
+    branch = git("branch", "--show-current")
+    if not branch:
+        raise ValueError("Open een Git-branch voordat je de code bijwerkt.")
+    remote = (
+        git("config", "--get", f"branch.{branch}.remote", required=False) or "origin"
+    )
+    if remote != ".":
+        git("fetch", "--", remote)
+    upstream = git("rev-parse", "--symbolic-full-name", "@{upstream}", required=False)
+    if not upstream:
+        for name in (branch, "main"):
+            ref = f"refs/remotes/{remote}/{name}"
+            if git("rev-parse", "--verify", ref, required=False):
+                upstream = ref
+                break
+    if not upstream:
+        raise ValueError(
+            f"Voor branch {branch} is geen bronbranch gevonden op {remote}."
+        )
+    if not git("rev-list", "--max-count=1", f"HEAD..{upstream}"):
+        return {"message": "De code is al bijgewerkt."}
+    if git("rev-list", "--max-count=1", f"{upstream}..HEAD"):
+        raise ValueError(
+            f"Branch {branch} en {upstream.removeprefix('refs/remotes/')} hebben verschillende commits. Git kan de branch niet automatisch bijwerken."
+        )
+    if git("status", "--porcelain", "--untracked-files=no"):
+        raise ValueError(
+            "Er staat een update klaar, maar er zijn lokale codewijzigingen. Bewaar die eerst met Git."
+        )
+    git(
+        "-c",
+        "merge.autostash=false",
+        "merge",
+        "--ff-only",
+        "--no-overwrite-ignore",
+        upstream,
+    )
+    return {
+        "message": f"Code bijgewerkt vanaf {upstream.removeprefix('refs/remotes/').removeprefix('refs/heads/')}.",
+        "detail": "Open de Runmaker opnieuw om de nieuwe code te laden.",
+    }
+
+
+def _start_code_update(project: Path) -> dict:
     """Start de bestaande updater buiten de actieve productieomgeving."""
     launcher = project / (
         "code_bijwerken.bat" if sys.platform == "win32" else "code_bijwerken.sh"
     )
     if not launcher.is_file():
-        raise ValueError("Code bijwerken is beschikbaar in de uitgepakte productiemap.")
+        if (project / ".git").exists():
+            return _update_checkout(project)
+        raise ValueError(
+            "Geen updateprogramma of Git-checkout gevonden in deze projectmap."
+        )
     environment = os.environ.copy()
     for name in tuple(environment):
         if name.startswith("CONDA_") or name in {
@@ -251,7 +328,8 @@ def _start_code_update(project: Path) -> subprocess.Popen:
                 if not re.search(r"\.pixi[\\/]envs[\\/]", part, re.IGNORECASE)
             )
     arguments = [launcher] if sys.platform == "win32" else ["sh", launcher]
-    return start_commands(format_command(arguments), project, env=environment)
+    start_commands(format_command(arguments), project, env=environment)
+    return {"closing": True}
 
 
 def _layer_flags(layer: str, options: RunSettings, *, resume: bool) -> list[str | Path]:
@@ -294,7 +372,17 @@ def _layer_flags(layer: str, options: RunSettings, *, resume: bool) -> list[str 
     return arguments
 
 
-def _commands(options: RunSettings) -> list[str]:
+def _drainage_environment(project: Path) -> list[str]:
+    """Kies de aparte PCRaster-omgeving wanneer het project die declareert."""
+    manifest = project / "pixi.toml"
+    if manifest.is_file():
+        with manifest.open("rb") as stream:
+            if "afwateringseenheden" in tomllib.load(stream).get("environments", {}):
+                return ["--environment", "afwateringseenheden"]
+    return []
+
+
+def _commands(options: RunSettings, project: Path | None = None) -> list[str]:
     """Maak één direct aanpasbaar Pixi-commando per laag."""
     _validate(options)
     area_arguments: list[str | Path] = list(options.area_arguments)
@@ -305,12 +393,17 @@ def _commands(options: RunSettings) -> list[str]:
         ]
     elif area_arguments[0] == "--area-file":
         area_arguments[1] = Path(options.area_arguments[1]).resolve()
+    project = project if project is not None else Path(__file__).resolve().parents[2]
     commands = []
     for layer in options.layers:
+        environment = (
+            _drainage_environment(project) if layer == "afwateringseenheden" else []
+        )
         arguments = [
             "pixi",
             "run",
             "--locked",
+            *environment,
             layer,
             *area_arguments,
             "--run-id",
@@ -337,9 +430,16 @@ def _start(options: RunSettings, project: Path) -> int:
             resume=resume,
             overwrite=options.overwrite,
         )
+        environment = (
+            _drainage_environment(project) if layer == "afwateringseenheden" else []
+        )
+        executable = (
+            ["pixi", "run", "--locked", *environment, layer]
+            if environment
+            else [sys.executable, str(project / "scripts" / f"{layer}.py")]
+        )
         command = [
-            sys.executable,
-            str(project / "scripts" / f"{layer}.py"),
+            *executable,
             *options.area_arguments,
             "--run-id",
             options.run_id,

@@ -91,22 +91,26 @@ def test_relative_datastore_in_batch(tmp_path, monkeypatch):
     assert read_runfile(path, root).datastore_file == profile
 
 
-def test_shared_ahn_requires_explicit_consent(tmp_path, monkeypatch):
-    import pytest
+def test_shared_ahn_download_map_from_datastore_and_override(tmp_path, monkeypatch):
     from waterlagen.ahn import storage
 
     source = tmp_path / "team"
     source.mkdir()
-    store = DataStore(data_dir=tmp_path)
+    profile = tmp_path / "team.datastore"
+    profile.write_text("AHN_DOWNLOAD_DIR=./downloads\n", encoding="utf-8")
+    monkeypatch.setenv("AHN_DOWNLOAD_DIR", str(tmp_path / "unrelated"))
     monkeypatch.delenv("WATERLAGEN_INTERACTIVE_DOWNLOAD", raising=False)
-    monkeypatch.setattr(storage, "writable", lambda path: path != source)
-    with pytest.raises(PermissionError, match="3 AHN6"):
-        storage.download_target(store, source, 6, 3)
-    with pytest.raises(FileNotFoundError):
-        storage.reachable_source(tmp_path / "offline", 6)
-    downloads = tmp_path / "local"
-    store.ahn_download_dir = downloads
-    assert storage.download_target(store, source, 6, 3) == downloads / "AHN6"
+    monkeypatch.setattr(
+        storage, "writable", lambda path: path != source and path.is_dir()
+    )
+
+    store = DataStore(_env_file=profile)
+    assert store.ahn_download_directory == tmp_path / "downloads"
+    assert storage.download_target(store, source, 6, 3) == tmp_path / "downloads/AHN6"
+
+    override = tmp_path / "run"
+    run_store = DataStore(_env_file=profile, ahn_download_dir=override)
+    assert storage.download_target(run_store, source, 6, 3) == override / "AHN6"
     assert list(source.iterdir()) == []
 
 
@@ -159,14 +163,55 @@ def test_datastore_window_releases_tk_before_background_collection(tmp_path, con
                 if not confirm:
                     root.tk.call(root.protocol("WM_DELETE_WINDOW"))
                     return
-                pending = list(root.winfo_children())
-                while pending:
-                    widget = pending.pop()
-                    pending.extend(widget.winfo_children())
-                    if isinstance(widget, ttk.Button) and widget.cget("text") == "Runmaker openen":
-                        widget.invoke()
-                        return
-                raise AssertionError("Runmaker openen was not found")
+
+                def widgets():
+                    pending = list(root.winfo_children())
+                    while pending:
+                        widget = pending.pop()
+                        pending.extend(widget.winfo_children())
+                        yield widget
+
+                def find_button(text):
+                    for widget in widgets():
+                        if isinstance(widget, ttk.Button) and widget.cget("text") == text:
+                            return widget
+                    raise AssertionError(f"Knop ontbreekt: {text}")
+
+                def datastore_name():
+                    for widget in widgets():
+                        if isinstance(widget, ttk.Label) and widget.cget("style") == "Group.TLabel":
+                            return root.getvar(widget.cget("textvariable"))
+                    raise AssertionError("Naam van de datastore ontbreekt")
+
+                assert datastore_name() == "Standaarddatastore"
+                named_profile = project / "Aa en Maas.datastore"
+                named_profile.write_text("DATA_DIR=./data\\n", encoding="utf-8")
+                profiles = iter((named_profile, project / ".datastore"))
+                datastore_window.filedialog.askopenfilename = lambda **options: str(next(profiles))
+                find_button("Andere kiezen…").invoke()
+                assert datastore_name() == named_profile.name
+                find_button("Andere kiezen…").invoke()
+                assert datastore_name() == "Standaarddatastore"
+
+                reopen = find_button("▸  Mappen en bestanden")
+                save_copy = find_button("Opslaan als…")
+                assert not save_copy.winfo_manager()
+                compact_height = root.winfo_reqheight()
+                reopen.invoke()
+                assert save_copy.winfo_manager() == "grid"
+                assert root.winfo_reqheight() > compact_height
+                find_button("▸  AHN").invoke()
+                find_button("AHN-downloadmap kiezen")
+                datastore_window.filedialog.askdirectory = lambda **options: str(project / "bronnen")
+                find_button("Brongegevens kiezen").invoke()
+                find_button("▾  Mappen en bestanden").invoke()
+                assert not save_copy.winfo_manager()
+                assert root.winfo_reqheight() == compact_height
+                find_button("Opslaan en openen")
+                reopen.invoke()
+                find_button("Volg standaardpad").invoke()
+                find_button("▾  Mappen en bestanden").invoke()
+                find_button("Runmaker openen").invoke()
 
             root.after(0, finish)
             root.after(5000, root.quit)
