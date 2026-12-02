@@ -1,6 +1,7 @@
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
+const {SourceTextModule}=require('node:vm');
 const {JSDOM,VirtualConsole}=require('jsdom');
 const acorn=require('acorn');
 const directory=path.resolve(__dirname,'../../tools/runscript_maken/web');
@@ -227,7 +228,7 @@ const checks=`
  assert(selected.has('38'));assert(q('#rm-list input[value="38"]').checked);
  q('#rm-list input[value="38"]').click();assert(!selected.has('38'));
  const extra=optionButtons.get('dem');extra.click();
- assert.equal(optionPanels.get('dem').parentElement,root);
+ assert.equal(optionPanels.get('dem').parentElement,productionPanel);
  assert(!optionPanels.get('dem').hidden);
  const floorSettings=demPanel.querySelector('details.floor-settings');
  assert.equal(floorSettings.querySelector('summary').textContent,'Vloerpeil van gebouwen');
@@ -517,7 +518,10 @@ const checks=`
 `;
 (async()=>{
  try{
-  const running=window.eval('(async()=>{'+script+'\n'+checks+'})()');
+  const context=dom.getInternalVMContext();
+  const app=new SourceTextModule(script+'\n'+checks,{context,identifier:'app.js met DOM-controles'});
+  await app.link(name=>new SourceTextModule(fs.readFileSync(path.join(directory,name),'utf8'),{context}));
+  const running=app.evaluate();
   assert(window.document.querySelector('#loading .startup-spinner'));
   await new Promise(r=>setTimeout(r,1250));
   assert.equal(window.document.querySelector('#rm-startup-message').textContent,'Waterschapsgrenzen downloaden…');

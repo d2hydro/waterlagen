@@ -63,7 +63,7 @@ def test_browser_interactions(tmp_path):
     path = tmp_path / "map.json"
     path.write_text(json.dumps(fixture), encoding="utf-8")
     result = subprocess.run(
-        [node, str(folder / "run_maken.cjs"), str(path)],
+        [node, "--experimental-vm-modules", str(folder / "run_maken.cjs"), str(path)],
         cwd=folder,
         capture_output=True,
         text=True,

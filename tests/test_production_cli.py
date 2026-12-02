@@ -254,13 +254,17 @@ def test_runmaker_passes_selected_paths_to_each_workflow(
         datastore_file=profile,
     )
     [command] = read_commands(_commands(options)[0])
-    assert command[:4] == ["pixi", "run", "--locked", product]
+    executable = ["pixi", "run", "--locked"]
+    if product == "afwateringseenheden":
+        executable.extend(["--environment", "afwateringseenheden"])
+    executable.append(product)
+    assert command[: len(executable)] == executable
     path = project / "scripts" / f"{product}.py"
     module = "workflow" if product == "dem" else "productie"
     workflow = Mock(return_value=output)
     monkeypatch.setattr(f"waterlagen.{product}.{module}.main", workflow)
     monkeypatch.setenv("WATERLAGEN_DATASTORE", "onjuist.datastore")
-    monkeypatch.setattr("sys.argv", [str(path), *command[4:]])
+    monkeypatch.setattr("sys.argv", [str(path), *command[len(executable) :]])
     runpy.run_path(str(path), run_name="__main__")
 
     workflow.assert_called_once()

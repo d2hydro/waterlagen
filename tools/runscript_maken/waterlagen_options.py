@@ -61,9 +61,8 @@ class OptionValue:
 CLASSIFICATION_FLAGS = ("inlaten-doorlaten", "classificatielaag", "classificatieveld")
 CLASSIFICATION_HELP = HelpText(
     "Gebruik een puntlaag met een attribuut dat Inlaat, Doorlaat of Uitlaat bevat.",
-    "bovenstrooms-afvoergebied",
-    "inlaten-en-doorlaten",
-    category="bewerkte-lagen",
+    "afwateringseenheden",
+    "inlaten-en-doorlaten-instellen",
 )
 
 
