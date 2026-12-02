@@ -244,7 +244,6 @@ class UpstreamMap:
                 self.classes_edited = False
                 self.goals: dict[str, gpd.GeoDataFrame] = {}
                 self.blocked = blocked
-                self.reference_path = None
                 self.class_token = None
                 self.class_import = None
                 self.goal_token = None
@@ -272,8 +271,6 @@ class UpstreamMap:
                 "classes-load": self._load_chosen_classes,
                 "classes-new": self._new_classes,
                 "classes-export": self._export_classes,
-                "reference-open": self._open_reference,
-                "reference-load": self._load_reference,
                 "class-edit": self._edit_class,
                 "class-save": self._save_class,
                 "class-remove": self._remove_class,
@@ -467,57 +464,6 @@ class UpstreamMap:
                 raise ValueError("Kies een eigen bestand voor de gewijzigde punten van dit scenario.")
             _write_layer(frame, path, layer, preserve_layers=True)
         return {"path": str(path) if path else None}
-
-    def _open_reference(self, values: dict) -> dict:
-        path = self.dialogs.open("Open een GeoPackage met aanvoerreferenties", "*.gpkg")
-        if path is None:
-            return {}
-        area_layers = []
-        direction_layers = []
-        for name, kind in pyogrio.list_layers(path):
-            if kind in {"Polygon", "MultiPolygon"}:
-                area_layers.append(name)
-            if kind in {"LineString", "MultiLineString"}:
-                direction_layers.append(name)
-        if not area_layers and not direction_layers:
-            raise ValueError(
-                "Het bestand bevat geen vlakken of lijnen voor de kaartreferentie."
-            )
-        self.reference_path = path
-        return {
-            "source": str(path),
-            "areas": area_layers,
-            "directions": direction_layers,
-        }
-
-    def _load_reference(self, values: dict) -> dict:
-        if self.reference_path is None:
-            raise ValueError("Kies eerst een GeoPackage met aanvoerreferenties.")
-        scenario = str(values.get("scenario", "")).strip()
-        names = {role: values.get(role) for role in ("areas", "directions")}
-        if not any(names.values()) or not scenario:
-            raise ValueError("Kies minstens één laag en vermeld het aanvoerscenario.")
-        features = {}
-        for role, name in names.items():
-            features[role] = []
-            if not name:
-                continue
-            frame = read_file(self.reference_path, layer=name, columns=[])
-            if frame.crs is None:
-                raise ValueError(
-                    f"De laag {name} heeft geen bekend coördinatenstelsel."
-                )
-            allowed = (
-                {"Polygon", "MultiPolygon"}
-                if role == "areas"
-                else {"LineString", "MultiLineString"}
-            )
-            frame = frame.loc[
-                frame.geometry.geom_type.isin(allowed) & ~frame.geometry.is_empty
-            ]
-            frame = frame.to_crs(self.run.network.crs)
-            features[role] = _map_layer(frame)
-        return {**features, "source": str(self.reference_path), "scenario": scenario}
 
     def _edit_class(self, values: dict) -> dict:
         point = self._point(values) if "x" in values else None

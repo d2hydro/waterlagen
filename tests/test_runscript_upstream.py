@@ -778,48 +778,6 @@ def test_runmaker_link_opent_analysekaart(tmp_path):
         thread.join(timeout=5)
 
 
-def test_aanvoerreferentie_is_alleen_kaartlaag(completed_run, tmp_path):
-    dialogs = _Dialogs()
-    dialogs.run = completed_run
-    dialogs.source = tmp_path / "aanvoerreferentie.gpkg"
-    areas = gpd.GeoDataFrame(geometry=[box(1, 1, 4, 4)], crs="EPSG:28992")
-    directions = gpd.GeoDataFrame(
-        geometry=[LineString([(1, 2), (3, 5)])], crs="EPSG:28992"
-    )
-    areas.to_file(dialogs.source, layer="gebieden")
-    directions.to_file(dialogs.source, layer="richting")
-    application = app.RunApplication(tmp_path, dialogs)
-
-    def kaart(action: str, **values) -> dict:
-        return application.dispatch("upstream-" + action, values)
-
-    kaart("open")
-    proposal = kaart("goal-propose", x=7.6, y=2.75)
-    active = kaart("goal-save", token=proposal["token"], naam="Punt", segments=[50])[
-        "active"
-    ]
-    before = kaart("selection", active=active)
-    options = kaart("reference-open")
-    assert options["areas"] == ["gebieden"]
-    assert options["directions"] == ["richting"]
-    with pytest.raises(ValueError, match="aanvoerscenario"):
-        kaart("reference-load", areas="gebieden")
-    loaded = kaart(
-        "reference-load",
-        areas="gebieden",
-        directions="richting",
-        scenario="Gemiddelde zomer 2010–2013",
-    )
-    assert loaded["scenario"] == "Gemiddelde zomer 2010–2013"
-    assert loaded["source"] == str(dialogs.source)
-    assert loaded["areas"][0]["geometry"]["type"] == "Polygon"
-    assert loaded["directions"][0]["geometry"]["coordinates"] == [[1, 2], [3, 5]]
-    assert kaart("selection", active=active) == before
-
-    dialogs.destination = tmp_path / "referentietest.bat"
-    assert str(dialogs.source) not in kaart("script")["command"]
-
-
 def test_scenario_kan_basisclassificatie_wijzigen_en_leeg_opslaan(
     completed_run, tmp_path
 ):
