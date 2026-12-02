@@ -147,15 +147,25 @@ class StructureReference:
 
 
 def nearest_reference(
-    run, point, local_objects, preferred_source="", preferred_id="", source_code="", hydamo_kind=""
+    run,
+    point,
+    local_objects,
+    preferred_source="",
+    preferred_id="",
+    source_code="",
+    hydamo_kind="",
 ):
     """Find the nearest recorded structure of each source inside the search radius."""
     layers, unavailable = run.structure_references
     nearby = {}
     if not local_objects.empty:
-        nearby["HyDAMO"] = local_objects.rename(columns={
-            "nen3610id": "id", "kunstwerktype": "type", "kunstwerkcode": "code",
-        })[["id", "type", "code", "geometry"]]
+        nearby["HyDAMO"] = local_objects.rename(
+            columns={
+                "nen3610id": "id",
+                "kunstwerktype": "type",
+                "kunstwerkcode": "code",
+            }
+        )[["id", "type", "code", "geometry"]]
     for source, layer in layers.items():
         indices = layer.sindex.query(point, predicate="dwithin", distance=run.tolerance)
         if len(indices):
@@ -177,13 +187,21 @@ def nearest_reference(
         distances = records.distance(point)
         closest = records.loc[distances.le(distances.min() + 1e-8)]
         if source_code and source == "HyDAMO" and len(closest) > 1:
-            same_code = closest.loc[closest.code.astype("string").str.casefold().eq(source_code.casefold())]
+            same_code = closest.loc[
+                closest.code.astype("string").str.casefold().eq(source_code.casefold())
+            ]
             if not same_code.empty:
                 closest = same_code
         record = closest.iloc[0]
-        ambiguous = len(closest) > 1 and (closest.id.isna().any() or closest.id.nunique() > 1)
+        ambiguous = len(closest) > 1 and (
+            closest.id.isna().any() or closest.id.nunique() > 1
+        )
         matches[source] = StructureReference(
-            record["type"], record.id, record.code, record.geometry,
-            record.geometry.distance(point), ambiguous,
+            record["type"],
+            record.id,
+            record.code,
+            record.geometry,
+            record.geometry.distance(point),
+            ambiguous,
         )
     return matches, unavailable

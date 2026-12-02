@@ -220,9 +220,7 @@ def analyze(
     blocked: set[tuple[int, int]] = set()
     points = None
     if classifications is not None:
-        points, blocked = assess(
-            run, read_file(classifications, layer=CLASS_LAYER)
-        )
+        points, blocked = assess(run, read_file(classifications, layer=CLASS_LAYER))
     elif inherit_classifications:
         points, blocked = basisclassificaties(run)
     if points is not None and not points.empty:

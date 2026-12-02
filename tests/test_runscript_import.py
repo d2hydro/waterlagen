@@ -194,6 +194,9 @@ def test_code_update_git_worktree_fast_forwards_and_protects_local_changes(tmp_p
     worktree = tmp_path / "worktree"
     git(clone, "worktree", "add", "-b", "feature/proef", str(worktree), "origin/main")
     git(worktree, "branch", "--unset-upstream")
+    with pytest.raises(ValueError, match="geen bronbranch"):
+        generator._start_code_update(worktree)
+    git(worktree, "branch", "--set-upstream-to=origin/main")
     assert (
         generator._start_code_update(worktree)["message"] == "De code is al bijgewerkt."
     )
@@ -217,7 +220,15 @@ def test_code_update_git_worktree_fast_forwards_and_protects_local_changes(tmp_p
     assert local.read_text(encoding="utf-8") == "lokaal werk"
 
     git(worktree, "restore", "code.txt")
-    result = generator._start_code_update(worktree)
+    results = tmp_path / "uitvoer"
+    active = results / "afwateringseenheden" / "test" / "basis"
+    active.mkdir(parents=True)
+    (active / ".run.lock").touch()
+    with pytest.raises(ValueError, match="productie draait nog"):
+        generator._start_code_update(worktree, (results,))
+    assert local.read_text(encoding="utf-8") == "eerste"
+    (active / ".run.lock").unlink()
+    result = generator._start_code_update(worktree, (results,))
     assert "origin/main" in result["message"]
     assert git(worktree, "branch", "--show-current") == "feature/proef"
     assert local.read_text(encoding="utf-8") == "nieuwe code"

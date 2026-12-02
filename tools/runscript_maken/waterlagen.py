@@ -13,6 +13,7 @@ from pathlib import Path
 
 from waterlagen import areas
 from waterlagen._production import validate_run_options, validate_run_target
+from waterlagen._run_lock import run_is_locked
 from waterlagen.areas import Area, area_from_bounds, area_name
 from waterlagen.datastore import DataStore
 
@@ -219,7 +220,7 @@ def _window_commands(options: RunSettings, project: Path | None = None) -> list[
     return commands
 
 
-def _update_checkout(project: Path) -> dict:
+def _update_checkout(project: Path, output_roots: tuple[Path, ...] = ()) -> dict:
     """Haal wijzigingen op en werk de huidige branch alleen met een fast-forward bij."""
     environment = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
 
@@ -257,11 +258,9 @@ def _update_checkout(project: Path) -> dict:
         git("fetch", "--", remote)
     upstream = git("rev-parse", "--symbolic-full-name", "@{upstream}", required=False)
     if not upstream:
-        for name in (branch, "main"):
-            ref = f"refs/remotes/{remote}/{name}"
-            if git("rev-parse", "--verify", ref, required=False):
-                upstream = ref
-                break
+        ref = f"refs/remotes/{remote}/{branch}"
+        if git("rev-parse", "--verify", ref, required=False):
+            upstream = ref
     if not upstream:
         raise ValueError(
             f"Voor branch {branch} is geen bronbranch gevonden op {remote}."
@@ -276,6 +275,21 @@ def _update_checkout(project: Path) -> dict:
         raise ValueError(
             "Er staat een update klaar, maar er zijn lokale codewijzigingen. Bewaar die eerst met Git."
         )
+    roots = {
+        DataStore().processed_data_dir.resolve(),
+        *(root.resolve() for root in output_roots),
+    }
+    for directory in roots:
+        active = {
+            marker.parent
+            for name in (".run.lock", ".run.guard")
+            for marker in directory.glob(f"*/*/*/{name}")
+        }
+        for path in sorted(active):
+            if run_is_locked(path):
+                raise ValueError(
+                    f"Wacht met code bijwerken. De productie draait nog in {path}."
+                )
     git(
         "-c",
         "merge.autostash=false",
@@ -290,14 +304,14 @@ def _update_checkout(project: Path) -> dict:
     }
 
 
-def _start_code_update(project: Path) -> dict:
+def _start_code_update(project: Path, output_roots: tuple[Path, ...] = ()) -> dict:
     """Start de bestaande updater buiten de actieve productieomgeving."""
     launcher = project / (
         "code_bijwerken.bat" if sys.platform == "win32" else "code_bijwerken.sh"
     )
     if not launcher.is_file():
         if (project / ".git").exists():
-            return _update_checkout(project)
+            return _update_checkout(project, output_roots)
         raise ValueError(
             "Geen updateprogramma of Git-checkout gevonden in deze projectmap."
         )

@@ -151,7 +151,7 @@ def test_one_area_product_with_full_tiles_and_selected_authorities(
             crs=area.crs,
         )
         areas.to_file(target, layer="afvoergebiedaanvoergebied")
-        return SimpleNamespace(merged_path=target)
+        return SimpleNamespace(merged_path=target, skipped_tile_ids=())
 
     calculate = Mock(side_effect=calculate_result)
     monkeypatch.setattr(production, "calculate_afwateringseenheden_tiles", calculate)
@@ -497,7 +497,10 @@ def test_production_validates_dem_method_before_heavy_work(monkeypatch, method):
         production.main(dem_resampling=method)
 
 
-def test_pcraster_productie_schrijft_classificaties_voor_analyse(tmp_path, monkeypatch):
+@pytest.mark.parametrize("conflict", [False, True])
+def test_pcraster_productie_schrijft_classificaties_voor_analyse(
+    tmp_path, monkeypatch, conflict
+):
     pytest.importorskip("pcraster")
     from waterlagen.afwateringseenheden.upstream import analyze
 
@@ -528,7 +531,19 @@ def test_pcraster_productie_schrijft_classificaties_voor_analyse(tmp_path, monke
     hydro.iloc[:0].to_file(rws, layer="hydroobject")
 
     classifications = tmp_path / "classificaties.gpkg"
-    stuw.assign(functie=" iNLAAT ").to_file(classifications, layer="kunstwerken")
+    points = stuw.assign(functie=" iNLAAT ", naam="Eerste levering")
+    if conflict:
+        points = gpd.GeoDataFrame(
+            {
+                "nen3610id": [stuw.nen3610id.iloc[0]] * 2,
+                "code": ["S1"] * 2,
+                "functie": ["Inlaat", "Uitlaat"],
+                "naam": ["Eerste levering", "Tweede levering"],
+            },
+            geometry=[Point(11, 11)] * 2,
+            crs=area.crs,
+        )
+    points.to_file(classifications, layer="kunstwerken")
     boundary = tmp_path / "landsgrens.gpkg"
     gpd.GeoDataFrame(geometry=[box(-8, -8, 56, 56)], crs=area.crs).to_file(
         boundary, layer="landgebied"
@@ -585,10 +600,17 @@ def test_pcraster_productie_schrijft_classificaties_voor_analyse(tmp_path, monke
     manifest = json.loads((run / "run.json").read_text(encoding="utf-8"))
     assert manifest["status"] == "complete"
     assert len(manifest["tegels_zonder_doelcellen"]) == 1
-    assert manifest["kunstwerkclassificaties"]["geblokkeerde_passages"] == 1
+    assert manifest["kunstwerkclassificaties"]["geblokkeerde_passages"] == int(
+        not conflict
+    )
     snapshot = run / manifest["kunstwerkclassificaties"]["bestand"]
     assessed = gpd.read_file(snapshot, layer="kunstwerkclassificaties")
-    assert assessed.classificatie.tolist() == ["Inlaat"]
+    if conflict:
+        assert assessed.classificatie.tolist() == ["Inlaat", "Uitlaat"]
+        assert assessed.koppelstatus.eq("te beoordelen").all()
+        assert assessed.beoordelingsreden.str.contains("Tweede levering").all()
+    else:
+        assert assessed.classificatie.tolist() == ["Inlaat"]
     [[upstream, downstream]] = json.loads(assessed.passages.iloc[0])
 
     goals = tmp_path / "doelen.gpkg"
@@ -599,7 +621,8 @@ def test_pcraster_productie_schrijft_classificaties_voor_analyse(tmp_path, monke
     ).to_file(goals, layer="doelen")
     inherited = analyze(run, goals)
     open_network = analyze(run, goals, inherit_classifications=False)
-    assert set(gpd.read_file(inherited, layer="waterlopen").segment_id) == {downstream}
+    expected = {upstream, downstream} if conflict else {downstream}
+    assert set(gpd.read_file(inherited, layer="waterlopen").segment_id) == expected
     assert set(gpd.read_file(open_network, layer="waterlopen").segment_id) == {
         upstream,
         downstream,

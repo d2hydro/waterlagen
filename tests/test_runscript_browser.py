@@ -583,8 +583,12 @@ def test_confirm_overwriting_defaults_to_no(tmp_path, monkeypatch):
     monkeypatch.setattr(native.messagebox, "askquestion", ask)
 
     files = "afvoer.bat\nafvoer.doelen.gpkg"
-    assert not dialogs.confirm("Analyse overschrijven", "Bestanden vervangen?", detail=files)
-    assert dialogs.confirm("Analyse overschrijven", "Bestanden vervangen?", detail=files)
+    assert not dialogs.confirm(
+        "Analyse overschrijven", "Bestanden vervangen?", detail=files
+    )
+    assert dialogs.confirm(
+        "Analyse overschrijven", "Bestanden vervangen?", detail=files
+    )
     assert ask.call_args.kwargs["default"] == native.messagebox.NO
     assert ask.call_args.kwargs["detail"] == files
 

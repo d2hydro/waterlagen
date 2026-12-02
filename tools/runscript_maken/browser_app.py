@@ -154,6 +154,7 @@ class RunApplication:
         self.coverage = CoveragePreview()
         self.upstream_map = None
         self._upstream_lock = Lock()
+        self._production_roots: set[Path] = set()
 
     def bootstrap(self) -> dict:
         if self.boundaries is None:
@@ -214,7 +215,9 @@ class RunApplication:
             with self._upstream_lock:
                 if self.upstream_map is None:
                     self.upstream_map = UpstreamMap(self.project, self.dialogs)
-            return self.upstream_map.dispatch(action.removeprefix("upstream-"), values)
+                return self.upstream_map.dispatch(
+                    action.removeprefix("upstream-"), values
+                )
         if action == "startup_status":
             return {"message": self.startup_message}
         if action == "bootstrap":
@@ -291,6 +294,8 @@ class RunApplication:
                 start=bool(values.get("start")),
                 replace_file=replace_file,
             )
+            if process is not None:
+                self._production_roots.add(options.results_directory)
             return {
                 "path": str(path),
                 "started": process is not None,
@@ -404,7 +409,20 @@ class RunApplication:
         if action == "brand_edit":
             return {"path": self.dialogs.brandlagen(values.get("path", ""))}
         if action == "update":
-            return _start_code_update(self.project)
+            with self._upstream_lock:
+                analysis = (
+                    self.upstream_map.analysis
+                    if self.upstream_map is not None
+                    else None
+                )
+                if analysis is not None and analysis.process.poll() is None:
+                    raise ValueError(
+                        "Wacht met code bijwerken. De bovenstroomse analyse draait nog."
+                    )
+                roots = self._production_roots.copy()
+                if values.get("output_root"):
+                    roots.add(Path(values["output_root"]))
+                return _start_code_update(self.project, tuple(roots))
         raise ValueError("Onbekende opdracht.")
 
 

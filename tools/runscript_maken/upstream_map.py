@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
 from shutil import copy2, rmtree
-from tempfile import TemporaryDirectory, TemporaryFile, gettempdir, mkdtemp
+from tempfile import TemporaryDirectory, TemporaryFile, mkdtemp
 from threading import RLock
 from typing import BinaryIO
 from uuid import uuid4
@@ -21,7 +21,6 @@ import pyogrio
 from shapely.geometry import Point
 
 from waterlagen._geopandas import read_file
-from waterlagen._run_lock import cache_lock
 from waterlagen.afwateringseenheden.classificatiebron import (
     BASIS_BESTAND,
     CLASS_LAYER,
@@ -145,21 +144,18 @@ def _publish_analysis_files(files: dict[Path, Path | None], backup_dir: Path) ->
 
 @dataclass
 class _AnalysisProcess:
-    script: Path
     output: Path
     process: subprocess.Popen[bytes]
     log: BinaryIO
 
     @property
     def identifier(self) -> str:
-        """Identify a running analysis, including those with a fixed output filename."""
-        if self.output.name == "afvoergebied.gpkg":
-            return sha256(os.fsencode(self.output.resolve())).hexdigest()[:16]
-        return self.output.stem
+        """Identify a running analysis by its output path."""
+        return sha256(os.fsencode(self.output.resolve())).hexdigest()[:16]
 
 
 def _launch_analysis(
-    arguments: list[str | Path], project: Path, script: Path, output: Path
+    arguments: list[str | Path], project: Path, output: Path
 ) -> _AnalysisProcess:
     log = TemporaryFile(mode="w+b")
     try:
@@ -174,7 +170,7 @@ def _launch_analysis(
     except OSError:
         log.close()
         raise
-    return _AnalysisProcess(script, output, process, log)
+    return _AnalysisProcess(output, process, log)
 
 
 class UpstreamMap:
@@ -250,7 +246,9 @@ class UpstreamMap:
                 network = run.network
                 return {
                     "path": str(path),
-                    "basisclassificaties": str(run.path / BASIS_BESTAND) if points is not None else None,
+                    "basisclassificaties": str(run.path / BASIS_BESTAND)
+                    if points is not None
+                    else None,
                     "bounds": network.segments.total_bounds.tolist(),
                     "tolerance": run.tolerance,
                     "lines": _map_layer(network.segments[["segment_id", "geometry"]]),
@@ -276,7 +274,6 @@ class UpstreamMap:
                 "class-remove": self._remove_class,
                 "selection": self._selection,
                 "tiles": self._tiles,
-                "script": self._script,
                 "scenario-preview": self._scenario_preview,
                 "scenario-folder": self._scenario_folder,
                 "scenario-save": self._save_scenario,
@@ -459,9 +456,13 @@ class UpstreamMap:
         if path is not None:
             if path.suffix.lower() != ".gpkg":
                 raise ValueError("Sla het bestand op met de extensie .gpkg.")
-            if (self.run.metadata.get("kunstwerkclassificaties")
-                and path.resolve() == self.run.path / BASIS_BESTAND):
-                raise ValueError("Kies een eigen bestand voor de gewijzigde punten van dit scenario.")
+            if (
+                self.run.metadata.get("kunstwerkclassificaties")
+                and path.resolve() == self.run.path / BASIS_BESTAND
+            ):
+                raise ValueError(
+                    "Kies een eigen bestand voor de gewijzigde punten van dit scenario."
+                )
             _write_layer(frame, path, layer, preserve_layers=True)
         return {"path": str(path) if path else None}
 
@@ -494,14 +495,18 @@ class UpstreamMap:
         else:
             row = {"geometry": point}
         if key:
-            row = existing.loc[existing.punt_id == key].iloc[0].to_dict()
+            draft = existing.loc[existing.punt_id == key].copy()
         else:
             row.update(punt_id=uuid4().hex, classificatie="Inlaat", herkomst="Runmaker")
-        draft, _ = assess(self.run, self._frame([row]), self.objects)
+            draft, _ = assess(self.run, self._frame([row]), self.objects)
         self.class_draft = draft
         self.new_class_draft = not key
         self.class_token = uuid4().hex
-        passages = json.loads(draft.passages.iloc[0])
+        passages = (
+            json.loads(draft.passages.iloc[0])
+            if draft.koppelstatus.iloc[0] == "gekoppeld"
+            else []
+        )
         return {
             "token": self.class_token,
             "point": _map_layer(draft, CLASS_FIELDS)[0],
@@ -789,55 +794,6 @@ class UpstreamMap:
         response["edition"] = directory.name
         return response
 
-    def _script(self, values: dict) -> dict:
-        if not self.goals:
-            raise ValueError("Voeg minstens één afwateringsdoel toe.")
-        path = self.dialogs.save(
-            "Bewaar het runscript voor deze analyse",
-            ".bat",
-            "bovenstrooms-gebied.bat",
-            confirmoverwrite=False,
-        )
-        if path is None:
-            return {}
-        if path.suffix.lower() != ".bat":
-            raise ValueError("Bewaar het runscript als .bat.")
-        lock_key = sha256(os.path.normcase(str(path.resolve())).encode()).hexdigest()
-        with cache_lock(Path(gettempdir()) / f"waterlagen-analyse-{lock_key}"):
-            return self._save_analysis(path, start=bool(values.get("start")))
-
-    def _save_analysis(self, path: Path, *, start: bool) -> dict:
-        if self.analysis and self.analysis.process.poll() is None:
-            if start or path == self.analysis.script:
-                raise ValueError("Wacht tot de huidige analyse klaar is.")
-        goals_path = path.with_name(f"{path.stem}.doelen.gpkg")
-        class_path = path.with_name(f"{path.stem}.classificaties.gpkg")
-        existing = [file for file in (path, goals_path, class_path) if file.exists()]
-        if existing:
-            changes = [
-                f"{file.name} (verwijderen)"
-                if file == class_path and self.classes.empty
-                else file.name
-                for file in existing
-            ]
-            if not self.dialogs.confirm(
-                "Analyse overschrijven",
-                f"Bestaande bestanden voor ‘{path.name}’ overschrijven?",
-                detail=f"{path.parent}\n\n" + "\n".join(changes),
-            ):
-                return {}
-        goals = pd.concat(list(self.goals.values()), ignore_index=True)
-        arguments = self._analysis_arguments(goals_path, class_path)
-        command = format_command(arguments)
-        script = build_batch_script([command], self.project, path)
-        self._write_analysis_files(path, script, goals, goals_path, class_path)
-        output = (
-            goals_path.with_name(f"bovenstrooms-{uuid4().hex[:12]}.gpkg")
-            if start
-            else None
-        )
-        return self._analysis_response(path, command, arguments, output)
-
     def _analysis_arguments(
         self, goals_path: Path, class_path: Path
     ) -> list[str | Path]:
@@ -866,7 +822,7 @@ class UpstreamMap:
             "output_directory": str(path.parent),
         }
         if output is not None:
-            analysis = _launch_analysis(arguments, self.project, path, output)
+            analysis = _launch_analysis(arguments, self.project, output)
             if self.analysis:
                 self.analysis.log.close()
             self.analysis = analysis

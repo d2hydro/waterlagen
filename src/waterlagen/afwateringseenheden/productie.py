@@ -459,8 +459,8 @@ def main(
         parameters=run_parameters,
     ) as run:
         if (
-            classification_source is not None
-            and Path(classification_source["path"])
+            inlaten_doorlaten is not None
+            and Path(inlaten_doorlaten).resolve()
             == (run.path / BASIS_BESTAND).resolve()
         ):
             raise ValueError("Gebruik een classificatiebron buiten het basisrunbestand")
@@ -601,9 +601,8 @@ def main(
         if result.merged_path is None:
             raise ValueError("Geen afwateringseenheden geproduceerd voor dit gebied")
         write_duiker_signaalkaart(run.path)
+        run.metadata["tegels_zonder_doelcellen"] = list(result.skipped_tile_ids)
         if points is not None:
-            # Tegels zonder doelcellen hebben bewust geen LDD of subcatchmentraster.
-            run.metadata["tegels_zonder_doelcellen"] = list(result.skipped_tile_ids)
             run._save()
             _write_classifications(run, points, network_path, overwrite=overwrite)
         logger.info("Afwateringseenheden voltooid: %s", result.merged_path)

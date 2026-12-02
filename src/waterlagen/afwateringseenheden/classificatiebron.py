@@ -15,6 +15,8 @@ BASIS_BESTAND = "inlaten-en-doorlaten.gpkg"
 
 
 def _laaginfo(path: Path, layer: str | int) -> dict:
+    if not path.is_file():
+        raise ValueError(f"Het GeoPackage bestaat niet: {path}")
     try:
         info = pyogrio.read_info(path, layer=layer)
     except (OSError, RuntimeError) as error:
@@ -26,6 +28,8 @@ def _laaginfo(path: Path, layer: str | int) -> dict:
 
 def puntlagen(path: Path) -> list[dict]:
     """Geef de namen en attributen van de beschikbare puntlagen."""
+    if not path.is_file():
+        raise ValueError(f"Het GeoPackage bestaat niet: {path}")
     layers = []
     try:
         contents = pyogrio.list_layers(path)
@@ -80,6 +84,7 @@ def lees_classificaties(
         "punt_id",
         "klasse_opmerking",
         "bronbestand",
+        "bron_fid",
         "kunstwerktype",
         "kunstwerkcode",
         "koppelstatus",
@@ -115,6 +120,8 @@ def lees_classificaties(
                 rows[target] = rows[target].astype("string").str.strip().str.lower()
     if "bronbestand" not in rows:
         rows["bronbestand"] = str(path)
+    if "bron_fid" not in rows:
+        rows["bron_fid"] = rows.index
     if "punt_id" not in rows:
         prefix = f"{path.resolve().as_uri()}#{layer}/"
         rows["punt_id"] = [

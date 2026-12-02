@@ -11,7 +11,6 @@ from time import perf_counter
 from typing import Any, Literal
 
 import geopandas as gpd
-import numpy as np
 import pandas as pd
 import rasterio
 from shapely import get_parts, union_all
@@ -52,6 +51,7 @@ from .raster import (
     WatersysteemRasters,
     _grid_for_square,
     _prepare_rasters,
+    has_target_cells,
     prepare_watersysteem_rasters,
 )
 
@@ -242,14 +242,7 @@ def _calculation_geometry(tile: Tile, *, tile_buffer_m: float) -> BaseGeometry:
 
 def _has_segment_cells(rasters: WatersysteemRasters) -> bool:
     """Return whether any segment cell overlaps a valid DEM elevation."""
-    with rasterio.open(rasters.hydroobject_segment_path) as segment:
-        segment_cells = segment.read(1, masked=True).filled(0) != 0
-    if not segment_cells.any():
-        return False
-    with rasterio.open(rasters.dem_path) as dem:
-        elevations = dem.read(1, masked=True)
-    valid_dem = ~np.ma.getmaskarray(elevations) & np.isfinite(elevations.data)
-    return bool(np.any(segment_cells & valid_dem))
+    return has_target_cells(rasters.hydroobject_segment_path, rasters.dem_path)
 
 
 def _empty_like_subcatchments(

@@ -127,18 +127,12 @@ def test_kaartselectie_blijft_herhaalbaar_na_bewerken_van_puntenlaag(
     assert _segments(kaart("selection", active=active)["lines"]) == {50}
     dialogs.source = tmp_path / "werkbestand.gpkg"
 
-    dialogs.destination = tmp_path / "afvoer.ps1"
-    with pytest.raises(ValueError, match=r"als \.bat"):
-        kaart("script")
-    assert not (tmp_path / "afvoer.doelen.gpkg").exists()
-    assert not (tmp_path / "afvoer.classificaties.gpkg").exists()
-
-    dialogs.destination = tmp_path / "afvoer.bat"
-    script = kaart("script")
+    script = kaart("scenario-save", root=str(tmp_path), name="Afvoer")
     assert "--bestaande-run" in script["command"]
     assert "--kunstwerkclassificaties" in script["command"]
-    assert "--analyse-uitvoer" not in script["command"]
-    assert '"%~dp0afvoer.doelen.gpkg"' in dialogs.destination.read_text("utf-8")
+    assert "--analyse-uitvoer" in script["command"]
+    assert '"%~dp0doelen.gpkg"' in Path(script["path"]).read_text("utf-8")
+    initial_edition = Path(script["output_directory"])
     points = read_file(dialogs.source, layer="kunstwerkclassificaties")
     draft = kaart("class-edit", punt_id=points.punt_id.iloc[0])
     kaart("class-save", token=draft["token"], classificatie="Doorlaat")
@@ -158,7 +152,7 @@ def test_kaartselectie_blijft_herhaalbaar_na_bewerken_van_puntenlaag(
     assert list(updated.classificatie) == ["Doorlaat"]
 
     goals, classes = (
-        tmp_path / f"afvoer.{suffix}.gpkg" for suffix in ("doelen", "classificaties")
+        initial_edition / name for name in ("doelen.gpkg", "inlaten-en-doorlaten.gpkg")
     )
     dialogs.source = goals
     assert kaart("goals-open")["active"] == active
@@ -178,10 +172,11 @@ def test_kaartselectie_blijft_herhaalbaar_na_bewerken_van_puntenlaag(
 
 
 @pytest.mark.parametrize("clear_classes", [False, True])
-def test_runscript_overschrijven(completed_run, tmp_path, monkeypatch, clear_classes):
+def test_nieuwe_scenarioversie_bewaart_de_vorige(
+    completed_run, tmp_path, monkeypatch, clear_classes
+):
     dialogs = _Dialogs()
     dialogs.run = completed_run
-    dialogs.destination = tmp_path / "afvoer.bat"
     application = app.RunApplication(tmp_path, dialogs)
 
     def kaart(action: str, **values) -> dict:
@@ -198,17 +193,12 @@ def test_runscript_overschrijven(completed_run, tmp_path, monkeypatch, clear_cla
     draft = kaart("class-edit", object_id=stuw["properties"]["object_id"])
     kaart("class-save", token=draft["token"], classificatie="Inlaat")
 
-    original = kaart("script")
-    assert "--kunstwerkclassificaties" in original["command"]
-    assert dialogs.confirmoverwrite is False
-    script = dialogs.destination
-    goals = tmp_path / "afvoer.doelen.gpkg"
-    classes = tmp_path / "afvoer.classificaties.gpkg"
-    result = tmp_path / "bovenstrooms-bestaand.gpkg"
+    options = {"name": "Afvoer", "root": str(tmp_path)}
+    original = kaart("scenario-save", **options)
+    first = Path(original["output_directory"])
+    result = first / "afvoergebied.gpkg"
     result.write_bytes(b"bestaand resultaat")
-    original_contents = {
-        path: path.read_bytes() for path in (script, goals, classes, result)
-    }
+    original_contents = {path: path.read_bytes() for path in first.iterdir()}
 
     kaart("goal-rename", doel_id=goal, naam="Tweede")
     if clear_classes:
@@ -219,49 +209,43 @@ def test_runscript_overschrijven(completed_run, tmp_path, monkeypatch, clear_cla
 
     launcher = importlib.import_module("runscript_tool_tests.upstream_map")
     launch = Mock(
-        side_effect=lambda arguments, project, script, output: (
-            launcher._AnalysisProcess(script, output, Mock(), BytesIO())
+        side_effect=lambda arguments, project, output: launcher._AnalysisProcess(
+            output, Mock(), BytesIO()
         )
     )
     monkeypatch.setattr(launcher, "_launch_analysis", launch)
-    dialogs.allow_overwrite = False
-    assert kaart("script", start=True) == {}
-    launch.assert_not_called()
-    assert all(
-        path.name in dialogs.overwrite_detail for path in (script, goals, classes)
-    )
-    assert ("(verwijderen)" in dialogs.overwrite_detail) == clear_classes
-    assert {path: path.read_bytes() for path in original_contents} == original_contents
-
-    dialogs.allow_overwrite = True
     replace = Path.replace
 
     def reject_script(source, target):
-        if target == script:
+        if target.name == "run.bat" and target.parent.name == "002":
             raise PermissionError("test: script is in gebruik")
         return replace(source, target)
 
     with monkeypatch.context() as locked:
         locked.setattr(Path, "replace", reject_script)
         with pytest.raises(PermissionError, match="script is in gebruik"):
-            kaart("script", start=True)
+            kaart("scenario-save", start=True, **options)
     launch.assert_not_called()
-    assert {path: path.read_bytes() for path in original_contents} == original_contents
+    assert not list((first.parent / "002").iterdir())
 
-    saved = kaart("script", start=True)
-    launch.assert_called_once()
-    _, project, saved_script, output = launch.call_args.args
-    assert (project, saved_script) == (tmp_path, script)
-    assert saved["analysis_id"] == output.stem
-    assert read_file(goals, layer="doelen").naam.tolist() == ["Tweede"]
+    saved = kaart("scenario-save", start=True, **options)
+    edition = Path(saved["output_directory"])
+    _, project, output = launch.call_args.args
+    assert (project, output) == (tmp_path, edition / "afvoergebied.gpkg")
+    assert saved["analysis_id"]
+    assert read_file(edition / "doelen.gpkg", layer="doelen").naam.tolist() == [
+        "Tweede"
+    ]
+    classes = edition / "inlaten-en-doorlaten.gpkg"
     if clear_classes:
         assert "--kunstwerkclassificaties" not in saved["command"]
         assert not classes.exists()
     else:
         assert "--kunstwerkclassificaties" in saved["command"]
-        classified = read_file(classes, layer="kunstwerkclassificaties")
-        assert classified.classificatie.tolist() == ["Doorlaat"]
-    assert result.read_bytes() == original_contents[result]
+        assert read_file(
+            classes, layer="kunstwerkclassificaties"
+        ).classificatie.tolist() == ["Doorlaat"]
+    assert {path: path.read_bytes() for path in first.iterdir()} == original_contents
 
 
 def test_afvoergebied_wordt_op_de_kaart_geopend(completed_run, tmp_path, monkeypatch):
@@ -285,13 +269,16 @@ def test_afvoergebied_wordt_op_de_kaart_geopend(completed_run, tmp_path, monkeyp
     monkeypatch.setattr(
         launch,
         "_launch_analysis",
-        lambda arguments, project, script, output: launch._AnalysisProcess(
-            script, output, process, log
+        lambda arguments, project, output: launch._AnalysisProcess(
+            output, process, log
         ),
     )
-    saved = kaart("script", start=True)
+    saved = kaart("scenario-save", name="Afvoer", root=str(tmp_path), start=True)
+    directory = Path(saved["output_directory"])
     job = {"analysis_id": saved["analysis_id"]}
     assert kaart("analysis-status", **job) == {"state": "running"}
+    with pytest.raises(ValueError, match="bovenstroomse analyse draait nog"):
+        application.dispatch("update", {})
     process.poll.return_value = 1
     assert kaart("analysis-status", **job) == {
         "state": "failed",
@@ -300,8 +287,8 @@ def test_afvoergebied_wordt_op_de_kaart_geopend(completed_run, tmp_path, monkeyp
 
     dialogs.source = analyze(
         completed_run,
-        tmp_path / "afvoer.doelen.gpkg",
-        output=tmp_path / (saved["analysis_id"] + ".gpkg"),
+        directory / "doelen.gpkg",
+        output=directory / "afvoergebied.gpkg",
     )
     process.poll.return_value = 0
     data = json.loads(json.dumps(kaart("analysis-status", **job), allow_nan=False))

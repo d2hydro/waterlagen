@@ -1,6 +1,7 @@
 """Link optional intake classifications to directed passages in one production."""
 
 import json
+from collections import defaultdict
 from hashlib import file_digest
 from pathlib import Path
 
@@ -9,7 +10,12 @@ import pandas as pd
 from shapely.geometry import Point
 from shapely.ops import nearest_points
 
-from .classificatiebron import BASIS_BESTAND, CLASS_LAYER, lees_classificaties, normaliseer_klassen
+from .classificatiebron import (
+    BASIS_BESTAND,
+    CLASS_LAYER,
+    lees_classificaties,
+    normaliseer_klassen,
+)
 from .objects import read_puntobjecten
 from .upstream_network import CompletedRun
 from .upstream_source_check import nearest_reference
@@ -138,19 +144,30 @@ def incoming_segments(run: CompletedRun, obj: pd.Series) -> list[int]:
     return sorted(result)
 
 
+def _point_label(row: pd.Series, position: int) -> str:
+    name = _value(row, "naam")
+    code = _value(row, "kunstwerkcode") or _value(row, "bron_kunstwerkcode")
+    fid = _value(row, "bron_fid")
+    identifier = f"bronrij {fid}" if fid else _value(row, "punt_id")
+    label = " · ".join(
+        dict.fromkeys(value for value in (name, code, identifier) if value)
+    )
+    return f"{label or f'Punt {position + 1}'} ({row.classificatie})"
+
+
 def assess(
     run: CompletedRun, points: gpd.GeoDataFrame, objects: gpd.GeoDataFrame | None = None
 ) -> tuple[gpd.GeoDataFrame, set[tuple[int, int]]]:
     """Link the points and close every directly connected outlet at each intake."""
     if points.crs is None or "classificatie" not in points:
         raise ValueError("Puntenlaag vereist een CRS en het veld classificatie.")
-    frame = points.to_crs(run.network.crs).copy()
+    frame = points.to_crs(run.network.crs).reset_index(drop=True)
     if not frame.geometry.geom_type.eq("Point").all() or frame.geometry.is_empty.any():
         raise ValueError("Elke classificatie vereist een puntlocatie.")
     normaliseer_klassen(frame, "classificatie")
     if objects is None:
         objects = structures(run)
-    closed_by_edge: dict[tuple[int, int], bool] = {}
+    points_by_edge: dict[tuple[int, int], list[int]] = defaultdict(list)
     radius = f"{run.tolerance:.2f}".replace(".", ",")
     for index, row in frame.iterrows():
         if not row.classificatie:
@@ -194,24 +211,35 @@ def assess(
         if generic or near.empty or source:
             match_reference = not source and kind not in {"stuw", "gemaal"}
             evidence, unavailable = nearest_reference(
-                run, row.geometry, local_objects, source or ("HyDAMO" if nen else ""),
-                selected_id or nen, source_code=code if match_reference else "",
+                run,
+                row.geometry,
+                local_objects,
+                source or ("HyDAMO" if nen else ""),
+                selected_id or nen,
+                source_code=code if match_reference else "",
                 hydamo_kind=kind if match_reference and not generic else "",
             )
             if match_reference:
                 reference = evidence.get("HyDAMO")
                 if (
-                    reference and (generic or reference.kind == kind)
+                    reference
+                    and (generic or reference.kind == kind)
                     and (not nen or reference.identifier == nen)
                 ):
                     ambiguous = reference.ambiguous
-                    if not ambiguous and pd.notna(reference.identifier) and reference.identifier:
+                    if (
+                        not ambiguous
+                        and pd.notna(reference.identifier)
+                        and reference.identifier
+                    ):
                         selected = reference
                         source = "HyDAMO"
                         if not _value(row, "bron_kunstwerkcode"):
                             frame.at[index, "bron_kunstwerkcode"] = code or None
                         if not _value(row, "bron_type"):
-                            frame.at[index, "bron_type"] = _value(row, "kunstwerktype") or None
+                            frame.at[index, "bron_type"] = (
+                                _value(row, "kunstwerktype") or None
+                            )
                         frame.at[index, "koppelbron"] = source
                         frame.at[index, "kunstwerktype"] = selected.kind
                         frame.at[index, "kunstwerkcode"] = selected.code
@@ -222,8 +250,10 @@ def assess(
                     selected = reference
         if selected and source == "HyDAMO":
             near = local_objects.loc[local_objects.nen3610id.eq(selected.identifier)]
-        identified = len(near) == 1 and not ambiguous and (
-            not source or source == "HyDAMO" and selected is not None
+        identified = (
+            len(near) == 1
+            and not ambiguous
+            and (not source or source == "HyDAMO" and selected is not None)
         )
         point = near.iloc[0].geometry if identified else row.geometry
         if selected:
@@ -298,7 +328,11 @@ def assess(
             candidates = candidates | requested
         elif (
             not manual
-            and (selected is not None or not source and (not linked.empty or location_only))
+            and (
+                selected is not None
+                or not source
+                and (not linked.empty or location_only)
+            )
             and len(downstream_segments) == 1
         ):
             active = candidates.copy()
@@ -315,7 +349,9 @@ def assess(
                     f"{unavailable[0]} niet volledig gecontroleerd."
                 )
             else:
-                source_note = f"Geen kunstwerk binnen {radius} m gevonden in HyDAMO of BGT."
+                source_note = (
+                    f"Geen kunstwerk binnen {radius} m gevonden in HyDAMO of BGT."
+                )
         reason = ""
         if not active:
             if source and selected is None:
@@ -339,7 +375,11 @@ def assess(
                 reason = f"{len(near)} passende HyDAMO-kunstwerken binnen {radius} m."
             elif nearby_rows.empty:
                 reason = f"Binnen {radius} m is geen knooppunt waar waterloopsegmenten op elkaar aansluiten."
-            elif not candidates and object_ends and object_ends <= run.network.divide_ends:
+            elif (
+                not candidates
+                and object_ends
+                and object_ends <= run.network.divide_ends
+            ):
                 reason = "Dit punt ligt op een waterscheiding. De waterlopen stromen hier volgens de kaart uit elkaar."
             elif not candidates:
                 reason = "Hier is geen doorgaande afvoerverbinding."
@@ -363,13 +403,8 @@ def assess(
             frame.at[index, prefix + "_type_nabij"] = item.kind if item else None
             frame.at[index, prefix + "_code_nabij"] = item.code if item else None
             frame.at[index, prefix + "_afstand_m"] = item.distance if item else None
-        closed = row.classificatie == "Inlaat"
         for edge in active:
-            if edge in closed_by_edge and closed_by_edge[edge] != closed:
-                raise ValueError(
-                    f"Tegenstrijdige klassen voor passage {edge[0]} → {edge[1]}."
-                )
-            closed_by_edge[edge] = closed
+            points_by_edge[edge].append(index)
         frame.at[index, "kandidaten"] = json.dumps(sorted(candidates))
         frame.at[index, "passages"] = json.dumps(sorted(active))
         frame.at[index, "bronrun"] = run.identity
@@ -382,7 +417,28 @@ def assess(
             not location_only or not linked.empty or active and touching
         ):
             frame.at[index, "nen3610id"] = near.iloc[0].nen3610id
-    return frame, {edge for edge, closed in closed_by_edge.items() if closed}
+    conflicting: dict[int, set[int]] = defaultdict(set)
+    inlets = set(frame.index[frame.classificatie.eq("Inlaat")])
+    for indices in points_by_edge.values():
+        affected = set(indices)
+        if affected & inlets and affected - inlets:
+            for index in affected:
+                conflicting[index].update(affected)
+    for index, neighbours in conflicting.items():
+        labels = [_point_label(frame.loc[other], other) for other in sorted(neighbours)]
+        frame.at[index, "beoordelingsreden"] = (
+            "Tegenstrijdige klassen bij dezelfde doorgang. Controleer "
+            + ", ".join(labels)
+            + "."
+        )
+        frame.at[index, "koppelstatus"] = "te beoordelen"
+    applied = inlets.difference(conflicting)
+    blocked = {
+        edge
+        for edge, indices in points_by_edge.items()
+        if applied.intersection(indices)
+    }
+    return frame, blocked
 
 
 def basisclassificaties(
@@ -396,11 +452,15 @@ def basisclassificaties(
         raise ValueError("Ongeldige verwijzing naar inlaten en doorlaten in run.json.")
     path = run.path / BASIS_BESTAND
     if not path.is_file():
-        raise ValueError(f"Het bestand met inlaten en doorlaten van de basisrun ontbreekt: {path}")
+        raise ValueError(
+            f"Het bestand met inlaten en doorlaten van de basisrun ontbreekt: {path}"
+        )
     if info.get("sha256"):
         with path.open("rb") as stream:
             if file_digest(stream, "sha256").hexdigest() != info["sha256"]:
-                raise ValueError(f"De inlaten en doorlaten van de basisrun zijn gewijzigd: {path}")
+                raise ValueError(
+                    f"De inlaten en doorlaten van de basisrun zijn gewijzigd: {path}"
+                )
     points = lees_classificaties(path, CLASS_LAYER, "classificatie")
     evaluated = {"bronrun", "passages", "koppelstatus"} <= set(points)
     if not evaluated or not points.bronrun.eq(run.identity).all():

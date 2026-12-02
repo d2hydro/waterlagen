@@ -7,11 +7,14 @@ import json
 import math
 
 import geopandas as gpd
+import rasterio
 from shapely import get_point, get_coordinates
 from shapely.geometry import LineString, Point
 from shapely.ops import substring
 
 from waterlagen._geopandas import read_file
+
+from .raster import DEM_FILENAME, has_target_cells
 
 
 class DrainageNetwork:
@@ -126,22 +129,37 @@ class CompletedRun:
         if not metadata_path.is_file():
             raise ValueError("Kies de map van de voltooide run waarin run.json staat.")
         self.metadata = json.loads(metadata_path.read_text(encoding="utf-8-sig"))
-        if (
-            self.metadata.get("status") not in ({"complete", "running"} if allow_running else {"complete"})
-            or self.metadata.get("dataset") != "afwateringseenheden"
-        ):
+        if self.metadata.get("dataset") != "afwateringseenheden":
+            raise ValueError("Kies een voltooide afwateringseenhedenrun.")
+        status = self.metadata.get("status")
+        if status == "failed":
+            raise ValueError(
+                "Deze run is mislukt. Hervat de productie voordat je de run opent."
+            )
+        if status == "running" and not allow_running:
+            raise ValueError(
+                "Status van deze run: bezig. Open de run zodra de productie is voltooid."
+            )
+        if status not in {"complete", "running"}:
             raise ValueError("Kies een voltooide afwateringseenhedenrun.")
         self.identity = "|".join(
             self.metadata.get(k, "") for k in ("scope", "run_id", "created")
         )
         gpkg = path / "watersysteem.gpkg"
-        segments = read_file(
-            gpkg,
-            layer="hydroobject_segment",
-            fid_as_index=True,
-            columns=["segment_id", "bron_id", "afwateringsdoel"],
-        )
-        connections = read_file(gpkg, layer="hydroobject_verbinding")
+        if not gpkg.is_file():
+            raise ValueError(f"Het watersysteem ontbreekt: {gpkg}")
+        try:
+            segments = read_file(
+                gpkg,
+                layer="hydroobject_segment",
+                fid_as_index=True,
+                columns=["segment_id", "bron_id", "afwateringsdoel"],
+            )
+            connections = read_file(gpkg, layer="hydroobject_verbinding")
+        except (OSError, RuntimeError) as error:
+            raise ValueError(
+                f"Kan het watersysteem niet lezen: {gpkg}. {error}"
+            ) from error
         self.network = DrainageNetwork(segments, connections)
         self.units_path = path / "afwateringseenheden.gpkg"
         if not self.units_path.is_file():
@@ -150,15 +168,40 @@ class CompletedRun:
         self.tiles = read_file(self.tile_dir / "tiles.gpkg", layer="tiles").set_index(
             "tile_id"
         )
-        skipped = self.metadata.get("tegels_zonder_doelcellen", [])
-        self.tiles = self.tiles.drop(index=skipped)
-        if self.tiles.empty or self.tiles.crs != self.network.crs:
-            raise ValueError("Ongeldige tegeldekking of afwijkend CRS.")
+        recorded = self.metadata.get("tegels_zonder_doelcellen")
+        skipped = set(recorded or [])
         for tile in self.tiles.index:
-            for name in ("hydroobject_segment", "ldd", "subcatchments"):
-                raster = self.tile_dir / str(tile) / f"{name}.tif"
+            if tile in skipped:
+                continue
+            folder = self.tile_dir / str(tile)
+            segment, ldd, units = (
+                folder / name
+                for name in ("hydroobject_segment.tif", "ldd.tif", "subcatchments.tif")
+            )
+            if (
+                recorded is None
+                and segment.is_file()
+                and not ldd.is_file()
+                and not units.is_file()
+            ):
+                dem = folder / DEM_FILENAME
+                try:
+                    empty = not has_target_cells(
+                        segment, dem if dem.is_file() else None
+                    )
+                except (OSError, rasterio.errors.RasterioError, ValueError) as error:
+                    raise ValueError(
+                        f"Kan niet controleren of tegel {tile} doelcellen heeft: {error}"
+                    ) from error
+                if empty:
+                    skipped.add(tile)
+                    continue
+            for raster in (segment, ldd, units):
                 if not raster.is_file():
                     raise ValueError(f"Ontbrekend tegelraster: {raster}")
+        self.tiles = self.tiles.drop(index=list(skipped))
+        if self.tiles.empty or self.tiles.crs != self.network.crs:
+            raise ValueError("Ongeldige tegeldekking of afwijkend CRS.")
         self.resolution = float(self.metadata["parameters"]["resolution_m"])
         self.tolerance = math.sqrt(2) * self.resolution
         self.coverage = self.tiles.geometry.union_all()

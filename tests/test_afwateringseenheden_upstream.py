@@ -620,11 +620,16 @@ def test_doel_ver_buiten_segment_meldt_ontbrekende_doelcel(completed_run):
         resolve_goals(run, goals)
 
 
-def test_tegenstrijdige_klassen_voor_dezelfde_passage(completed_run):
+@pytest.mark.parametrize("open_class", ["Doorlaat", "Uitlaat"])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_tegenstrijdige_klassen_voor_dezelfde_passage(
+    completed_run, open_class, reverse
+):
     run = CompletedRun(completed_run)
     points = gpd.GeoDataFrame(
         {
-            "classificatie": ["Inlaat", "Doorlaat"],
+            "classificatie": ["Inlaat", open_class],
+            "naam": ["Aangeleverde inlaat", "Tweede levering"],
             "bevestigd": [True, True],
             "passages": ["[[20, 50]]", "[[20, 50]]"],
             "bronrun": [run.identity, run.identity],
@@ -633,10 +638,35 @@ def test_tegenstrijdige_klassen_voor_dezelfde_passage(completed_run):
         crs=CRS,
     )
 
-    with pytest.raises(
-        ValueError, match=r"Tegenstrijdige klassen voor passage 20 .* 50"
-    ):
-        assess(run, points)
+    if reverse:
+        points = points.iloc[::-1]
+    result, blocked = assess(run, points)
+    assert not blocked
+    assert result.koppelstatus.tolist() == ["te beoordelen"] * 2
+    assert result.beoordelingsreden.str.contains("Aangeleverde inlaat").all()
+    assert result.beoordelingsreden.str.contains("Tweede levering").all()
+    assert not result.passages.eq("[]").any()
+
+
+@pytest.mark.parametrize("target", [0, 10])
+def test_oude_run_slaat_alleen_werkelijk_lege_tegel_over(completed_run, target):
+    tiles = completed_run / "berekening" / "tegels"
+    _write(
+        tiles / "tiles.gpkg",
+        "tiles",
+        {"tile_id": ["west", "oost", "extra"]},
+        [box(0, 0, 5, 5), box(5, 0, 11, 5), box(11, 0, 16, 5)],
+    )
+    extra = tiles / "extra"
+    extra.mkdir()
+    _raster(
+        extra / "hydroobject_segment.tif", np.full((5, 5), target, dtype="int32"), 11, 0
+    )
+    if target:
+        with pytest.raises(ValueError, match="Ontbrekend tegelraster: .*ldd.tif"):
+            CompletedRun(completed_run)
+    else:
+        assert CompletedRun(completed_run).tiles.index.tolist() == ["west", "oost"]
 
 
 def _register_classifications(run):

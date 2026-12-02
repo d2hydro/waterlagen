@@ -1952,7 +1952,7 @@ function initializeForm() {
     });
   q("#rm-update").onclick = () =>
     act(q("#rm-update"), async () => {
-      const result = await api("update");
+      const result = await api("update", { output_root: outputRoot });
       message(result.message || "Code bijwerken is gestart", {
         anchor: q("#rm-update"),
         detail: result.detail || (result.closing ? "Open de Runmaker opnieuw na het bijwerken." : ""),
