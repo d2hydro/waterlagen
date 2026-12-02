@@ -22,6 +22,8 @@ from .objects import (
     read_puntobjecten,
 )
 
+from .own_hydamo import qualify_local_ids
+
 logger = get_logger(__name__)
 SOURCE_POLICY = "replace_authority_exclude_gkw80_compact_ids_v4"
 CONNECTION_POLICY = "all_selected_full_lines_components_v1"
@@ -107,6 +109,7 @@ def _check_identifiers(
 def _validate_own_source(path: Path, code: str) -> None:
     """Check the entire delivery, including objects outside the selected context."""
     logger.info("Validating own HyDAMO delivery %s for authority %s", path, code)
+    authority_codes = parse_authority_codes(code)
     available = set(pyogrio.list_layers(path)[:, 0])
     missing = {"hydroobject", "gemaal", "stuw", "duikersifonhevel"} - available
     if missing:
@@ -117,6 +120,10 @@ def _validate_own_source(path: Path, code: str) -> None:
         features = wgpd.read_file(path, layer=layer, fid_as_index=True)
         if features.crs is None:
             raise ValueError(f"{path} / {layer}: missing CRS")
+        if len(authority_codes) == 1 and "nen3610id" in features:
+            features["nen3610id"] = qualify_local_ids(
+                features, layer, authority_codes[0]
+            )
         _check_identifiers(features, f"{path} / {layer}", code)
         if layer == "hydroobject":
             _normalize_categories(features, str(path))
@@ -239,15 +246,22 @@ def read_watersysteem_sources(
         hydro = hydro.loc[~hydro.waterbeheercode.isin(codes)].copy()
         points = points.loc[~points.waterbeheercode.isin(codes)].copy()
         culverts = culverts.loc[~culverts.waterbeheercode.isin(codes)].copy()
+        own_authority = codes[0] if len(codes) == 1 else None
         own_culverts = read_duikersifonhevel(
-            eigen_hydamo, spatial_selection=spatial_selection
+            eigen_hydamo,
+            spatial_selection=spatial_selection,
+            own_authority=own_authority,
         )
         culverts = pd.concat([culverts, own_culverts], ignore_index=True)
         own_hydro = read_hydroobjecten(
-            eigen_hydamo, spatial_selection=spatial_selection
+            eigen_hydamo,
+            spatial_selection=spatial_selection,
+            own_authority=own_authority,
         )
         own_points = read_puntobjecten(
-            eigen_hydamo, spatial_selection=spatial_selection
+            eigen_hydamo,
+            spatial_selection=spatial_selection,
+            own_authority=own_authority,
         )
         hydro = pd.concat([hydro, own_hydro], ignore_index=True)
         points = pd.concat([points, own_points], ignore_index=True)

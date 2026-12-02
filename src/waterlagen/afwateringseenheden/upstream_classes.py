@@ -40,6 +40,7 @@ def structures(run: CompletedRun) -> gpd.GeoDataFrame:
             Path(path),
             spatial_selection=run.coverage,
             spatial_selection_crs=run.network.crs,
+            own_authority=codes[0] if replacement and len(codes) == 1 else None,
             waterbeheercodes=codes
             if replacement or not params.get("overige_waterschappen")
             else None,

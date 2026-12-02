@@ -145,6 +145,62 @@ def test_culvert_sources_independent_of_targets_and_own_replacement(
     ].bronbestand.tolist() == [str(own)]
 
 
+def test_eigen_bron_kwalificeert_lokale_codes_per_laag_en_fid(tmp_path, sources):
+    own = tmp_path / "eigen.gpkg"
+    gpd.GeoDataFrame(
+        {
+            "code": ["A", "A", "B"],
+            "nen3610id": ["A", "A", "NL.WBHCODE.38.Hydroobject.B"],
+            "categorieoppwaterlichaam": ["primair"] * 3,
+        },
+        geometry=[
+            LineString([(0, 0), (3, 0)]),
+            LineString([(10, 0), (12, 0)]),
+            LineString([(12, 0), (14, 0)]),
+        ],
+        crs=28992,
+    ).to_file(own, layer="hydroobject")
+    for layer in ("stuw", "gemaal", "duikersifonhevel"):
+        geometry = (
+            LineString([(1, 0), (2, 0)]) if layer == "duikersifonhevel" else Point(1, 0)
+        )
+        gpd.GeoDataFrame(
+            {"code": ["A"], "nen3610id": ["A"]}, geometry=[geometry], crs=28992
+        ).to_file(own, layer=layer)
+
+    options = dict(waterbeheercode="38", eigen_hydamo=own)
+    full = read_watersysteem_sources(
+        *sources, spatial_selection=box(-1, -1, 15, 5), **options
+    )
+    west = read_watersysteem_sources(
+        *sources, spatial_selection=box(-1, -1, 5, 5), **options
+    )
+    assert full.targets.nen3610id.tolist() == [
+        "NL.WBHCODE.38.Hydroobject.A.FID1",
+        "NL.WBHCODE.38.Hydroobject.A.FID2",
+        "NL.WBHCODE.38.Hydroobject.B",
+    ]
+    assert west.targets.nen3610id.tolist() == full.targets.nen3610id.tolist()[:1]
+    assert set(full.points.nen3610id) == {
+        "NL.WBHCODE.38.Stuw.A",
+        "NL.WBHCODE.38.Gemaal.A",
+    }
+    assert "NL.WBHCODE.38.Duikersifonhevel.A" in full.culverts.nen3610id.tolist()
+    assert gpd.read_file(own, layer="hydroobject").nen3610id.tolist() == [
+        "A",
+        "A",
+        "NL.WBHCODE.38.Hydroobject.B",
+    ]
+
+    with pytest.raises(ValueError, match="nen3610id"):
+        read_watersysteem_sources(
+            *sources,
+            spatial_selection=box(-1, -1, 15, 5),
+            waterbeheercode="30,38",
+            eigen_hydamo=own,
+        )
+
+
 def test_required_culvert_layers_and_invalid_identifiers_outside_selection(
     tmp_path, sources
 ):

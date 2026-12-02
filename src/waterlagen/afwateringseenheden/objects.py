@@ -16,6 +16,8 @@ from waterlagen._crs import format_crs, same_crs
 from waterlagen.logger import get_logger
 from waterlagen.settings import settings
 
+from .own_hydamo import use_own_hydamo_ids
+
 logger = get_logger(__name__)
 
 WATERBEHEERCODE_COLUMN = "nen3610id"
@@ -221,6 +223,7 @@ def _read_hydamo_layer(
     waterbeheercodes: Iterable[str | int | float | None] | None,
     attribute_filters: Mapping[str, Collection[object]] | None,
     spatial_selection_crs: str | int,
+    own_authority: str | None,
 ) -> gpd.GeoDataFrame:
     """Read one local HyDAMO layer, select it, and return it in the project CRS."""
     hydamo_path = Path(hydamo_path)
@@ -283,6 +286,7 @@ def _read_hydamo_layer(
     features["bronbestand"] = str(hydamo_path.resolve())
     features["bronlaag"] = layer
     features["bron_fid"] = features.index
+    use_own_hydamo_ids(features, hydamo_path, layer, own_authority)
     if source_selection is not None:
         features = features[features.geometry.intersects(source_selection)].copy()
     if features.crs is None:
@@ -325,6 +329,7 @@ def read_hydroobjecten(
     waterbeheercodes: Iterable[str | int | float | None] | None = None,
     attribute_filters: Mapping[str, Collection[object]] | None = None,
     spatial_selection_crs: str | int = settings.crs,
+    own_authority: str | None = None,
 ) -> gpd.GeoDataFrame:
     """Read selected HyDAMO hydroobjecten as project-CRS line features.
 
@@ -364,6 +369,7 @@ def read_hydroobjecten(
         waterbeheercodes=waterbeheercodes,
         attribute_filters=attribute_filters,
         spatial_selection_crs=spatial_selection_crs,
+        own_authority=own_authority,
     )
     source = _add_bron_id(source)
     records: list[dict[str, object]] = []
@@ -406,6 +412,7 @@ def read_duikersifonhevel(
     *,
     spatial_selection: BaseGeometry | None = None,
     spatial_selection_crs: str | int = settings.crs,
+    own_authority: str | None = None,
 ) -> gpd.GeoDataFrame:
     """Read culverts with full geometry and original file/layer/FID provenance.
 
@@ -432,6 +439,7 @@ def read_duikersifonhevel(
         spatial_selection_crs=spatial_selection_crs,
         waterbeheercodes=None,
         attribute_filters=None,
+        own_authority=own_authority,
     )
     source["bron_id"] = source["bron_fid"].astype(str)
     return _add_bron_id(source)
@@ -445,6 +453,7 @@ def read_puntobjecten(
     waterbeheercodes: Iterable[str | int | float | None] | None = None,
     attribute_filters: Mapping[str, Collection[object]] | None = None,
     spatial_selection_crs: str | int = settings.crs,
+    own_authority: str | None = None,
 ) -> gpd.GeoDataFrame:
     """Read selected HyDAMO point layers and combine them into one GeoDataFrame.
 
@@ -488,6 +497,7 @@ def read_puntobjecten(
             waterbeheercodes=waterbeheercodes,
             attribute_filters=attribute_filters,
             spatial_selection_crs=spatial_selection_crs,
+            own_authority=own_authority,
         )
         records: list[dict[str, object]] = []
         for index, row in source.iterrows():

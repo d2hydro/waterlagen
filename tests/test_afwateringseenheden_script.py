@@ -497,9 +497,11 @@ def test_production_validates_dem_method_before_heavy_work(monkeypatch, method):
         production.main(dem_resampling=method)
 
 
-@pytest.mark.parametrize("conflict", [False, True])
+@pytest.mark.parametrize(
+    ("conflict", "own_delivery"), [(False, False), (True, False), (False, True)]
+)
 def test_pcraster_productie_schrijft_classificaties_voor_analyse(
-    tmp_path, monkeypatch, conflict
+    tmp_path, monkeypatch, conflict, own_delivery
 ):
     pytest.importorskip("pcraster")
     from waterlagen.afwateringseenheden.upstream import analyze
@@ -529,6 +531,17 @@ def test_pcraster_productie_schrijft_classificaties_voor_analyse(
     for layer in ("gemaal", "duikersifonhevel"):
         stuw.iloc[:0].to_file(hydamo, layer=layer)
     hydro.iloc[:0].to_file(rws, layer="hydroobject")
+
+    own = None
+    if own_delivery:
+        own = tmp_path / "eigen-hydamo.gpkg"
+        hydro.assign(code=["A", "B"], nen3610id=["A", "B"]).to_file(
+            own, layer="hydroobject"
+        )
+        stuw.assign(nen3610id="S1").to_file(own, layer="stuw")
+        for layer in ("gemaal", "duikersifonhevel"):
+            stuw.iloc[:0].to_file(own, layer=layer)
+        stuw = stuw.assign(nen3610id="NL.WBHCODE.38.Stuw.S1")
 
     classifications = tmp_path / "classificaties.gpkg"
     points = stuw.assign(functie=" iNLAAT ", naam="Eerste levering")
@@ -591,6 +604,7 @@ def test_pcraster_productie_schrijft_classificaties_voor_analyse(
         workers=1,
         run_id="pcraster",
         offline=True,
+        eigen_hydamo=own,
         inlaten_doorlaten=classifications,
         classificatielaag="kunstwerken",
         classificatieveld="functie",
@@ -605,6 +619,8 @@ def test_pcraster_productie_schrijft_classificaties_voor_analyse(
     )
     snapshot = run / manifest["kunstwerkclassificaties"]["bestand"]
     assessed = gpd.read_file(snapshot, layer="kunstwerkclassificaties")
+    if own_delivery:
+        assert assessed.nen3610id.tolist() == ["NL.WBHCODE.38.Stuw.S1"]
     if conflict:
         assert assessed.classificatie.tolist() == ["Inlaat", "Uitlaat"]
         assert assessed.koppelstatus.eq("te beoordelen").all()

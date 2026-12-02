@@ -12,12 +12,13 @@ from shapely.geometry.base import BaseGeometry
 from waterlagen._geopandas import read_file
 from waterlagen.logger import get_logger
 
+from .own_hydamo import use_own_hydamo_ids
 from .signalen import BGT_SOURCE
 
 logger = get_logger(__name__)
 
 
-def _reference_layer(path, layer, extent, source, kind):
+def _reference_layer(path, layer, extent, source, kind, own_authority=None):
     info = pyogrio.read_info(path, layer=layer)
     fields = {
         "nen3610id",
@@ -34,6 +35,7 @@ def _reference_layer(path, layer, extent, source, kind):
     frame = read_file(
         path,
         layer=layer,
+        fid_as_index=True,
         columns=sorted(fields.intersection(info["fields"])),
         bbox=tuple(extent.to_crs(info["crs"]).total_bounds),
     ).to_crs(extent.crs)
@@ -55,6 +57,7 @@ def _reference_layer(path, layer, extent, source, kind):
         if "gml_id" in frame:
             frame["id"] = frame.id.fillna(frame.gml_id)
     else:
+        use_own_hydamo_ids(frame, path, layer, own_authority)
         frame["id"] = frame.get("nen3610id")
     frame["type"] = kind
     if layer == "bgt_kunstwerkdeel":
@@ -77,6 +80,11 @@ def load_structure_references(run):
         [box(*run.coverage.bounds).buffer(run.tolerance)], crs=run.network.crs
     )
     own = params.get("eigen_hydamo")
+    codes = [
+        item.strip()
+        for item in str(params.get("waterbeheercode") or "").split(",")
+        if item.strip()
+    ]
     hydamo = [own]
     if not own or params.get("overige_waterschappen"):
         hydamo.append(inputs.get("hydamo", {}).get("path"))
@@ -119,7 +127,19 @@ def load_structure_references(run):
                 for layer, kind in names.items():
                     if layer in available:
                         frames.append(
-                            _reference_layer(path, layer, extent, source, kind)
+                            _reference_layer(
+                                path,
+                                layer,
+                                extent,
+                                source,
+                                kind,
+                                codes[0]
+                                if source == "HyDAMO"
+                                and own
+                                and path == Path(own)
+                                and len(codes) == 1
+                                else None,
+                            )
                         )
                         checked = True
                 if source == "HyDAMO" and {"stuw", "gemaal"} & available:
