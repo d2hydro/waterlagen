@@ -168,6 +168,9 @@ def assess(
     normaliseer_klassen(frame, "classificatie")
     if objects is None:
         objects = structures(run)
+    # Recalculate these distances as numbers, including after importing older GeoPackages.
+    for field in ("hydamo_afstand_m", "bgt_afstand_m"):
+        frame[field] = pd.Series(float("nan"), index=frame.index, dtype="float64")
     points_by_edge: dict[tuple[int, int], list[int]] = defaultdict(list)
     radius = f"{run.tolerance:.2f}".replace(".", ",")
     for index, row in frame.iterrows():

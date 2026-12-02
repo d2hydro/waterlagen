@@ -5,6 +5,7 @@ from pathlib import Path
 
 import geopandas as gpd
 import numpy as np
+import pandas as pd
 import pytest
 import rasterio
 from rasterio.transform import from_origin
@@ -448,6 +449,8 @@ def test_punt_zonder_type_koppelt_aan_dichtstbijzijnde_hydamo_binnen_zoekafstand
             "kunstwerktype": [None, "Punt", None, None],
             "bron_type": [None, None, "Regelmiddel", None],
             "kunstwerkcode": ["C1"] * 4,
+            "hydamo_afstand_m": pd.array([None] * 4, dtype="string"),
+            "bgt_afstand_m": pd.array([None] * 4, dtype="string"),
         },
         geometry=[
             Point(8.7, 2.5),
@@ -459,6 +462,7 @@ def test_punt_zonder_type_koppelt_aan_dichtstbijzijnde_hydamo_binnen_zoekafstand
     )
     rows, _ = assess(run, points)
     assert rows.koppelbron.iloc[:3].tolist() == ["HyDAMO"] * 3
+    assert rows.hydamo_afstand_m.iloc[0] == pytest.approx(0.2)
     assert rows.nen3610id.iloc[:3].tolist() == [identifier] * 3
     assert rows.kunstwerktype.iloc[:3].tolist() == ["duiker/sifon/hevel"] * 3
     assert rows.bron_kunstwerkcode.iloc[:3].tolist() == ["C1"] * 3
