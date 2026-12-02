@@ -15,7 +15,7 @@ from waterlagen.logger import get_logger
 
 from .classificatiebron import CLASS_LAYER
 from .upstream_classes import assess, basisclassificaties, incoming_segments, structures
-from .upstream_network import CompletedRun
+from .upstream_network import CompletedRun, DrainageNetwork
 from .upstream_raster import NoTargetCell, RunGrid
 
 logger = get_logger(__name__)
@@ -122,6 +122,26 @@ def resolve_goals(run: CompletedRun, goals: gpd.GeoDataFrame) -> gpd.GeoDataFram
     return result
 
 
+def goal_paths(
+    network: DrainageNetwork,
+    group: gpd.GeoDataFrame,
+    blocked: set[tuple[int, int]],
+) -> tuple[dict[int, int | None], dict[int, Point]]:
+    """Select the union of open routes and keep only effective target-cell limits."""
+    targets = group.segment_id.tolist()
+    selected = network.select(targets, blocked)
+    limits = {}
+    for row in group.itertuples():
+        if row.heel_segment:
+            continue
+        others = [target for target in targets if target != row.segment_id]
+        if others and row.segment_id in network.select(others, blocked):
+            # This segment can also drain entirely towards another target in the group.
+            continue
+        limits[int(row.segment_id)] = Point(row.cel_x, row.cel_y)
+    return selected, limits
+
+
 def _units(run: CompletedRun, selected: dict) -> gpd.GeoDataFrame:
     ids = list(selected)
     frames = []
@@ -145,12 +165,7 @@ def _result(
     run: CompletedRun, grid: RunGrid, group: gpd.GeoDataFrame, blocked: set
 ) -> dict:
     goal = group.doel_id.iloc[0]
-    selected = run.network.select(group.segment_id.to_list(), blocked)
-    limits = {
-        r.segment_id: Point(r.cel_x, r.cel_y)
-        for r in group.itertuples()
-        if not r.heel_segment
-    }
+    selected, limits = goal_paths(run.network, group, blocked)
     lines = run.network.lines(selected, limits)
     parts = _units(run, selected)
     for identifier, cell in limits.items():

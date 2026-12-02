@@ -4,6 +4,7 @@ import os
 from dataclasses import asdict, replace
 from datetime import datetime
 from pathlib import Path
+from subprocess import Popen
 from threading import Lock
 from typing import TYPE_CHECKING, cast
 
@@ -155,6 +156,7 @@ class RunApplication:
         self.upstream_map = None
         self._upstream_lock = Lock()
         self._production_roots: set[Path] = set()
+        self._production_windows: list[Popen] = []
 
     def bootstrap(self) -> dict:
         if self.boundaries is None:
@@ -287,15 +289,17 @@ class RunApplication:
                 options = replace(options, ahn_coverage_report=report_path)
             commands = _window_commands(options, self.project)
             script = build_batch_script(commands, self.project, path)
-            process = save_script(
-                script,
-                path,
-                self.project,
-                start=bool(values.get("start")),
-                replace_file=replace_file,
-            )
-            if process is not None:
-                self._production_roots.add(options.results_directory)
+            with self._upstream_lock:
+                process = save_script(
+                    script,
+                    path,
+                    self.project,
+                    start=bool(values.get("start")),
+                    replace_file=replace_file,
+                )
+                if process is not None:
+                    self._production_windows.append(process)
+                    self._production_roots.add(options.results_directory)
             return {
                 "path": str(path),
                 "started": process is not None,
@@ -418,6 +422,15 @@ class RunApplication:
                 if analysis is not None and analysis.process.poll() is None:
                     raise ValueError(
                         "Wacht met code bijwerken. De bovenstroomse analyse draait nog."
+                    )
+                self._production_windows = [
+                    process
+                    for process in self._production_windows
+                    if process.poll() is None
+                ]
+                if self._production_windows:
+                    raise ValueError(
+                        "Sluit het productievenster zodra de run klaar is en werk de code daarna bij."
                     )
                 roots = self._production_roots.copy()
                 if values.get("output_root"):

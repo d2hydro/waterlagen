@@ -669,6 +669,44 @@ def test_oude_run_slaat_alleen_werkelijk_lege_tegel_over(completed_run, target):
         assert CompletedRun(completed_run).tiles.index.tolist() == ["west", "oost"]
 
 
+def test_extra_bovenstrooms_doelsegment_verkleint_het_gebied_niet(
+    completed_run, tmp_path
+):
+    outputs = {}
+    for name, ids, geometries in (
+        ("beneden", [60], [None]),
+        ("samen", [50, 60], [Point(7.6, 2.75), None]),
+    ):
+        goals = tmp_path / f"{name}-doelen.gpkg"
+        _write(
+            goals,
+            "doelen",
+            {"doel_id": ["beek"] * len(ids), "segment_id": ids},
+            geometries,
+        )
+        outputs[name] = analyze(completed_run, goals)
+
+    areas = {
+        name: gpd.read_file(path, layer="afvoergebied").geometry.iloc[0]
+        for name, path in outputs.items()
+    }
+    assert areas["beneden"].equals(areas["samen"])
+    lines = gpd.read_file(outputs["samen"], layer="waterlopen").set_index("segment_id")
+    assert lines.at[50, "geometry"].coords[-1] == (9.5, 2.5)
+
+    # A closed transition isolates the first target; its own goal-cell still bounds it.
+    classes = tmp_path / "inlaat.gpkg"
+    _write(
+        classes,
+        "kunstwerkclassificaties",
+        {"classificatie": ["Inlaat"], "kunstwerkcode": ["S1"]},
+        [Point(9.5, 2.5)],
+    )
+    separated = analyze(completed_run, tmp_path / "samen-doelen.gpkg", classes)
+    lines = gpd.read_file(separated, layer="waterlopen").set_index("segment_id")
+    assert lines.at[50, "geometry"].coords[-1] == (7.5, 2.5)
+
+
 def _register_classifications(run):
     manifest = run / "run.json"
     metadata = json.loads(manifest.read_text(encoding="utf-8"))

@@ -28,7 +28,7 @@ from waterlagen.afwateringseenheden.classificatiebron import (
     lees_classificaties,
     puntlagen,
 )
-from waterlagen.afwateringseenheden.upstream import resolve_goals
+from waterlagen.afwateringseenheden.upstream import goal_paths, resolve_goals
 from waterlagen.afwateringseenheden.upstream_classes import (
     assess,
     basisclassificaties,
@@ -570,12 +570,7 @@ class UpstreamMap:
         active = self.goals.get(values.get("active"))
         if active is not None:
             network = self.run.network
-            selected = network.select(active.segment_id.tolist(), self.blocked)
-            limits = {
-                int(row.segment_id): Point(row.cel_x, row.cel_y)
-                for row in active.itertuples()
-                if not row.heel_segment
-            }
+            selected, limits = goal_paths(network, active, self.blocked)
             response["lines"] = _map_layer(network.lines(selected, limits))
             if "inspect" in values:
                 step = values["inspect"]
