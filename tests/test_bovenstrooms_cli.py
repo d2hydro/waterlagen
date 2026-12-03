@@ -5,10 +5,22 @@ import sys
 from pathlib import Path
 
 import geopandas as gpd
+import pandas as pd
+import pyogrio
 import pytest
 import test_afwateringseenheden_upstream
+from shapely.geometry import Point
 
-from waterlagen.afwateringseenheden.upstream_scenario import read_scenario
+from waterlagen.afwateringseenheden.upstream import read_analysis_classifications
+from waterlagen.afwateringseenheden.upstream_network import CompletedRun
+
+from waterlagen.afwateringseenheden.upstream_scenario import (
+    CONTROL_FILE,
+    CONTROL_TABLE,
+    read_scenario,
+    scenario_output,
+    scenario_preview,
+)
 
 completed_run = test_afwateringseenheden_upstream.completed_run
 PROJECT = Path(__file__).resolve().parents[1]
@@ -84,3 +96,99 @@ def test_bovenstrooms_accepteert_eigen_uitvoer_zonder_bestaand_resultaat_te_wiss
     assert again.returncode == 1
     assert "Kies een nieuw uitvoer-GeoPackage" in again.stderr
     assert output.read_bytes() == present
+
+
+def test_scenario_met_meerdere_metadatarijen_wordt_geweigerd(tmp_path):
+    control = tmp_path / CONTROL_FILE
+    pyogrio.write_dataframe(
+        pd.DataFrame({"scenario": ["Eerste", "Tweede"]}),
+        control,
+        layer=CONTROL_TABLE,
+        driver="GPKG",
+    )
+
+    with pytest.raises(ValueError, match="geen eenduidig scenario"):
+        read_scenario(tmp_path)
+
+
+@pytest.mark.parametrize("filename", ["../afvoergebied.gpkg", "gebied.tif"])
+def test_scenario_verwijst_alleen_naar_een_eigen_geopackage(tmp_path, filename):
+    with pytest.raises(ValueError, match="Ongeldige uitvoernaam"):
+        scenario_output(tmp_path, {"uitvoerbestand": filename})
+
+
+def test_scenariomap_wordt_niet_over_een_bestaand_bestand_geschreven(tmp_path):
+    existing = tmp_path / "scenario-1"
+    existing.write_text("bestaande invoer", encoding="utf-8")
+
+    assert Path(scenario_preview(tmp_path)["path"]) == tmp_path / "scenario-2"
+    with pytest.raises(ValueError, match="scenariomap is al in gebruik"):
+        scenario_preview(tmp_path, "Scenario 1")
+    assert existing.read_text(encoding="utf-8") == "bestaande invoer"
+
+
+def test_inlaatimport_gebruikt_broncode_ook_met_standaardopties(
+    completed_run, tmp_path
+):
+    extra = gpd.GeoDataFrame(
+        {"nen3610id": ["NL.WBHCODE.38.Stuw.2"], "code": ["S2"]},
+        geometry=[Point(9.5, 2.5)],
+        crs=test_afwateringseenheden_upstream.CRS,
+    )
+    extra.to_file(completed_run / "hydamo.gpkg", layer="stuw", mode="a")
+    source = tmp_path / "inlaten.gpkg"
+    test_afwateringseenheden_upstream._write(
+        source,
+        "kunstwerkclassificaties",
+        {"classificatie": ["iNlAaT"], "OBJECT": ["Punt"], "CODE_1": ["S1"]},
+        [Point(9.5, 2.5)],
+    )
+    run = CompletedRun(completed_run)
+
+    _, implicit = read_analysis_classifications(run, source)
+    _, explicit = read_analysis_classifications(
+        run, source, layer="kunstwerkclassificaties", field="classificatie"
+    )
+
+    assert implicit == explicit == {(50, 60)}
+
+
+@pytest.mark.parametrize("alle_stuwen", [False, True])
+def test_scenario_blijft_gekoppeld_na_onderbreking(
+    completed_run, tmp_path, monkeypatch, alle_stuwen
+):
+    monkeypatch.syspath_prepend(str(PROJECT))
+    from tools.runscript_maken import upstream_cli
+
+    source = tmp_path / "waterdoelen.gpkg"
+    test_afwateringseenheden_upstream._write(
+        source, "doelen", {"doel_id": ["beneden"], "segment_id": [60]}, [None]
+    )
+    options = [
+        "--bestaande-run",
+        str(completed_run),
+        "--waterdoelen",
+        "alle-stuwen" if alle_stuwen else str(source),
+        "--zonder-inlaten",
+    ]
+    parser = upstream_cli._parser()
+
+    def interrupt(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as draft:
+        draft.setattr(upstream_cli, "calculate_areas", interrupt)
+        with pytest.raises(KeyboardInterrupt):
+            upstream_cli._run(parser.parse_args(options))
+
+    directory = completed_run / "bovenstrooms" / "scenario-1"
+    output = directory / "afvoergebied.gpkg"
+    prepared = gpd.read_file(directory / "doelen.gpkg", layer="doelen")
+    assert not output.exists()
+    assert prepared.bronrun.eq(CompletedRun(completed_run).identity).all()
+    assert prepared.geometry.notna().all()
+
+    upstream_cli._run(parser.parse_args([*options, "--uitvoer", str(output)]))
+    calculated = gpd.read_file(output, layer="doelen")
+    assert prepared.doel_id.tolist() == calculated.doel_id.tolist()
+    assert prepared.segment_id.tolist() == calculated.segment_id.tolist()

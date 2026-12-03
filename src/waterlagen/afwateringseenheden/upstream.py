@@ -112,6 +112,7 @@ def resolve_goals(run: CompletedRun, goals: gpd.GeoDataFrame) -> gpd.GeoDataFram
                 records.append(
                     {
                         **row.to_dict(),
+                        "naam": row.naam if pd.notna(row.get("naam")) else str(goal),
                         "segment_id": identifier,
                         "heel_segment": whole,
                         "cel_x": cell.x if cell else None,
@@ -329,9 +330,11 @@ def analyze(
         layer=classification_layer,
         field=classification_field,
     )
+    logger.info("Bereid de doelcellen voor.")
+    goals = resolve_goals(run, read_file(goals_path, layer="doelen"))
     return calculate_areas(
         run,
-        read_file(goals_path, layer="doelen"),
+        goals,
         points,
         blocked,
         output,
@@ -358,16 +361,23 @@ def read_analysis_classifications(
     blocked: set[tuple[int, int]] = set()
     points = None
     if classifications is not None:
-        source = str(classifications)
-        if custom_classification:
-            layer = CLASS_LAYER if layer is None else layer
-            field = "classificatie" if field is None else field
-            rows = lees_classificaties(classifications, layer, field)
-            source += f" (laag {layer}, veld {field})"
-        else:
-            rows = read_file(classifications, layer=CLASS_LAYER)
+        layer = CLASS_LAYER if layer is None else layer
+        field = "classificatie" if field is None else field
+        rows = lees_classificaties(
+            classifications,
+            layer,
+            field,
+            require_recognized=(layer.casefold(), field.casefold())
+            != (CLASS_LAYER, "classificatie"),
+        )
         points, blocked = assess(run, rows)
-        logger.info("Inlaten uit %s. Afgesloten passages: %d.", source, len(blocked))
+        logger.info(
+            "Inlaten uit %s (laag %s, veld %s). Afgesloten passages: %d.",
+            classifications,
+            layer,
+            field,
+            len(blocked),
+        )
     elif inherit:
         points, blocked = basisclassificaties(run)
         if points is None:
@@ -399,13 +409,11 @@ def calculate_areas(
     include_parts: bool = False,
     started: float | None = None,
 ) -> Path:
-    """Bereken de gekozen doelen met het netwerk en de classificaties van ??n run."""
+    """Bereken de afvoergebieden voor doelen die al aan deze basisrun zijn gekoppeld."""
     if output.suffix.lower() != ".gpkg" or output.exists():
         raise ValueError(f"Kies een nieuw uitvoer-GeoPackage: {output}")
     if started is None:
         started = monotonic()
-    logger.info("Bereid de doelcellen voor.")
-    goals = resolve_goals(run, goals)
     units = None
     area_cache = None
     if not include_parts:

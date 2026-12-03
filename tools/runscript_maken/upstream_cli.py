@@ -14,6 +14,7 @@ from waterlagen.afwateringseenheden.upstream import (
     calculate_areas,
     logger,
     read_analysis_classifications,
+    resolve_goals,
 )
 from waterlagen.afwateringseenheden.upstream_network import CompletedRun
 from waterlagen.afwateringseenheden.upstream_scenario import (
@@ -152,7 +153,13 @@ def _run(args: argparse.Namespace) -> Path:
             all_weirs = args.waterdoelen == ALL_WEIRS
             excluded = None
             if all_weirs:
-                selection = select_weirs(run, blocked)
+                saved_goals = output.with_name(GOALS_FILE)
+                previous = (
+                    read_file(saved_goals, layer="doelen")
+                    if info and info.get("alle_stuwen") and saved_goals.is_file()
+                    else None
+                )
+                selection = select_weirs(run, blocked, previous_goals=previous)
                 goals, excluded = selection.goals, selection.excluded
                 logger.info(
                     "%d HyDAMO-stuwen als waterdoel. %d overgeslagen.",
@@ -175,6 +182,8 @@ def _run(args: argparse.Namespace) -> Path:
                 if all_weirs and info is None:
                     write_control(output.with_name(CONTROL_FILE), metadata, excluded)
                 raise ValueError("Geen bruikbare waterdoelen voor deze analyse.")
+            logger.info("Bereid de doelcellen voor.")
+            goals = resolve_goals(run, goals)
             saved_inlets = (
                 output.with_name(BASIS_BESTAND)
                 if args.inlaten is not None and points is not None and not points.empty

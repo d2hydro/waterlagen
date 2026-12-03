@@ -2,6 +2,7 @@
 
 import json
 import re
+from collections import defaultdict, deque
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import uuid4
@@ -34,10 +35,19 @@ class WeirSelection:
     excluded: gpd.GeoDataFrame
 
 
+def _structure_key(row: pd.Series) -> tuple:
+    fields = [row.get(field) for field in OBJECT_FIELDS]
+    return tuple(str(value) if pd.notna(value) else "" for value in fields) + (
+        row.geometry.wkb,
+    )
+
+
 def select_weirs(
     run: CompletedRun,
     blocked: set[tuple[int, int]],
     objects: gpd.GeoDataFrame | None = None,
+    *,
+    previous_goals: gpd.GeoDataFrame | None = None,
 ) -> WeirSelection:
     """Kies stuwen met minstens één aanvoertak en bijdragende rastercellen."""
     if objects is None:
@@ -53,6 +63,11 @@ def select_weirs(
             ignore_geometry=True,
         ).segment_id
     )
+    previous_ids: dict[tuple, deque[str]] = defaultdict(deque)
+    if previous_goals is not None:
+        for _, row in previous_goals.drop_duplicates("doel_id").iterrows():
+            if row.geometry is not None and not row.geometry.is_empty:
+                previous_ids[_structure_key(row)].append(str(row.doel_id))
     goals = []
     excluded = []
     for _, obj in weirs.iterrows():
@@ -65,7 +80,8 @@ def select_weirs(
         elif unit_ids.isdisjoint(run.network.select(segments, blocked)):
             reason = "Geen bijdragende rastercellen"
         else:
-            goal_id = uuid4().hex
+            candidates = previous_ids.get(_structure_key(obj))
+            goal_id = candidates.popleft() if candidates else uuid4().hex
             for segment in segments:
                 goals.append(
                     {
