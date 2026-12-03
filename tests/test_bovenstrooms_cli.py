@@ -182,6 +182,31 @@ def test_inlaatimport_gebruikt_broncode_ook_met_standaardopties(
     assert implicit == explicit == {(50, 60)}
 
 
+def test_inlaatimport_accepteert_punten_in_een_generieke_geometrie_laag(
+    completed_run, tmp_path
+):
+    source = tmp_path / "inlaten.gpkg"
+    pyogrio.write_dataframe(
+        gpd.GeoDataFrame(
+            {"classificatie": ["Inlaat"], "nen3610id": ["NL.WBHCODE.38.Stuw.1"]},
+            geometry=[Point(9.5, 2.5)],
+            crs=test_afwateringseenheden_upstream.CRS,
+        ),
+        source,
+        layer="inlaatpunten",
+        geometry_type="Unknown",
+        driver="GPKG",
+    )
+
+    run = CompletedRun(completed_run)
+    with pytest.raises(ValueError, match="Beschikbare puntenlagen: inlaatpunten"):
+        read_analysis_classifications(run, source)
+    points, blocked = read_analysis_classifications(run, source, layer="inlaatpunten")
+
+    assert points.geom_type.tolist() == ["Point"]
+    assert blocked == {(50, 60)}
+
+
 @pytest.mark.parametrize("alle_stuwen", [False, True])
 def test_scenario_blijft_gekoppeld_na_onderbreking(
     completed_run, tmp_path, monkeypatch, alle_stuwen

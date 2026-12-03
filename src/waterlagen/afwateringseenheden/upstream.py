@@ -11,6 +11,8 @@ from uuid import uuid4
 
 import geopandas as gpd
 import pandas as pd
+from pyogrio import list_layers
+from pyogrio.errors import DataLayerError
 from shapely import get_num_coordinates, get_parts, union_all
 from shapely.errors import GEOSException
 from shapely.geometry import MultiPolygon, Point
@@ -19,7 +21,7 @@ from shapely.geometry.base import BaseGeometry
 from waterlagen._geopandas import read_file
 from waterlagen.logger import get_logger
 
-from .classificatiebron import CLASS_LAYER, lees_classificaties, puntlagen
+from .classificatiebron import CLASS_LAYER, lees_classificaties
 from .upstream_classes import assess, basisclassificaties, incoming_segments, structures
 from .upstream_network import CompletedRun, DrainageNetwork
 from .upstream_raster import NoTargetCell, RunGrid
@@ -363,20 +365,30 @@ def read_analysis_classifications(
     if classifications is not None:
         layer = CLASS_LAYER if layer is None else layer
         field = "classificatie" if field is None else field
-        choices = [item["name"] for item in puntlagen(classifications)]
-        if layer.casefold() not in {name.casefold() for name in choices}:
-            names = ", ".join(choices)
-            raise ValueError(
-                f"Puntenlaag '{layer}' ontbreekt in {classifications.name}. "
-                f"Beschikbare puntenlagen: {names}. Kies een laag met --classificatielaag."
+        try:
+            rows = lees_classificaties(
+                classifications,
+                layer,
+                field,
+                require_recognized=(layer.casefold(), field.casefold())
+                != (CLASS_LAYER, "classificatie"),
             )
-        rows = lees_classificaties(
-            classifications,
-            layer,
-            field,
-            require_recognized=(layer.casefold(), field.casefold())
-            != (CLASS_LAYER, "classificatie"),
-        )
+        except ValueError as error:
+            if not isinstance(error.__cause__, DataLayerError):
+                raise
+            names = ", ".join(
+                name
+                for name, kind in list_layers(classifications)
+                if kind and (kind.startswith("Point") or kind == "Unknown")
+            )
+            if not names:
+                raise ValueError(
+                    f"{classifications.name} bevat geen puntenlagen."
+                ) from error
+            raise ValueError(
+                f"Kan puntenlaag '{layer}' in {classifications.name} niet openen. "
+                f"Beschikbare puntenlagen: {names}. Kies een laag met --classificatielaag."
+            ) from error
         points, blocked = assess(run, rows)
         logger.info(
             "Inlaten uit %s (laag %s, veld %s). Afgesloten passages: %d.",
