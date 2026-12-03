@@ -283,7 +283,11 @@ def _update_checkout(project: Path, output_roots: tuple[Path, ...] = ()) -> dict
         active = {
             marker.parent
             for name in (".run.lock", ".run.guard")
-            for marker in directory.glob(f"*/*/*/{name}")
+            for pattern in (
+                f"*/*/*/{name}",
+                f"afwateringseenheden/*/*/bovenstrooms/*/{name}",
+            )
+            for marker in directory.glob(pattern)
         }
         for path in sorted(active):
             if run_is_locked(path):

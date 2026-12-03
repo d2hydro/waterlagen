@@ -3,6 +3,7 @@
 import argparse
 import os
 import sys
+from contextlib import ExitStack
 from pathlib import Path
 from time import monotonic
 
@@ -116,104 +117,114 @@ def _check_destination(output: Path, run: CompletedRun) -> dict | None:
     return info
 
 
+def _lock_scenario(output: Path, run: CompletedRun, contexts: ExitStack) -> dict | None:
+    output.parent.mkdir(parents=True, exist_ok=True)
+    contexts.enter_context(production_lock(output.parent))
+    info = _check_destination(output, run)
+    captured = os.environ.get("WATERLAGEN_CONSOLE_LOG")
+    if captured and Path(captured).resolve() == output.with_name(LOG_FILE):
+        contexts.enter_context(log_context("bovenstrooms"))
+    else:
+        contexts.enter_context(run_log(output.parent, filename=LOG_FILE))
+        logger.info(
+            "Commando: %s",
+            format_command(["pixi", "run", "bovenstrooms", *sys.argv[1:]]),
+        )
+    return info
+
+
 def _run(args: argparse.Namespace) -> Path:
     started = monotonic()
     run = CompletedRun(args.bestaande_run)
-    if args.uitvoer is None:
-        preview = reserve_scenario(run.path / "bovenstrooms")
-        output = Path(preview["path"]) / AREA_FILE
-        name = preview["name"]
-    else:
-        output = args.uitvoer.resolve()
-        name = output.parent.name
-    _check_destination(output, run)
-    output.parent.mkdir(parents=True, exist_ok=True)
-    log = output.with_name(LOG_FILE)
-    with production_lock(output.parent):
-        info = _check_destination(output, run)
-        captured = os.environ.get("WATERLAGEN_CONSOLE_LOG")
-        display_log = Path(captured).resolve() == log if captured else False
-        with (
-            log_context("bovenstrooms")
-            if display_log
-            else run_log(output.parent, filename=LOG_FILE)
-        ):
-            if not display_log:
-                logger.info(
-                    "Commando: %s",
-                    format_command(["pixi", "run", "bovenstrooms", *sys.argv[1:]]),
-                )
-            points, blocked = read_analysis_classifications(
-                run,
-                args.inlaten,
-                inherit=not args.zonder_inlaten,
-                layer=args.classificatielaag,
-                field=args.classificatieveld,
-            )
-            all_weirs = args.waterdoelen == ALL_WEIRS
-            excluded = None
-            if all_weirs:
+    output = args.uitvoer.resolve() if args.uitvoer is not None else None
+    with ExitStack() as contexts:
+        info = _check_destination(output, run) if output is not None else None
+        existing = output is not None and info is not None
+        if output is not None and existing:
+            info = _lock_scenario(output, run, contexts)
+        points, blocked = read_analysis_classifications(
+            run,
+            args.inlaten,
+            inherit=not args.zonder_inlaten,
+            layer=args.classificatielaag,
+            field=args.classificatieveld,
+        )
+        all_weirs = args.waterdoelen == ALL_WEIRS
+        excluded = None
+        if all_weirs:
+            previous = None
+            if info and info.get("alle_stuwen") and output is not None:
                 saved_goals = output.with_name(GOALS_FILE)
-                previous = (
-                    read_file(saved_goals, layer="doelen")
-                    if info and info.get("alle_stuwen") and saved_goals.is_file()
-                    else None
-                )
-                selection = select_weirs(run, blocked, previous_goals=previous)
-                goals, excluded = selection.goals, selection.excluded
-                logger.info(
-                    "%d HyDAMO-stuwen als waterdoel. %d overgeslagen.",
-                    goals.doel_id.nunique() if not goals.empty else 0,
-                    len(excluded),
-                )
-            else:
-                goals = read_file(Path(args.waterdoelen), layer="doelen")
-            metadata = scenario_metadata(
-                run,
-                output,
-                name=info["scenario"] if info else name,
-                edition=str(info["uitvoering"]) if info else "1",
-                all_weirs=all_weirs,
+                if saved_goals.is_file():
+                    previous = read_file(saved_goals, layer="doelen")
+            selection = select_weirs(run, blocked, previous_goals=previous)
+            goals, excluded = selection.goals, selection.excluded
+            logger.info(
+                "%d HyDAMO-stuwen als waterdoel. %d overgeslagen.",
+                goals.doel_id.nunique() if not goals.empty else 0,
+                len(excluded),
             )
-            metadata.update(
-                met_waterlopen=args.met_waterlopen, met_deelvlakken=args.met_deelvlakken
-            )
+        else:
+            goal_file = Path(args.waterdoelen)
+            if not goal_file.is_file():
+                raise ValueError(f"Het waterdoelenbestand bestaat niet: {goal_file}")
+            goals = read_file(goal_file, layer="doelen")
             if goals.empty:
-                if all_weirs and info is None:
-                    write_control(output.with_name(CONTROL_FILE), metadata, excluded)
                 raise ValueError("Geen bruikbare waterdoelen voor deze analyse.")
+        if not goals.empty:
             logger.info("Bereid de doelcellen voor.")
             goals = resolve_goals(run, goals)
-            saved_inlets = (
-                output.with_name(BASIS_BESTAND)
-                if args.inlaten is not None and points is not None and not points.empty
-                else None
-            )
-            replay = analysis_arguments(
-                run.path,
-                ALL_WEIRS if all_weirs else output.with_name(GOALS_FILE),
-                saved_inlets,
-                inherit=not args.zonder_inlaten and args.inlaten is None,
-                include_waterways=args.met_waterlopen,
-                include_parts=args.met_deelvlakken,
-            )
-            project = Path(__file__).resolve().parents[2]
-            script = scenario_script(
-                format_command([*replay, "--uitvoer", output]), project, goals, excluded
-            )
-            save_scenario_files(
-                output.parent, script, goals, points, metadata, excluded
-            )
-            return calculate_areas(
-                run,
-                goals,
-                points,
-                blocked,
-                output,
-                include_waterways=args.met_waterlopen,
-                include_parts=args.met_deelvlakken,
-                started=started,
-            )
+
+        if output is None:
+            preview = reserve_scenario(run.path / "bovenstrooms")
+            output = Path(preview["path"]) / AREA_FILE
+            name = preview["name"]
+        else:
+            name = output.parent.name
+        if not existing and _lock_scenario(output, run, contexts) is not None:
+            raise ValueError(f"Kies een andere scenariomap: {output.parent}")
+        metadata = scenario_metadata(
+            run,
+            output,
+            name=info["scenario"] if info else name,
+            edition=str(info["uitvoering"]) if info else "1",
+            all_weirs=all_weirs,
+        )
+        metadata.update(
+            met_waterlopen=args.met_waterlopen, met_deelvlakken=args.met_deelvlakken
+        )
+        if goals.empty:
+            if info is None:
+                write_control(output.with_name(CONTROL_FILE), metadata, excluded)
+            raise ValueError("Geen bruikbare waterdoelen voor deze analyse.")
+        saved_inlets = (
+            output.with_name(BASIS_BESTAND)
+            if args.inlaten is not None and points is not None and not points.empty
+            else None
+        )
+        replay = analysis_arguments(
+            run.path,
+            ALL_WEIRS if all_weirs else output.with_name(GOALS_FILE),
+            saved_inlets,
+            inherit=not args.zonder_inlaten and args.inlaten is None,
+            include_waterways=args.met_waterlopen,
+            include_parts=args.met_deelvlakken,
+        )
+        project = Path(__file__).resolve().parents[2]
+        script = scenario_script(
+            format_command([*replay, "--uitvoer", output]), project, goals, excluded
+        )
+        save_scenario_files(output.parent, script, goals, points, metadata, excluded)
+        return calculate_areas(
+            run,
+            goals,
+            points,
+            blocked,
+            output,
+            include_waterways=args.met_waterlopen,
+            include_parts=args.met_deelvlakken,
+            started=started,
+        )
 
 
 def cli() -> None:
@@ -230,7 +241,8 @@ def cli() -> None:
         try:
             path = _run(args)
         except (OSError, ValueError, KeyError, RuntimeError) as error:
-            parser.exit(1, f"Analyse gestopt: {error}\n")
+            logger.error("Analyse gestopt: %s", error)
+            raise SystemExit(1) from error
         print(f"Potentieel bovenstrooms afvoergebied: {path}")
 
 

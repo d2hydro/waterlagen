@@ -260,11 +260,11 @@ def test_nieuwe_scenarioversie_bewaart_de_vorige(
         with pytest.raises(PermissionError, match="script is in gebruik"):
             kaart("scenario-save", start=True, **options)
     launch.assert_not_called()
-    assert not list((first.parent / "afvoer-2").iterdir())
+    assert not (first.parent / "afvoer-2").exists()
 
     saved = kaart("scenario-save", start=True, **options)
     edition = Path(saved["output_directory"])
-    assert edition == first.with_name("afvoer-3")
+    assert edition == first.with_name("afvoer-2")
     _, project, output = launch.call_args.args
     assert (project, output) == (tmp_path, edition / "afvoergebied.gpkg")
     assert saved["analysis_id"]

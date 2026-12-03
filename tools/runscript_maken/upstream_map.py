@@ -6,7 +6,7 @@ import re
 import sqlite3
 import subprocess
 import sys
-from contextlib import closing
+from contextlib import closing, suppress
 from dataclasses import asdict, dataclass
 from hashlib import sha256
 from math import isfinite
@@ -802,7 +802,7 @@ class UpstreamMap:
         if bulk and (batch is None or batch.goals.empty):
             raise ValueError("Bereid eerst een analyse met gekoppelde stuwen voor.")
         if not bulk and not self.goals:
-            raise ValueError("Voeg minstens ??n afwateringsdoel toe.")
+            raise ValueError("Voeg minstens één afwateringsdoel toe.")
         start = bool(values.get("start"))
         if self.analysis and self.analysis.process.poll() is None:
             raise ValueError("Wacht tot de huidige analyse klaar is.")
@@ -837,7 +837,12 @@ class UpstreamMap:
         command = format_command([*arguments, "--uitvoer", output])
         excluded = batch.excluded if batch is not None else None
         script = scenario_script(command, self.project, goals, excluded)
-        save_scenario_files(directory, script, goals, classes, metadata, excluded)
+        try:
+            save_scenario_files(directory, script, goals, classes, metadata, excluded)
+        except (OSError, ValueError, RuntimeError):
+            with suppress(OSError):
+                directory.rmdir()
+            raise
         response = self._analysis_response(
             path, command, arguments, output if start else None
         )

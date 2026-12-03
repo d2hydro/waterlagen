@@ -98,6 +98,35 @@ def test_bovenstrooms_accepteert_eigen_uitvoer_zonder_bestaand_resultaat_te_wiss
     assert output.read_bytes() == present
 
 
+@pytest.mark.parametrize("problem", ["ontbrekende-doelen", "andere-inlatenlaag"])
+def test_verkeerde_invoer_maakt_geen_scenariomap(completed_run, tmp_path, problem):
+    command = [
+        sys.executable,
+        "-m",
+        "tools.runscript_maken.upstream_cli",
+        "--bestaande-run",
+        str(completed_run),
+    ]
+    if problem == "ontbrekende-doelen":
+        command.extend(["--waterdoelen", str(tmp_path / "bestaat-niet.gpkg")])
+        expected = "Het waterdoelenbestand bestaat niet"
+    else:
+        classes = tmp_path / "inlaten.gpkg"
+        test_afwateringseenheden_upstream._write(
+            classes, "punten", {"classificatie": ["Inlaat"]}, [Point(9.5, 2.5)]
+        )
+        command.extend(["--waterdoelen", "alle-stuwen", "--inlaten", str(classes)])
+        expected = (
+            "Beschikbare puntenlagen: punten. Kies een laag met --classificatielaag."
+        )
+    result = subprocess.run(
+        command, cwd=PROJECT, capture_output=True, text=True, timeout=60, check=False
+    )
+    assert result.returncode == 1
+    assert expected in result.stderr
+    assert not (completed_run / "bovenstrooms").exists()
+
+
 def test_scenario_met_meerdere_metadatarijen_wordt_geweigerd(tmp_path):
     control = tmp_path / CONTROL_FILE
     pyogrio.write_dataframe(

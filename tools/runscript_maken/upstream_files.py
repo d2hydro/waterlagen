@@ -71,7 +71,7 @@ def save_scenario_files(
     metadata: dict,
     excluded: gpd.GeoDataFrame | None = None,
 ) -> None:
-    """Publiceer de invoer, het runscript en de controlekaart als ??n geheel."""
+    """Publiceer de invoer, het runscript en de controlekaart als één geheel."""
     staging = Path(mkdtemp(prefix=".analyse-", dir=directory))
     keep_backups = False
     try:

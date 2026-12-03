@@ -228,6 +228,13 @@ def test_code_update_git_worktree_fast_forwards_and_protects_local_changes(tmp_p
         generator._start_code_update(worktree, (results,))
     assert local.read_text(encoding="utf-8") == "eerste"
     (active / ".run.lock").unlink()
+    scenario = active / "bovenstrooms" / "scenario-1"
+    scenario.mkdir(parents=True)
+    (scenario / ".run.lock").touch()
+    with pytest.raises(ValueError, match="productie draait nog"):
+        generator._start_code_update(worktree, (results,))
+    assert local.read_text(encoding="utf-8") == "eerste"
+    (scenario / ".run.lock").unlink()
     result = generator._start_code_update(worktree, (results,))
     assert "origin/main" in result["message"]
     assert git(worktree, "branch", "--show-current") == "feature/proef"

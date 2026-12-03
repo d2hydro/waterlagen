@@ -19,7 +19,7 @@ from shapely.geometry.base import BaseGeometry
 from waterlagen._geopandas import read_file
 from waterlagen.logger import get_logger
 
-from .classificatiebron import CLASS_LAYER, lees_classificaties
+from .classificatiebron import CLASS_LAYER, lees_classificaties, puntlagen
 from .upstream_classes import assess, basisclassificaties, incoming_segments, structures
 from .upstream_network import CompletedRun, DrainageNetwork
 from .upstream_raster import NoTargetCell, RunGrid
@@ -363,6 +363,13 @@ def read_analysis_classifications(
     if classifications is not None:
         layer = CLASS_LAYER if layer is None else layer
         field = "classificatie" if field is None else field
+        choices = [item["name"] for item in puntlagen(classifications)]
+        if layer.casefold() not in {name.casefold() for name in choices}:
+            names = ", ".join(choices)
+            raise ValueError(
+                f"Puntenlaag '{layer}' ontbreekt in {classifications.name}. "
+                f"Beschikbare puntenlagen: {names}. Kies een laag met --classificatielaag."
+            )
         rows = lees_classificaties(
             classifications,
             layer,
