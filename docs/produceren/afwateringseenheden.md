@@ -28,23 +28,25 @@ Open in QGIS de bestanden uit `data/processed_data/afwateringseenheden/<gebied>/
 
 ## Potentieel bovenstrooms afvoergebied berekenen
 
-Open in de Runmaker het tabblad **Bovenstrooms gebied berekenen**. Gebruik **Basislagen maken** om een nieuwe afwateringseenhedenrun te starten. Gebruik **Voltooide run kiezen…** en wijs de map aan met `run.json`, `watersysteem.gpkg`, `afwateringseenheden.gpkg` en de tegelrasters onder `berekening/tegels/`.
+Kies in de Runmaker bij **Afwateringseenheden → Laagopties** de optie **Bovenstrooms afvoergebied berekenen**. Kies **afwateringseenheden.gpkg openen…** en selecteer het bestand in zijn runmap. Zorg dat `run.json`, `watersysteem.gpkg` en de tegelrasters daar ook staan.
 
-Kies **Vorige run openen** om verder te gaan met de laatst geopende run, of kies **Andere map…**.
+Kies **Vorige run openen** om de laatste run opnieuw te gebruiken, of kies **Ander bestand…**. Zet bij **Kaartlagen → Afwateringseenheden** de lichtblauwe vlakken en grenzen van de basisrun aan of uit.
 
-1. Klik op **Afwateringsdoelen** en klik de waterlopen, stuwen of gemalen aan die u als doel wilt gebruiken. De aanvoerende takken van een kunstwerk vormen samen één doel.
+1. Gebruik bij **Afwateringsdoelen kiezen** de knop **Bestand openen…** of kies **Kiezen op kaart** om waterlopen, stuwen of gemalen aan te wijzen. De aanvoerende takken van een kunstwerk vormen samen één doel.
 2. Kies een bestaand doel op de kaart of in de lijst. Waterlopen die naar dat doel kunnen afwateren lichten geel op. Klik op een waterloop om één route uit te lichten.
-3. Controleer boven **Analyse starten…** hoeveel doelen, inlaten en doorlaten worden toegepast. Kies **Analyse starten…** of **Runscript opslaan…**. Geef het scenario een naam. Onder de naam staat de uitvoermap. Met het mapicoon kiest u een andere locatie.
+3. Controleer boven **Analyse starten…** hoeveel doelen, inlaten en doorlaten worden toegepast. Kies **Analyse starten…** of **Runscript opslaan…**. Geef het scenario een naam. Onder de naam staat de uitvoermap. Met het mapicoon kiest u een andere locatie. Bij het starten opent een venster met het Pixi-commando. De voortgangsbalk in het venster en de Runmaker toont de berekende doelen en de verstreken tijd. Na de eerste doelen verschijnt ook een schatting van de resterende tijd. De uitvoer staat ook in `analyse.log`.
 
-Standaard bewaart de Runmaker elke uitvoering onder `<resultatenmap>/bovenstrooms-afvoergebied/<gebied>/<basisrun>/<scenario>/<uitvoering>/`, met nummers zoals `001` en `002`. Daar staan `run.bat`, `doelen.gpkg`, eventueel `inlaten-en-doorlaten.gpkg`, `analyse.json` en na de berekening `afvoergebied.gpkg`. Via **Runscript opslaan…** bereidt u een uitvoering voor die u later met `run.bat` kunt starten. Bereken het scenario opnieuw vanuit de Runmaker voor een nieuwe genummerde uitvoering.
+Gebruik **Alle stuwen berekenen…** bij **Afwateringsdoelen kiezen** voor één afvoergebied per gekoppelde HyDAMO-stuw. In het startvenster ziet u welke stuwen geen bruikbare aanvoertak of rastercellen hebben. De analyse gebruikt de ingestelde inlaten, doorlaten en uitlaten. Waar mogelijk gebruikt ze binnen dezelfde berekening eerder samengevoegde bovenstroomse deelgebieden opnieuw. Kies na afloop een stuw om het gebied op de kaart te zien.
 
-Kies rechtsboven **Scenario openen…** en selecteer de scenariomap voor de nieuwste opgeslagen uitvoering, of kies de genummerde map van een specifieke uitvoering. Als er nog geen resultaat is, opent de Runmaker de opgeslagen doelen en classificaties. Bij een berekende uitvoering opent de resultaatkaart. Kies daar **Scenario bewerken** om de opgeslagen invoer aan te passen. Geef bij het opslaan of starten een andere naam op om een apart scenario te maken.
+De Runmaker bewaart een scenario standaard onder `<basisrun>/bovenstrooms/<scenario>/`. Daar staan `run.bat`, `doelen.gpkg`, eventueel `inlaten-en-doorlaten.gpkg`, `controle.gpkg` en na de berekening `analyse.log` en `afvoergebied.gpkg`. De kaartlaag `overgeslagen_stuwen` in het controlebestand toont de locatie en reden per overgeslagen stuw. Via **Runscript opslaan…** bereidt u een uitvoering voor die u later met `run.bat` kunt starten. Het script bevat de volledige paden naar de invoer en uitvoer. Bij een herberekening maakt de Runmaker een map ernaast, bijvoorbeeld `alle-stuwen-2`.
 
-Na de berekening opent de resultaatkaart. Onder **Kaartlagen → Berekend afvoergebied** kunt u het resultaat tonen of verbergen. Vinkt u dit aan terwijl er geen resultaat is geopend, dan kunt u een resultaat-GeoPackage kiezen. Bij meerdere doelen toont **Alle doelen** de gebieden samen. Doelpunt en gebiedsrand hebben dezelfde kleur. Kies een doel om in te zoomen en de andere gebieden te vervagen.
+Kies rechtsboven **Scenario openen…** en selecteer de map met het gewenste scenario. Bij oudere scenario’s kunt u ook de genummerde uitvoeringsmap selecteren. Als er nog geen resultaat is, opent de Runmaker de opgeslagen doelen en classificaties. Onder **Extra kaartlagen** kiest u bijdragende waterlopen en deelvlakken. Bij een berekende uitvoering opent de resultaatkaart. Kies daar **Scenario bewerken** om de opgeslagen invoer aan te passen. Geef bij het opslaan of starten een andere naam op om een apart scenario te maken.
+
+Na de berekening opent de resultaatkaart. Bij meerdere doelen toont **Alle doelen** de gebieden samen. Doelpunt en gebiedsrand hebben dezelfde kleur. Kies een doel om in te zoomen en de andere gebieden te vervagen.
 
 Toegepaste inlaten hebben een blauwe markering op de kaart. Klap de regel met het aantal toegepaste inlaten uit voor de opgeslagen inlaten en doorlaten met hun status. Sluit het resultaat met **×** om terug te keren naar de analyse-instellingen.
 
-Als er geen taak actief is, opent een klik op een nieuwe locatie een kaartje met acties. Na het eerste doel of de eerste inlaat of doorlaat kunt u direct meer locaties van hetzelfde soort aanklikken. Klik opnieuw op de kop of druk op **Esc** om te stoppen met toevoegen.
+Als er geen taak actief is, opent een klik op een nieuwe locatie een kaartje met acties. Na het eerste doel of de eerste inlaat of doorlaat kunt u direct meer locaties van hetzelfde soort aanklikken. Klik opnieuw op **Kiezen op kaart** of druk op **Esc** om te stoppen met toevoegen.
 
 De kaart opent met **OpenStreetMap** als achtergrond. Wissel linksonder tussen OpenStreetMap en de **PDOK-luchtfoto**. De blauwe pijlen tonen de tekenrichting van de waterlopen. Onder **Kaartlagen** kunt u de kaartachtergrond uitzetten. Versleep een kaartvenster aan de titel om de waterlopen eronder vrij te maken.
 
@@ -52,9 +54,9 @@ De betekenis van de gebiedsgrens, de afvoerrichting en de status aan de rand van
 
 ### Inlaten en doorlaten instellen
 
-Klik op **Inlaten en doorlaten** en klik de locaties op de kaart aan. Kies per locatie **Inlaat** of **Doorlaat**. Klik op een locatie in de lijst om die op de kaart te openen. Gebruik de prullenbak om die te verwijderen. Onder **⋯** kunt u de lijst leegmaken.
+Klik bij **Inlaten, doorlaten en uitlaten (optioneel)** op **Kiezen op kaart** en wijs de locaties aan. Kies per locatie **Inlaat**, **Doorlaat** of **Uitlaat**. Klik op een locatie in de lijst om die op de kaart te openen. Gebruik de prullenbak om die te verwijderen. Onder **⋯** kunt u de lijst leegmaken.
 
-Open via het mapicoon bij **Inlaten en doorlaten** een GeoPackage. De Runmaker onthoudt de map voor de volgende keer dat u zo’n bestand opent. Kies de laag en het attribuut met de waarden `Inlaat` en `Doorlaat`, bijvoorbeeld `classificatie` of `RIBASIM`.
+Kies **Bestand openen…** om een GeoPackage in te laden. De Runmaker onthoudt de map voor de volgende keer dat u zo’n bestand opent. Kies de laag en het attribuut met de waarden `Inlaat`, `Doorlaat` of `Uitlaat`, bijvoorbeeld `classificatie` of `RIBASIM`.
 
 - **Inlaat** sluit de afvoer naar alle direct aangesloten benedenstroomse waterlopen. Takken met een open omweg blijven bijdragen.
 - **Doorlaat** houdt de gekoppelde passage beschikbaar in de aangenomen afvoerrichting.
@@ -75,10 +77,14 @@ Bewaar de lijsten onderaan met **Doelen bewaren…** of **Inlaten en doorlaten b
 ### Dezelfde analyse in de terminal uitvoeren
 
 ```powershell
-pixi run --locked afwateringseenheden --bestaande-run "data/processed_data/afwateringseenheden/waterschap_38/aa-en-maas-metbgtduikers" --bovenstrooms-gebied doelen.gpkg --analyse-uitvoer bovenstrooms.gpkg
+pixi run --locked bovenstrooms --bestaande-run "data/processed_data/afwateringseenheden/waterschap_38/aa-en-maas-metbgtduikers" --waterdoelen alle-stuwen
 ```
 
-Gebruik de doelenlaag uit de Run Maker of maak in QGIS een laag `doelen` met per doel een `doel_id`, puntgeometrie en de gekozen `segment_id` uit dezelfde run. Zet `heel_segment` op `true` om de benedenstroomse doelcel en de bijdragen van het hele segment te gebruiken. Voeg voor de optionele puntenlaag `kunstwerkclassificaties` de optie `--kunstwerkclassificaties classificaties.gpkg` toe. Gebruik een nieuw uitvoerpad voor elke berekening.
+Kies met `--waterdoelen alle-stuwen` de beschikbare stuwen uit de basisrun. Voor eigen doelen geeft u een GeoPackage met de laag `doelen` op. Elke rij heeft een `doel_id`, puntgeometrie en het gekozen `segment_id` uit diezelfde run. Zet `heel_segment` op `true` om de benedenstroomse doelcel en het hele segment te gebruiken.
+
+Zonder `--uitvoer` verschijnt het resultaat in de eerstvolgende vrije map onder `<basisrun>/bovenstrooms/`, bijvoorbeeld `scenario-1/afvoergebied.gpkg`. Met `--uitvoer` kunt u een herkenbare scenariomap en bestandsnaam kiezen, bijvoorbeeld `<basisrun>/bovenstrooms/alle-stuwen/afvoergebied.gpkg`. Met `--met-waterlopen` en `--met-deelvlakken` voegt u naar keuze de bijdragende waterlopen en vlakdelen toe.
+
+In het voorbeeld worden de inlaten uit de basisrun gebruikt. Voeg `--zonder-inlaten` toe om die inlaten over te slaan. Geef met `--inlaten inlaten-en-doorlaten.gpkg` een eigen GeoPackage op. Standaard wordt de puntenlaag `kunstwerkclassificaties` met het veld `classificatie` gelezen. Bij andere namen geeft u de laag of het veld op, bijvoorbeeld `--inlaten levering.gpkg --classificatielaag kunstwerken --classificatieveld functie`. Het veld bevat `Inlaat`, `Doorlaat` of `Uitlaat`.
 
 ### Het resultaat in QGIS openen
 
@@ -86,7 +92,7 @@ Gebruik de doelenlaag uit de Run Maker of maak in QGIS een laag `doelen` met per
 | --- | --- |
 | `afvoergebied` | Potentieel bovenstrooms afvoergebied per `doel_id`. |
 | `waterlopen` | Waterloopdelen die via een toegestane route aan het doel bijdragen. |
-| `bijdragen` | De bijdragende vlakdelen met hun bronsegment. |
+| `bijdragen` | De deelvlakken met hun bronsegment bij `--met-deelvlakken`. |
 | `doelcellen` | Cellen waarmee de berekening het doel begrenst. |
 | `dekkingsgrens` | Locaties waar een bijdragende route de beschikbare dekking raakt. Controleer daar of het gebied mogelijk onvolledig is. |
 

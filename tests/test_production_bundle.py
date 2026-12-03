@@ -96,6 +96,7 @@ def test_bundle_is_standalone_and_contains_only_public_inputs(
             "autos",
             "inwoners",
             "afwateringseenheden",
+            "bovenstrooms",
             "functioneel_landgebruik",
             "dem",
         }
@@ -120,8 +121,11 @@ def test_bundle_is_standalone_and_contains_only_public_inputs(
             *builder.RUNSCRIPT_FILES,
             *(f"scripts/{name}" for name in builder.PRODUCTION_SCRIPTS),
         }
-        # The installed Runmaker must be able to load both tabs and their imports.
+        # The installed Runmaker needs the analysis view and its imports.
         assert {
+            "tools/runscript_maken/analysis_console.py",
+            "tools/runscript_maken/upstream_cli.py",
+            "tools/runscript_maken/upstream_files.py",
             "tools/runscript_maken/upstream_map.py",
             "tools/runscript_maken/web/classification_options.js",
             "tools/runscript_maken/web/file_icon.js",
@@ -151,6 +155,10 @@ def test_bundle_is_standalone_and_contains_only_public_inputs(
         assert "@VERSION@" not in readme
         assert tag.removeprefix("v") in readme
         manifest = tomllib.loads(archive.read("pixi.toml").decode())
+        assert (
+            manifest["tasks"]["bovenstrooms"]
+            == "python -m tools.runscript_maken.upstream_cli"
+        )
         for task in manifest["tasks"].values():
             command = task if isinstance(task, str) else task.get("cmd", "")
             for script in re.findall(r"\./(scripts/\S+\.py)", command):

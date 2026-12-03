@@ -4,8 +4,8 @@ const iconPaths = {
   add: "M12 5v14M5 12h14",
 };
 
-export function addFileIcon(button, description, variant = "open") {
-  button.replaceChildren();
+export function addFileIcon(button, description, variant = "open", { keepLabel = false } = {}) {
+  if (!keepLabel) button.replaceChildren();
   button.classList.add("file-browse");
   button.setAttribute("aria-label", description);
   button.title = description;

@@ -134,9 +134,8 @@ def _patch_builder(monkeypatch, *, failing_tile_ids=()):
 def _patch_progress(monkeypatch):
     class FakeTqdm:
         instances: ClassVar[list["FakeTqdm"]] = []
-        writes: ClassVar[list[str]] = []
 
-        def __init__(self, *, total, initial, desc, unit):
+        def __init__(self, desc, total, unit, *, initial=0):
             self.total = total
             self.initial = initial
             self.desc = desc
@@ -145,17 +144,13 @@ def _patch_progress(monkeypatch):
             self.closed = False
             self.instances.append(self)
 
-        def update(self, count):
+        def update(self, count=1):
             self.updates.append(count)
 
         def close(self):
             self.closed = True
 
-        @classmethod
-        def write(cls, message):
-            cls.writes.append(message)
-
-    monkeypatch.setattr(parallel_mod, "tqdm", FakeTqdm)
+    monkeypatch.setattr(parallel_mod, "console_progress", FakeTqdm)
     return FakeTqdm
 
 
@@ -569,14 +564,15 @@ def test_parallel_build_progress_starts_with_skipped_tiles(tmp_path, monkeypatch
     assert bar.total == 2
     assert bar.initial == 1
     assert bar.desc == "Functioneel landgebruik"
-    assert bar.unit == "tile"
+    assert bar.unit == "tegels"
     assert bar.updates == [1]
     assert bar.closed is True
 
 
-def test_parallel_build_progress_updates_for_successful_and_failed_tiles(
+def test_parallel_build_progress_counts_only_successfully_completed_tiles(
     tmp_path,
     monkeypatch,
+    caplog,
 ):
     _patch_read_tiles(monkeypatch, _tiles_gdf())
     _patch_sources(monkeypatch)
@@ -596,11 +592,14 @@ def test_parallel_build_progress_updates_for_successful_and_failed_tiles(
         )
 
     bar = progress.instances[0]
-    assert bar.updates == [1, 1, 1]
+    assert bar.updates == [1]
     assert bar.closed is True
-    assert len(progress.writes) == 2
-    assert "000000_000000_002000_002000" in progress.writes[0]
-    assert "000000_002000_002000_004000" in progress.writes[1]
+    assert (
+        "Failed functioneel-landgebruik tile 000000_000000_002000_002000" in caplog.text
+    )
+    assert (
+        "Failed functioneel-landgebruik tile 000000_002000_002000_004000" in caplog.text
+    )
 
 
 @pytest.mark.parametrize("options", [{}, {"show_progress": False}])
@@ -610,10 +609,10 @@ def test_parallel_build_can_disable_progress(tmp_path, monkeypatch, options):
     _patch_executor(monkeypatch)
     _patch_builder(monkeypatch)
 
-    def fail_tqdm(*args, **kwargs):
+    def fail_progress(*args, **kwargs):
         raise AssertionError("progress should not be created")
 
-    monkeypatch.setattr(parallel_mod, "tqdm", fail_tqdm)
+    monkeypatch.setattr(parallel_mod, "console_progress", fail_progress)
 
     bouw_functioneel_landgebruik_tiles(
         target_dir=tmp_path,

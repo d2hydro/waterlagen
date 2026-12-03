@@ -19,20 +19,18 @@
         <img alt="Waterlagen" id="rm-logo" />
         <div>
           <div class="brand">WATERLAGEN</div>
-          <h1>Runmaker</h1>
+          <h1 id="rm-workspace-title" tabindex="-1">Runmaker</h1>
         </div>
         <div class="tools" id="rm-header-tools">
+          <button type="button" id="rm-load">Runscript openen…</button>
           <button type="button" id="rm-update">Code bijwerken</button>
         </div>
-        <div class="tools" id="rm-analysis-tools" hidden></div>
+        <div class="tools" id="rm-analysis-tools" hidden>
+          <button type="button" id="rm-back-to-layer-options">Terug naar laagopties</button>
+        </div>
       </header>
-      <nav class="workspace-tabs" role="tablist" aria-label="Runmaker">
-        <button id="tab-production" type="button" role="tab" aria-selected="true" aria-controls="production-panel">Basislagen maken</button>
-        <a id="tab-upstream" href="upstream.html" role="tab" aria-selected="false" aria-controls="upstream-panel" tabindex="-1">Bovenstrooms gebied berekenen</a>
-      </nav>
-      <div class="workspace" id="production-panel" role="tabpanel" aria-labelledby="tab-production">
+      <div class="workspace" id="production-panel" aria-label="Basislagen maken">
         <section class="area-setup" aria-labelledby="rm-area-title">
-          <button type="button" id="rm-load">Bestaande run laden…</button>
           <div class="settings-group area-box">
             <h2 id="rm-area-title">Welk gebied wil je gebruiken?</h2>
             <div class="area-choices" role="radiogroup" aria-labelledby="rm-area-title">
@@ -243,6 +241,9 @@
           </div>
         </section>
         <div class="toast" id="rm-message" aria-live="polite" hidden></div>
+        <template id="rm-drainage-analysis-control">
+          <a id="rm-open-upstream" href="upstream.html" aria-controls="upstream-panel">Bovenstrooms afvoergebied berekenen</a>
+        </template>
         <template id="rm-ahn-result-controls">
           <div class="option-wide">
             <button id="rm-ahn-result" type="button">AHN-resultaat bekijken</button>
@@ -253,7 +254,7 @@
           </div>
         </template>
       </div>
-      <div id="upstream-panel" role="tabpanel" aria-labelledby="tab-upstream" hidden></div>
+      <section id="upstream-panel" aria-labelledby="rm-workspace-title" hidden></section>
       <dialog id="rm-script-preview" aria-labelledby="rm-script-title">
         <section>
           <header>

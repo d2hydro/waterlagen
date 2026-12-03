@@ -1,6 +1,7 @@
 import importlib.util
 import logging
 from concurrent.futures import ProcessPoolExecutor
+from io import StringIO
 from multiprocessing import get_context
 from pathlib import Path
 from unittest.mock import Mock
@@ -10,7 +11,12 @@ import pytest
 from shapely.geometry import Polygon, box
 
 from waterlagen._cli import production_parser, run_cli
-from waterlagen._run_logging import executor_logging, production_logging, run_log
+from waterlagen._run_logging import (
+    console_progress,
+    executor_logging,
+    production_logging,
+    run_log,
+)
 from waterlagen._sources import SourcePreparation, prepare_cached, source_options
 from waterlagen.areas import (
     NAMED_AREAS,
@@ -21,6 +27,28 @@ from waterlagen.areas import (
     select_area_tiles,
 )
 from waterlagen.logger import get_logger, tile_logging
+
+
+class _Terminal(StringIO):
+    def isatty(self) -> bool:
+        return True
+
+
+@pytest.mark.parametrize("estimate", [False, True])
+def test_voortgangsbalk_toont_tijd_en_afgeronde_stappen(monkeypatch, estimate):
+    terminal = _Terminal()
+    monkeypatch.setattr("sys.stderr", terminal)
+    with console_progress("Productie", 2, "stappen", estimate=estimate) as progress:
+        progress.update()
+        progress.refresh()
+
+    display = terminal.getvalue()
+    assert "50%" in display
+    assert "1/2 stappen" in display
+    assert "━" in display and "─" in display
+    assert "verstreken" in display
+    assert ("nog ca." in display) is estimate
+
 
 PRODUCTS = [
     "autos",

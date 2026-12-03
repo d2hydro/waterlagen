@@ -109,18 +109,54 @@ def cli() -> None:
         "--classificatieveld",
         help="Attribuut met Inlaat, Doorlaat of Uitlaat in de puntenlaag",
     )
-    no_base_flag = "--zonder-basisclassificaties"
-    no_base_help = "Analyseer zonder de inlaten en doorlaten uit de basisrun"
-    parser.add_argument(no_base_flag, action="store_true", help=no_base_help)
-    options = {
-        "--bestaande-run": "Map van een voltooide afwateringseenhedenrun",
-        "--bovenstrooms-gebied": "GeoPackage met de laag doelen",
-        "--kunstwerkclassificaties": "Optioneel GeoPackage met inlaten en doorlaten",
-        "--analyse-uitvoer": "Nieuw resultaat-GeoPackage",
+    goal_flags = ("--waterdoelen", "--bovenstrooms-gebied")
+    goal_help = "GeoPackage met de laag doelen voor de bovenstroomse analyse"
+    parser.add_argument(
+        *goal_flags,
+        dest="bovenstrooms_gebied",
+        type=Path,
+        metavar="BESTAND",
+        help=goal_help,
+    )
+    inlet_flags = ("--inlaten", "--kunstwerkclassificaties")
+    inlet_help = "GeoPackage met inlaten, doorlaten en uitlaten voor deze analyse"
+    no_base_flags = ("--zonder-inlaten", "--zonder-basisclassificaties")
+    no_base_help = "Gebruik de opgeslagen inlaten van de basisrun niet"
+    parser.add_argument(
+        *inlet_flags,
+        dest="kunstwerkclassificaties",
+        type=Path,
+        metavar="BESTAND",
+        help=inlet_help,
+    )
+    parser.add_argument(
+        *no_base_flags,
+        dest="zonder_basisclassificaties",
+        action="store_true",
+        help=no_base_help,
+    )
+    run_flag = "--bestaande-run"
+    run_help = "Map van een voltooide afwateringseenhedenrun"
+    parser.add_argument(run_flag, type=Path, help=run_help)
+    output_flags = ("--uitvoer", "--analyse-uitvoer")
+    output_help = "Nieuw GeoPackage voor het berekende afvoergebied"
+    parser.add_argument(
+        *output_flags,
+        dest="analyse_uitvoer",
+        type=Path,
+        metavar="BESTAND",
+        help=output_help,
+    )
+    area_only_flag = "--alleen-afvoergebieden"
+    area_only_help = "Bewaar per doel het afvoergebied en de doelcellen"
+    analysis_flags = {
+        run_flag,
+        *goal_flags,
+        *output_flags,
+        *inlet_flags,
+        *no_base_flags,
+        area_only_flag,
     }
-    for flag, help_text in options.items():
-        parser.add_argument(flag, type=Path, help=help_text)
-    analysis_flags = {*options, no_base_flag}
     if any(arg.split("=")[0] in analysis_flags for arg in sys.argv[1:]):
         import argparse
 
@@ -131,28 +167,53 @@ def cli() -> None:
             description="Bovenstrooms afvoergebied op een bestaande run",
             allow_abbrev=False,
         )
+        analysis.add_argument(
+            *goal_flags,
+            dest="bovenstrooms_gebied",
+            type=Path,
+            metavar="BESTAND",
+            help=goal_help,
+            required=True,
+        )
         overrides = analysis.add_mutually_exclusive_group()
         overrides.add_argument(
-            "--kunstwerkclassificaties",
+            *inlet_flags,
+            dest="kunstwerkclassificaties",
             type=Path,
-            help=options["--kunstwerkclassificaties"],
+            metavar="BESTAND",
+            help=inlet_help,
         )
-        overrides.add_argument(no_base_flag, action="store_true", help=no_base_help)
-        for flag, help_text in options.items():
-            if flag == "--kunstwerkclassificaties":
-                continue
-            analysis.add_argument(
-                flag,
-                type=Path,
-                help=help_text,
-                required=flag in ("--bestaande-run", "--bovenstrooms-gebied"),
-            )
+        overrides.add_argument(
+            *no_base_flags,
+            dest="zonder_basisclassificaties",
+            action="store_true",
+            help=no_base_help,
+        )
+        analysis.add_argument(
+            "--classificatielaag",
+            help="Puntenlaag in --inlaten (standaard: kunstwerkclassificaties)",
+        )
+        analysis.add_argument(
+            "--classificatieveld",
+            help="Veld met de afvoerklasse (standaard: classificatie)",
+        )
+        analysis.add_argument(run_flag, type=Path, help=run_help, required=True)
+        analysis.add_argument(
+            *output_flags,
+            dest="analyse_uitvoer",
+            type=Path,
+            metavar="BESTAND",
+            help=output_help,
+        )
+        analysis.add_argument(area_only_flag, action="store_true", help=area_only_help)
         args = analysis.parse_args()
-        inheritance = (
+        extra = (
             {"inherit_classifications": False}
             if args.zonder_basisclassificaties
             else {}
         )
+        if args.alleen_afvoergebieden:
+            extra["areas_only"] = True
         with production_logging(debug=False):
             try:
                 path = analyze(
@@ -160,7 +221,9 @@ def cli() -> None:
                     args.bovenstrooms_gebied,
                     args.kunstwerkclassificaties,
                     args.analyse_uitvoer,
-                    **inheritance,
+                    classification_layer=args.classificatielaag,
+                    classification_field=args.classificatieveld,
+                    **extra,
                 )
             except (OSError, ValueError, KeyError) as error:
                 analysis.exit(1, f"Analyse gestopt: {error}\n")

@@ -5,19 +5,20 @@ import os
 import re
 import sqlite3
 import subprocess
+import sys
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from hashlib import sha256
+from math import isfinite
 from pathlib import Path
-from shutil import copy2, rmtree
-from tempfile import TemporaryDirectory, TemporaryFile, mkdtemp
+from tempfile import TemporaryDirectory
 from threading import RLock
-from typing import BinaryIO
 from uuid import uuid4
 
 import geopandas as gpd
 import pandas as pd
 import pyogrio
+from shapely import get_parts
 from shapely.geometry import Point
 
 from waterlagen._geopandas import read_file
@@ -36,11 +37,27 @@ from waterlagen.afwateringseenheden.upstream_classes import (
     structures,
 )
 from waterlagen.afwateringseenheden.upstream_network import CompletedRun
+from waterlagen.afwateringseenheden.upstream_scenario import (
+    ALL_WEIRS,
+    AREA_FILE,
+    GOALS_FILE,
+    OBJECT_FIELDS,
+    SCRIPT_FILE,
+    WeirSelection,
+    read_scenario,
+    reserve_scenario,
+    scenario_metadata,
+    scenario_output,
+    scenario_preview,
+    select_weirs,
+)
 from waterlagen.datastore import DataStore
 
+from .analysis_console import read_progress
 from .map_tiles import tile_layout
 from .native_dialogs import NativeDialogs
-from .script import build_batch_script, format_command, save_script
+from .script import format_command
+from .upstream_files import analysis_arguments, save_scenario_files, scenario_script
 
 CLASS_FIELDS = (
     "punt_id",
@@ -75,7 +92,6 @@ GOAL_FIELDS = (
     "heel_segment",
     "celstatus",
 )
-OBJECT_FIELDS = ("kunstwerktype", "kunstwerkcode", "waterbeheercode", "nen3610id")
 
 
 def _map_layer(frame: gpd.GeoDataFrame, fields: tuple[str, ...] | None = None) -> list:
@@ -101,75 +117,45 @@ def _write_layer(
         prepared.replace(path)
 
 
-class _AnalysisRestoreError(OSError):
-    """Keep the backup files when an original could not be restored."""
-
-
-def _publish_analysis_files(files: dict[Path, Path | None], backup_dir: Path) -> None:
-    backup_dir.mkdir()
-    originals = {}
-    for target in files:
-        if target.exists():
-            backup = backup_dir / target.name
-            copy2(target, backup)
-            originals[target] = backup
-
-    published = []
-    try:
-        for target, prepared in files.items():
-            if prepared is not None:
-                prepared.replace(target)
-            elif target in originals:
-                target.unlink()
-            else:
-                continue
-            published.append(target)
-    except OSError as error:
-        failed = []
-        for target in reversed(published):
-            try:
-                if target in originals:
-                    originals[target].replace(target)
-                else:
-                    target.unlink()
-            except OSError:
-                failed.append(target.name)
-        if failed:
-            raise _AnalysisRestoreError(
-                f"Opslaan mislukt en herstellen kon niet voor {', '.join(failed)}. "
-                f"De reservekopieën staan in {backup_dir}."
-            ) from error
-        raise
-
-
 @dataclass
 class _AnalysisProcess:
     output: Path
     process: subprocess.Popen[bytes]
-    log: BinaryIO
+    log: Path
 
     @property
     def identifier(self) -> str:
         """Identify a running analysis by its output path."""
         return sha256(os.fsencode(self.output.resolve())).hexdigest()[:16]
 
+    def log_tail(self) -> str:
+        """Lees de laatste regels met voortgang of een foutmelding."""
+        try:
+            with self.log.open("rb") as log:
+                size = log.seek(0, os.SEEK_END)
+                log.seek(max(0, size - 4096))
+                return log.read().decode("utf-8", errors="replace").strip()
+        except FileNotFoundError:
+            return ""
+
 
 def _launch_analysis(
     arguments: list[str | Path], project: Path, output: Path
 ) -> _AnalysisProcess:
-    log = TemporaryFile(mode="w+b")
-    try:
-        process = subprocess.Popen(
-            [*map(str, arguments), "--analyse-uitvoer", str(output)],
-            cwd=project,
-            env={**os.environ, "PYTHONIOENCODING": "utf-8"},
-            stdout=log,
-            stderr=subprocess.STDOUT,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-    except OSError:
-        log.close()
-        raise
+    log = output.with_name("analyse.log")
+    console = Path(__file__).with_name("analysis_console.py").resolve()
+    process = subprocess.Popen(
+        [
+            sys.executable,
+            str(console),
+            str(log),
+            *map(str, arguments),
+            "--uitvoer",
+            str(output),
+        ],
+        cwd=project,
+        creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0),
+    )
     return _AnalysisProcess(output, process, log)
 
 
@@ -182,6 +168,7 @@ class UpstreamMap:
         self.lock = RLock()
         self.run: CompletedRun | None = None
         self.analysis: _AnalysisProcess | None = None
+        self.weir_batch: WeirSelection | None = None
         identity = sha256(str(project.resolve()).encode()).hexdigest()[:12]
         self.last_run_file = (
             Path(os.getenv("LOCALAPPDATA") or Path.home())
@@ -221,13 +208,35 @@ class UpstreamMap:
                 return {"path": str(recent)} if recent is not None else {}
             if action == "open":
                 recent = self._last_run_directory()
-                path = (
-                    recent
-                    if values.get("use_recent")
-                    else self.dialogs.directory(
-                        "Kies een voltooide afwateringseenhedenrun", initialdir=recent
+                path = recent
+                if not values.get("use_recent"):
+                    initial = recent
+                    if initial is None:
+                        results = DataStore().processed_data_dir
+                        runs = results / "afwateringseenheden"
+                        initial = (
+                            runs
+                            if runs.is_dir()
+                            else results
+                            if results.is_dir()
+                            else None
+                        )
+                    selected = self.dialogs.open(
+                        "Kies afwateringseenheden.gpkg",
+                        "afwateringseenheden.gpkg",
+                        initialdir=initial,
                     )
-                )
+                    if selected is None:
+                        return {}
+                    if (
+                        selected.name.casefold() != "afwateringseenheden.gpkg"
+                        or not selected.is_file()
+                    ):
+                        raise ValueError(
+                            "Kies het GeoPackage afwateringseenheden.gpkg "
+                            "uit een voltooide run."
+                        )
+                    path = selected.parent
                 if path is None:
                     return {}
                 run = CompletedRun(path)
@@ -239,6 +248,7 @@ class UpstreamMap:
                 self.classes = points if points is not None else self._frame([])
                 self.classes_edited = False
                 self.goals: dict[str, gpd.GeoDataFrame] = {}
+                self.weir_batch = None
                 self.blocked = blocked
                 self.class_token = None
                 self.class_import = None
@@ -264,6 +274,7 @@ class UpstreamMap:
                 "goal-remove": self._remove_goal,
                 "goal-rename": self._rename_goal,
                 "goals-open": self._open_goals,
+                "weir-goals": self._prepare_weir_batch,
                 "goals-export": self._export_goals,
                 "classes-open": self._open_classes,
                 "classes-load": self._load_chosen_classes,
@@ -273,6 +284,7 @@ class UpstreamMap:
                 "class-save": self._save_class,
                 "class-remove": self._remove_class,
                 "selection": self._selection,
+                "unit-boundaries": self._unit_boundaries,
                 "tiles": self._tiles,
                 "scenario-preview": self._scenario_preview,
                 "scenario-folder": self._scenario_folder,
@@ -281,6 +293,7 @@ class UpstreamMap:
                 "scenario-edit": self._edit_result_scenario,
                 "analysis-status": self._analysis_status,
                 "analysis-open": self._open_analysis,
+                "analysis-goal": self._open_analysis_goal,
             }
             return handlers[action](values)
 
@@ -379,6 +392,19 @@ class UpstreamMap:
     def _remove_goal(self, values: dict) -> dict:
         del self.goals[str(values["doel_id"])]
         return {}
+
+    def _prepare_weir_batch(self, values: dict) -> dict:
+        if self.analysis and self.analysis.process.poll() is None:
+            raise ValueError("Wacht tot de huidige analyse klaar is.")
+        batch = select_weirs(self.run, self.blocked, self.objects)
+        self.weir_batch = batch
+        count = batch.goals.doel_id.nunique() if not batch.goals.empty else 0
+        excluded = (
+            batch.excluded[["naam", "reden"]].to_dict("records")
+            if not batch.excluded.empty
+            else []
+        )
+        return {"count": count, "excluded": excluded}
 
     def _open_goals(self, values: dict) -> dict:
         path = self.dialogs.open("Open doelen", "*.gpkg")
@@ -594,6 +620,41 @@ class UpstreamMap:
                 response["route"] = _map_layer(network.lines(route, clipped))
         return response
 
+    def _unit_boundaries(self, values: dict) -> dict:
+        west, south, east, north = bounds = tuple(map(float, values["bounds"]))
+        resolution = float(values["metres_per_pixel"])
+        if not all(map(isfinite, (*bounds, resolution))) or not (
+            west < east and south < north and resolution > 0
+        ):
+            raise ValueError("Ongeldige kaartuitsnede.")
+        units = read_file(
+            self.run.units_path,
+            layer="afvoergebiedaanvoergebied",
+            columns=[],
+            bbox=bounds,
+        )
+        if units.crs != self.run.network.crs:
+            raise ValueError("Afwateringseenheden en netwerk hebben verschillende CRS.")
+        tolerance = resolution * 0.6
+        fill_areas = units.geometry.clip_by_rect(*bounds).simplify(
+            tolerance, preserve_topology=False
+        )
+        # Clip the real boundaries separately so the viewport edge is never stroked.
+        boundaries = units.geometry.boundary.clip_by_rect(*bounds)
+        boundaries = boundaries.simplify(tolerance, preserve_topology=False)
+        return {
+            "polygons": [
+                area.__geo_interface__["coordinates"]
+                for area in get_parts(fill_areas.array)
+                if area.geom_type == "Polygon" and not area.is_empty
+            ],
+            "lines": [
+                list(line.coords)
+                for line in get_parts(boundaries.array)
+                if not line.is_empty
+            ],
+        }
+
     def _tiles(self, values: dict) -> dict:
         return {
             "tiles": tile_layout(
@@ -610,12 +671,7 @@ class UpstreamMap:
             if not root.is_absolute() or not root.is_dir():
                 raise ValueError("Kies een bestaande map voor je scenario’s.")
             return root
-        return (
-            DataStore().processed_data_dir.resolve()
-            / "bovenstrooms-afvoergebied"
-            / self.run.metadata["scope"]
-            / self.run.metadata["run_id"]
-        )
+        return self.run.path.resolve() / "bovenstrooms"
 
     def _scenario_folder(self, values: dict) -> dict:
         initial = self._scenario_root(values)
@@ -627,91 +683,75 @@ class UpstreamMap:
         return {"root": str(path)} if path else {}
 
     def _scenario_preview(self, values: dict) -> dict:
-        root = self._scenario_root(values)
-        name = values.get("name")
-        if name is None:
-            number = 1
-            while (root / f"scenario-{number}").exists():
-                number += 1
-            name = f"Scenario {number}"
-        name = name.strip()
-        folder = re.sub(r"\s+", "-", name.lower())
-        if (
-            not folder
-            or folder.endswith(".")
-            or re.search(r'[<>:"/\\|?*\x00-\x1f]', folder)
-            or re.fullmatch(
-                r"(?i)(con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³])", folder.split(".")[0]
-            )
-        ):
-            raise ValueError(
-                "Kies een scenarionaam die als mapnaam kan worden gebruikt."
-            )
-        scenario = root / folder
-        if scenario.exists() and not scenario.is_dir():
-            raise ValueError(
-                f"Deze scenariomap is al in gebruik als bestand: {scenario}"
-            )
-        editions = scenario.iterdir() if scenario.is_dir() else ()
-        number = (
-            max(
-                (
-                    int(item.name)
-                    for item in editions
-                    if re.fullmatch(r"[0-9]{3,}", item.name)
-                ),
-                default=0,
-            )
-            + 1
-        )
-        return {
-            "name": name,
+        return scenario_preview(self._scenario_root(values), values.get("name"))
+
+    @staticmethod
+    def _scenario_reference(directory: Path, info: dict) -> dict:
+        root = directory.resolve().parent
+        if "scenariomap" not in info:
+            root = root.parent
+        reference = {
+            "name": info["scenario"],
             "root": str(root),
-            "path": str(scenario / f"{number:03d}"),
+            "edition": info["uitvoering"],
         }
+        if info.get("met_waterlopen"):
+            reference["includeWaterways"] = True
+        if info.get("met_deelvlakken"):
+            reference["includeParts"] = True
+        return reference
 
     def _open_scenario(self, values: dict) -> dict:
         root = self._scenario_root({})
+        if not root.is_dir():
+            legacy_root = (
+                DataStore().processed_data_dir.resolve()
+                / "bovenstrooms-afvoergebied"
+                / self.run.metadata["scope"]
+                / self.run.metadata["run_id"]
+            )
+            root = legacy_root if legacy_root.is_dir() else self.run.path
         chosen = self.dialogs.directory(
             "Kies een opgeslagen scenario of uitvoering",
-            fallback=root if root.is_dir() else self.project,
+            fallback=root,
         )
         if chosen is None:
             return {}
         directory = chosen
-        if not (directory / "analyse.json").is_file():
-            editions = (
-                entry
-                for entry in directory.iterdir()
-                if re.fullmatch(r"[0-9]{3,}", entry.name)
-                and (entry / "analyse.json").is_file()
+        info = read_scenario(directory)
+        if info is None:
+            editions = sorted(
+                (
+                    entry
+                    for entry in directory.iterdir()
+                    if entry.is_dir() and re.fullmatch(r"[0-9]{3,}", entry.name)
+                ),
+                key=lambda entry: int(entry.name),
+                reverse=True,
             )
-            directory = max(editions, key=lambda entry: int(entry.name), default=None)
-        if directory is None:
-            raise ValueError("Kies een scenariomap of een uitvoering met analyse.json.")
-        info = json.loads((directory / "analyse.json").read_text(encoding="utf-8"))
+            for edition in editions:
+                info = read_scenario(edition)
+                if info is not None:
+                    directory = edition
+                    break
+        if info is None:
+            raise ValueError("Kies een map met een opgeslagen bovenstrooms scenario.")
         if info.get("bronrun") != self.run.identity:
             raise ValueError(
                 f"Open eerst de basisrun van dit scenario: {info.get('basisrun', '')}"
             )
-        output = directory / "afvoergebied.gpkg"
+        output = scenario_output(directory, info)
         if output.is_file():
             return {"result": self._analysis_map(output)}
-        goals = directory / "doelen.gpkg"
+        goals = directory / GOALS_FILE
         if not goals.is_file():
             raise ValueError("In deze uitvoering ontbreekt het bestand doelen.gpkg.")
-        classes = directory / "inlaten-en-doorlaten.gpkg"
+        classes = directory / BASIS_BESTAND
         if not self._load_scenario_inputs(
             goals, classes if classes.is_file() else None
         ):
             return {}
-        return {
-            "scenario": {
-                "name": info["scenario"],
-                "root": str(directory.resolve().parents[1]),
-                "edition": info["uitvoering"],
-            }
-        }
+        return {"scenario": self._scenario_reference(directory, info)}
 
     def _edit_result_scenario(self, values: dict) -> dict:
         path = Path(values["path"])
@@ -757,61 +797,52 @@ class UpstreamMap:
         return True
 
     def _save_scenario(self, values: dict) -> dict:
-        if not self.goals:
-            raise ValueError("Voeg minstens één afwateringsdoel toe.")
+        bulk = bool(values.get("all_weirs"))
+        batch = self.weir_batch if bulk else None
+        if bulk and (batch is None or batch.goals.empty):
+            raise ValueError("Bereid eerst een analyse met gekoppelde stuwen voor.")
+        if not bulk and not self.goals:
+            raise ValueError("Voeg minstens ??n afwateringsdoel toe.")
         start = bool(values.get("start"))
         if self.analysis and self.analysis.process.poll() is None:
             raise ValueError("Wacht tot de huidige analyse klaar is.")
-        preview = self._scenario_preview(values)
+        waterways = bool(values.get("include_waterways"))
+        parts = bool(values.get("include_parts"))
+        preview = reserve_scenario(self._scenario_root(values), values.get("name"))
         directory = Path(preview["path"])
-        directory.parent.mkdir(parents=True, exist_ok=True)
-        while True:
-            try:
-                directory.mkdir()
-                break
-            except FileExistsError:
-                directory = directory.with_name(f"{int(directory.name) + 1:03d}")
-        path = directory / "run.bat"
-        goals_path = directory / "doelen.gpkg"
-        class_path = directory / "inlaten-en-doorlaten.gpkg"
-        output = directory / "afvoergebied.gpkg"
-        metadata = {
-            "scenario": preview["name"],
-            "uitvoering": directory.name,
-            "basisrun": str(self.run.path.resolve()),
-            "bronrun": self.run.identity,
-        }
-        arguments = self._analysis_arguments(goals_path, class_path)
-        command = format_command([*arguments, "--analyse-uitvoer", output])
-        script = build_batch_script([command], self.project, path)
-        goals = pd.concat(list(self.goals.values()), ignore_index=True)
-        self._write_analysis_files(
-            path, script, goals, goals_path, class_path, metadata
+        path = directory / SCRIPT_FILE
+        output = directory / AREA_FILE
+        metadata = scenario_metadata(
+            self.run,
+            output,
+            name=preview["name"],
+            edition=preview["edition"],
+            all_weirs=bulk,
         )
+        metadata.update(met_waterlopen=waterways, met_deelvlakken=parts)
+        goals = (
+            batch.goals
+            if batch is not None
+            else pd.concat(list(self.goals.values()), ignore_index=True)
+        )
+        classes = self.classes if not self.classes.empty else None
+        arguments = analysis_arguments(
+            self.run.path,
+            ALL_WEIRS if bulk else directory / GOALS_FILE,
+            directory / BASIS_BESTAND if classes is not None else None,
+            inherit=False,
+            include_waterways=waterways,
+            include_parts=parts,
+        )
+        command = format_command([*arguments, "--uitvoer", output])
+        excluded = batch.excluded if batch is not None else None
+        script = scenario_script(command, self.project, goals, excluded)
+        save_scenario_files(directory, script, goals, classes, metadata, excluded)
         response = self._analysis_response(
             path, command, arguments, output if start else None
         )
-        response["edition"] = directory.name
+        response["edition"] = preview["edition"]
         return response
-
-    def _analysis_arguments(
-        self, goals_path: Path, class_path: Path
-    ) -> list[str | Path]:
-        arguments = [
-            "pixi",
-            "run",
-            "--locked",
-            "afwateringseenheden",
-            "--bestaande-run",
-            self.run.path,
-            "--bovenstrooms-gebied",
-            goals_path,
-        ]
-        if not self.classes.empty:
-            arguments.extend(["--kunstwerkclassificaties", class_path])
-        else:
-            arguments.append("--zonder-basisclassificaties")
-        return arguments
 
     def _analysis_response(
         self, path: Path, command: str, arguments: list[str | Path], output: Path | None
@@ -823,8 +854,6 @@ class UpstreamMap:
         }
         if output is not None:
             analysis = _launch_analysis(arguments, self.project, output)
-            if self.analysis:
-                self.analysis.log.close()
             self.analysis = analysis
             response["analysis_id"] = analysis.identifier
         return response
@@ -835,11 +864,13 @@ class UpstreamMap:
             raise ValueError("Deze analyse is niet bekend in de Runmaker.")
         code = analysis.process.poll()
         if code is None:
+            for line in reversed(analysis.log_tail().splitlines()):
+                progress = read_progress(line)
+                if progress is not None:
+                    return {"state": "running", "progress": asdict(progress)}
             return {"state": "running"}
         if code:
-            size = analysis.log.seek(0, os.SEEK_END)
-            analysis.log.seek(max(0, size - 4096))
-            message = analysis.log.read().decode("utf-8", errors="replace").strip()
+            message = analysis.log_tail()
             return {
                 "state": "failed",
                 "error": message.rsplit("\n", 1)[-1]
@@ -856,11 +887,10 @@ class UpstreamMap:
         path = self.dialogs.open("Berekend afvoergebied openen", "*.gpkg")
         return self._analysis_map(path) if path is not None else {}
 
-    def _analysis_map(self, path: Path) -> dict:
-        layers = {name for name, _ in pyogrio.list_layers(path)}
-        if "afvoergebied" not in layers:
-            raise ValueError("Kies een resultaat-GeoPackage met de laag afvoergebied.")
-        areas = read_file(path, layer="afvoergebied", columns=["doel_id", "status"])
+    def _result_areas(self, path: Path, *, where: str | None = None) -> dict:
+        areas = read_file(
+            path, layer="afvoergebied", columns=["doel_id", "status"], where=where
+        )
         areas = areas.loc[areas.geometry.notna() & ~areas.geometry.is_empty]
         if (
             areas.crs is None
@@ -875,6 +905,19 @@ class UpstreamMap:
             features, areas.bounds.to_numpy().tolist(), strict=True
         ):
             feature["bounds"] = bounds
+        return {
+            "areas": features,
+            "bounds": areas.total_bounds.tolist() if len(areas) else None,
+        }
+
+    def _open_analysis_goal(self, values: dict) -> dict:
+        goal = str(values["doel_id"]).replace("'", "''")
+        return self._result_areas(Path(values["path"]), where=f"doel_id = '{goal}'")
+
+    def _analysis_map(self, path: Path) -> dict:
+        layers = {name for name, _ in pyogrio.list_layers(path)}
+        if "afvoergebied" not in layers:
+            raise ValueError("Kies een resultaat-GeoPackage met de laag afvoergebied.")
         goals = []
         can_edit = False
         if "doelen" in layers:
@@ -885,77 +928,43 @@ class UpstreamMap:
                 and "bronrun" in saved_goals
                 and bool(saved_goals.bronrun.eq(self.run.identity).all())
             )
-        metadata = path.with_name("analyse.json")
         title = None
         scenario = None
-        if path.name == "afvoergebied.gpkg" and metadata.is_file():
-            try:
-                info = json.loads(metadata.read_text(encoding="utf-8"))
+        bulk = False
+        try:
+            info = read_scenario(path.parent)
+            if (
+                info is not None
+                and scenario_output(path.parent, info).name == path.name
+            ):
                 title = f"{info['scenario']} · uitvoering {info['uitvoering']}"
+                bulk = bool(info.get("alle_stuwen") and goals)
+                scenario_folder = info.get("scenariomap", info["uitvoering"])
                 if (
                     info["bronrun"] == self.run.identity
-                    and path.parent.name == info["uitvoering"]
+                    and path.parent.name == scenario_folder
                 ):
-                    scenario = {
-                        "name": info["scenario"],
-                        "root": str(path.resolve().parents[2]),
-                        "edition": info["uitvoering"],
-                    }
-            except (OSError, ValueError, TypeError, KeyError):
-                pass
+                    scenario = self._scenario_reference(path.parent, info)
+        except (OSError, ValueError, TypeError, KeyError, RuntimeError):
+            pass
 
         classes = []
         if CLASS_LAYER in layers:
             points = self._read_layer(path, CLASS_LAYER)
             classes = _map_layer(points, CLASS_FIELDS)
+        area_data = (
+            {"areas": [], "bounds": self.run.network.segments.total_bounds.tolist()}
+            if bulk
+            else self._result_areas(path)
+        )
         return {
+            **area_data,
             "path": str(path),
+            "allWeirs": bulk,
             "goals": goals,
             "classes": classes,
             "title": title,
             "scenario": scenario,
             "canEdit": can_edit,
             "inputsKnown": CLASS_LAYER in layers or "doelen" in layers,
-            "areas": features,
-            "bounds": areas.total_bounds.tolist() if len(areas) else None,
         }
-
-    def _write_analysis_files(
-        self,
-        path: Path,
-        script: str,
-        goals: gpd.GeoDataFrame,
-        goals_path: Path,
-        class_path: Path,
-        metadata: dict | None = None,
-    ) -> None:
-        staging = Path(mkdtemp(prefix=".analyse-", dir=path.parent))
-        keep_backups = False
-        try:
-            prepared_goals = staging / goals_path.name
-            _write_layer(goals, prepared_goals, "doelen")
-            prepared_classes = None
-            if not self.classes.empty:
-                prepared_classes = staging / class_path.name
-                _write_layer(self.classes, prepared_classes, CLASS_LAYER)
-            prepared_script = staging / path.name
-            save_script(script, prepared_script, self.project)
-            files = {
-                goals_path: prepared_goals,
-                class_path: prepared_classes,
-                path: prepared_script,
-            }
-            if metadata is not None:
-                prepared_metadata = staging / "analyse.json"
-                prepared_metadata.write_text(
-                    json.dumps(metadata, ensure_ascii=False, indent=2) + "\n",
-                    encoding="utf-8",
-                )
-                files[path.with_name("analyse.json")] = prepared_metadata
-            _publish_analysis_files(files, staging / "reservekopie")
-        except _AnalysisRestoreError:
-            keep_backups = True
-            raise
-        finally:
-            if not keep_backups:
-                rmtree(staging, ignore_errors=True)

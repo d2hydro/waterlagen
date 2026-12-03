@@ -134,15 +134,14 @@ def _missing_object_reason(
 def incoming_segments(run: CompletedRun, obj: pd.Series) -> list[int]:
     """Get incoming ends of confirmed object nodes, also at terminal pump nodes."""
     rows = _at_object(_connections(run, obj.geometry), obj)
-    result = set()
-    for row in rows.itertuples():
-        for identifier in (row.van_segment, row.naar_segment):
-            line = run.network.segments.at[identifier, "geometry"]
-            if Point(line.coords[-1]).distance(row.geometry) <= Point(
-                line.coords[0]
-            ).distance(row.geometry):
-                result.add(int(identifier))
-    return sorted(result)
+    incoming = {
+        segment
+        for row in rows.itertuples()
+        for segment in run.network.incoming_at_end[
+            (row.geometry.x, row.geometry.y, row.van_segment)
+        ]
+    }
+    return sorted(incoming)
 
 
 def _point_label(row: pd.Series, position: int) -> str:

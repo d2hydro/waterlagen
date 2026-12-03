@@ -288,7 +288,7 @@ class RunApplication:
                 report_path = save_report(report, path.parent)
                 options = replace(options, ahn_coverage_report=report_path)
             commands = _window_commands(options, self.project)
-            script = build_batch_script(commands, self.project, path)
+            script = build_batch_script(commands, self.project)
             with self._upstream_lock:
                 process = save_script(
                     script,

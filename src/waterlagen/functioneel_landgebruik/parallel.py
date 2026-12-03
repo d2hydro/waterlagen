@@ -10,12 +10,11 @@ from time import perf_counter
 
 import geopandas as gpd
 import pandas as pd
-from tqdm.auto import tqdm
 
 from waterlagen import datastore as default_datastore
 from waterlagen._crs import same_crs
 from waterlagen._filesystem import replace_file
-from waterlagen._run_logging import executor_logging
+from waterlagen._run_logging import console_progress, executor_logging
 from waterlagen.datastore import DataStore
 from waterlagen.functioneel_landgebruik.aanvullen import (
     _validate_outputs,
@@ -430,11 +429,11 @@ def bouw_functioneel_landgebruik_tiles(
     failures: dict[str, BaseException] = {}
     progress = None
     if show_progress:
-        progress = tqdm(
-            total=len(jobs),
+        progress = console_progress(
+            "Functioneel landgebruik",
+            len(jobs),
+            "tegels",
             initial=len(results_by_tile_id),
-            desc="Functioneel landgebruik",
-            unit="tile",
         )
     try:
         if jobs_to_submit:
@@ -471,18 +470,13 @@ def bouw_functioneel_landgebruik_tiles(
                         )
                     except Exception as exc:
                         failures[job.tile_id] = exc
-                        if show_progress:
-                            tqdm.write(
-                                f"Failed functioneel-landgebruik tile "
-                                f"{job.tile_id}: {exc}"
-                            )
                         logger.exception(
                             "Failed functioneel-landgebruik tile %s",
                             job.tile_id,
                         )
-                    finally:
+                    else:
                         if progress is not None:
-                            progress.update(1)
+                            progress.update()
     finally:
         if progress is not None:
             progress.close()

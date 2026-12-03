@@ -58,7 +58,6 @@
 #upstream-app .settings-content > button.primary { width: 100%; }
 #upstream-app .settings-content > #open-run.primary:has(+ #choose-run:not([hidden])) { width: auto; }
 #run-path { font-weight: 600; }
-#map-add-hint { margin: 0 0 10px; padding-inline: 2px; font-size: .9rem; color: var(--heading); }
 #command { margin: 10px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 #upstream-app .analysis-footer {
   display: grid;
@@ -69,6 +68,23 @@
 }
 .analysis-file-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .analysis-file-actions button { flex: 1 1 auto; }
+.analysis-file-actions:not(:has(button:not([hidden]))) { display: none; }
+#analysis-progress { display: grid; gap: 7px; color: var(--heading); font-size: .85rem; }
+.analysis-progress-summary { display: flex; justify-content: space-between; gap: 8px; }
+#analysis-progress-bar {
+  display: block;
+  width: 100%;
+  height: 7px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 999px;
+  accent-color: var(--action);
+}
+#analysis-progress-percent, #analysis-progress-time {
+  color: var(--sub);
+  font-variant-numeric: tabular-nums;
+}
+#analysis-progress-time { margin: 0; }
 .analysis-run-actions {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -102,33 +118,30 @@
 .goal-row input[type="text"] { flex: 1; min-width: 0; }
 #upstream-app #editor .class-choice button { flex: 1; min-width: 0; margin: 0; }
 #upstream-app #editor .class-choice .file-browse { flex: 0 0 34px; }
-#upstream-app .heading-actions { display: flex; align-items: center; gap: 6px; padding: 4px 8px; }
-#upstream-app .task-toggle {
+#upstream-app .task-actions { display: grid; gap: 6px; padding: 8px 12px; }
+#upstream-app .task-actions .file-browse {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  flex: 1;
   gap: 8px;
-  min-height: 34px;
-  padding: 4px 8px;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  font: inherit;
+  width: 100%;
+  height: auto;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--heading);
+  font-size: .9rem;
   text-align: left;
 }
-#upstream-app .task-toggle::after {
-  content: "";
-  flex: 0 0 7px;
-  height: 7px;
-  border-right: 1.5px solid currentColor;
-  border-bottom: 1.5px solid currentColor;
-  transform: translateY(-2px) rotate(45deg);
+#upstream-app .task-actions .file-browse[aria-expanded="true"] {
+  border-color: #246386;
+  background: light-dark(#dcecf6, #263d4d);
 }
-#upstream-app .task-toggle:hover,
-#upstream-app .task-toggle[aria-expanded="true"] { background: #d3e6f1; }
-#upstream-app .task-toggle[aria-expanded="true"]::after { transform: translateY(2px) rotate(225deg); }
+#upstream-app .task-actions .file-browse svg { flex: 0 0 20px; }
 #upstream-app .task-instruction { margin: 0; padding: 8px 12px; color: var(--heading); font-size: .9rem; }
+#upstream-app .weir-action { padding-block: 0 8px; }
+#upstream-app .weir-action button { padding-left: 0; }
 #upstream-app .point-list { max-height: 12rem; overflow-y: auto; }
 #upstream-app .file-browse {
   display: grid; place-items: center; width: 34px; height: 34px; min-height: 34px;
@@ -255,6 +268,7 @@
 }
 #result-panel header { display: flex; align-items: center; justify-content: space-between; }
 #result-title { overflow-wrap: anywhere; min-width: 0; }
+#result-weir { width: 100%; margin-top: 6px; }
 #upstream-app #result-edit { margin-top: 6px; text-align: left; }
 #scenario-current { margin: 0 0 10px; padding-inline: 2px; color: var(--heading); font-weight: 600; }
 #scenario-dialog {
@@ -267,9 +281,19 @@
 }
 #scenario-dialog::backdrop { background: #172f3d66; }
 #scenario-dialog h2 { margin: 0 0 12px; }
+#scenario-weirs { margin-bottom: 12px; }
+#scenario-weir-count { margin: 0 0 6px; }
+#scenario-weir-list { max-height: 9rem; overflow: auto; }
 .scenario-fields { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
 .scenario-fields input { flex: 1; min-width: 0; width: auto; }
 #scenario-path { margin: 8px 0; overflow-wrap: anywhere; font-size: .85rem; color: var(--sub); }
+#scenario-output-options { margin-top: 10px; }
+#scenario-output-options label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 5px;
+}
 #scenario-error { color: #a52b28; font-size: .875rem; }
 .scenario-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; }
 #upstream-app #close-result { padding: 0 7px; font-size: 1.2rem; }

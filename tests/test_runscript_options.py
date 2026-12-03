@@ -117,8 +117,12 @@ def test_all_layer_cli_options_are_available_and_commands_parse(
             "analyse-uitvoer",
             "bestaande-run",
             "bovenstrooms-gebied",
+            "inlaten",
             "kunstwerkclassificaties",
+            "uitvoer",
+            "waterdoelen",
             "zonder-basisclassificaties",
+            "zonder-inlaten",
         },
     }
     assert manual_flags | generated_flags.get(layer, set()) == flags

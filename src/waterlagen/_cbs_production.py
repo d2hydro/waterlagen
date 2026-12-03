@@ -6,6 +6,7 @@ from typing import Any, Literal
 from waterlagen._geopackage import write_geopackage_layer_atomically
 from waterlagen._geopandas import read_file
 from waterlagen._production import production_run, validate_run_target
+from waterlagen._run_logging import console_progress
 from waterlagen._sources import SourcePreparation, prepare_cached, source_options
 from waterlagen.administratieve_gebieden import download_wijk_buurtkaart_2025
 from waterlagen.administratieve_gebieden.download import wijk_buurtkaart_2025_path
@@ -84,20 +85,25 @@ def produce(
         overwrite=overwrite,
     )
     selected_area = resolve_area(area, store, preparation)
-    with production_run(
-        store.processed_data_dir,
-        dataset,
-        selected_area.value,
-        run_id=run_id,
-        resume=resume,
-        overwrite=overwrite,
-        parameters={
-            "area": selected_area.identity,
-            "cbs_year": 2025,
-            "crs": settings.crs,
-            "write_geoparquet": write_geoparquet,
-        },
-    ) as run:
+    with (
+        production_run(
+            store.processed_data_dir,
+            dataset,
+            selected_area.value,
+            run_id=run_id,
+            resume=resume,
+            overwrite=overwrite,
+            parameters={
+                "area": selected_area.identity,
+                "cbs_year": 2025,
+                "crs": settings.crs,
+                "write_geoparquet": write_geoparquet,
+            },
+        ) as run,
+        console_progress(
+            "Bronnen voorbereiden", 3, "stappen", estimate=False
+        ) as progress,
+    ):
         bag = store.source_file("bag", "bag-light.gpkg")
         buurt = wijk_buurtkaart_2025_path(
             download_dir=store.administratieve_gebieden_dir
@@ -126,6 +132,8 @@ def produce(
         )
         inputs = {"bag": bag, "buurtkaart": buurt, "cbs": cbs}
         run.record_inputs(inputs)
+        progress.update()
+        progress.set_description_str("Buurtgegevens voorbereiden")
         # A missing companion invalidates the complete shared preparation.
         if not store.cbs_buurt_path.exists():
             manifest = store.bag_vbo_path.with_name(
@@ -149,6 +157,8 @@ def produce(
             bag_vbo, cbs_buurt = select_buurt_context(
                 bag_vbo, cbs_buurt, selected_area, run.path / "input"
             )
+        progress.update()
+        progress.set_description_str("Uitvoer schrijven")
         kwargs: dict[str, Any] = {
             "bag_vbo_path": bag_vbo,
             "cbs_buurt_path": cbs_buurt,
@@ -158,5 +168,8 @@ def produce(
             "write_geoparquet": write_geoparquet,
         }
         if dataset == "autos":
-            return bouw_autos(**kwargs, cbs_buurtgegevens_path=cbs).target_path
-        return bouw_inwoners(**kwargs).target_path
+            target = bouw_autos(**kwargs, cbs_buurtgegevens_path=cbs).target_path
+        else:
+            target = bouw_inwoners(**kwargs).target_path
+        progress.update()
+        return target

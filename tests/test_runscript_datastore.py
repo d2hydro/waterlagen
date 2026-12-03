@@ -71,7 +71,7 @@ def test_save_profile_preserves_comments_and_unrelated_settings(tmp_path, monkey
     }
 
 
-def test_relative_datastore_in_batch(tmp_path, monkeypatch):
+def test_datastorepad_in_batch_is_leesbaar(tmp_path, monkeypatch):
     monkeypatch.syspath_prepend(str(LAUNCHER.parents[1]))
     from tools.runscript_maken.script import build_batch_script
     from tools.runscript_maken.waterlagen import RunSettings, _commands
@@ -86,8 +86,14 @@ def test_relative_datastore_in_batch(tmp_path, monkeypatch):
         RunSettings(("dem",), ("--area", "nederland"), "kort", datastore_file=profile)
     )
     assert "--ahn-version latest" in cmd[0]
-    path.write_text(build_batch_script(cmd, root, path), encoding="utf-8")
-    assert "%~dp0Mijn HHNK.datastore" in path.read_text()
+    path.write_text(build_batch_script(cmd, root), encoding="utf-8")
+    assert f'"{profile}"' in path.read_text(encoding="utf-8")
+    assert read_runfile(path, root).datastore_file == profile
+
+    legacy = path.read_text(encoding="utf-8").replace(
+        f'"{profile}"', '"%~dp0Mijn HHNK.datastore"'
+    )
+    path.write_text(legacy, encoding="utf-8")
     assert read_runfile(path, root).datastore_file == profile
 
 

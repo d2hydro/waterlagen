@@ -58,7 +58,7 @@ def test_all_selected_options_survive_saving_and_loading(
     commands = generator._commands(original)
     path = tmp_path / ("run" + extension)
     content = (
-        script_helpers.build_batch_script(commands, tmp_path, path)
+        script_helpers.build_batch_script(commands, tmp_path)
         if extension == ".bat"
         else script_helpers.build_script(commands)
     )

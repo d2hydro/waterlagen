@@ -41,6 +41,7 @@ class DrainageNetwork:
         self.passages_at_end: dict[
             tuple[float, float, int], frozenset[tuple[int, int]]
         ] = {}
+        self.incoming_at_end: dict[tuple[float, float, int], frozenset[int]] = {}
         self.divide_ends: set[tuple[float, float, int]] = set()
         starts = get_coordinates(get_point(segments.geometry, 0)).tolist()
         ends = get_coordinates(get_point(segments.geometry, -1)).tolist()
@@ -81,8 +82,11 @@ class DrainageNetwork:
                 )
                 for a, b in passages:
                     self.parents[b].add(a)
+                incoming_here = frozenset(incoming)
                 for segment in group:
-                    self.passages_at_end[(*xy, segment)] = passages
+                    end = (*xy, segment)
+                    self.incoming_at_end[end] = incoming_here
+                    self.passages_at_end[end] = passages
                     if not incoming and len(outgoing) >= 2:
                         self.divide_ends.add((*xy, segment))
 
@@ -127,7 +131,9 @@ class CompletedRun:
             )
         metadata_path = path / "run.json"
         if not metadata_path.is_file():
-            raise ValueError("Kies de map van de voltooide run waarin run.json staat.")
+            raise ValueError(
+                "run.json ontbreekt in de runmap. Gebruik de volledige afwateringseenhedenrun."
+            )
         self.metadata = json.loads(metadata_path.read_text(encoding="utf-8-sig"))
         if self.metadata.get("dataset") != "afwateringseenheden":
             raise ValueError("Kies een voltooide afwateringseenhedenrun.")

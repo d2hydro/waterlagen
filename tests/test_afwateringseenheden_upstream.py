@@ -179,10 +179,21 @@ def test_selectie_volgt_richting_en_open_omweg(completed_run):
     assert set(network.select([50], {(50, 20)})) == {10, 20, 30, 50}
 
 
-@pytest.mark.parametrize("with_classifications", [False, True])
+@pytest.mark.parametrize(
+    ("classification_flag", "layer", "field"),
+    [
+        (None, None, None),
+        ("--inlaten", None, None),
+        ("--kunstwerkclassificaties", None, None),
+        ("--inlaten", "levering", None),
+        ("--inlaten", None, "functie"),
+        ("--inlaten", "levering", "functie"),
+    ],
+)
 def test_cli_berekent_doelen_afzonderlijk_en_begrenst_lokaal_met_ldd(
-    completed_run, tmp_path, with_classifications
+    completed_run, tmp_path, classification_flag, layer, field
 ):
+    with_classifications = classification_flag is not None
     goals = tmp_path / "doelen.gpkg"
     output = tmp_path / "resultaat.gpkg"
     _write(
@@ -202,25 +213,29 @@ def test_cli_berekent_doelen_afzonderlijk_en_begrenst_lokaal_met_ldd(
         str(script),
         "--bestaande-run",
         str(completed_run),
-        "--bovenstrooms-gebied",
+        "--waterdoelen",
         str(goals),
-        "--analyse-uitvoer",
+        "--uitvoer",
         str(output),
     ]
-    if with_classifications:
+    if classification_flag is not None:
         classes = tmp_path / "classificaties.gpkg"
         _write(
             classes,
-            "kunstwerkclassificaties",
+            layer or "kunstwerkclassificaties",
             {
-                "classificatie": ["Inlaat"],
+                field or "classificatie": [" iNLAAT "],
                 "bevestigd": [True],
                 "passages": ["[[20, 50]]"],
                 "bronrun": [CompletedRun(completed_run).identity],
             },
             [Point(6.5, 2.5)],
         )
-        args.extend(["--kunstwerkclassificaties", str(classes)])
+        args.extend([classification_flag, str(classes)])
+        if layer:
+            args.extend(["--classificatielaag", layer])
+        if field:
+            args.extend(["--classificatieveld", field.upper()])
     result = subprocess.run(
         args,
         capture_output=True,
@@ -230,6 +245,15 @@ def test_cli_berekent_doelen_afzonderlijk_en_begrenst_lokaal_met_ldd(
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "inserted into layer" not in result.stderr
+    assert "Bereid de doelcellen voor." in result.stderr
+    assert "Analyse klaar. 3 doelen verwerkt in" in result.stderr
+    if classification_flag is not None:
+        assert f"Inlaten uit {classes}" in result.stderr
+        if layer or field:
+            assert (
+                f"laag {layer or 'kunstwerkclassificaties'}, veld {field.upper() if field else 'classificatie'}"
+                in result.stderr
+            )
     assert (completed_run / "run.json").read_bytes() == manifest
 
     areas = gpd.read_file(output, layer="afvoergebied").set_index("doel_id").geometry
@@ -265,6 +289,69 @@ def test_cli_berekent_doelen_afzonderlijk_en_begrenst_lokaal_met_ldd(
         {"begin"} if with_classifications else {"punt", "segment", "begin"}
     )
     assert set(edges.doel_id) == expected_boundary_goals
+
+
+def test_bovenstroomse_analyse_toont_een_schatting(
+    completed_run, tmp_path, monkeypatch, caplog
+):
+    import logging
+    from itertools import count
+
+    from waterlagen.afwateringseenheden import upstream
+
+    goals = tmp_path / "doelen.gpkg"
+    _write(
+        goals,
+        "doelen",
+        {"doel_id": list("abcdef"), "segment_id": [50] * 6},
+        [None] * 6,
+    )
+    clock = count(step=5)
+    monkeypatch.setattr(upstream, "monotonic", lambda: next(clock))
+
+    with caplog.at_level(logging.INFO, logger="waterlagen"):
+        upstream.analyze(completed_run, goals)
+
+    assert (
+        "3/6 doelen verwerkt. Verstreken 0:00:20. Resterende tijd volgt." in caplog.text
+    )
+    assert (
+        "5/6 doelen verwerkt. Verstreken 0:00:30. Geschat resterend 0:00:05."
+        in caplog.text
+    )
+    assert "Analyse klaar. 6 doelen verwerkt in 0:00:40." in caplog.text
+
+
+def test_gebiedsberekening_hergebruikt_alleen_hele_bovenstroomse_gebieden(
+    completed_run, tmp_path, monkeypatch, caplog
+):
+    import logging
+
+    from waterlagen.afwateringseenheden import upstream
+
+    goals = tmp_path / "doelen.gpkg"
+    _write(
+        goals,
+        "doelen",
+        {
+            "doel_id": ["boven", "midden", "klik", "beneden"],
+            "segment_id": [20, 50, 50, 60],
+            "heel_segment": [True, True, False, True],
+        },
+        [None, None, Point(7.6, 2.75), None],
+    )
+    full = upstream.analyze(completed_run, goals, output=tmp_path / "volledig.gpkg")
+    monkeypatch.setattr(upstream, "_MIN_REUSABLE_SEGMENTS", 1)
+    with caplog.at_level(logging.DEBUG, logger="waterlagen"):
+        bulk = upstream.analyze(
+            completed_run, goals, output=tmp_path / "gebieden.gpkg", areas_only=True
+        )
+
+    full_areas = gpd.read_file(full, layer="afvoergebied").set_index("doel_id")
+    bulk_areas = gpd.read_file(bulk, layer="afvoergebied").set_index("doel_id")
+    assert full_areas.geometry.geom_equals(bulk_areas.geometry).all()
+    assert full_areas.status.equals(bulk_areas.status)
+    assert caplog.text.count("Hergebruik afvoergebied van") == 2
 
 
 def test_inlaat_herberekent_alle_passages_ook_voor_eerdere_keuzes(completed_run):
@@ -721,8 +808,18 @@ def _register_classifications(run):
     manifest.write_text(json.dumps(metadata), encoding="utf-8")
 
 
-@pytest.mark.parametrize("registered", [False, True])
-def test_cli_erft_classificaties_uit_basisrun(completed_run, tmp_path, registered):
+@pytest.mark.parametrize(
+    ("registered", "skip_flag"),
+    [
+        (False, None),
+        (True, None),
+        (True, "--zonder-inlaten"),
+        (True, "--zonder-basisclassificaties"),
+    ],
+)
+def test_cli_erft_classificaties_uit_basisrun(
+    completed_run, tmp_path, registered, skip_flag
+):
     classes = completed_run / "inlaten-en-doorlaten.gpkg"
     _write(
         classes,
@@ -742,6 +839,7 @@ def test_cli_erft_classificaties_uit_basisrun(completed_run, tmp_path, registere
     if registered:
         _register_classifications(completed_run)
     source_contents = classes.read_bytes()
+    skip_options = [skip_flag] if skip_flag is not None else []
 
     result = subprocess.run(
         [
@@ -753,6 +851,7 @@ def test_cli_erft_classificaties_uit_basisrun(completed_run, tmp_path, registere
             str(goals),
             "--analyse-uitvoer",
             str(output),
+            *skip_options,
         ],
         capture_output=True,
         text=True,
@@ -762,12 +861,17 @@ def test_cli_erft_classificaties_uit_basisrun(completed_run, tmp_path, registere
 
     assert result.returncode == 0, result.stdout + result.stderr
     lines = set(gpd.read_file(output, layer="waterlopen").segment_id)
-    if registered:
+    if registered and skip_flag is None:
+        assert "Inlaten uit de basisrun. Afgesloten passages:" in result.stderr
         assert lines == {50, 60}
         assert gpd.read_file(
             output, layer="kunstwerkclassificaties"
         ).classificatie.tolist() == ["Inlaat", "Uitlaat"]
     else:
+        if skip_flag is not None:
+            assert "Inlaten uit de basisrun overgeslagen." in result.stderr
+        else:
+            assert "Geen inlaten opgeslagen in de basisrun." in result.stderr
         assert lines == {10, 20, 30, 50, 60}
         assert "kunstwerkclassificaties" not in gpd.list_layers(output)["name"].tolist()
     assert classes.read_bytes() == source_contents

@@ -1637,19 +1637,6 @@ body {
 #run-map-preview .area-setup {
   position: relative; min-width: 0; padding: 10px 10px 0; background: var(--soft);
 }
-#run-map-preview #rm-load {
-  width: 100%;
-  min-height: 36px;
-  margin-bottom: 10px;
-  padding: 6px 12px;
-  border-color: #aac8d9;
-  border-radius: 8px;
-  background: #e3eff6;
-  color: #214760;
-  text-align: left;
-  font-weight: 600;
-}
-#run-map-preview #rm-load:hover:not(:disabled) { background: #d3e6f1; }
 #run-map-preview .area-choices { padding-inline: 12px; }
 #run-map-preview .area-row {
   display: flex; gap: 8px; align-items: center;
@@ -1989,31 +1976,11 @@ body {
   overflow-wrap: anywhere;
 }
 
-#run-map-preview > .workspace-tabs {
-  display: flex;
-  gap: 6px;
-  padding: 6px 12px 0;
-  background: var(--paper);
-  border-bottom: 1px solid var(--line);
-}
-#run-map-preview .workspace-tabs > [role="tab"] {
-  display: inline-flex;
-  align-items: center;
-  padding: 8px 12px;
-  border: 0;
-  border-bottom: 3px solid transparent;
-  border-radius: 6px 6px 0 0;
-  background: transparent;
-  color: var(--ink);
-  text-decoration: none;
-  cursor: pointer;
-}
-#run-map-preview .workspace-tabs > [role="tab"]:hover { background: var(--soft); }
-#run-map-preview .workspace-tabs > [aria-selected="true"] {
-  border-bottom-color: var(--action);
-  background: #e8f3fa;
-  color: var(--heading);
-  font-weight: 600;
+#run-map-preview #rm-open-upstream {
+  display: block;
+  padding: 11px 4px;
+  border-top: 1px solid var(--line);
+  color: var(--action);
 }
 #upstream-panel { min-width: 0; min-height: 0; }
 #upstream-panel #upstream-app {
@@ -2025,9 +1992,7 @@ body {
 }
 #upstream-panel > p { margin: 12px; }
 
-#run-map-preview { grid-template-rows: auto auto minmax(0, 1fr); }
-#run-map-preview > .workspace-tabs { grid-row: 2; }
-#run-map-preview > .workspace, #run-map-preview > #upstream-panel { grid-row: 3; }
+#run-map-preview > .workspace, #run-map-preview > #upstream-panel { grid-row: 2; }
 @media (min-width: 761px) {
   #upstream-panel #upstream-app { height: 100%; }
 }
@@ -2035,7 +2000,7 @@ body {
   #run-map-preview {
     height: auto;
     min-height: calc(100dvh - 24px);
-    grid-template-rows: auto auto auto;
+    grid-template-rows: auto auto;
     align-content: start;
   }
 }
@@ -2044,7 +2009,6 @@ body {
   #run-map-preview .area-row label,
   #run-map-preview .area-box [data-area-panel] { min-height: 44px; }
   #run-map-preview .top .tools button,
-  #run-map-preview #rm-load,
   #run-map-preview #rm-run-options,
   #run-map-preview .form > .footer button,
   #run-map-preview .layer .extra,

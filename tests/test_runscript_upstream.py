@@ -4,8 +4,8 @@ import importlib
 import json
 import subprocess
 import sys
-from io import BytesIO
 from pathlib import Path
+from shutil import copy2
 from threading import Thread
 from unittest.mock import Mock
 from urllib.request import urlopen
@@ -13,11 +13,12 @@ from urllib.request import urlopen
 import geopandas as gpd
 import pytest
 import test_afwateringseenheden_upstream
-from shapely.geometry import LineString, Point, box
+from shapely.geometry import LineString, Point, Polygon, box
 from test_runscript_browser import app, server_module
 
 from waterlagen._geopandas import read_file
 from waterlagen.afwateringseenheden.upstream import analyze
+from waterlagen.afwateringseenheden.upstream_scenario import read_scenario
 
 
 completed_run = test_afwateringseenheden_upstream.completed_run
@@ -31,12 +32,17 @@ class _Dialogs:
         initialdir: Path | None = None,
         fallback: Path | None = None,
     ) -> Path:
-        self.initialdir = initialdir
-        if title == "Kies een opgeslagen scenario of uitvoering":
-            return self.scenario_source
-        return self.run
+        assert title == "Kies een opgeslagen scenario of uitvoering"
+        self.scenario_fallback = fallback
+        return self.scenario_source
 
-    def open(self, title: str, pattern: str) -> Path | None:
+    def open(
+        self, title: str, pattern: str, *, initialdir: Path | None = None
+    ) -> Path | None:
+        if title == "Kies afwateringseenheden.gpkg":
+            assert pattern == "afwateringseenheden.gpkg"
+            self.initialdir = initialdir
+            return getattr(self, "run_file", self.run / "afwateringseenheden.gpkg")
         return self.source
 
     def save(
@@ -154,10 +160,13 @@ def test_kaartselectie_blijft_herhaalbaar_na_bewerken_van_puntenlaag(
 
     script = kaart("scenario-save", root=str(tmp_path), name="Afvoer")
     assert "--bestaande-run" in script["command"]
-    assert "--kunstwerkclassificaties" in script["command"]
-    assert "--analyse-uitvoer" in script["command"]
-    assert '"%~dp0doelen.gpkg"' in Path(script["path"]).read_text("utf-8")
+    assert "--waterdoelen" in script["command"]
+    assert "--inlaten" in script["command"]
+    assert "--uitvoer" in script["command"]
     initial_edition = Path(script["output_directory"])
+    batch = Path(script["path"]).read_text("utf-8")
+    assert str(initial_edition / "doelen.gpkg") in batch
+    assert "%~dp0" not in batch
     points = read_file(dialogs.source, layer="kunstwerkclassificaties")
     draft = kaart("class-edit", punt_id=points.punt_id.iloc[0])
     kaart("class-save", token=draft["token"], classificatie="Doorlaat")
@@ -235,14 +244,14 @@ def test_nieuwe_scenarioversie_bewaart_de_vorige(
     launcher = importlib.import_module("runscript_tool_tests.upstream_map")
     launch = Mock(
         side_effect=lambda arguments, project, output: launcher._AnalysisProcess(
-            output, Mock(), BytesIO()
+            output, Mock(), output.with_name("analyse.log")
         )
     )
     monkeypatch.setattr(launcher, "_launch_analysis", launch)
     replace = Path.replace
 
     def reject_script(source, target):
-        if target.name == "run.bat" and target.parent.name == "002":
+        if target.name == "run.bat" and target.parent.name == "afvoer-2":
             raise PermissionError("test: script is in gebruik")
         return replace(source, target)
 
@@ -251,10 +260,11 @@ def test_nieuwe_scenarioversie_bewaart_de_vorige(
         with pytest.raises(PermissionError, match="script is in gebruik"):
             kaart("scenario-save", start=True, **options)
     launch.assert_not_called()
-    assert not list((first.parent / "002").iterdir())
+    assert not list((first.parent / "afvoer-2").iterdir())
 
     saved = kaart("scenario-save", start=True, **options)
     edition = Path(saved["output_directory"])
+    assert edition == first.with_name("afvoer-3")
     _, project, output = launch.call_args.args
     assert (project, output) == (tmp_path, edition / "afvoergebied.gpkg")
     assert saved["analysis_id"]
@@ -263,14 +273,63 @@ def test_nieuwe_scenarioversie_bewaart_de_vorige(
     ]
     classes = edition / "inlaten-en-doorlaten.gpkg"
     if clear_classes:
-        assert "--kunstwerkclassificaties" not in saved["command"]
+        assert "--inlaten " not in saved["command"]
         assert not classes.exists()
     else:
-        assert "--kunstwerkclassificaties" in saved["command"]
+        assert "--inlaten" in saved["command"]
         assert read_file(
             classes, layer="kunstwerkclassificaties"
         ).classificatie.tolist() == ["Doorlaat"]
     assert {path: path.read_bytes() for path in first.iterdir()} == original_contents
+
+
+def test_analyse_start_in_eigen_console(tmp_path, monkeypatch):
+    launcher = importlib.import_module("runscript_tool_tests.upstream_map")
+    start = Mock()
+    monkeypatch.setattr(launcher.subprocess, "Popen", start)
+    output = tmp_path / "afvoergebied.gpkg"
+
+    job = launcher._launch_analysis(
+        ["pixi", "run", "afwateringseenheden"], tmp_path, output
+    )
+
+    (command,), options = start.call_args
+    assert command[0] == sys.executable
+    assert Path(command[1]).name == "analysis_console.py"
+    assert command[2] == str(tmp_path / "analyse.log")
+    assert command[3:] == [
+        "pixi",
+        "run",
+        "afwateringseenheden",
+        "--uitvoer",
+        str(output),
+    ]
+    assert options == {
+        "cwd": tmp_path,
+        "creationflags": getattr(subprocess, "CREATE_NEW_CONSOLE", 0),
+    }
+    assert job.process is start.return_value
+
+
+def test_analyseconsole_toont_en_bewaart_uitvoer(tmp_path):
+    launcher = importlib.import_module("runscript_tool_tests.upstream_map")
+    console = Path(launcher.__file__).with_name("analysis_console.py")
+    log = tmp_path / "analyse.log"
+    command = [
+        sys.executable,
+        "-c",
+        "import sys; print('Doel 1'); print('Fout bij doel 2', file=sys.stderr); sys.exit(7)",
+    ]
+    process = subprocess.run(
+        [sys.executable, str(console), str(log), *command],
+        capture_output=True,
+        encoding="utf-8",
+        timeout=20,
+        check=False,
+    )
+    assert process.returncode == 7
+    assert process.stdout.splitlines()[1:] == ["Doel 1", "Fout bij doel 2"]
+    assert log.read_text(encoding="utf-8") == process.stdout
 
 
 def test_afvoergebied_wordt_op_de_kaart_geopend(completed_run, tmp_path, monkeypatch):
@@ -290,18 +349,30 @@ def test_afvoergebied_wordt_op_de_kaart_geopend(completed_run, tmp_path, monkeyp
     launch = importlib.import_module("runscript_tool_tests.upstream_map")
     process = Mock()
     process.poll.return_value = None
-    log = BytesIO(b"Analyse gestopt: synthetische fout\n")
     monkeypatch.setattr(
         launch,
         "_launch_analysis",
         lambda arguments, project, output: launch._AnalysisProcess(
-            output, process, log
+            output, process, output.with_name("analyse.log")
         ),
     )
     saved = kaart("scenario-save", name="Afvoer", root=str(tmp_path), start=True)
     directory = Path(saved["output_directory"])
+    (directory / "analyse.log").write_text(
+        "Analyse gestopt: synthetische fout\n", encoding="utf-8"
+    )
     job = {"analysis_id": saved["analysis_id"]}
     assert kaart("analysis-status", **job) == {"state": "running"}
+    progress = {"done": 5, "total": 10, "elapsed": "0:00:17", "remaining": "0:00:14"}
+    (directory / "analyse.log").write_text(
+        "INFO [voorbereiding] 5/10 doelen verwerkt. Verstreken 0:00:17. "
+        "Geschat resterend 0:00:14.\n",
+        encoding="utf-8",
+    )
+    assert kaart("analysis-status", **job) == {"state": "running", "progress": progress}
+    (directory / "analyse.log").write_text(
+        "Analyse gestopt: synthetische fout\n", encoding="utf-8"
+    )
     with pytest.raises(ValueError, match="bovenstroomse analyse draait nog"):
         application.dispatch("update", {})
     process.poll.return_value = 1
@@ -361,20 +432,14 @@ def test_resultaat_gebruikt_opgeslagen_doelen_en_inlaten(
     assert skipped["properties"]["passages"] == "[]"
     assert application.dispatch("upstream-selection", {})["goals"] == []
 
-    scenario_root = tmp_path / "resultaten"
-    scenario_root.mkdir()
-    monkeypatch.setenv("PROCESSED_DATA_DIR", str(scenario_root))
+    processed = tmp_path / "resultaten"
+    legacy_root = processed / "bovenstrooms-afvoergebied" / "test" / "basis"
+    legacy_root.mkdir(parents=True)
+    monkeypatch.setenv("PROCESSED_DATA_DIR", str(processed))
+    scenario_root = completed_run / "bovenstrooms"
     preview = application.dispatch("upstream-scenario-preview", {})
     assert preview["name"] == "Scenario 1"
-    assert (
-        Path(preview["path"])
-        == scenario_root
-        / "bovenstrooms-afvoergebied"
-        / "test"
-        / "basis"
-        / "scenario-1"
-        / "001"
-    )
+    assert Path(preview["path"]) == scenario_root / "scenario-1"
     with pytest.raises(ValueError, match="mapnaam"):
         application.dispatch("upstream-scenario-preview", {"name": "../andere-map"})
 
@@ -382,14 +447,13 @@ def test_resultaat_gebruikt_opgeslagen_doelen_en_inlaten(
     assert application.dispatch("upstream-scenario-edit", {"path": data["path"]}) == {
         "loaded": True
     }
-    settings = {"name": "114GMW open", "root": str(scenario_root)}
+    settings = {"name": "114GMW open", "root": str(legacy_root)}
     first = application.dispatch("upstream-scenario-save", settings)
     directory = Path(first["output_directory"])
-    assert directory == scenario_root / "114gmw-open" / "001"
+    assert directory == legacy_root / "114gmw-open"
+    batch = (directory / "run.bat").read_text(encoding="utf-8")
     for filename in ("doelen.gpkg", "inlaten-en-doorlaten.gpkg", "afvoergebied.gpkg"):
-        assert f'"%~dp0{filename}"' in (directory / "run.bat").read_text(
-            encoding="utf-8"
-        )
+        assert str(directory / filename) in batch
     assert read_file(directory / "doelen.gpkg").naam.tolist() == ["Doel A", "Doel B"]
     assert read_file(
         directory / "inlaten-en-doorlaten.gpkg"
@@ -397,9 +461,10 @@ def test_resultaat_gebruikt_opgeslagen_doelen_en_inlaten(
     assert not (directory / "afvoergebied.gpkg").exists()
     reloaded_app = app.RunApplication(tmp_path, dialogs)
     reloaded_app.dispatch("upstream-open", {})
-    dialogs.scenario_source = directory.parent
+    dialogs.scenario_source = directory
     draft = reloaded_app.dispatch("upstream-scenario-open", {})
-    assert draft == {"scenario": {**settings, "edition": "001"}}
+    assert dialogs.scenario_fallback == legacy_root
+    assert draft == {"scenario": {**settings, "edition": "1"}}
     loaded = reloaded_app.dispatch("upstream-selection", {})
     assert [group[0]["properties"]["naam"] for group in loaded["goals"]] == [
         "Doel A",
@@ -408,10 +473,13 @@ def test_resultaat_gebruikt_opgeslagen_doelen_en_inlaten(
     assert len(loaded["classes"]) == 2
 
     second = reloaded_app.dispatch("upstream-scenario-save", settings)
-    assert Path(second["output_directory"]).name == "002"
-    assert reloaded_app.dispatch("upstream-scenario-preview", settings)[
-        "path"
-    ].endswith("003")
+    assert Path(second["output_directory"]) == legacy_root / "114gmw-open-2"
+    preview_next = reloaded_app.dispatch("upstream-scenario-preview", settings)
+    assert Path(preview_next["path"]) == legacy_root / "114gmw-open-3"
+    default_scenario = reloaded_app.dispatch("upstream-scenario-save", {})
+    default_script = scenario_root / "scenario-1" / "run.bat"
+    assert Path(default_scenario["path"]) == default_script
+    assert default_script.is_file()
     dialogs.source = analyze(
         completed_run,
         directory / "doelen.gpkg",
@@ -419,11 +487,33 @@ def test_resultaat_gebruikt_opgeslagen_doelen_en_inlaten(
         directory / "afvoergebied.gpkg",
     )
     reopened = application.dispatch("upstream-analysis-open", {})
-    assert reopened["title"] == "114GMW open · uitvoering 001"
-    assert reopened["scenario"] == {**settings, "edition": "001"}
+    assert reopened["title"] == "114GMW open · uitvoering 1"
+    assert reopened["scenario"] == {**settings, "edition": "1"}
     dialogs.scenario_source = directory
     assert reloaded_app.dispatch("upstream-scenario-open", {}) == {"result": reopened}
+    assert dialogs.scenario_fallback == scenario_root
     assert (directory / "afvoergebied.gpkg").is_file()
+
+    legacy_edition = legacy_root / "oude-indeling" / "001"
+    legacy_edition.mkdir(parents=True)
+    copy2(directory / "afvoergebied.gpkg", legacy_edition / "afvoergebied.gpkg")
+    legacy_info = read_scenario(directory)
+    del legacy_info["scenariomap"]
+    legacy_info.update(scenario="Oude indeling", uitvoering="001")
+    (legacy_edition / "analyse.json").write_text(
+        json.dumps(legacy_info), encoding="utf-8"
+    )
+    dialogs.scenario_source = legacy_edition.parent
+    legacy_result = reloaded_app.dispatch("upstream-scenario-open", {})["result"]
+    assert legacy_result["scenario"] == {
+        "name": "Oude indeling",
+        "root": str(legacy_root),
+        "edition": "001",
+    }
+    legacy_preview = application.dispatch(
+        "upstream-scenario-preview", {"name": "Oude indeling", "root": str(legacy_root)}
+    )
+    assert Path(legacy_preview["path"]) == legacy_root / "oude-indeling-2"
 
     # A standalone area has no record of the inputs used.
     dialogs.source = tmp_path / "oud.gpkg"
@@ -476,11 +566,13 @@ def test_verkeerde_runkeuze_behoudt_actieve_run_en_doel(completed_run, tmp_path)
         {"token": proposal["token"], "naam": "Mijn doel", "segments": [50]},
     )
 
+    detached = tmp_path / "afwateringseenheden.gpkg"
+    copy2(completed_run / detached.name, detached)
     for path, message in (
         (completed_run / "watersysteem.gpkg", "GeoPackage"),
-        (completed_run.parent, "run.json"),
+        (detached, "run.json"),
     ):
-        dialogs.run = path
+        dialogs.run_file = path
         with pytest.raises(ValueError, match=message):
             application.dispatch("upstream-open", {})
         assert application.dispatch("upstream-recent", {})["path"] == str(completed_run)
@@ -489,15 +581,26 @@ def test_verkeerde_runkeuze_behoudt_actieve_run_en_doel(completed_run, tmp_path)
         )
         assert selection["goals"][0][0]["properties"]["naam"] == "Mijn doel"
 
-    dialogs.run = completed_run
+    dialogs.run_file = None
+    assert application.dispatch("upstream-open", {}) == {}
+    assert application.dispatch("upstream-recent", {})["path"] == str(completed_run)
+
+    dialogs.run_file = completed_run / "afwateringseenheden.gpkg"
     assert application.dispatch("upstream-open", {})["path"] == str(completed_run)
 
 
-def test_runmaker_onthoudt_laatste_run_na_herstart(completed_run, tmp_path):
+def test_runmaker_onthoudt_laatste_run_na_herstart(
+    completed_run, tmp_path, monkeypatch
+):
+    results = tmp_path / "datastore-resultaten"
+    default_folder = results / "afwateringseenheden"
+    default_folder.mkdir(parents=True)
+    launcher = importlib.import_module("runscript_tool_tests.upstream_map")
+    monkeypatch.setattr(launcher, "DataStore", lambda: Mock(processed_data_dir=results))
     dialogs = _Dialogs()
     dialogs.run = completed_run
     app.RunApplication(tmp_path, dialogs).dispatch("upstream-open", {})
-    assert dialogs.initialdir is None
+    assert dialogs.initialdir == default_folder
     reopened = app.RunApplication(tmp_path, dialogs)
     assert reopened.dispatch("upstream-recent", {})["path"] == str(completed_run)
     reopened.dispatch("upstream-open", {})
@@ -677,6 +780,129 @@ def test_handmatige_bronkoppeling_bewaart_type_id_en_afvoer(
     assert json.loads(point["passages"]) == [[20, 40], [20, 50], [30, 40], [30, 50]]
 
 
+def test_alle_stuwen_berekenen_bewaart_iedere_stuw_als_eigen_doel(
+    completed_run, tmp_path
+):
+    hydamo = completed_run / "hydamo.gpkg"
+    stuwen = gpd.GeoDataFrame(
+        {
+            "nen3610id": ["NL.WBHCODE.38.Stuw.2", "NL.WBHCODE.38.Stuw.3"],
+            "code": ["S2", "S3"],
+        },
+        geometry=[Point(6.5, 2.5), Point(1.5, 4.5)],
+        crs="EPSG:28992",
+    )
+    stuwen.to_file(hydamo, layer="stuw", mode="a")
+    network = completed_run / "watersysteem.gpkg"
+    connections = read_file(network, layer="hydroobject_verbinding")
+    connections.loc[
+        connections.van_segment.eq(50) & connections.naar_segment.eq(20),
+        "kunstwerk_bron_id",
+    ] = "stuw:38.Stuw.2"
+    connections.to_file(network, layer="hydroobject_verbinding")
+
+    dialogs = _Dialogs()
+    dialogs.run = completed_run
+    application = app.RunApplication(tmp_path, dialogs)
+    application.dispatch("upstream-open", {})
+    proposal = application.dispatch("upstream-goal-propose", {"x": 7.6, "y": 2.75})
+    saved = application.dispatch(
+        "upstream-goal-save",
+        {"token": proposal["token"], "naam": "Mijn doel", "segments": [50]},
+    )
+    assert application.dispatch("upstream-weir-goals", {}) == {
+        "count": 2,
+        "excluded": [{"naam": "S3", "reden": "Geen gekoppelde aanvoertak"}],
+    }
+    class_draft = application.dispatch("upstream-class-edit", {"x": 2.5, "y": 2.5})
+    application.dispatch(
+        "upstream-class-save",
+        {"token": class_draft["token"], "classificatie": "Inlaat"},
+    )
+    bulk = application.dispatch(
+        "upstream-scenario-save",
+        {"name": "Alle stuwen", "root": str(tmp_path), "all_weirs": True},
+    )
+    assert "pixi run --locked bovenstrooms" in bulk["command"]
+    assert "--waterdoelen alle-stuwen" in bulk["command"]
+    assert "--inlaten" in bulk["command"]
+    assert "Alle beschikbare HyDAMO-stuwen. 2 doelen, 1 overgeslagen." in Path(
+        bulk["path"]
+    ).read_text(encoding="utf-8")
+    selection = application.dispatch("upstream-selection", {"active": saved["active"]})
+    assert [group[0]["properties"]["naam"] for group in selection["goals"]] == [
+        "Mijn doel"
+    ]
+
+    directory = Path(bulk["output_directory"])
+    metadata = read_scenario(directory)
+    assert metadata["alle_stuwen"]
+    assert not (directory / "analyse.json").exists()
+    excluded = read_file(directory / "controle.gpkg", layer="overgeslagen_stuwen")
+    assert excluded.naam.tolist() == ["S3"]
+    assert excluded.reden.tolist() == ["Geen gekoppelde aanvoertak"]
+    assert excluded.geometry.geom_type.tolist() == ["Point"]
+    goals_path = directory / "doelen.gpkg"
+    goals = read_file(goals_path, layer="doelen")
+    assert goals.groupby("naam").segment_id.apply(list).to_dict() == {
+        "S1": [50],
+        "S2": [20, 30],
+    }
+    classes = directory / "inlaten-en-doorlaten.gpkg"
+    output = analyze(
+        completed_run,
+        goals_path,
+        classes,
+        output=directory / "afvoergebied.gpkg",
+        areas_only=True,
+    )
+    baseline = analyze(
+        completed_run, goals_path, classes, output=tmp_path / "normaal.gpkg"
+    )
+    areas = read_file(output, layer="afvoergebied")
+    regular = read_file(baseline, layer="afvoergebied")
+    assert areas.geometry.geom_equals(regular.geometry).all()
+    assert areas.doel_id.tolist() == regular.doel_id.tolist()
+    assert areas.status.tolist() == regular.status.tolist()
+    assert "bijdragen" not in set(gpd.list_layers(output).name)
+
+    dialogs.scenario_source = directory
+    opened = application.dispatch("upstream-scenario-open", {})["result"]
+    assert opened["allWeirs"] is True
+    assert opened["areas"] == []
+    selected = application.dispatch(
+        "upstream-analysis-goal",
+        {"path": str(output), "doel_id": areas.doel_id.iloc[0]},
+    )
+    assert len(selected["areas"]) == 1
+    assert selected["areas"][0]["properties"]["doel_id"] == areas.doel_id.iloc[0]
+
+
+def test_afwateringseenheden_tonen_vlakken_en_grenzen_in_kaartuitsnede(
+    completed_run, tmp_path
+):
+    dialogs = _Dialogs()
+    dialogs.run = completed_run
+    application = app.RunApplication(tmp_path, dialogs)
+    application.dispatch("upstream-open", {})
+
+    def units(bounds):
+        return application.dispatch(
+            "upstream-unit-boundaries", {"bounds": bounds, "metres_per_pixel": 1}
+        )
+
+    inside = units([7.2, 2.1, 8.8, 2.9])
+    assert inside["lines"] == []
+    assert len(inside["polygons"]) == 1
+    outline, *holes = inside["polygons"][0]
+    assert Polygon(outline, holes).equals(box(7.2, 2.1, 8.8, 2.9))
+
+    crossing = units([8.2, 2.8, 8.8, 3.2])
+    assert len(crossing["lines"]) == 1
+    assert LineString(crossing["lines"][0]).equals(LineString([(8.2, 3), (8.8, 3)]))
+    assert units([99, 99, 101, 101]) == {"lines": [], "polygons": []}
+
+
 def test_achtergrondtegels_krijgen_coordinaten_in_de_runmakerkaart(
     completed_run, tmp_path
 ):
@@ -711,17 +937,21 @@ def test_runmaker_link_opent_analysekaart(tmp_path):
     try:
         with urlopen(server.url, timeout=5) as response:
             start = response.read()
-            assert b'href="upstream.html"' in start
-            assert b'aria-controls="production-panel"' in start
+            assert b'id="tab-upstream"' not in start
+            assert b'id="tab-production"' not in start
+            assert b'<template id="rm-drainage-analysis-control">' in start
+            assert b'id="rm-open-upstream" href="upstream.html"' in start
             assert b'aria-controls="upstream-panel"' in start
+            assert b'id="rm-back-to-layer-options"' in start
             assert b'src="workspace_tabs.js"' in start
             header = start.split(b"</header>", 1)[0]
             assert b'id="rm-update"' in header
             assert b'id="rm-analysis-tools"' in header
             area_start = start.index(b'<section class="area-setup"')
             area = start[area_start:].split(b"</section>", 1)[0]
-            assert area.index(b'id="rm-load"') < area.index(b'id="rm-area-title"')
-            assert b"Bestaande run laden" in area
+            assert b'id="rm-area-title"' in area
+            assert b'id="rm-load"' not in area
+            assert b'id="rm-load">Runscript openen' in header
             details_start = start.index(
                 b'<section class="extra-panel" id="rm-run-details"'
             )
@@ -736,6 +966,9 @@ def test_runmaker_link_opent_analysekaart(tmp_path):
             page = response.read()
             assert b'id="open-run"' in page
             assert b'id="choose-run"' in page
+            assert b'id="show-units" type="checkbox">' in page
+            assert b'id="calculate-weirs">Alle stuwen berekenen' in page
+            assert b'id="result-weir" aria-label="Kies een stuw" hidden' in page
             assert b'id="analysis-actions"' in page
             assert b'id="class-options"' in page
             assert b"Bestand beheren" not in page and b"Alle locaties" not in page
@@ -749,12 +982,9 @@ def test_runmaker_link_opent_analysekaart(tmp_path):
             assert b'id="show-map-background" type="checkbox" checked' in page
             assert b'data-icon="satellite"' in page and b'data-icon="map"' in page
             assert b'id="open-scenario"' in page.split(b"</header>", 1)[0]
-            assert (
-                b'id="analysis-area-toggle"><input id="show-analysis-area" type="checkbox">'
-                in page
-            )
+            assert b"Berekend afvoergebied" not in page
             assert b'id="result-variant"' not in page
-            assert b'id="show-analysis-area"' in page
+            assert b'id="close-result"' in page
             assert b'class="legend-stuw"' in page
             assert b'class="legend-gemaal"' in page
             assert b"Aanvoerkaart openen" not in page
@@ -764,10 +994,18 @@ def test_runmaker_link_opent_analysekaart(tmp_path):
                     b'aria-expanded="false" aria-controls="' + task + b'-task"' in page
                 )
                 assert b'id="' + task + b'-task" hidden' in page
-            assert b"Klik op de kaart om punten toe te voegen." in page
+                open_file = page.index(b'id="open-' + task + b'">Bestand openen')
+                choose_map = page.index(b'id="choose-' + task + b'-on-map"')
+                assert (
+                    page.index(b'id="' + task + b'-heading">') < open_file < choose_map
+                )
+                button = page[choose_map:].split(b"</button>", 1)[0]
+                assert button.endswith(b">Kiezen op kaart")
+            assert b"1. Afwateringseenheden laden" in page
+            assert b"2. Afwateringsdoelen kiezen" in page
+            assert b"3. Inlaten, doorlaten en uitlaten (optioneel)" in page
             assert b"Nieuw doel op kaart" not in page
             assert b'id="direction-hint"' not in page
-            assert b'id="open-goals"' in page and b'id="open-classes"' in page
             footer = page.split(b'id="analysis-actions"', 1)[1].split(b"</footer>", 1)[
                 0
             ]
@@ -838,7 +1076,7 @@ def test_scenario_kan_basisclassificatie_wijzigen_en_leeg_opslaan(
     kaart("classes-new")
     assert kaart("selection", active=active)["classes"] == []
     empty = kaart("scenario-save", **settings)
-    assert "--zonder-basisclassificaties" in empty["command"]
+    assert "--zonder-inlaten" in empty["command"]
     dialogs.scenario_source = Path(empty["output_directory"])
     script = Path(__file__).resolve().parents[1] / "scripts" / "afwateringseenheden.py"
     output = tmp_path / "bewust-leeg.gpkg"

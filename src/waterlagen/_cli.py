@@ -2,8 +2,10 @@
 
 import argparse
 from collections.abc import Callable, Sequence
+from datetime import timedelta
 from multiprocessing import freeze_support
 from pathlib import Path
+from time import monotonic
 
 from waterlagen._production import add_run_arguments, validate_run_options
 from waterlagen._run_logging import production_logging
@@ -159,9 +161,13 @@ def run_cli(
     if output_root is not None:
         options["processed_data_dir"] = output_root
     with production_logging(debug=debug):
+        started = monotonic()
         try:
             result = workflow(data_store=DataStore(**options), **arguments)
         except Exception as error:  # noqa: BLE001 - application boundary reports errors with a nonzero exit
             get_logger(__name__).error("Productie gestopt: %s", error, exc_info=debug)
             raise SystemExit(1) from None
-        get_logger(__name__).info("Productie voltooid: %s", result)
+        elapsed = timedelta(seconds=int(monotonic() - started))
+        get_logger(__name__).info(
+            "Productie voltooid: %s. Verstreken tijd %s.", result, elapsed
+        )

@@ -30,6 +30,9 @@ window.SVGElement.prototype.hasPointerCapture=()=>false;
 window.SVGElement.prototype.setPointerCapture=()=>{};
 const feature={type:'Feature',properties:{},geometry:{type:'Polygon',coordinates:[[[4.7,52.6],[4.7,52.61],[4.71,52.61],[4.71,52.6],[4.7,52.6]]]}};
 window.fetch=async(url,init)=>{
+ if(new URL(url,window.location.href).pathname.endsWith('/upstream.html')){
+  return {ok:true,text:async()=>fs.readFileSync(path.join(directory,'upstream.html'),'utf8')};
+ }
  const action=String(url).replace('api/','');
  const values=init?JSON.parse(init.body):{};
  window.requests.push({action,values});
@@ -263,6 +266,24 @@ const checks=`
  scriptPreview.click();assert(!scriptPreview.open);
  assert(window.requests.find(r=>r.action==='preview').values.extra_options.some(o=>o.flag==='building-workers'&&o.value==='3'));
  optionButtons.get('afwateringseenheden').click();
+ const drainageOptions=optionPanels.get('afwateringseenheden');
+ const analysisLink=drainageOptions.querySelector('#rm-open-upstream');
+ assert(analysisLink && !drainageOptions.hidden);
+ assert(!q('[role="tablist"]'));
+ analysisLink.click();await settle();
+ assert(productionPanel.hidden && !q('#upstream-panel').hidden);
+ assert.equal(q('#rm-workspace-title').textContent,'Bovenstrooms afvoergebied');
+ assert(q('#rm-header-tools').hidden);
+ assert(q('#rm-analysis-tools #open-scenario'));
+ const analysisApp=q('#upstream-app');
+ assert(analysisApp);
+ q('#rm-back-to-layer-options').click();
+ assert(!productionPanel.hidden && q('#upstream-panel').hidden);
+ assert(!drainageOptions.hidden);
+ assert.equal(document.activeElement,analysisLink);
+ analysisLink.click();await settle();
+ assert.equal(q('#upstream-app'),analysisApp);
+ q('#rm-back-to-layer-options').click();
  const brandInput=q('[data-layer="afwateringseenheden"][data-kind="toml"]');
  const brandGroup=brandInput.closest('.brandlagen-group');
  const brandToggle=brandGroup.querySelector('.brandlagen-toggle');
@@ -318,6 +339,8 @@ const checks=`
  for(let i=0;i<20;i++){q('#rm-zoom-in').click();}
  assert(zoom>32);q('#rm-reset').click();assert.equal(zoom,overviewZoom);
  // De gebiedskeuze en de samenvatting horen bij dezelfde groep.
+ assert.equal(q('#rm-load').closest('.tools'),q('#rm-header-tools'));
+ assert.equal(q('#rm-load').textContent,'Runscript openen…');
  assert.equal(q('.area-setup').nextElementSibling,q('.map-pane'));
  assert.equal(q('.area-choices').closest('section'),q('.area-setup'));
  assert.equal(q('#rm-background').parentElement,q('.map'));
@@ -519,6 +542,15 @@ const checks=`
 (async()=>{
  try{
   const context=dom.getInternalVMContext();
+  const analysisStub=new SourceTextModule('',{context});
+  await analysisStub.link(()=>{throw new Error('Geen analyse-import verwacht');});
+  await analysisStub.evaluate();
+  const workspace=new SourceTextModule(fs.readFileSync(path.join(directory,'workspace_tabs.js'),'utf8'),{
+   context,
+   importModuleDynamically(name){assert.equal(name,'./upstream.js');return analysisStub;},
+  });
+  await workspace.link(()=>{throw new Error('Geen statische workspace-import verwacht');});
+  await workspace.evaluate();
   const app=new SourceTextModule(script+'\n'+checks,{context,identifier:'app.js met DOM-controles'});
   await app.link(name=>new SourceTextModule(fs.readFileSync(path.join(directory,name),'utf8'),{context}));
   const running=app.evaluate();

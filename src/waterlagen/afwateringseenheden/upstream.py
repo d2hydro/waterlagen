@@ -1,24 +1,33 @@
 """Calculate potential upstream drainage areas on an existing production."""
 
 import os
+from collections import deque
+from dataclasses import dataclass
+from datetime import timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from time import monotonic
 from uuid import uuid4
 
 import geopandas as gpd
 import pandas as pd
-from shapely import get_parts, union_all
+from shapely import get_num_coordinates, get_parts, union_all
+from shapely.errors import GEOSException
 from shapely.geometry import MultiPolygon, Point
+from shapely.geometry.base import BaseGeometry
 
 from waterlagen._geopandas import read_file
 from waterlagen.logger import get_logger
 
-from .classificatiebron import CLASS_LAYER
+from .classificatiebron import CLASS_LAYER, lees_classificaties
 from .upstream_classes import assess, basisclassificaties, incoming_segments, structures
 from .upstream_network import CompletedRun, DrainageNetwork
 from .upstream_raster import NoTargetCell, RunGrid
 
 logger = get_logger(__name__)
+_MIN_REUSABLE_SEGMENTS = 128
+_MAX_CACHED_AREAS = 64
+_MAX_CACHED_COORDINATES = 4_000_000
 
 
 def resolve_goals(run: CompletedRun, goals: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
@@ -161,13 +170,84 @@ def _units(run: CompletedRun, selected: dict) -> gpd.GeoDataFrame:
     return units
 
 
+@dataclass(frozen=True)
+class _CachedArea:
+    targets: frozenset[int]
+    segments: set[int]
+    geometry: BaseGeometry
+    coordinates: int
+
+
+class _WholeAreaCache:
+    """Houd grote, volledig bijdragende gebieden tijdelijk beschikbaar."""
+
+    def __init__(self) -> None:
+        self.areas: deque[_CachedArea] = deque()
+        self.coordinates = 0
+
+    def union(
+        self, parts: gpd.GeoDataFrame, selected: dict, targets: frozenset[int]
+    ) -> BaseGeometry:
+        """Voeg deelgebieden samen en hergebruik een opgenomen bovenstrooms vlak."""
+        if len(selected) < _MIN_REUSABLE_SEGMENTS:
+            return parts.geometry.union_all()
+
+        segments = set(selected)
+        # Alle aanvoerdelen van een al berekend doel blijven geldig als zijn
+        # volledige doelsegmenten ook in de huidige netwerkselectie liggen.
+        previous = max(
+            (area for area in self.areas if area.targets <= segments),
+            key=lambda area: len(area.segments),
+            default=None,
+        )
+        merged = None
+        if (
+            previous is not None
+            and 2 * len(previous.segments) >= len(segments)
+            and previous.segments <= segments
+        ):
+            remaining = parts.loc[~parts.segment_id.isin(previous.segments), "geometry"]
+            try:
+                merged = union_all([previous.geometry, *remaining])
+            except GEOSException:
+                logger.debug("Voeg de basisvlakken rechtstreeks samen.")
+            else:
+                logger.debug(
+                    "Hergebruik afvoergebied van %d segmenten.", len(previous.segments)
+                )
+        if merged is None:
+            merged = parts.geometry.union_all()
+        coordinates = int(get_num_coordinates(merged))
+        if 0 < coordinates <= _MAX_CACHED_COORDINATES:
+            while self.areas and (
+                len(self.areas) >= _MAX_CACHED_AREAS
+                or self.coordinates + coordinates > _MAX_CACHED_COORDINATES
+            ):
+                self.coordinates -= self.areas.popleft().coordinates
+            self.areas.append(_CachedArea(targets, segments, merged, coordinates))
+            self.coordinates += coordinates
+        return merged
+
+
 def _result(
-    run: CompletedRun, grid: RunGrid, group: gpd.GeoDataFrame, blocked: set
+    run: CompletedRun,
+    grid: RunGrid,
+    group: gpd.GeoDataFrame,
+    blocked: set,
+    *,
+    units: gpd.GeoDataFrame | None = None,
+    area_cache: _WholeAreaCache | None = None,
+    include_waterways: bool = True,
+    include_parts: bool = True,
 ) -> dict:
     goal = group.doel_id.iloc[0]
     selected, limits = goal_paths(run.network, group, blocked)
     lines = run.network.lines(selected, limits)
-    parts = _units(run, selected)
+    parts = (
+        _units(run, selected)
+        if units is None
+        else units.loc[units.segment_id.isin(selected)].copy()
+    )
     for identifier, cell in limits.items():
         local = grid.local_area(identifier, cell)
         mask = parts.segment_id.eq(identifier)
@@ -181,23 +261,30 @@ def _result(
         )
         return MultiPolygon(get_parts(merged))
 
-    parts.geometry = parts.geometry.map(polygons)
+    if units is None or limits:
+        parts.geometry = parts.geometry.map(polygons)
     boundary = run.coverage.boundary
     crossing = lines.loc[lines.intersects(boundary) | ~lines.within(run.coverage)]
     edge_parts = parts.loc[parts.intersects(boundary)]
     locations = []
-    for row in pd.concat([crossing, edge_parts], ignore_index=True).itertuples():
-        inter = row.geometry.intersection(boundary)
-        for part in get_parts(inter):
-            if not part.is_empty:
-                locations.append(
-                    {
-                        "segment_id": row.segment_id,
-                        "geometry": part.representative_point(),
-                    }
-                )
-    status = "mogelijk onvolledig" if locations or len(crossing) else "volledig"
-    outline = MultiPolygon(get_parts(parts.geometry.union_all()))
+    if include_waterways or include_parts:
+        for row in pd.concat([crossing, edge_parts], ignore_index=True).itertuples():
+            inter = row.geometry.intersection(boundary)
+            for part in get_parts(inter):
+                if not part.is_empty:
+                    locations.append(
+                        {
+                            "segment_id": row.segment_id,
+                            "geometry": part.representative_point(),
+                        }
+                    )
+    edge = locations or len(crossing) or len(edge_parts)
+    status = "mogelijk onvolledig" if edge else "volledig"
+    if area_cache is not None and not limits:
+        merged = area_cache.union(parts, selected, frozenset(group.segment_id))
+    else:
+        merged = parts.geometry.union_all()
+    outline = MultiPolygon(get_parts(merged))
     area = gpd.GeoDataFrame(
         {"status": [status]}, geometry=[outline], crs=run.network.crs
     )
@@ -205,12 +292,12 @@ def _result(
     cells = cells.set_geometry(
         gpd.points_from_xy(cells.cel_x, cells.cel_y, crs=group.crs)
     )
-    frames = {
-        "afvoergebied": area,
-        "waterlopen": lines,
-        "bijdragen": parts,
-        "doelcellen": cells,
-    }
+    frames = {"afvoergebied": area}
+    if include_waterways:
+        frames["waterlopen"] = lines
+    if include_parts:
+        frames["bijdragen"] = parts
+    frames["doelcellen"] = cells
     if locations:
         frames["dekkingsgrens"] = gpd.GeoDataFrame(
             locations, geometry="geometry", crs=group.crs
@@ -225,19 +312,72 @@ def analyze(
     output: Path | None = None,
     *,
     inherit_classifications: bool = True,
+    areas_only: bool = False,
+    classification_layer: str | None = None,
+    classification_field: str | None = None,
 ) -> Path:
     """Write all selected goals and reproducible analysis inputs to a new GeoPackage."""
+    started = monotonic()
     run = CompletedRun(run_path)
     output = output or goals_path.with_name(f"bovenstrooms-{uuid4().hex[:12]}.gpkg")
     if output.suffix.lower() != ".gpkg" or output.exists():
         raise ValueError(f"Kies een nieuw uitvoer-GeoPackage: {output}")
-    goals = resolve_goals(run, read_file(goals_path, layer="doelen"))
+    points, blocked = read_analysis_classifications(
+        run,
+        classifications,
+        inherit=inherit_classifications,
+        layer=classification_layer,
+        field=classification_field,
+    )
+    return calculate_areas(
+        run,
+        read_file(goals_path, layer="doelen"),
+        points,
+        blocked,
+        output,
+        include_waterways=not areas_only,
+        include_parts=not areas_only,
+        started=started,
+    )
+
+
+def read_analysis_classifications(
+    run: CompletedRun,
+    classifications: Path | None,
+    *,
+    inherit: bool = True,
+    layer: str | None = None,
+    field: str | None = None,
+) -> tuple[gpd.GeoDataFrame | None, set[tuple[int, int]]]:
+    """Lees de gekozen inlaten en bepaal de afgesloten netwerkpassages."""
+    custom_classification = layer is not None or field is not None
+    if custom_classification and classifications is None:
+        raise ValueError(
+            "Gebruik --classificatielaag of --classificatieveld samen met --inlaten."
+        )
     blocked: set[tuple[int, int]] = set()
     points = None
     if classifications is not None:
-        points, blocked = assess(run, read_file(classifications, layer=CLASS_LAYER))
-    elif inherit_classifications:
+        source = str(classifications)
+        if custom_classification:
+            layer = CLASS_LAYER if layer is None else layer
+            field = "classificatie" if field is None else field
+            rows = lees_classificaties(classifications, layer, field)
+            source += f" (laag {layer}, veld {field})"
+        else:
+            rows = read_file(classifications, layer=CLASS_LAYER)
+        points, blocked = assess(run, rows)
+        logger.info("Inlaten uit %s. Afgesloten passages: %d.", source, len(blocked))
+    elif inherit:
         points, blocked = basisclassificaties(run)
+        if points is None:
+            logger.info("Geen inlaten opgeslagen in de basisrun.")
+        else:
+            logger.info(
+                "Inlaten uit de basisrun. Afgesloten passages: %d.", len(blocked)
+            )
+    else:
+        logger.info("Inlaten uit de basisrun overgeslagen.")
     if points is not None and not points.empty:
         count = int(points.koppelstatus.isin(["te beoordelen", "overgeslagen"]).sum())
         if count:
@@ -245,6 +385,36 @@ def analyze(
                 "%d classificatiepunten niet toegepast. Zie beoordelingsreden in de resultaatlaag.",
                 count,
             )
+    return points, blocked
+
+
+def calculate_areas(
+    run: CompletedRun,
+    goals: gpd.GeoDataFrame,
+    points: gpd.GeoDataFrame | None,
+    blocked: set[tuple[int, int]],
+    output: Path,
+    *,
+    include_waterways: bool = False,
+    include_parts: bool = False,
+    started: float | None = None,
+) -> Path:
+    """Bereken de gekozen doelen met het netwerk en de classificaties van ??n run."""
+    if output.suffix.lower() != ".gpkg" or output.exists():
+        raise ValueError(f"Kies een nieuw uitvoer-GeoPackage: {output}")
+    if started is None:
+        started = monotonic()
+    logger.info("Bereid de doelcellen voor.")
+    goals = resolve_goals(run, goals)
+    units = None
+    area_cache = None
+    if not include_parts:
+        area_cache = _WholeAreaCache()
+        units = read_file(
+            run.units_path, layer="afvoergebiedaanvoergebied", columns=["segment_id"]
+        )
+        if units.crs != run.network.crs:
+            raise ValueError("Afwateringseenheden en netwerk hebben verschillende CRS.")
     output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=output.parent) as temp, RunGrid(run) as grid:
         target = Path(temp) / "analyse.gpkg"
@@ -252,10 +422,61 @@ def analyze(
         goals.to_file(target, layer="doelen", index=False)
         if points is not None:
             points.to_file(target, layer="kunstwerkclassificaties", index=False)
+        pending: dict[str, list[gpd.GeoDataFrame]] = {}
         created = set()
-        for goal, group in goals.groupby("doel_id", sort=False):
-            logger.info("Bepaal potentieel bovenstrooms afvoergebied voor %s", goal)
-            for name, frame in _result(run, grid, group, blocked).items():
+        groups = goals.groupby("doel_id", sort=False)
+        total = groups.ngroups
+        area_started = monotonic()
+        logger.info(
+            "0/%d doelen verwerkt. Verstreken %s. Resterende tijd volgt.",
+            total,
+            timedelta(seconds=int(area_started - started)),
+        )
+        next_report = area_started + 15
+        for position, (goal, group) in enumerate(groups, start=1):
+            logger.debug("Bepaal potentieel bovenstrooms afvoergebied voor %s", goal)
+            result = _result(
+                run,
+                grid,
+                group,
+                blocked,
+                units=units,
+                area_cache=area_cache,
+                include_waterways=include_waterways,
+                include_parts=include_parts,
+            )
+            for name, frame in result.items():
+                pending.setdefault(name, []).append(frame)
+            now = monotonic()
+            if position < total and (position == 5 or now >= next_report):
+                elapsed = timedelta(seconds=int(now - started))
+                remaining = "Resterende tijd volgt."
+                if position >= 5:
+                    seconds_per_goal = (now - area_started) / position
+                    estimate = timedelta(
+                        seconds=round(seconds_per_goal * (total - position))
+                    )
+                    remaining = f"Geschat resterend {estimate}."
+                logger.info(
+                    "%d/%d doelen verwerkt. Verstreken %s. %s",
+                    position,
+                    total,
+                    elapsed,
+                    remaining,
+                )
+                next_report = now + 15
+            if (
+                not (include_waterways or include_parts)
+                and position % 32
+                and position < total
+            ):
+                continue
+            for name, frames in pending.items():
+                frame = (
+                    frames[0]
+                    if len(frames) == 1
+                    else pd.concat(frames, ignore_index=True)
+                )
                 frame.to_file(
                     target,
                     layer=name,
@@ -263,9 +484,12 @@ def analyze(
                     mode="a" if name in created else "w",
                 )
                 created.add(name)
+            pending.clear()
         # A concurrent run must never overwrite an existing analysis.
         if os.name == "nt":
             target.rename(output)
         else:
             os.link(target, output)
+    elapsed = timedelta(seconds=int(monotonic() - started))
+    logger.info("Analyse klaar. %d doelen verwerkt in %s.", total, elapsed)
     return output

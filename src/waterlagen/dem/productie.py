@@ -32,7 +32,7 @@ from waterlagen._crs import same_crs
 from waterlagen._filesystem import replace_file
 from waterlagen._geopackage import write_geopackage_layer_atomically
 from waterlagen._production import _file_identity
-from waterlagen._run_logging import executor_logging
+from waterlagen._run_logging import console_progress, executor_logging
 from waterlagen.administratieve_gebieden import read_landsgrens
 from waterlagen.ahn import interpolate
 from waterlagen.areas import resolve_workers
@@ -1009,60 +1009,68 @@ def bouw_dem_tiles(
             "Processing %s DEM tiles with %s workers", len(landuse_tiles), worker_count
         )
         failures: list[str] = []
-        if worker_count == 1:
-            paths = []
-            for tile in landuse_tiles:
-                try:
-                    paths.append(
-                        _build_tile_worker(
-                            (
-                                tile,
-                                ahn_vrt_path,
-                                height_path,
-                                target_dir,
-                                config,
-                                overwrite,
+        with console_progress("DEM", len(landuse_tiles), "tegels") as progress:
+            if worker_count == 1:
+                paths = []
+                for tile in landuse_tiles:
+                    try:
+                        paths.append(
+                            _build_tile_worker(
+                                (
+                                    tile,
+                                    ahn_vrt_path,
+                                    height_path,
+                                    target_dir,
+                                    config,
+                                    overwrite,
+                                )
                             )
                         )
-                    )
-                except Exception as error:
-                    failures.append(f"{tile.stem}: {error}")
-                    logger.exception("DEM-tegel %s mislukt", tile.stem)
-                logger.info("DEM-tegels: %s/%s gereed", len(paths), len(landuse_tiles))
-        else:
-            arguments = [
-                (tile, ahn_vrt_path, height_path, target_dir, config, overwrite)
-                for tile in landuse_tiles
-            ]
-            with ProcessPoolExecutor(
-                max_workers=worker_count,
-                mp_context=get_context("spawn"),
-                **executor_logging(),
-            ) as executor:
-                futures = {
-                    executor.submit(_build_tile_worker, argument): argument[0]
-                    for argument in arguments
-                }
-                completed_paths = {}
-                for future in as_completed(futures):
-                    try:
-                        result = future.result()
                     except Exception as error:
-                        failures.append(f"{futures[future].stem}: {error}")
-                        logger.exception("DEM-tegel %s mislukt", futures[future].stem)
-                        continue
-                    completed_paths[futures[future]] = result
+                        failures.append(f"{tile.stem}: {error}")
+                        logger.exception("DEM-tegel %s mislukt", tile.stem)
+                    else:
+                        progress.update()
                     logger.info(
-                        "Completed DEM tile %s (%s/%s)",
-                        result.terrain.parent.name,
-                        len(completed_paths),
-                        len(landuse_tiles),
+                        "DEM-tegels: %s/%s gereed", len(paths), len(landuse_tiles)
                     )
-                paths = [
-                    completed_paths[tile]
+            else:
+                arguments = [
+                    (tile, ahn_vrt_path, height_path, target_dir, config, overwrite)
                     for tile in landuse_tiles
-                    if tile in completed_paths
                 ]
+                with ProcessPoolExecutor(
+                    max_workers=worker_count,
+                    mp_context=get_context("spawn"),
+                    **executor_logging(),
+                ) as executor:
+                    futures = {
+                        executor.submit(_build_tile_worker, argument): argument[0]
+                        for argument in arguments
+                    }
+                    completed_paths = {}
+                    for future in as_completed(futures):
+                        try:
+                            result = future.result()
+                        except Exception as error:
+                            failures.append(f"{futures[future].stem}: {error}")
+                            logger.exception(
+                                "DEM-tegel %s mislukt", futures[future].stem
+                            )
+                            continue
+                        completed_paths[futures[future]] = result
+                        progress.update()
+                        logger.info(
+                            "Completed DEM tile %s (%s/%s)",
+                            result.terrain.parent.name,
+                            len(completed_paths),
+                            len(landuse_tiles),
+                        )
+                    paths = [
+                        completed_paths[tile]
+                        for tile in landuse_tiles
+                        if tile in completed_paths
+                    ]
         if failures:
             raise RuntimeError("DEM-tegels mislukt: " + "; ".join(failures))
         completion = target_dir / "dem_complete.json"

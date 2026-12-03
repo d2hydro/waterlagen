@@ -132,7 +132,9 @@ class NativeDialogs:
         finally:
             owner.destroy()
 
-    def open(self, title: str, pattern: str) -> Path | None:
+    def open(
+        self, title: str, pattern: str, *, initialdir: Path | None = None
+    ) -> Path | None:
         value = self._call(
             lambda: self._file_dialog(
                 lambda owner: choose_path(
@@ -141,6 +143,7 @@ class NativeDialogs:
                     parent=owner,
                     title=title,
                     initialdir=self.project,
+                    preferred=initialdir,
                     filetypes=[
                         ("; ".join(pattern.split()), pattern),
                         ("Alle bestanden", "*"),

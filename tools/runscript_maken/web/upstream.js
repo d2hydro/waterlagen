@@ -2,8 +2,10 @@ import { addFileIcon } from "./file_icon.js";
 
 const get = id => document.getElementById(id);
 const analysisApp = get("upstream-app");
-addFileIcon(get("open-goals"), "Doelen openen");
-addFileIcon(get("open-classes"), "Bestand met inlaten en doorlaten openen");
+addFileIcon(get("open-goals"), "Bestand openen voor afwateringsdoelen", "open", { keepLabel: true });
+addFileIcon(get("open-classes"), "Bestand openen voor inlaten, doorlaten en uitlaten", "open", { keepLabel: true });
+addFileIcon(get("choose-goals-on-map"), "Kiezen op kaart voor afwateringsdoelen", "add", { keepLabel: true });
+addFileIcon(get("choose-classes-on-map"), "Kiezen op kaart voor inlaten, doorlaten en uitlaten", "add", { keepLabel: true });
 addFileIcon(get("scenario-folder"), "Andere scenariomap kiezen");
 const canvas = get("map");
 const ctx = canvas.getContext("2d");
@@ -24,6 +26,12 @@ const pendingGoalNames = new Map();
 let visibleStructures = [];
 const backgroundToggle = get("map-background-toggle");
 const showBackground = get("show-map-background");
+const showUnits = get("show-units");
+let unitOverlay, unitRequest, unitTimer;
+let unitLoading = Promise.resolve();
+let waterOverlay, waterRequest, waterTimer;
+const mapImagePadding = 80;
+const mapImageDelay = 240;
 let backgroundProvider = "streets";
 let backgroundTiles = [], backgroundSignature = "", backgroundTimer;
 const backgroundImages = new Map();
@@ -108,8 +116,8 @@ function updateMainAction() {
   const hasGoals = scene.goals.length > 0;
   const hasClasses = scene.classes.length > 0;
   const editing = !editor.hidden || !get("class-import").hidden;
-  get("analysis-actions").hidden = !hasGoals && !hasClasses;
-  get("analysis-run-actions").hidden = !hasGoals;
+  get("analysis-actions").hidden = !hasGoals && !hasClasses && !runningAnalysis;
+  get("analysis-run-actions").hidden = !hasGoals || Boolean(runningAnalysis);
   if (hasGoals) get("analysis-inputs").textContent = describeAnalysisInputs();
   get("export-goals").hidden = !hasGoals;
   get("export-classes").hidden = !hasClasses;
@@ -118,6 +126,7 @@ function updateMainAction() {
   const start = get("start-script");
   start.classList.toggle("primary", hasGoals && !editing);
   start.disabled = Boolean(runningAnalysis);
+  get("calculate-weirs").disabled = Boolean(runningAnalysis);
   start.textContent = runningAnalysis ? "Analyse loopt…" : "Analyse starten…";
 }
 
@@ -232,7 +241,6 @@ function setTask(value) {
     control.setAttribute("aria-expanded", String(expanded));
     get(control.getAttribute("aria-controls")).hidden = !expanded;
   }
-  get("map-add-hint").hidden = Boolean(task);
   canvas.toggleAttribute("data-adding", Boolean(task));
   mapInstruction();
   closeEditor();
@@ -371,22 +379,22 @@ function aerialBackgroundVisible() {
   return showBackground.checked && backgroundProvider === "aerial";
 }
 
-function lines(features, color, size, bounds, casing) {
-  ctx.beginPath();
+function lines(features, color, size, bounds, casing, target = ctx, position = mapPosition) {
+  target.beginPath();
   for (const feature of features) {
     if (!intersects(feature.bounds, bounds)) continue;
     const coordinates = feature.geometry.coordinates;
-    ctx.moveTo(...mapPosition(coordinates[0]));
-    for (let i = 1; i < coordinates.length; i++) ctx.lineTo(...mapPosition(coordinates[i]));
+    target.moveTo(...position(coordinates[0]));
+    for (let i = 1; i < coordinates.length; i++) target.lineTo(...position(coordinates[i]));
   }
   if (casing) {
-    ctx.strokeStyle = casing;
-    ctx.lineWidth = size + 1.5;
-    ctx.stroke();
+    target.strokeStyle = casing;
+    target.lineWidth = size + 1.5;
+    target.stroke();
   }
-  ctx.strokeStyle = color;
-  ctx.lineWidth = size;
-  ctx.stroke();
+  target.strokeStyle = color;
+  target.lineWidth = size;
+  target.stroke();
 }
 
 function marker(point, color, shape, size, outline = "#fff", strokeWidth = 1.2, halo) {
@@ -617,26 +625,154 @@ function drawBackground() {
   }
 }
 
-function drawPolygons(polygons, fill, stroke, lineWidth = 1, casing = false) {
-  ctx.fillStyle = fill;
-  ctx.strokeStyle = stroke;
-  ctx.lineWidth = lineWidth;
-  ctx.beginPath();
-  for (const rings of polygons) {
-    for (const ring of rings) {
-      ctx.moveTo(...mapPosition(ring[0]));
-      for (const vertex of ring.slice(1)) ctx.lineTo(...mapPosition(vertex));
-      ctx.closePath();
+function resetUnitOverlay() {
+  clearTimeout(unitTimer);
+  unitRequest = undefined;
+  unitOverlay = undefined;
+  get("units-error").hidden = true;
+}
+
+function mapImageRequest(bounds, aerial) {
+  const scale = view.scale;
+  const dpr = devicePixelRatio || 1;
+  const padding = mapImagePadding / scale;
+  const [west, south, east, north] = bounds;
+  return {
+    signature: [...bounds, scale, dpr, aerial].join("/"), scale, dpr, aerial,
+    bounds: [west - padding, south - padding, east + padding, north + padding],
+  };
+}
+
+function coversMapView(overlay, [west, south, east, north], aerial) {
+  return overlay?.scale === view.scale && overlay.dpr === (devicePixelRatio || 1)
+    && overlay.aerial === aerial && west >= overlay.bounds[0] && south >= overlay.bounds[1]
+    && east <= overlay.bounds[2] && north <= overlay.bounds[3];
+}
+
+function drawMapImage(overlay) {
+  if (!overlay) return;
+  const { bounds: [west, , , north], scale, dpr, image } = overlay;
+  const [x, y] = mapPosition([west, north]);
+  const pixelsToMap = view.scale / scale / dpr;
+  ctx.drawImage(image, x, y, image.width * pixelsToMap, image.height * pixelsToMap);
+}
+
+function drawUnits(bounds) {
+  if (!showUnits.checked || !width || !height) return;
+  const aerial = aerialBackgroundVisible();
+  if (coversMapView(unitOverlay, bounds, aerial)) {
+    clearTimeout(unitTimer);
+    unitRequest = undefined;
+  } else {
+    const request = mapImageRequest(bounds, aerial);
+    if (request.signature !== unitRequest?.signature) {
+      unitRequest = request;
+      clearTimeout(unitTimer);
+      unitTimer = setTimeout(() => {
+        unitLoading = unitLoading.then(() => loadUnitOverlay(request));
+      }, mapImageDelay);
     }
   }
+  drawMapImage(unitOverlay);
+}
+
+async function loadUnitOverlay(request) {
+  if (unitRequest !== request) return;
+  try {
+    const overlay = await api("unit-boundaries", {
+      bounds: request.bounds, metres_per_pixel: 1 / request.scale,
+    });
+    if (unitRequest !== request) return;
+    unitOverlay = { ...request, image: renderUnitOverlay(overlay, request) };
+    get("units-error").hidden = true;
+    scheduleDraw();
+  } catch {
+    if (unitRequest === request) get("units-error").hidden = false;
+  }
+}
+
+function createMapImage({ bounds: [west, south, east, north], scale, dpr }) {
+  const image = document.createElement("canvas");
+  image.width = Math.ceil((east - west) * scale * dpr);
+  image.height = Math.ceil((north - south) * scale * dpr);
+  const target = image.getContext("2d");
+  target.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const position = ([x, y]) => [(x - west) * scale, (north - y) * scale];
+  return { image, target, position };
+}
+
+function renderUnitOverlay(overlay, request) {
+  const { image, target, position } = createMapImage(request);
+  const { aerial } = request;
+  tracePolygons(target, overlay.polygons, position);
+  target.fillStyle = aerial ? "rgba(110,188,234,.22)" : "rgba(110,188,234,.17)";
+  target.fill("evenodd");
+
+  target.beginPath();
+  for (const vertices of overlay.lines) {
+    target.moveTo(...position(vertices[0]));
+    for (let i = 1; i < vertices.length; i++) target.lineTo(...position(vertices[i]));
+  }
+  if (aerial) {
+    target.strokeStyle = "rgba(230,246,255,.55)";
+    target.lineWidth = 3.2;
+    target.stroke();
+  }
+  target.strokeStyle = aerial ? "rgba(21,46,65,.85)" : "rgba(32,66,89,.63)";
+  target.lineWidth = 1.65;
+  target.stroke();
+  return image;
+}
+
+function drawWaterLines(bounds, aerial, color, casing) {
+  if (coversMapView(waterOverlay, bounds, aerial)) {
+    clearTimeout(waterTimer);
+    waterRequest = undefined;
+  } else {
+    const request = mapImageRequest(bounds, aerial);
+    if (request.signature !== waterRequest?.signature) {
+      waterRequest = request;
+      clearTimeout(waterTimer);
+      const render = () => {
+        const { image, target, position } = createMapImage(request);
+        lines(map.lines, color, aerial ? 2 : 1.65, request.bounds, casing, target, position);
+        waterOverlay = { ...request, image };
+      };
+      if (!waterOverlay) {
+        render();
+      } else {
+        waterTimer = setTimeout(() => {
+          render();
+          scheduleDraw();
+        }, mapImageDelay);
+      }
+    }
+  }
+  drawMapImage(waterOverlay);
+}
+
+function tracePolygons(target, polygons, position) {
+  target.beginPath();
+  for (const rings of polygons) {
+    for (const ring of rings) {
+      target.moveTo(...position(ring[0]));
+      for (let i = 1; i < ring.length; i++) target.lineTo(...position(ring[i]));
+      target.closePath();
+    }
+  }
+}
+
+function drawPolygons(polygons, fill, stroke, lineWidth = 1, casing = false) {
+  tracePolygons(ctx, polygons, mapPosition);
+  ctx.fillStyle = fill;
   ctx.fill("evenodd");
   if (casing) {
     ctx.strokeStyle = "#fff";
     ctx.lineWidth = lineWidth + 2.5;
     ctx.stroke();
-    ctx.strokeStyle = stroke;
-    ctx.lineWidth = lineWidth;
   }
+  ctx.strokeStyle = stroke;
+  ctx.lineWidth = lineWidth;
   ctx.stroke();
 }
 
@@ -693,12 +829,13 @@ function draw() {
   const [right, bottom] = realPosition(width + 6, height + 6);
   const bounds = [left, bottom, right, top];
   drawBackground();
-  const viewingResult = get("show-analysis-area").checked;
+  drawUnits(bounds);
+  const viewingResult = hasResultArea(analysisArea);
   if (viewingResult) drawResultAreas(bounds);
   const aerial = aerialBackgroundVisible();
   const waterBlue = aerial ? "#62ceff" : "#0067bf";
   const waterCasing = aerial ? "#103955" : "#fff";
-  lines(map.lines, waterBlue, aerial ? 2 : 1.65, bounds, waterCasing);
+  drawWaterLines(bounds, aerial, waterBlue, waterCasing);
   if (viewingResult) {
     drawFlowDirections(bounds, waterBlue, waterCasing);
     drawStructures();
@@ -860,7 +997,7 @@ function closestLine(x, y, precise = false, features = map.lines) {
 }
 
 async function mapClick(px, py) {
-  if (get("show-analysis-area").checked) {
+  if (hasResultArea(analysisArea)) {
     const point = closestMarker(analysisArea.goals, px, py);
     if (point) selectResultGoal(analysisArea.groups.get(String(point.properties.doel_id)));
     return;
@@ -1183,6 +1320,9 @@ function openRun(useRecent = false) {
   execute(async () => {
     const result = await api("open", { use_recent: useRecent });
     if (!result.path) return;
+    resetUnitOverlay();
+    clearTimeout(waterTimer);
+    waterOverlay = waterRequest = undefined;
     map = result;
     map.lines.forEach(withBounds);
     map.objects.sort((a, b) => Number(b.properties.kunstwerktype === "gemaal")
@@ -1196,7 +1336,7 @@ function openRun(useRecent = false) {
     setAnalysisArea(undefined);
     setTask();
     showRunPath(result.path);
-    get("open-run").textContent = "Andere run kiezen…";
+    get("open-run").textContent = "Ander bestand kiezen…";
     get("choose-run").hidden = true;
     classOptions.open = false;
     get("map-options").open = false;
@@ -1226,6 +1366,10 @@ get("zoom-in").onclick = () => zoom(1.7);
 get("zoom-out").onclick = () => zoom(1 / 1.7);
 get("fit-map").onclick = fitMap;
 get("show-objects").onchange = scheduleDraw;
+showUnits.onchange = () => {
+  if (!showUnits.checked) resetUnitOverlay();
+  scheduleDraw();
+};
 function updateBackground() {
   const aerial = backgroundProvider === "aerial";
   const label = aerial ? "Stratenkaart tonen" : "Luchtfoto tonen";
@@ -1258,10 +1402,43 @@ function selectResultGoal(group) {
   fitBounds(group?.bounds ?? analysisArea.bounds);
 }
 
+const resultWeirPicker = get("result-weir");
+
+function hasResultArea(result) {
+  return Boolean(result?.allWeirs || result?.areas.length);
+}
+
+resultWeirPicker.onchange = () => execute(async () => {
+  const id = resultWeirPicker.value;
+  const result = analysisArea;
+  const { areas, bounds } = await api("analysis-goal", { path: result.path, doel_id: id });
+  if (analysisArea !== result) return;
+  result.groups.clear();
+  if (!areas.length) {
+    selectResultGoal(undefined);
+    return "Voor deze stuw is geen afvoergebied gevonden.";
+  }
+  const points = result.goals.filter(point => String(point.properties.doel_id) === id).slice(0, 1);
+  const group = { id, areas, bounds, points, color: resultColors[0], fill: resultColors[0] + "3d" };
+  result.groups.set(id, group);
+  selectResultGoal(group);
+});
+
 function renderResultPanel() {
-  const { groups, classes } = analysisArea;
+  const { groups, classes, allWeirs } = analysisArea;
   get("result-title").textContent = analysisArea.title || "Resultaat voor";
   get("result-edit").hidden = !analysisArea.canEdit || !analysisArea.scenario;
+  resultWeirPicker.hidden = !allWeirs;
+  resultWeirPicker.replaceChildren();
+  if (allWeirs) {
+    const placeholder = create("option", "Kies een stuw…", resultWeirPicker);
+    placeholder.value = "";
+    placeholder.disabled = placeholder.selected = true;
+    const weirs = new Map(analysisArea.goals.map(
+      ({ properties }) => [String(properties.doel_id), properties.naam || properties.doel_id],
+    ));
+    for (const [id, name] of weirs) create("option", name, resultWeirPicker).value = id;
+  }
   const goals = get("result-goals");
   goals.replaceChildren();
   if (groups.size > 1) {
@@ -1308,13 +1485,13 @@ function renderResultPanel() {
 }
 
 get("close-result").onclick = () => {
-  setResultVisible(false);
+  setAnalysisArea(undefined);
   canvas.focus();
 };
 
 function setAnalysisArea(result) {
   analysisArea = result;
-  const visible = Boolean(result?.areas.length);
+  const visible = hasResultArea(result);
   resultGoal = undefined;
   if (visible) {
     result.groups = new Map();
@@ -1340,40 +1517,19 @@ function setAnalysisArea(result) {
     result.appliedInlets = result.classes.filter(isAppliedInlet);
     renderResultPanel();
     get("map-options").open = false;
+    setTask();
+    fitBounds(result.bounds);
   }
-  get("analysis-area-toggle").title = result?.path || "";
-  setResultVisible(visible);
-  if (visible) fitBounds(result.bounds);
-}
-
-function setResultVisible(visible) {
-  get("show-analysis-area").checked = visible;
-  if (visible) setTask();
   analysisApp.classList.toggle("viewing-result", visible);
   get("result-panel").hidden = !visible;
   scheduleDraw();
 }
 
-get("show-analysis-area").onchange = event => {
-  if (event.target.checked && !analysisArea?.areas.length) {
-    // De kaart blijft in de huidige toestand zolang de bestandskiezer open is.
-    event.target.checked = false;
-    execute(async () => {
-      const result = await api("analysis-open");
-      if (!result.path) return;
-      setAnalysisArea(result);
-      return result.areas.length ? "Afvoergebied geopend." : "Dit resultaat bevat geen afvoergebied.";
-    });
-  } else {
-    setResultVisible(event.target.checked);
-  }
-};
-
 get("open-scenario").onclick = () => execute(async () => {
   const { result, scenario: opened } = await api("scenario-open");
   if (result) {
     setAnalysisArea(result);
-    return result.areas.length ? "Scenario geopend." : "Dit resultaat bevat geen afvoergebied.";
+    return hasResultArea(result) ? "Scenario geopend." : "Dit resultaat bevat geen afvoergebied.";
   }
   if (opened) {
     await showScenarioInputs(opened);
@@ -1494,14 +1650,41 @@ get("export-classes").onclick = () => execute(async () => {
   showClassFile({ name: result.path.split(/[\\/]/).at(-1), path: result.path });
   return "Inlaten en doorlaten opgeslagen in " + result.path;
 });
+function showAnalysisProgress(progress, preparationTime) {
+  const bar = get("analysis-progress-bar");
+  get("analysis-progress").hidden = !runningAnalysis;
+  if (!progress) {
+    bar.removeAttribute("value");
+    get("analysis-progress-count").textContent = "Doelcellen voorbereiden…";
+    get("analysis-progress-percent").textContent = "";
+    get("analysis-progress-time").textContent = preparationTime
+      ? preparationTime + " verstreken"
+      : "";
+    return;
+  }
+  bar.max = progress.total;
+  bar.value = progress.done;
+  get("analysis-progress-count").textContent = progress.done + " van " + progress.total + " doelen";
+  get("analysis-progress-percent").textContent = Math.floor(100 * progress.done / progress.total) + "%";
+  get("analysis-progress-time").textContent = progress.elapsed + " verstreken"
+    + (progress.remaining ? " · Nog ca. " + progress.remaining : "");
+}
+
 function watchAnalysis(id) {
   const startedOn = map;
   runningAnalysis = id;
   updateMainAction();
+  const startedAt = performance.now();
+  showAnalysisProgress(undefined, "0:00:00");
   const poll = async () => {
     try {
       const result = await api("analysis-status", { analysis_id: id });
       if (result.state === "running") {
+        const seconds = Math.floor((performance.now() - startedAt) / 1000);
+        const hours = Math.floor(seconds / 3600);
+        const minutes = String(Math.floor(seconds / 60) % 60).padStart(2, "0");
+        const remainder = String(seconds % 60).padStart(2, "0");
+        showAnalysisProgress(result.progress, hours + ":" + minutes + ":" + remainder);
         setTimeout(poll, 750);
         return;
       }
@@ -1509,9 +1692,10 @@ function watchAnalysis(id) {
         status("Analyse mislukt. " + result.error, true);
       } else if (map === startedOn) {
         setAnalysisArea(result);
-        status(result.areas.length
-          ? "Analyse klaar. Het afvoergebied staat op de kaart."
-          : "Analyse klaar. Er is geen afvoergebied gevonden.");
+        const message = result.allWeirs
+          ? "Analyse klaar. Kies een stuw om het afvoergebied te zien."
+          : "Analyse klaar. Het afvoergebied staat op de kaart.";
+        status(hasResultArea(result) ? message : "Analyse klaar. Er is geen afvoergebied gevonden.");
       } else {
         status("Analyse klaar. Resultaat opgeslagen in " + result.path);
       }
@@ -1519,6 +1703,7 @@ function watchAnalysis(id) {
       status(error.message, true);
     }
     runningAnalysis = undefined;
+    showAnalysisProgress();
     updateMainAction();
   };
   setTimeout(poll, 750);
@@ -1544,20 +1729,36 @@ async function previewScenario() {
     const preview = await api("scenario-preview", { name: scenarioName.value, root: state.root });
     if (request !== scenarioPreviewRequest || !scenarioDialog.open) return;
     get("scenario-path").textContent = preview.path;
-    scenarioSubmit.disabled = false;
+    scenarioSubmit.disabled = state.weirs?.count === 0;
   } catch (error) {
     if (request === scenarioPreviewRequest && scenarioDialog.open) scenarioFeedback(error.message);
   }
 }
 
-async function openScenarioDialog(start) {
+async function openScenarioDialog(start, weirs) {
   const root = scenario?.root;
-  const suggested = scenario ?? await api("scenario-preview", { root });
-  scenarioDialogState = { start, root };
-  get("scenario-heading").textContent = start ? "Analyse starten" : "Runscript opslaan";
+  const suggested = weirs ? { name: "Alle stuwen" } : scenario ?? await api("scenario-preview", { root });
+  scenarioDialogState = { start, root, weirs };
+  get("scenario-heading").textContent = weirs ? "Alle stuwen berekenen" : start ? "Analyse starten" : "Runscript opslaan";
   scenarioSubmit.textContent = start ? "Starten" : "Opslaan";
   get("scenario-default").hidden = !root;
+  get("scenario-weirs").hidden = !weirs;
+  if (weirs) {
+    get("scenario-weir-count").textContent = weirs.count === 1
+      ? "1 HyDAMO-stuw met berekenbaar afvoergebied"
+      : weirs.count + " HyDAMO-stuwen met berekenbaar afvoergebied";
+    const exclusions = get("scenario-weir-exclusions");
+    exclusions.open = false;
+    exclusions.hidden = !weirs.excluded.length;
+    get("scenario-weir-summary").textContent = weirs.excluded.length + " overgeslagen";
+    const list = get("scenario-weir-list");
+    list.replaceChildren();
+    for (const item of weirs.excluded) create("li", item.naam + " · " + item.reden, list);
+  }
   scenarioName.value = suggested.name;
+  get("scenario-waterways").checked = Boolean(suggested.includeWaterways);
+  get("scenario-parts").checked = Boolean(suggested.includeParts);
+  get("scenario-output-options").open = Boolean(suggested.includeWaterways || suggested.includeParts);
   scenarioDialog.showModal();
   scenarioName.select();
   await previewScenario();
@@ -1585,8 +1786,13 @@ get("scenario-form").onsubmit = event => {
   execute(async () => {
     scenarioSubmit.disabled = true;
     try {
-      const result = await api("scenario-save", { name, root: state.root, start: state.start });
-      setScenario({ name, root: state.root, edition: result.edition });
+      const includeWaterways = get("scenario-waterways").checked;
+      const includeParts = get("scenario-parts").checked;
+      const result = await api("scenario-save", {
+        name, root: state.root, start: state.start, all_weirs: Boolean(state.weirs),
+        include_waterways: includeWaterways, include_parts: includeParts,
+      });
+      if (!state.weirs) setScenario({ name, root: state.root, edition: result.edition, includeWaterways, includeParts });
       scenarioDialog.close();
       get("command").textContent = result.command;
       get("command").hidden = false;
@@ -1605,6 +1811,10 @@ get("scenario-form").onsubmit = event => {
 
 get("save-script").onclick = () => execute(() => openScenarioDialog(false));
 get("start-script").onclick = () => execute(() => openScenarioDialog(true));
+get("calculate-weirs").onclick = () => execute(async () => {
+  const weirs = await api("weir-goals");
+  await openScenarioDialog(true, weirs);
+});
 get("result-edit").onclick = () => execute(async () => {
   const result = await api("scenario-edit", { path: analysisArea.path });
   if (result.loaded) await showScenarioInputs(analysisArea.scenario);

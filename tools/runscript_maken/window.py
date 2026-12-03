@@ -363,7 +363,7 @@ def open_window(
             if not filename:
                 return
             if Path(filename).suffix.lower() == ".bat":
-                script = build_batch_script(plan.commands, project, Path(filename))
+                script = build_batch_script(plan.commands, project)
             else:
                 script = build_script(plan.commands)
             save_script(script, Path(filename), project, start=start)

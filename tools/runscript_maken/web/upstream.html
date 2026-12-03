@@ -37,12 +37,13 @@
             <div class="map-options-content">
               <label><input id="show-map-background" type="checkbox" checked> Kaartachtergrond</label>
               <label><input id="show-objects" type="checkbox" checked> Kunstwerken</label>
-              <label id="analysis-area-toggle"><input id="show-analysis-area" type="checkbox"> Berekend afvoergebied</label>
+              <label><input id="show-units" type="checkbox"> Afwateringseenheden</label>
             </div>
           </details>
           <section id="result-panel" aria-label="Opgeslagen analyseresultaat" hidden>
             <header><strong id="result-title">Resultaat voor</strong><button id="close-result" type="button" class="quiet-action" aria-label="Resultaat sluiten" title="Resultaat sluiten">×</button></header>
             <div id="result-goals" aria-label="Afwateringsdoelen in dit resultaat"></div>
+            <select id="result-weir" aria-label="Kies een stuw" hidden></select>
             <details id="result-class-details">
               <summary id="result-class-summary"></summary>
               <div id="result-classes"></div>
@@ -52,6 +53,7 @@
           <div class="map-notices">
             <p id="map-instruction" aria-live="polite" hidden></p>
             <p id="background-error" role="status" hidden>De kaartachtergrond is tijdelijk niet volledig beschikbaar.</p>
+            <p id="units-error" role="status" hidden>De grenzen van de afwateringseenheden zijn niet beschikbaar.</p>
           </div>
         </div>
         <div class="upstream-legend" id="map-legend" aria-label="Legenda" hidden>
@@ -60,39 +62,43 @@
           <span class="legend-review" id="review-legend" hidden>Nog niet toegepast</span>
           <a id="background-credit" target="_blank" rel="noopener noreferrer" hidden></a>
         </div>
-        <div id="empty">Kies een voltooide afwateringseenhedenrun om de kaart te openen.</div>
+        <div id="empty">Open een voltooide run om de kaart te zien.</div>
         <div id="status" role="status" aria-live="polite"></div>
       </div>
       <aside class="analysis-form" aria-label="Analyse instellen">
         <div class="analysis-settings" id="analysis-settings">
           <section class="settings-group" aria-labelledby="run-heading">
-            <h2 id="run-heading">Voltooide run</h2>
+            <h2 id="run-heading">1. Afwateringseenheden laden</h2>
             <div class="settings-content">
               <p id="run-path" hidden></p>
-              <button id="open-run" class="primary">Voltooide run kiezen…</button>
-              <button id="choose-run" class="quiet-action" hidden>Andere map…</button>
+              <button id="open-run" class="primary">afwateringseenheden.gpkg openen…</button>
+              <button id="choose-run" class="quiet-action" hidden>Ander bestand…</button>
             </div>
           </section>
           <div id="controls" hidden>
             <p id="scenario-current" hidden></p>
-            <p id="map-add-hint">Klik op de kaart om punten toe te voegen.</p>
             <section class="settings-group" aria-labelledby="goals-heading">
-              <h2 class="heading-actions">
-                <button class="task-toggle" id="goals-heading" data-task="goals" aria-expanded="false" aria-controls="goals-task">Afwateringsdoelen</button>
-                <button id="open-goals" aria-label="Doelen openen">Doelen openen…</button>
-              </h2>
+              <h2 id="goals-heading">2. Afwateringsdoelen kiezen</h2>
+              <div class="task-actions">
+                <button type="button" class="file-browse" id="open-goals">Bestand openen…</button>
+                <button type="button" class="file-browse task-toggle" id="choose-goals-on-map" data-task="goals" aria-expanded="false" aria-controls="goals-task">Kiezen op kaart</button>
+              </div>
               <p class="task-instruction" id="goals-task" hidden>Klik op de kaart om doelen toe te voegen.</p>
+              <div class="settings-content weir-action">
+                <button type="button" class="quiet-action" id="calculate-weirs">Alle stuwen berekenen…</button>
+              </div>
               <div class="settings-content" id="goal-list" hidden>
                 <div id="goals" class="point-list"></div>
                 <p id="goal-feedback" role="status" hidden></p>
               </div>
             </section>
             <section class="settings-group" aria-labelledby="classes-heading">
-              <h2 class="heading-actions">
-                <button class="task-toggle" id="classes-heading" data-task="classes" aria-expanded="false" aria-controls="classes-task">Inlaten en doorlaten</button>
-                <button id="open-classes" aria-label="Bestand met inlaten en doorlaten openen">Bestand openen…</button>
-              </h2>
-              <p class="task-instruction" id="classes-task" hidden>Klik op de kaart om inlaten en doorlaten te kiezen.</p>
+              <h2 id="classes-heading">3. Inlaten, doorlaten en uitlaten (optioneel)</h2>
+              <div class="task-actions">
+                <button type="button" class="file-browse" id="open-classes">Bestand openen…</button>
+                <button type="button" class="file-browse task-toggle" id="choose-classes-on-map" data-task="classes" aria-expanded="false" aria-controls="classes-task">Kiezen op kaart</button>
+              </div>
+              <p class="task-instruction" id="classes-task" hidden>Klik op de kaart om een inlaat, doorlaat of uitlaat toe te voegen.</p>
               <div class="settings-content">
                 <div class="class-overview">
                   <div class="class-meta">
@@ -116,6 +122,14 @@
           <pre id="command" hidden></pre>
         </div>
         <footer class="analysis-footer" id="analysis-actions" hidden>
+          <section id="analysis-progress" aria-label="Voortgang analyse" hidden>
+            <div class="analysis-progress-summary">
+              <strong id="analysis-progress-count">Doelcellen voorbereiden…</strong>
+              <span id="analysis-progress-percent"></span>
+            </div>
+            <progress id="analysis-progress-bar" aria-label="Berekende doelen" aria-describedby="analysis-progress-time"></progress>
+            <p id="analysis-progress-time"></p>
+          </section>
           <div class="analysis-file-actions">
             <button id="export-goals" hidden>Doelen bewaren…</button>
             <button id="export-classes" hidden>Inlaten en doorlaten bewaren…</button>
@@ -131,6 +145,13 @@
     <dialog id="scenario-dialog" aria-labelledby="scenario-heading">
       <form id="scenario-form">
         <h2 id="scenario-heading">Analyse starten</h2>
+        <div id="scenario-weirs" hidden>
+          <p id="scenario-weir-count"></p>
+          <details id="scenario-weir-exclusions" hidden>
+            <summary id="scenario-weir-summary"></summary>
+            <ul id="scenario-weir-list"></ul>
+          </details>
+        </div>
         <label for="scenario-name">Scenarionaam</label>
         <div class="scenario-fields">
           <input id="scenario-name" type="text" required autofocus>
@@ -138,6 +159,11 @@
         </div>
         <p id="scenario-path"></p>
         <button type="button" id="scenario-default" class="quiet-action" hidden>Standaardmap gebruiken</button>
+        <details id="scenario-output-options">
+          <summary>Extra kaartlagen</summary>
+          <label><input id="scenario-waterways" type="checkbox"> Bijdragende waterlopen</label>
+          <label><input id="scenario-parts" type="checkbox"> Deelvlakken</label>
+        </details>
         <p id="scenario-error" role="status" hidden></p>
         <div class="scenario-actions">
           <button type="button" id="scenario-cancel" class="quiet-action">Annuleren</button>

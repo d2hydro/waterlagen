@@ -13,7 +13,7 @@ from shapely.ops import orient
 from test_runscript_maken import REPOSITORY, generator
 
 
-def test_browser_interactions(tmp_path):
+def _browser_node():
     node = shutil.which("node")
     if node is None:
         pytest.skip(
@@ -27,6 +27,11 @@ def test_browser_interactions(tmp_path):
     )
     if available.returncode:
         pytest.skip("Installeer de testafhankelijkheden in tests/browser")
+    return node, folder
+
+
+def test_browser_interactions(tmp_path):
+    node, folder = _browser_node()
     options = importlib.import_module("runscript_tool_tests.waterlagen_options")
     frame = {
         "type": "Feature",
@@ -64,6 +69,18 @@ def test_browser_interactions(tmp_path):
     path.write_text(json.dumps(fixture), encoding="utf-8")
     result = subprocess.run(
         [node, "--experimental-vm-modules", str(folder / "run_maken.cjs"), str(path)],
+        cwd=folder,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_afwateringseenheden_hergebruiken_kaartbeeld_tijdens_zoomen():
+    node, folder = _browser_node()
+    result = subprocess.run(
+        [node, "--experimental-vm-modules", str(folder / "upstream_map.cjs")],
         cwd=folder,
         capture_output=True,
         text=True,

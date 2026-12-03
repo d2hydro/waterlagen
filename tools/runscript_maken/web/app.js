@@ -633,6 +633,7 @@ for (const [index, [key, name]] of layers.entries()) {
       "dem-resampling", "duiker-tolerance", "max-aansluitlengte",
       "max-complex-routelengte", "overige-waterschappen",
     ]);
+    fields.append(q("#rm-drainage-analysis-control").content.cloneNode(true));
   }
   productionPanel.append(panel);
   button.setAttribute("aria-expanded", "false");
@@ -642,6 +643,10 @@ for (const [index, [key, name]] of layers.entries()) {
   optionButtons.set(key, button);
 }
 productionPanel.addEventListener("runmaker:leave-production", closeOptions);
+productionPanel.addEventListener("runmaker:return-to-drainage-options", () => {
+  toggleOptions("afwateringseenheden");
+  q("#rm-open-upstream").focus();
+});
 document.addEventListener("pointerdown", (event) => {
   if (
     ![...optionPanels.values(), ...optionButtons.values()].some((element) =>
@@ -1958,6 +1963,7 @@ function initializeForm() {
         detail: result.detail || (result.closing ? "Open de Runmaker opnieuw na het bijwerken." : ""),
       });
       if (result.closing) {
+        q("#rm-load").disabled = true;
         for (const button of productionPanel.querySelectorAll("button:not(.toast-close)")) {
           button.disabled = true;
         }

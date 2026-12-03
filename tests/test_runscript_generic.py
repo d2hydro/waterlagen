@@ -281,7 +281,7 @@ def test_batch_runs_independently_with_literal_arguments(
         script_helpers.format_command([sys.executable, helper, str(code), *arguments])
         for code in [0, middle_exit_code, 0]
     ]
-    content = script_helpers.build_batch_script(commands, project, path)
+    content = script_helpers.build_batch_script(commands, project)
     launches = []
     monkeypatch.setattr(
         script_helpers.subprocess,
@@ -290,6 +290,7 @@ def test_batch_runs_independently_with_literal_arguments(
     )
     script_helpers.save_script(content, path, project, start=start)
     assert legacy.read_bytes() == legacy_bytes
+    assert "%~dp0" not in content
     assert "powershell" not in content.lower()
     assert ".ps1" not in content
     assert len(launches) == int(start)
