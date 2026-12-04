@@ -22,7 +22,9 @@ def _write(path: Path, name: str, geometry: list, **columns: list) -> None:
     )
 
 
-def test_qgis_project_contains_only_linked_structures_and_quiet_basemaps(tmp_path):
+def test_qgis_project_contains_only_linked_structures_and_quiet_basemaps(
+    tmp_path, monkeypatch
+):
     env = os.environ.copy()
     try:
         command = _qgis_command(env)
@@ -142,6 +144,13 @@ def test_qgis_project_contains_only_linked_structures_and_quiet_basemaps(tmp_pat
         db.execute("CREATE TABLE scenario (basisrun TEXT NOT NULL)")
         db.execute("INSERT INTO scenario VALUES (?)", (str(base),))
 
+    monkeypatch.chdir(tmp_path)
+    _write(
+        tmp_path / "inlaten-en-doorlaten.gpkg",
+        "kunstwerkclassificaties",
+        [start],
+        classificatie=["Inlaat"],
+    )
     project = create_qgis_project(source)
     model = scenario / "modelwaterlopen.gpkg"
     structures = read_file(model, layer="kunstwerken").set_index("bron_id")
@@ -255,6 +264,10 @@ def test_qgis_project_contains_only_linked_structures_and_quiet_basemaps(tmp_pat
         "./projectlayers/maplayer[layername='Inlaten ter controle']"
     )
     assert review_layer is not None
+    assert (
+        review_layer.findtext("datasource").split("|")[0]
+        == "./inlaten-en-doorlaten.gpkg"
+    )
     assert "beoordelingsreden" in ElementTree.tostring(review_layer, encoding="unicode")
     columns = review_layer.findall("attributetableconfig/columns/column")
     assert [

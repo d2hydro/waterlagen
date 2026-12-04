@@ -7,6 +7,8 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from xml.etree import ElementTree
+from zipfile import ZipFile
 
 
 def _windows_launcher() -> Path | None:
@@ -54,6 +56,22 @@ def _qgis_command(env: dict[str, str]) -> str | list[str]:
             return [str(python), "-"]
     system_python = Path("/usr/bin/python3")
     return [str(system_python if system_python.is_file() else sys.executable), "-"]
+
+
+def _verify_inlet_review_source(project: Path, area: Path) -> None:
+    with ZipFile(project) as archive:
+        (definition,) = (name for name in archive.namelist() if name.endswith(".qgs"))
+        root = ElementTree.fromstring(archive.read(definition))
+    layer = root.find("./projectlayers/maplayer[layername='Inlaten ter controle']")
+    if layer is None:
+        return
+    uri = layer.findtext("datasource") or ""
+    local = Path(uri.partition("|")[0])
+    expected = area.with_name("inlaten-en-doorlaten.gpkg").resolve()
+    if (project.parent / local).resolve() != expected:
+        raise RuntimeError(
+            "De inlatencontrole verwijst naar een ander GeoPackage dan dat van het scenario."
+        )
 
 
 def create_qgis_project(area: Path) -> Path:
@@ -105,6 +123,7 @@ def create_qgis_project(area: Path) -> Path:
             raise RuntimeError(f"PyQGIS kon het project niet schrijven ({error}).")
         if not temporary.is_file():
             raise RuntimeError("PyQGIS leverde geen projectbestand op.")
+        _verify_inlet_review_source(temporary, area)
         if os.name == "nt":
             temporary.rename(project)
         else:
