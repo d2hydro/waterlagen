@@ -640,6 +640,36 @@ def test_kunstwerk_op_afstand_wordt_verklaard_en_id_blijft_leidend(completed_run
     assert blocked == {(50, 60)}
 
 
+@pytest.mark.parametrize(("point_x", "expected"), [(9.5, {(50, 60)}), (8.0, set())])
+def test_inlaat_bij_duiker_gebruikt_het_dichtstbijzijnde_knooppunt(
+    completed_run, point_x, expected
+):
+    run = CompletedRun(completed_run)
+    run.tolerance = 4
+    identifier = "NL.WBHCODE.38.Duikersifonhevel.41"
+    _write(
+        completed_run / "hydamo.gpkg",
+        "duikersifonhevel",
+        {"nen3610id": [identifier], "code": ["D41"]},
+        [LineString([(6.5, 2.502), (9.5, 2.502)])],
+    )
+    points = gpd.GeoDataFrame(
+        {"classificatie": ["Inlaat"], "kunstwerktype": ["Punt"]},
+        geometry=[Point(point_x, 2.502)],
+        crs=CRS,
+    )
+
+    decisions, blocked = assess(run, points)
+
+    assert decisions.loc[0, "nen3610id"] == identifier
+    assert blocked == expected
+    if not expected:
+        assert (
+            "2 verschillende netwerkknooppunten"
+            in decisions.loc[0, "beoordelingsreden"]
+        )
+
+
 def test_broncontrole_toont_nabije_ids_zonder_de_stuw_te_koppelen(completed_run):
     run = CompletedRun(completed_run)
     bgt = completed_run / "berekening" / "signaalkaart" / "bgt_duikers.gpkg"

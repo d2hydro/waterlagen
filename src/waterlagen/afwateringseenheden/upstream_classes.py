@@ -277,15 +277,27 @@ def assess(
             on_structure = nearby_rows.geometry.distance(selected.geometry).le(1e-6)
             if on_structure.any():
                 nearby_rows = nearby_rows.loc[on_structure]
-        sites = set()
+        site_distances: dict[frozenset[tuple[int, int]], float] = {}
         object_ends = set()
         for connection in (linked if not linked.empty else nearby_rows).itertuples():
             end = (connection.geometry.x, connection.geometry.y, connection.van_segment)
-            if not linked.empty or connection.geometry.distance(point) <= 1e-6:
+            distance = connection.geometry.distance(point)
+            if not linked.empty or distance <= 1e-6:
                 object_ends.add(end)
             passages = run.network.passages_at_end[end]
             if passages:
-                sites.add(passages)
+                site_distances[passages] = min(
+                    distance, site_distances.get(passages, distance)
+                )
+        sites = set(site_distances)
+        if selected and len(sites) > 1:
+            # Use the nearest network node to the location on the linked structure.
+            nearest_distance = min(site_distances.values())
+            sites = {
+                site
+                for site, distance in site_distances.items()
+                if distance <= nearest_distance + 1e-6
+            }
         candidates = set().union(*sites)
         manual = not source and _confirmed(row, "bevestigd")
         location_only = not (nen or code or kind or ambiguous)

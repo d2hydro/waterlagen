@@ -253,10 +253,13 @@ def test_qgis_project_contains_only_linked_structures_and_quiet_basemaps(
     assert original_node is not None
     assert original_node.get("checked") == "Qt::Unchecked"
     assert layer_list.index(original_node) == layer_list.index(review) + 1
-    assert (
-        original_node.attrib["source"]
-        == "../../../bron-chris.gpkg|layername=Wateraanvoersysteem"
+    source_uri = "./bronleveringen/bron-chris.gpkg|layername=Wateraanvoersysteem"
+    assert original_node.attrib["source"] == source_uri
+    original_layer = root.find(
+        "./projectlayers/maplayer[layername='Oorspronkelijke levering inlaten en doorlaten']"
     )
+    assert original_layer is not None
+    assert original_layer.findtext("datasource") == source_uri
 
     assert "classificatie = 'Inlaat'" in review.attrib["source"]
     assert "toegepast" in review.attrib["source"]
@@ -291,3 +294,13 @@ def test_qgis_project_contains_only_linked_structures_and_quiet_basemaps(
         renderer = raster.find(".//rasterrenderer")
         assert renderer is not None
         assert float(renderer.attrib["opacity"]) == pytest.approx(0.65)
+
+    relocated = base.rename(tmp_path / "verplaatste-basis")
+    relocated_project = relocated / "bovenstrooms" / "test" / project.name
+    copied_source = relocated_project.parent / source_uri.partition("|")[0]
+    assert original.is_file()
+    assert read_file(copied_source, layer="Wateraanvoersysteem").CODE_1.tolist() == [
+        "108TDE",
+        "254B",
+        "TEST",
+    ]

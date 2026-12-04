@@ -555,6 +555,24 @@ def configure_inlet_review_table(layer: QgsVectorLayer) -> None:
     layer.setAttributeTableConfig(table)
 
 
+def _copy_original_inlet_source(source: Path, destination: Path) -> None:
+    """Maak een volledige kopie, inclusief wijzigingen in het SQLite-journaal."""
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=destination.parent) as temporary:
+        staged = Path(temporary) / destination.name
+        with (
+            closing(
+                sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)
+            ) as original,
+            closing(sqlite3.connect(staged)) as snapshot,
+        ):
+            original.backup(snapshot)
+        if os.name == "nt":
+            staged.rename(destination)
+        else:
+            os.link(staged, destination)
+
+
 def _load_original_inlet_sources(project: QgsProject, path: Path) -> None:
     choices_path = path.with_name("inlaten-en-doorlaten.gpkg")
     choices = _optional_layer(choices_path, "kunstwerkclassificaties")
@@ -578,8 +596,9 @@ def _load_original_inlet_sources(project: QgsProject, path: Path) -> None:
         ):
             sources.append(source)
 
+    sources = sorted(set(sources))
     root = project.layerTreeRoot()
-    for source in sorted(set(sources)):
+    for number, source in enumerate(sources, start=1):
         try:
             with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)) as db:
                 tables = db.execute(
@@ -588,11 +607,19 @@ def _load_original_inlet_sources(project: QgsProject, path: Path) -> None:
                 ).fetchall()
             if len(tables) != 1:
                 continue
-            title = "Oorspronkelijke levering inlaten en doorlaten"
-            if len(sources) > 1:
-                title = f"{title} - {source.stem}"
-            layer = _layer(source, tables[0][0], title)
-        except (OSError, sqlite3.Error, ValueError):
+        except sqlite3.Error:
+            continue
+
+        folder = path.parent / "bronleveringen"
+        title = "Oorspronkelijke levering inlaten en doorlaten"
+        if len(sources) > 1:
+            folder /= str(number)
+            title = f"{title} - {source.stem}"
+        destination = folder / source.name
+        _copy_original_inlet_source(source, destination)
+        try:
+            layer = _layer(destination, tables[0][0], title)
+        except ValueError:
             continue
 
         symbol = QgsMarkerSymbol.createSimple(
