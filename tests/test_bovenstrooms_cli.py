@@ -259,6 +259,66 @@ def test_qgis_project_is_opt_in_en_behoudt_het_afvoergebied(
     assert ("QGIS-project niet gemaakt" in log) == (requested and not available)
 
 
+@pytest.mark.parametrize("defect", ["zip", "xml", "geen-qgs", "twee-qgs", "timeout"])
+def test_qgis_fout_behoudt_geslaagde_cli_analyse(
+    completed_run, tmp_path, monkeypatch, capsys, defect
+):
+    monkeypatch.syspath_prepend(str(PROJECT))
+    from tools.runscript_maken import qgis_project, upstream_cli
+
+    # Exercise the actual subprocess, archive verification, cleanup and CLI exit.
+    writer = """
+import os, sys, time
+from pathlib import Path
+from zipfile import ZipFile
+target = Path(os.environ["WATERLAGEN_QGIS_PROJECT"])
+defect = sys.argv[1]
+if defect == "timeout":
+    time.sleep(5)
+elif defect == "zip":
+    target.write_bytes(b"geen zip")
+else:
+    with ZipFile(target, "w") as archive:
+        if defect == "xml":
+            archive.writestr("a.qgs", "<qgis>")
+        elif defect == "twee-qgs":
+            archive.writestr("a.qgs", "<qgis/>")
+            archive.writestr("b.qgs", "<qgis/>")
+"""
+    monkeypatch.setattr(
+        qgis_project,
+        "_qgis_command",
+        lambda env: [sys.executable, "-c", writer, defect],
+    )
+    if defect == "timeout":
+        assert qgis_project._QGIS_TIMEOUT_SECONDS == 300
+        monkeypatch.setattr(qgis_project, "_QGIS_TIMEOUT_SECONDS", 0.1)
+    output = tmp_path / "scenario" / "gebied.gpkg"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "bovenstrooms",
+            "--bestaande-run",
+            str(completed_run),
+            "--waterdoelen",
+            "alle-stuwen",
+            "--zonder-inlaten",
+            "--uitvoer",
+            str(output),
+            "--qgis-project",
+        ],
+    )
+    upstream_cli.cli()
+    assert str(output) in capsys.readouterr().out
+    assert not gpd.read_file(output, layer="afvoergebied").empty
+    assert not output.with_suffix(".qgz").exists()
+    assert not list(output.parent.glob(".waterlagen-*.qgz"))
+    log = (output.parent / "analyse.log").read_text(encoding="utf-8")
+    assert "QGIS-project niet gemaakt" in log
+    assert "Analyse gestopt" not in log
+
+
 @pytest.mark.parametrize("alle_stuwen", [False, True])
 def test_scenario_blijft_gekoppeld_na_onderbreking(
     completed_run, tmp_path, monkeypatch, alle_stuwen

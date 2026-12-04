@@ -8,7 +8,10 @@ import sys
 import tempfile
 from pathlib import Path
 from xml.etree import ElementTree
-from zipfile import ZipFile
+from zipfile import BadZipFile, ZipFile
+
+
+_QGIS_TIMEOUT_SECONDS = 300
 
 
 def _windows_launcher() -> Path | None:
@@ -60,8 +63,12 @@ def _qgis_command(env: dict[str, str]) -> str | list[str]:
 
 def _verify_inlet_review_source(project: Path, area: Path) -> None:
     with ZipFile(project) as archive:
-        (definition,) = (name for name in archive.namelist() if name.endswith(".qgs"))
-        root = ElementTree.fromstring(archive.read(definition))
+        definitions = [name for name in archive.namelist() if name.endswith(".qgs")]
+        if len(definitions) != 1:
+            raise ValueError(
+                f"Het project bevat {len(definitions)} .qgs-bestanden; verwacht één."
+            )
+        root = ElementTree.fromstring(archive.read(definitions[0]))
     layer = root.find("./projectlayers/maplayer[layername='Inlaten ter controle']")
     if layer is None:
         return
@@ -112,7 +119,7 @@ def create_qgis_project(area: Path) -> Path:
             cwd=area.parent,
             capture_output=True,
             check=False,
-            timeout=30,
+            timeout=_QGIS_TIMEOUT_SECONDS,
         )
         if process.returncode:
             detail = (process.stderr or process.stdout).decode(
@@ -123,13 +130,20 @@ def create_qgis_project(area: Path) -> Path:
             raise RuntimeError(f"PyQGIS kon het project niet schrijven ({error}).")
         if not temporary.is_file():
             raise RuntimeError("PyQGIS leverde geen projectbestand op.")
-        _verify_inlet_review_source(temporary, area)
+        try:
+            _verify_inlet_review_source(temporary, area)
+        except (BadZipFile, ElementTree.ParseError, ValueError) as error:
+            raise RuntimeError(
+                f"Het geschreven QGIS-project is onleesbaar ({error})."
+            ) from error
         if os.name == "nt":
             temporary.rename(project)
         else:
             os.link(temporary, project)
     except subprocess.TimeoutExpired as error:
-        raise RuntimeError("QGIS reageerde niet binnen 30 seconden.") from error
+        raise RuntimeError(
+            f"Het maken van het QGIS-project duurde langer dan {_QGIS_TIMEOUT_SECONDS} seconden."
+        ) from error
     finally:
         temporary.unlink(missing_ok=True)
     return project

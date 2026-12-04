@@ -44,7 +44,7 @@ Kies rechtsboven **Scenario openen…** en selecteer de map met het gewenste sce
 
 Na de berekening opent de resultaatkaart. Bij meerdere doelen toont **Alle doelen** de gebieden samen. Doelpunt en gebiedsrand hebben dezelfde kleur. Kies een doel om in te zoomen en de andere gebieden te vervagen.
 
-Toegepaste inlaten hebben een blauwe markering op de kaart. Klap de regel met het aantal toegepaste inlaten uit voor de opgeslagen inlaten en doorlaten met hun status. Sluit het resultaat met **×** om terug te keren naar de analyse-instellingen.
+Toegepaste inlaten hebben een blauwe markering op de kaart. Klap **Niet toegepaste inlaten** uit voor de code en de reden per punt. Doorlaten en uitlaten met een koppelprobleem staan apart onder **Door- en uitlaten ter controle**. Sluit het resultaat met **×** om terug te keren naar de analyse-instellingen.
 
 Als er geen taak actief is, opent een klik op een nieuwe locatie een kaartje met acties. Na het eerste doel of de eerste inlaat of doorlaat kunt u direct meer locaties van hetzelfde soort aanklikken. Klik opnieuw op **Kiezen op kaart** of druk op **Esc** om te stoppen met toevoegen.
 

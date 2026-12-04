@@ -1424,6 +1424,25 @@ resultWeirPicker.onchange = () => execute(async () => {
   selectResultGoal(group);
 });
 
+function renderReviewPoints(id, title, rows) {
+  const section = get(id);
+  const list = section.querySelector("div");
+  section.open = false;
+  list.replaceChildren();
+  section.querySelector("summary").textContent = rows == null ? title : title + " (" + rows.length + ")";
+  if (rows == null) {
+    create("small", "De beoordeling ontbreekt bij dit resultaat. Open de volledige scenariomap.", list);
+    return;
+  }
+  for (const point of rows) {
+    const row = create("div", "", list);
+    row.className = "review-point";
+    create("strong", point.code, row);
+    create("small", point.reason, row);
+  }
+  if (!rows.length) create("small", "Geen inlaten ter controle.", list);
+}
+
 function renderResultPanel() {
   const { groups, allWeirs } = analysisArea;
   get("result-title").textContent = analysisArea.title || "Resultaat voor";
@@ -1460,6 +1479,12 @@ function renderResultPanel() {
     row.title = group.id;
   }
   get("result-class-details").open = false;
+  const review = analysisArea.reviewPoints;
+  renderReviewPoints("result-inlet-review", "Niet toegepaste inlaten",
+    review?.filter(point => point.kind === "Inlaat"));
+  const other = review?.filter(point => point.kind !== "Inlaat") ?? [];
+  get("result-other-review").hidden = !other.length;
+  if (other.length) renderReviewPoints("result-other-review", "Door- en uitlaten ter controle", other);
   const applied = analysisArea.appliedInlets;
   get("result-class-summary").textContent = analysisArea.inputsKnown
     ? (applied.length === 1 ? "1 inlaat" : applied.length + " inlaten") + " toegepast in deze analyse"

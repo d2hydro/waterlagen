@@ -102,6 +102,56 @@ def _map_layer(frame: gpd.GeoDataFrame, fields: tuple[str, ...] | None = None) -
     return json.loads(frame.to_json(drop_id=True))["features"]
 
 
+def _result_review_points(
+    rows: pd.DataFrame, applied_ids: set[str] | None
+) -> list[dict]:
+    """Maak de controlelijst uit de beoordelingen die bij deze uitvoering horen."""
+    fields = (
+        "classificatie",
+        "koppelstatus",
+        "punt_id",
+        "kunstwerkcode",
+        "bron_kunstwerkcode",
+        "CODE",
+        "CODE_1",
+        "naam",
+        "beoordelingsreden",
+        "bronmelding",
+    )
+    values = rows.reindex(columns=fields).astype("string").fillna("")
+    review = []
+    for row in values.to_dict("records"):
+        kind = row["classificatie"]
+        status = row["koppelstatus"]
+        if kind == "Inlaat":
+            if applied_ids is not None and row["punt_id"]:
+                applied = row["punt_id"] in applied_ids
+            else:
+                applied = status == "gekoppeld"
+            if applied:
+                continue
+        elif kind not in {"Doorlaat", "Uitlaat"} or status not in {
+            "te beoordelen",
+            "ongekoppeld",
+            "overgeslagen",
+        }:
+            continue
+        code = (
+            row["kunstwerkcode"]
+            or row["bron_kunstwerkcode"]
+            or row["CODE"]
+            or row["CODE_1"]
+            or row["naam"]
+            or row["punt_id"]
+            or "Punt zonder code"
+        )
+        reason = (
+            row["beoordelingsreden"] or row["bronmelding"] or "Geen reden vastgelegd."
+        )
+        review.append({"kind": kind, "code": code, "reason": reason})
+    return review
+
+
 def _write_layer(
     frame: gpd.GeoDataFrame, path: Path, layer: str, *, preserve_layers: bool = False
 ) -> None:
@@ -973,6 +1023,8 @@ class UpstreamMap:
         title = None
         scenario = None
         bulk = False
+        review_source = None
+        review_points = None
         try:
             info = read_scenario(path.parent)
             if (
@@ -981,6 +1033,11 @@ class UpstreamMap:
             ):
                 title = f"{info['scenario']} · uitvoering {info['uitvoering']}"
                 bulk = bool(info.get("alle_stuwen") and goals)
+                source = path.with_name(BASIS_BESTAND)
+                if info.get("inlatenbestand", source.is_file()):
+                    review_source = source
+                else:
+                    review_points = []
                 scenario_folder = info.get("scenariomap", info["uitvoering"])
                 if (
                     info["bronrun"] == self.run.identity
@@ -997,6 +1054,22 @@ class UpstreamMap:
         if inlet_layer in layers:
             points = self._read_layer(path, inlet_layer)
             classes = _map_layer(points, CLASS_FIELDS)
+        if inlet_layer == CLASS_LAYER and CLASS_LAYER in layers:
+            review_points = _result_review_points(points, None)
+        elif review_source is not None and review_source.is_file():
+            try:
+                rows = pyogrio.read_dataframe(
+                    review_source, layer=CLASS_LAYER, read_geometry=False
+                )
+            except (OSError, RuntimeError):
+                pass  # The calculated result can still be opened without its input file.
+            else:
+                ids = {
+                    str(f["properties"]["punt_id"])
+                    for f in classes
+                    if f["properties"].get("punt_id")
+                }
+                review_points = _result_review_points(rows, ids)
         area_data = (
             {"areas": [], "bounds": self.run.network.segments.total_bounds.tolist()}
             if bulk
@@ -1011,5 +1084,6 @@ class UpstreamMap:
             "title": title,
             "scenario": scenario,
             "canEdit": can_edit,
+            "reviewPoints": review_points,
             "inputsKnown": inlet_layer in layers or "doelen" in layers,
         }

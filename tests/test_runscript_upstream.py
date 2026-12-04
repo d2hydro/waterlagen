@@ -612,6 +612,23 @@ def test_resultaat_toont_toegepaste_inlaten_en_bewerken_herstelt_de_invoer(
     saved = application.dispatch("upstream-scenario-open", {})["result"]
     assert len(saved["classes"]) == 1
     assert saved["classes"][0]["properties"]["kunstwerkcode"] == "S1"
+    assessments = read_file(
+        directory / "inlaten-en-doorlaten.gpkg", layer="kunstwerkclassificaties"
+    )
+    reason = assessments.loc[
+        assessments.kunstwerkcode.eq("onbekend"), "bronmelding"
+    ].item()
+    assert reason
+    assert [row for row in saved["reviewPoints"] if row["kind"] == "Inlaat"] == [
+        {"code": "onbekend", "reason": reason, "kind": "Inlaat"}
+    ]
+    standalone = tmp_path / "los.gpkg"
+    copy2(result, standalone)
+    dialogs.source = standalone
+    detached = application.dispatch("upstream-analysis-open", {})
+    assert detached["reviewPoints"] is None
+    assert detached["classes"] == saved["classes"]
+
     assert application.dispatch("upstream-scenario-edit", {"path": str(result)}) == {
         "loaded": True
     }

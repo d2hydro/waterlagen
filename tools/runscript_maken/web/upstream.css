@@ -303,8 +303,10 @@
 }
 .result-dot { flex: 0 0 10px; height: 10px; border-radius: 50%; }
 .result-inlet { background: var(--inlaat-kleur); }
-#result-class-details { border-top: 1px solid var(--line); margin-top: 6px; padding-top: 6px; }
-#result-class-details summary { cursor: pointer; color: var(--heading); }
+#result-panel details { border-top: 1px solid var(--line); margin-top: 6px; padding-top: 6px; }
+#result-panel details summary { cursor: pointer; color: var(--heading); }
+.review-point { margin: 6px 0; overflow-wrap: anywhere; }
+.review-point small { display: block; color: var(--sub); }
 #result-classes small { color: var(--sub); margin-left: auto; }
 @media (max-width: 600px) {
   #result-panel { top: 52px; right: 52px; width: min(210px, calc(100% - 76px)); max-height: 45%; }
