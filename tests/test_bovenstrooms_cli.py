@@ -259,7 +259,9 @@ def test_qgis_project_is_opt_in_en_behoudt_het_afvoergebied(
     assert ("QGIS-project niet gemaakt" in log) == (requested and not available)
 
 
-@pytest.mark.parametrize("defect", ["zip", "xml", "geen-qgs", "twee-qgs", "timeout"])
+@pytest.mark.parametrize(
+    "defect", ["zip", "zip-deflate", "xml", "geen-qgs", "twee-qgs", "timeout"]
+)
 def test_qgis_fout_behoudt_geslaagde_cli_analyse(
     completed_run, tmp_path, monkeypatch, capsys, defect
 ):
@@ -270,13 +272,21 @@ def test_qgis_fout_behoudt_geslaagde_cli_analyse(
     writer = """
 import os, sys, time
 from pathlib import Path
-from zipfile import ZipFile
+from struct import unpack_from
+from zipfile import ZIP_DEFLATED, ZipFile
 target = Path(os.environ["WATERLAGEN_QGIS_PROJECT"])
 defect = sys.argv[1]
 if defect == "timeout":
     time.sleep(5)
 elif defect == "zip":
     target.write_bytes(b"geen zip")
+elif defect == "zip-deflate":
+    with ZipFile(target, "w", compression=ZIP_DEFLATED) as archive:
+        archive.writestr("a.qgs", "<qgis>" + "<item/>" * 100 + "</qgis>")
+    data = bytearray(target.read_bytes())
+    name_size, extra_size = unpack_from("<HH", data, 26)
+    data[30 + name_size + extra_size] = 7  # Reserved DEFLATE block type.
+    target.write_bytes(data)
 else:
     with ZipFile(target, "w") as archive:
         if defect == "xml":

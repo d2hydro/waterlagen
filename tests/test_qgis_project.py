@@ -4,8 +4,10 @@ import importlib.util
 import os
 import sqlite3
 import subprocess
+import sys
 from contextlib import closing
 from pathlib import Path
+from time import monotonic
 from xml.etree import ElementTree
 from zipfile import ZipFile
 
@@ -29,6 +31,35 @@ def _write(path: Path, name: str, geometry: list, **columns: list) -> None:
     gpd.GeoDataFrame(columns, geometry=geometry, crs="EPSG:28992").to_file(
         path, layer=name, driver="GPKG", index=False
     )
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows QGIS-launcher")
+def test_qgis_timeout_stopt_ook_het_kindproces(tmp_path, monkeypatch):
+    launcher = tmp_path / "python-qgis.bat"
+    launcher.write_text('@echo off\n"%WATERLAGEN_TEST_PYTHON%" %*\n', encoding="ascii")
+    monkeypatch.setenv("WATERLAGEN_TEST_PYTHON", sys.executable)
+    monkeypatch.setattr(qgis_project, "_windows_launcher", lambda: launcher)
+    monkeypatch.setattr(qgis_project, "_QGIS_TIMEOUT_SECONDS", 1)
+    writer = b"""
+import os
+from pathlib import Path
+from time import sleep
+
+project = Path(os.environ["WATERLAGEN_QGIS_PROJECT"])
+# Windows cannot rename this marker while the writer keeps it open.
+with (project.parent / "writer-started").open("w"):
+    sleep(5)
+    project.touch()
+"""
+    monkeypatch.setattr(Path, "read_bytes", lambda self: writer)
+
+    area = tmp_path / "afvoergebied.gpkg"
+    start = monotonic()
+    with pytest.raises(RuntimeError, match="duurde langer dan 1 seconden"):
+        qgis_project.create_qgis_project(area)
+    assert monotonic() - start < 4
+    (tmp_path / "writer-started").rename(tmp_path / "writer-stopped")
+    assert not list(tmp_path.glob("*.qgz"))
 
 
 @pytest.mark.parametrize("multiple_source_layers", [False, True])
