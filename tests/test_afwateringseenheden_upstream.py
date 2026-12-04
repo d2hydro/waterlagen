@@ -12,8 +12,13 @@ from rasterio.transform import from_origin
 from shapely import union_all
 from shapely.geometry import LineString, Point, box
 
-from waterlagen.afwateringseenheden.upstream import analyze, resolve_goals
+from waterlagen.afwateringseenheden.upstream import (
+    analyze,
+    read_analysis_classifications,
+    resolve_goals,
+)
 from waterlagen.afwateringseenheden.upstream_classes import (
+    CLASSIFICATION_POLICY,
     assess,
     basisclassificaties,
     structures,
@@ -830,37 +835,12 @@ def test_tegenstrijdige_klassen_bij_stuw_met_meerdere_takken(
     assert set(run.network.select([20], blocked)) == {10, 20}
     assert set(run.network.select([30], blocked)) == {10, 30}
 
-    # Reopen the stored decisions from before unresolved open points counted.
-    legacy = assessed.assign(
-        koppelstatus=["gekoppeld", "ongekoppeld"],
-        beoordelingsreden=[
-            "",
-            "Op dit knooppunt beginnen meerdere afgaande waterlopen.",
-        ],
-    )
-    legacy_path = run.path / "inlaten-en-doorlaten.gpkg"
-    legacy.to_file(legacy_path, layer="kunstwerkclassificaties", index=False)
-    run.metadata["kunstwerkclassificaties"] = {
-        "bestand": legacy_path.name,
-        "laag": "kunstwerkclassificaties",
-    }
-    reopened, blocked = basisclassificaties(run, stuw)
-    assert reopened.koppelstatus.tolist() == ["te beoordelen"] * 2
-    assert not blocked
-
-    (completed_run / "hydamo.gpkg").unlink()
-    reopened, blocked = basisclassificaties(run)
-    assert reopened.koppelstatus.tolist() == ["te beoordelen"] * 2
-    assert not blocked
-    assert set(run.network.select([20], blocked)) == {10, 20}
-    assert set(run.network.select([30], blocked)) == {10, 30}
-
 
 @pytest.mark.parametrize("open_class", ["Doorlaat", "Uitlaat"])
 @pytest.mark.parametrize(
     "open_link", ["zelfde", "naast_stuw", "onbekend", "handmatig", "andere_locatie"]
 )
-def test_oude_basisrun_herkent_fysieke_splitsing_bij_nabij_knooppunt(
+def test_beoordeling_herkent_fysieke_splitsing_bij_nabij_knooppunt(
     completed_run, open_class, open_link
 ):
     run = CompletedRun(completed_run)
@@ -905,43 +885,17 @@ def test_oude_basisrun_herkent_fysieke_splitsing_bij_nabij_knooppunt(
         rows["passages"] = ["[[10, 20], [10, 30]]", "[]"]
     assessed, live_blocked = assess(run, rows, stuw)
     active_edges = {(10, 20), (10, 30)}
-    legacy_statuses = ["gekoppeld", "ongekoppeld"]
+    separate_statuses = ["gekoppeld", "ongekoppeld"]
     conflict = open_link in {"zelfde", "naast_stuw"}
-    expected_statuses = ["te beoordelen"] * 2 if conflict else legacy_statuses
+    expected_statuses = ["te beoordelen"] * 2 if conflict else separate_statuses
     assert assessed.koppelstatus.tolist() == expected_statuses
     assert live_blocked == (set() if conflict else active_edges)
     assert active_edges <= set(map(tuple, json.loads(assessed.kandidaten.iloc[1])))
 
-    saved = assessed.assign(koppelstatus=legacy_statuses)
-    if conflict:
-        saved["beoordelingsreden"] = [
-            "",
-            "Bij dit punt liggen 2 verschillende netwerkknooppunten.",
-        ]
-    saved_path = run.path / "inlaten-en-doorlaten.gpkg"
-    saved.to_file(saved_path, layer="kunstwerkclassificaties", index=False)
-    run.metadata["kunstwerkclassificaties"] = {
-        "bestand": saved_path.name,
-        "laag": "kunstwerkclassificaties",
-    }
-
-    reopened, blocked = basisclassificaties(run, stuw)
-    assert reopened.koppelstatus.tolist() == expected_statuses
-    assert blocked == live_blocked
-
-    (completed_run / "hydamo.gpkg").unlink()
-    reopened, blocked = basisclassificaties(run)
-    assert reopened.koppelstatus.tolist() == expected_statuses
-    assert blocked == live_blocked
-    for target in (20, 30):
-        assert set(run.network.select([target], blocked)) == (
-            {10, target} if conflict else {target}
-        )
-
 
 @pytest.mark.parametrize("open_class", ["Doorlaat", "Uitlaat"])
 @pytest.mark.parametrize(("open_x", "conflict"), [(2.5, True), (4.5, False)])
-def test_oude_basisrun_herkent_conflict_op_eenduidige_locatie(
+def test_beoordeling_herkent_conflict_op_eenduidige_locatie(
     completed_run, open_class, open_x, conflict
 ):
     manifest = completed_run / "run.json"
@@ -955,35 +909,13 @@ def test_oude_basisrun_herkent_conflict_op_eenduidige_locatie(
         crs=CRS,
     )
     live, live_blocked = assess(run, rows)
-    legacy_blocked = {(10, 20), (10, 30)}
-    legacy_statuses = ["gekoppeld", "ongekoppeld"]
-    expected_statuses = ["te beoordelen"] * 2 if conflict else legacy_statuses
+    inlet_edges = {(10, 20), (10, 30)}
+    separate_statuses = ["gekoppeld", "ongekoppeld"]
+    expected_statuses = ["te beoordelen"] * 2 if conflict else separate_statuses
     assert live.koppelstatus.tolist() == expected_statuses
-    assert live_blocked == (set() if conflict else legacy_blocked)
-    assert legacy_blocked <= set(map(tuple, json.loads(live.kandidaten.iloc[1])))
+    assert live_blocked == (set() if conflict else inlet_edges)
+    assert inlet_edges <= set(map(tuple, json.loads(live.kandidaten.iloc[1])))
     assert live.bronmelding.iloc[1]
-
-    # The source note hid the network assessment in this legacy format.
-    saved = live.assign(koppelstatus=legacy_statuses, beoordelingsreden=["", ""])
-    saved.to_file(
-        completed_run / "inlaten-en-doorlaten.gpkg",
-        layer="kunstwerkclassificaties",
-        index=False,
-    )
-    _register_classifications(completed_run)
-
-    reopened, blocked = basisclassificaties(CompletedRun(completed_run))
-    assert reopened.koppelstatus.tolist() == expected_statuses
-    assert blocked == live_blocked
-
-    (completed_run / "hydamo.gpkg").unlink()
-    reopened, blocked = basisclassificaties(CompletedRun(completed_run))
-    assert reopened.koppelstatus.tolist() == expected_statuses
-    assert blocked == live_blocked
-    for target in (20, 30):
-        assert set(run.network.select([target], blocked)) == (
-            {10, target} if conflict else {target}
-        )
 
 
 @pytest.mark.parametrize(
@@ -1005,7 +937,7 @@ def test_oude_basisrun_herkent_conflict_op_eenduidige_locatie(
         ),
     ],
 )
-def test_oude_basisrun_met_onbekend_kunstwerk_werkt_zonder_hydamo(
+def test_actuele_basisclassificaties_werken_zonder_oorspronkelijke_hydamo(
     completed_run, tmp_path, location, types, ids, target, edges
 ):
     rows = gpd.GeoDataFrame(
@@ -1098,10 +1030,34 @@ def test_extra_bovenstrooms_doelsegment_verkleint_het_gebied_niet(
     assert lines.at[50, "geometry"].coords[-1] == (7.5, 2.5)
 
 
+@pytest.mark.parametrize("old_policy", [None, "directe-passages-v1"])
+def test_verouderde_basisclassificaties_verwijzen_naar_bronbestand(
+    completed_run, tmp_path, old_policy
+):
+    run = CompletedRun(completed_run)
+    run.metadata["kunstwerkclassificaties"] = {
+        "bestand": "inlaten-en-doorlaten.gpkg",
+        "laag": "kunstwerkclassificaties",
+    }
+    if old_policy:
+        run.metadata["kunstwerkclassificaties"]["koppelbeleid"] = old_policy
+    with pytest.raises(ValueError, match="oorspronkelijke GeoPackage.*--inlaten"):
+        basisclassificaties(run)
+
+    source = tmp_path / "levering.gpkg"
+    _write(source, "punten", {"functie": ["Inlaat"]}, [Point(2.5, 2.5)])
+    points, blocked = read_analysis_classifications(
+        run, source, inherit=True, layer="punten", field="functie"
+    )
+    assert points.koppelstatus.tolist() == ["gekoppeld"]
+    assert blocked == {(10, 20), (10, 30)}
+
+
 def _register_classifications(run):
     manifest = run / "run.json"
     metadata = json.loads(manifest.read_text(encoding="utf-8"))
     metadata["kunstwerkclassificaties"] = {
+        "koppelbeleid": CLASSIFICATION_POLICY,
         "bestand": "inlaten-en-doorlaten.gpkg",
         "laag": "kunstwerkclassificaties",
     }

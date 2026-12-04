@@ -21,7 +21,10 @@ from .upstream_network import CompletedRun
 from .upstream_source_check import closest_structures, nearest_reference
 
 CLASSIFICATION_POLICY = "directe-passages-v2"
-_BRANCH_CHOICE_REASON = "Op dit knooppunt beginnen meerdere afgaande waterlopen."
+
+
+class VerouderdeBasisclassificaties(ValueError):
+    """Een oude proefrun bevat beoordelingen met andere koppelregels."""
 
 
 def structures(run: CompletedRun) -> gpd.GeoDataFrame:
@@ -414,7 +417,7 @@ def assess(
             elif manual:
                 reason = "De opgeslagen passage is op dit punt niet teruggevonden."
             else:
-                reason = _BRANCH_CHOICE_REASON
+                reason = "Op dit knooppunt beginnen meerdere afgaande waterlopen."
         frame.at[index, "bronmelding"] = source_note
         for source in ("HyDAMO", "BGT"):
             item = evidence.get(source)
@@ -473,129 +476,6 @@ def _mark_conflicts(
     return inlets.difference(conflicting)
 
 
-def _candidates_belong_to_one_site(
-    run: CompletedRun, point: Point, candidates: set[tuple[int, int]]
-) -> bool:
-    connections = _connections(run, point)
-    sites = {
-        run.network.passages_at_end[end]
-        for end in zip(
-            connections.geometry.x,
-            connections.geometry.y,
-            connections.van_segment,
-            strict=True,
-        )
-    }
-    matching = [site for site in sites if not candidates.isdisjoint(site)]
-    return len(matching) == 1 and candidates <= matching[0]
-
-
-def _saved_location_is_unambiguous(
-    run: CompletedRun, row: pd.Series, candidates: set[tuple[int, int]]
-) -> bool:
-    # A legacy source note could take precedence over the network assessment.
-    # Only points supplied by location alone can rely on the network here.
-    if (
-        _value(row, "beoordelingsreden")
-        or not _value(row, "bronmelding")
-        or _confirmed(row, "bevestigd")
-    ):
-        return False
-    object_fields = (
-        "nen3610id",
-        "bgt_id",
-        "kunstwerkcode",
-        "kunstwerktype",
-        "bron_type",
-        "koppelbron",
-    )
-    if any(_value(row, field) for field in object_fields):
-        return False
-    return _candidates_belong_to_one_site(run, row.geometry, candidates)
-
-
-def _matches_automatic_hydamo_link(row: pd.Series, inlet: pd.Series) -> bool:
-    if (
-        not _value(row, "nen3610id")
-        or _value(row, "koppelbron") not in {"", "HyDAMO"}
-        or _value(row, "bronmelding")
-        or _confirmed(row, "bevestigd")
-        or _confirmed(inlet, "bevestigd")
-        or not row.geometry.equals(inlet.geometry)
-    ):
-        return False
-    selectors = (
-        "nen3610id",
-        "koppelbron",
-        "kunstwerktype",
-        "bron_type",
-        "kunstwerkcode",
-        "waterbeheercode",
-    )
-    return all(
-        _value(row, field).casefold() == _value(inlet, field).casefold()
-        for field in selectors
-    )
-
-
-def _saved_outlets_share_a_site(
-    run: CompletedRun, point: Point, candidates: set[tuple[int, int]]
-) -> bool:
-    outlets = {target for _, target in candidates}
-    if any(target not in run.network.segments.index for target in outlets):
-        return False
-    # The source object may be some distance from the input point. An automatic
-    # intake at the same location already confirmed these saved passages.
-    junction = _segment_start(run, min(outlets))
-    return (
-        point.distance(junction) <= run.tolerance
-        and _touching_outlets(run, junction, outlets) == outlets
-        and _candidates_belong_to_one_site(run, junction, candidates)
-    )
-
-
-def _review_saved_conflicts(run: CompletedRun, points: gpd.GeoDataFrame) -> None:
-    if not {"kandidaten", "beoordelingsreden", "bronmelding"} <= set(points):
-        return
-    inlets = points.classificatie.eq("Inlaat") & points.koppelstatus.eq("gekoppeld")
-    unresolved = points.classificatie.isin(["Doorlaat", "Uitlaat"]) & (
-        points.koppelstatus.eq("ongekoppeld")
-    )
-    if not inlets.any() or not unresolved.any():
-        return
-    inlet_indices = set(points.index[inlets])
-    points_by_edge: dict[tuple[int, int], list[int]] = defaultdict(list)
-    for index, passages in points.loc[inlets, "passages"].items():
-        for source, target in json.loads(passages):
-            points_by_edge[int(source), int(target)].append(index)
-    for index, row in points.loc[unresolved].dropna(subset=["kandidaten"]).iterrows():
-        candidates = {
-            (int(source), int(target)) for source, target in json.loads(row.kandidaten)
-        }
-        overlap = candidates.intersection(points_by_edge)
-        if not overlap:
-            continue
-        # This legacy reason records a known site with no chosen outlet.
-        branch_choice = _value(
-            row, "beoordelingsreden"
-        ) == _BRANCH_CHOICE_REASON and not _value(row, "bronmelding")
-        known_site = branch_choice or _saved_location_is_unambiguous(
-            run, row, candidates
-        )
-        if not known_site:
-            supporting_inlets = inlet_indices.intersection(
-                *(points_by_edge.get(edge, ()) for edge in candidates)
-            )
-            known_site = any(
-                _matches_automatic_hydamo_link(row, points.loc[inlet])
-                for inlet in supporting_inlets
-            ) and _saved_outlets_share_a_site(run, row.geometry, candidates)
-        if known_site:
-            for edge in overlap:
-                points_by_edge[edge].append(index)
-    _mark_conflicts(points, inlet_indices, points_by_edge)
-
-
 def basisclassificaties(
     run: CompletedRun, objects: gpd.GeoDataFrame | None = None
 ) -> tuple[gpd.GeoDataFrame | None, set[tuple[int, int]]]:
@@ -605,6 +485,11 @@ def basisclassificaties(
         return None, set()
     if info.get("bestand") != BASIS_BESTAND or info.get("laag") != CLASS_LAYER:
         raise ValueError("Ongeldige verwijzing naar inlaten en doorlaten in run.json.")
+    if info.get("koppelbeleid") != CLASSIFICATION_POLICY:
+        raise VerouderdeBasisclassificaties(
+            "De opgeslagen inlaten en doorlaten gebruiken verouderde koppelregels. "
+            "Open het oorspronkelijke GeoPackage opnieuw of geef het mee met --inlaten."
+        )
     path = run.path / BASIS_BESTAND
     if not path.is_file():
         raise ValueError(
@@ -621,8 +506,6 @@ def basisclassificaties(
     if not evaluated or not points.bronrun.eq(run.identity).all():
         return assess(run, points, objects)
     points = points.to_crs(run.network.crs)
-    if info.get("koppelbeleid") != CLASSIFICATION_POLICY:
-        _review_saved_conflicts(run, points)
     inlets = points.classificatie.eq("Inlaat") & points.koppelstatus.eq("gekoppeld")
     blocked = {
         (int(source), int(target))

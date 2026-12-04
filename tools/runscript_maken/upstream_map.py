@@ -31,6 +31,7 @@ from waterlagen.afwateringseenheden.classificatiebron import (
 )
 from waterlagen.afwateringseenheden.upstream import goal_paths, resolve_goals
 from waterlagen.afwateringseenheden.upstream_classes import (
+    VerouderdeBasisclassificaties,
     assess,
     basisclassificaties,
     incoming_segments,
@@ -243,7 +244,19 @@ class UpstreamMap:
                 run = CompletedRun(path)
                 objects = structures(run).reset_index(drop=True)
                 objects["object_id"] = objects.index
-                points, blocked = basisclassificaties(run, objects)
+                try:
+                    points, blocked = basisclassificaties(run, objects)
+                except VerouderdeBasisclassificaties:
+                    if not self.dialogs.confirm(
+                        "Verouderde koppelingen",
+                        "Deze run openen zonder de oude inlaatkoppelingen?",
+                        detail=(
+                            "Kies daarna bij inlaten en doorlaten ‘Bestand openen’ "
+                            "om het oorspronkelijke GeoPackage opnieuw te koppelen."
+                        ),
+                    ):
+                        return {}
+                    points, blocked = None, set()
                 self.run, self.objects = run, objects
                 self._remember_run(run.path)
                 self.classes = points if points is not None else self._frame([])

@@ -86,6 +86,8 @@ Zonder `--uitvoer` verschijnt het resultaat in de eerstvolgende vrije map onder 
 
 In het voorbeeld worden de inlaten uit de basisrun gebruikt. Voeg `--zonder-inlaten` toe om die inlaten over te slaan. Geef met `--inlaten inlaten-en-doorlaten.gpkg` een eigen GeoPackage op. Standaard wordt de puntenlaag `kunstwerkclassificaties` met het veld `classificatie` gelezen. Bij andere namen geeft u de laag of het veld op, bijvoorbeeld `--inlaten levering.gpkg --classificatielaag kunstwerken --classificatieveld functie`. Het veld bevat `Inlaat`, `Doorlaat` of `Uitlaat`. Zonder vastgelegd kunstwerk-ID wordt het dichtstbijzijnde passende HyDAMO-kunstwerk gekozen. Bij gelijke afstand zonder eenduidige match blijft de koppeling ter beoordeling. Liggen bij een gekoppeld kunstwerk meerdere knooppunten binnen de zoekafstand, dan kiest de berekening het dichtstbijzijnde knooppunt bij de locatie op het kunstwerk. Bij gelijke afstand tussen knooppunten blijft het punt ter beoordeling.
 
+Zijn de inlaatkoppelingen met een eerdere versie van de koppelregels opgeslagen? Open het oorspronkelijke GeoPackage opnieuw via **Bestand openen…** of geef het mee met `--inlaten`. De koppelingen worden opnieuw bepaald op de bestaande afwateringseenheden.
+
 ### Het resultaat in QGIS openen
 
 Vink in de Runmaker onder **Uitvoer** de optie **QGIS-project maken** aan, of voeg `--qgis-project` toe aan `pixi run bovenstrooms`. Met een bruikbare QGIS-installatie verschijnt `afvoergebied.qgz` naast de GeoPackages. Als QGIS het project niet kan maken, staat de reden in `analyse.log` en blijven de GeoPackages beschikbaar.

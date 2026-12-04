@@ -65,6 +65,30 @@ def _segments(lines: list[dict]) -> set[int]:
     return {feature["properties"]["segment_id"] for feature in lines}
 
 
+@pytest.mark.parametrize("open_without_links", [True, False])
+def test_open_run_met_verouderde_inlaatkoppelingen(
+    completed_run, tmp_path, open_without_links
+):
+    manifest = completed_run / "run.json"
+    metadata = json.loads(manifest.read_text(encoding="utf-8"))
+    metadata["kunstwerkclassificaties"] = {
+        "bestand": "inlaten-en-doorlaten.gpkg",
+        "laag": "kunstwerkclassificaties",
+    }
+    manifest.write_text(json.dumps(metadata), encoding="utf-8")
+    dialogs = _Dialogs()
+    dialogs.run = completed_run
+    dialogs.allow_overwrite = open_without_links
+    application = app.RunApplication(tmp_path, dialogs)
+    opened = application.dispatch("upstream-open", {})
+    assert "oorspronkelijke GeoPackage" in dialogs.overwrite_detail
+    if open_without_links:
+        assert opened["path"] == str(completed_run)
+        assert opened["basisclassificaties"] is None
+    else:
+        assert opened == {}
+
+
 def test_uitgelichte_route_stopt_op_eigen_doelcel(completed_run, tmp_path):
     dialogs = _Dialogs()
     dialogs.run = completed_run
