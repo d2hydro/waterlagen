@@ -20,12 +20,6 @@ from .objects import read_puntobjecten
 from .upstream_network import CompletedRun
 from .upstream_source_check import closest_structures, nearest_reference
 
-CLASSIFICATION_POLICY = "directe-passages-v2"
-
-
-class VerouderdeBasisclassificaties(ValueError):
-    """Een oude proefrun bevat beoordelingen met andere koppelregels."""
-
 
 def structures(run: CompletedRun) -> gpd.GeoDataFrame:
     """Load the selected authorities' source objects, including unconnected objects."""
@@ -485,11 +479,6 @@ def basisclassificaties(
         return None, set()
     if info.get("bestand") != BASIS_BESTAND or info.get("laag") != CLASS_LAYER:
         raise ValueError("Ongeldige verwijzing naar inlaten en doorlaten in run.json.")
-    if info.get("koppelbeleid") != CLASSIFICATION_POLICY:
-        raise VerouderdeBasisclassificaties(
-            "De opgeslagen inlaten en doorlaten gebruiken verouderde koppelregels. "
-            "Open het oorspronkelijke GeoPackage opnieuw of geef het mee met --inlaten."
-        )
     path = run.path / BASIS_BESTAND
     if not path.is_file():
         raise ValueError(

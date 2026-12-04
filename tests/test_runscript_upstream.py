@@ -18,6 +18,8 @@ from test_runscript_browser import app, server_module
 
 from waterlagen._geopandas import read_file
 from waterlagen.afwateringseenheden.upstream import analyze
+from waterlagen.afwateringseenheden.upstream_classes import assess
+from waterlagen.afwateringseenheden.upstream_network import CompletedRun
 from waterlagen.afwateringseenheden.upstream_scenario import read_scenario
 
 
@@ -65,28 +67,66 @@ def _segments(lines: list[dict]) -> set[int]:
     return {feature["properties"]["segment_id"] for feature in lines}
 
 
-@pytest.mark.parametrize("open_without_links", [True, False])
-def test_open_run_met_verouderde_inlaatkoppelingen(
-    completed_run, tmp_path, open_without_links
+def test_scenario_start_met_opgeslagen_inlaatpassage(
+    completed_run, tmp_path, monkeypatch
 ):
-    manifest = completed_run / "run.json"
-    metadata = json.loads(manifest.read_text(encoding="utf-8"))
-    metadata["kunstwerkclassificaties"] = {
-        "bestand": "inlaten-en-doorlaten.gpkg",
-        "laag": "kunstwerkclassificaties",
-    }
-    manifest.write_text(json.dumps(metadata), encoding="utf-8")
+    snapshot = completed_run / "inlaten-en-doorlaten.gpkg"
+    run = CompletedRun(completed_run)
+    points, blocked = assess(
+        run,
+        gpd.GeoDataFrame(
+            {"classificatie": ["Inlaat"]},
+            geometry=[Point(2.5, 2.5)],
+            crs=run.network.crs,
+        ),
+    )
+    assert blocked == {(10, 20), (10, 30)}
+    points.loc[0, "passages"] = "[[10, 20]]"
+    points.to_file(snapshot, layer="kunstwerkclassificaties", index=False)
+    test_afwateringseenheden_upstream._register_classifications(completed_run)
+
     dialogs = _Dialogs()
     dialogs.run = completed_run
-    dialogs.allow_overwrite = open_without_links
     application = app.RunApplication(tmp_path, dialogs)
     opened = application.dispatch("upstream-open", {})
-    assert "oorspronkelijke GeoPackage" in dialogs.overwrite_detail
-    if open_without_links:
-        assert opened["path"] == str(completed_run)
-        assert opened["basisclassificaties"] is None
-    else:
-        assert opened == {}
+    assert opened["basisclassificaties"] == str(snapshot)
+    proposal = application.dispatch("upstream-goal-propose", {"x": 4.5, "y": 1.5})
+    active = application.dispatch(
+        "upstream-goal-save",
+        {"token": proposal["token"], "naam": "Uitstroom", "segments": [30]},
+    )["active"]
+    preview = application.dispatch("upstream-selection", {"active": active})
+    assert _segments(preview["lines"]) == {10, 30}
+    launcher = importlib.import_module("runscript_tool_tests.upstream_map")
+    launch = Mock(return_value=Mock(identifier="berekening"))
+    monkeypatch.setattr(launcher, "_launch_analysis", launch)
+    saved = application.dispatch(
+        "upstream-scenario-save", {"start": True, "include_waterways": True}
+    )
+    arguments, _, output = launch.call_args.args
+    assert "--inlaten" not in arguments and "--zonder-inlaten" not in arguments
+    assert Path(saved["path"]).is_file()
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "tools.runscript_maken.upstream_cli",
+            *arguments[4:],
+            "--uitvoer",
+            output,
+        ],
+        cwd=Path(__file__).resolve().parents[1],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert set(read_file(output, layer="waterlopen").segment_id) == {10, 30}
+    applied = read_file(output, layer="toegepaste_inlaten")
+    assert [json.loads(value) for value in applied.passages] == [[[10, 20]]]
+    scenario_snapshot = read_file(output.with_name(snapshot.name))
+    assert [json.loads(value) for value in scenario_snapshot.passages] == [[[10, 20]]]
 
 
 def test_uitgelichte_route_stopt_op_eigen_doelcel(completed_run, tmp_path):

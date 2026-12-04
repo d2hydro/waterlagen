@@ -1,6 +1,7 @@
 import json
 import subprocess
 import sys
+from hashlib import file_digest
 from pathlib import Path
 
 import geopandas as gpd
@@ -18,9 +19,7 @@ from waterlagen.afwateringseenheden.upstream import (
     resolve_goals,
 )
 from waterlagen.afwateringseenheden.upstream_classes import (
-    CLASSIFICATION_POLICY,
     assess,
-    basisclassificaties,
     structures,
 )
 from waterlagen.afwateringseenheden.upstream_network import (
@@ -1031,36 +1030,55 @@ def test_extra_bovenstrooms_doelsegment_verkleint_het_gebied_niet(
 
 
 @pytest.mark.parametrize("old_policy", [None, "directe-passages-v1"])
-def test_verouderde_basisclassificaties_verwijzen_naar_bronbestand(
-    completed_run, tmp_path, old_policy
+@pytest.mark.parametrize("saved_conflict", [False, True])
+def test_basisrun_bewaart_oude_beslissingen_tot_expliciete_herbeoordeling(
+    completed_run, tmp_path, old_policy, saved_conflict
 ):
-    run = CompletedRun(completed_run)
-    run.metadata["kunstwerkclassificaties"] = {
-        "bestand": "inlaten-en-doorlaten.gpkg",
-        "laag": "kunstwerkclassificaties",
-    }
-    if old_policy:
-        run.metadata["kunstwerkclassificaties"]["koppelbeleid"] = old_policy
-    with pytest.raises(ValueError, match="oorspronkelijke GeoPackage.*--inlaten"):
-        basisclassificaties(run)
-
     source = tmp_path / "levering.gpkg"
     _write(source, "punten", {"functie": ["Inlaat"]}, [Point(2.5, 2.5)])
-    points, blocked = read_analysis_classifications(
-        run, source, inherit=True, layer="punten", field="functie"
+    run = CompletedRun(completed_run)
+    saved, blocked = read_analysis_classifications(
+        run, source, layer="punten", field="functie"
     )
-    assert points.koppelstatus.tolist() == ["gekoppeld"]
+    assert blocked == {(10, 20), (10, 30)}
+    assert saved.koppelstatus.tolist() == ["gekoppeld"]
+    if saved_conflict:
+        saved.loc[0, "koppelstatus"] = "te beoordelen"
+        saved.loc[0, "beoordelingsreden"] = "Eerder vastgesteld conflict."
+    else:
+        saved.loc[0, "passages"] = "[[10, 20]]"
+    snapshot = completed_run / "inlaten-en-doorlaten.gpkg"
+    saved.to_file(snapshot, layer="kunstwerkclassificaties", index=False)
+    _register_classifications(completed_run, old_policy=old_policy)
+    run = CompletedRun(completed_run)
+    moved_source = source.rename(tmp_path / "origineel.gpkg")
+
+    inherited, blocked = read_analysis_classifications(run, None)
+    assert inherited.koppelstatus.tolist() == saved.koppelstatus.tolist()
+    assert inherited.beoordelingsreden.tolist() == saved.beoordelingsreden.tolist()
+    assert inherited.passages.tolist() == saved.passages.tolist()
+    assert blocked == (set() if saved_conflict else {(10, 20)})
+
+    reviewed, blocked = read_analysis_classifications(
+        run, moved_source, layer="punten", field="functie"
+    )
+    assert reviewed.koppelstatus.tolist() == ["gekoppeld"]
     assert blocked == {(10, 20), (10, 30)}
 
 
-def _register_classifications(run):
+def _register_classifications(run, *, old_policy=None):
     manifest = run / "run.json"
     metadata = json.loads(manifest.read_text(encoding="utf-8"))
-    metadata["kunstwerkclassificaties"] = {
-        "koppelbeleid": CLASSIFICATION_POLICY,
+    with (run / "inlaten-en-doorlaten.gpkg").open("rb") as stream:
+        checksum = file_digest(stream, "sha256").hexdigest()
+    info = {
         "bestand": "inlaten-en-doorlaten.gpkg",
         "laag": "kunstwerkclassificaties",
+        "sha256": checksum,
     }
+    if old_policy is not None:
+        info["koppelbeleid"] = old_policy
+    metadata["kunstwerkclassificaties"] = info
     manifest.write_text(json.dumps(metadata), encoding="utf-8")
 
 

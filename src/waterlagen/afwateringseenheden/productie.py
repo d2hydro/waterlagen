@@ -74,19 +74,31 @@ logger = get_logger(__name__)
 def _compatible_run_parameters(
     metadata_path: Path, parameters: dict[str, object], *, reuse: bool
 ) -> dict[str, object]:
-    """Select only a legacy bilinear identity; the run lock still checks it."""
-    if not reuse or parameters["dem_resampling"] != "bilinear":
+    """Match legacy parameter keys before the run lock checks the full identity."""
+    if not reuse:
         return parameters
     try:
         metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return parameters
     previous = metadata.get("parameters") if isinstance(metadata, dict) else None
-    if isinstance(previous, dict) and "dem_resampling" not in previous:
-        legacy = parameters.copy()
-        legacy.pop("dem_resampling")
-        return legacy
-    return parameters
+    if not isinstance(previous, dict):
+        return parameters
+    compatible = parameters.copy()
+    if parameters["dem_resampling"] == "bilinear" and "dem_resampling" not in previous:
+        compatible.pop("dem_resampling")
+    recorded_source = previous.get("kunstwerkclassificaties")
+    source = parameters.get("kunstwerkclassificaties")
+    if (
+        isinstance(recorded_source, dict)
+        and "beleid" in recorded_source
+        and isinstance(source, dict)
+    ):
+        compatible["kunstwerkclassificaties"] = {
+            **source,
+            "beleid": recorded_source["beleid"],
+        }
+    return compatible
 
 
 def _recorded_public_paths(
@@ -193,8 +205,6 @@ def _classification_source(
         "wal_sha256": wal_hash,
         "laag": layer,
         "veld": field,
-        # Keep existing source signatures stable. The snapshot pins the assessment policy.
-        "beleid": "directe-passages-v1",
     }
 
 
@@ -206,7 +216,7 @@ def _write_classifications(
     overwrite: bool,
 ) -> None:
     """Save assessed passages without changing the original network or raster."""
-    from .upstream_classes import CLASSIFICATION_POLICY, assess
+    from .upstream_classes import assess
     from .upstream_network import CompletedRun
 
     snapshot = run.path / BASIS_BESTAND
@@ -217,7 +227,6 @@ def _write_classifications(
         and previous.get("bestand") == BASIS_BESTAND
         and previous.get("laag") == CLASS_LAYER
         and previous.get("netwerk") == network_identity
-        and previous.get("koppelbeleid") == CLASSIFICATION_POLICY
         and snapshot.is_file()
         and previous.get("sha256") == _sha256(snapshot)
     ):
@@ -231,7 +240,6 @@ def _write_classifications(
         "laag": CLASS_LAYER,
         "sha256": _sha256(snapshot),
         "netwerk": network_identity,
-        "koppelbeleid": CLASSIFICATION_POLICY,
         "aantal": len(assessed),
         "gekoppeld": int(counts.get("gekoppeld", 0)),
         "overgeslagen": int(counts.get("overgeslagen", 0)),

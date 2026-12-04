@@ -504,6 +504,7 @@ def test_pcraster_productie_schrijft_classificaties_voor_analyse(
     tmp_path, monkeypatch, conflict, own_delivery
 ):
     pytest.importorskip("pcraster")
+    from waterlagen.afwateringseenheden import upstream_classes
     from waterlagen.afwateringseenheden.upstream import analyze
 
     store = DataStore(data_dir=tmp_path, _env_file=None)
@@ -598,8 +599,7 @@ def test_pcraster_productie_schrijft_classificaties_voor_analyse(
         return calculate(*args, **kwargs)
 
     monkeypatch.setattr(production, "calculate_afwateringseenheden_tiles", small_tiles)
-    output = production.main(
-        store,
+    options = dict(
         area=area,
         workers=1,
         run_id="pcraster",
@@ -609,11 +609,14 @@ def test_pcraster_productie_schrijft_classificaties_voor_analyse(
         classificatielaag="kunstwerken",
         classificatieveld="functie",
     )
+    output = production.main(store, **options)
 
     run = output.parent
     manifest = json.loads((run / "run.json").read_text(encoding="utf-8"))
     assert manifest["status"] == "complete"
     assert len(manifest["tegels_zonder_doelcellen"]) == 1
+    assert "beleid" not in manifest["parameters"]["kunstwerkclassificaties"]
+    assert "koppelbeleid" not in manifest["kunstwerkclassificaties"]
     assert manifest["kunstwerkclassificaties"]["geblokkeerde_passages"] == int(
         not conflict
     )
@@ -643,3 +646,18 @@ def test_pcraster_productie_schrijft_classificaties_voor_analyse(
         upstream,
         downstream,
     }
+
+    if not conflict and not own_delivery:
+        manifest["parameters"]["kunstwerkclassificaties"]["beleid"] = (
+            "directe-passages-v1"
+        )
+        manifest_path = run / "run.json"
+        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+        saved_identity = snapshot.stat()
+        monkeypatch.setattr(
+            upstream_classes,
+            "assess",
+            lambda *args: pytest.fail("Een beoordeelde laag is opnieuw gekoppeld."),
+        )
+        assert production.main(store, resume=True, **options) == output
+        assert snapshot.stat().st_mtime_ns == saved_identity.st_mtime_ns

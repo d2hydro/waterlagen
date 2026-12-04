@@ -31,7 +31,6 @@ from waterlagen.afwateringseenheden.classificatiebron import (
 )
 from waterlagen.afwateringseenheden.upstream import goal_paths, resolve_goals
 from waterlagen.afwateringseenheden.upstream_classes import (
-    VerouderdeBasisclassificaties,
     assess,
     basisclassificaties,
     incoming_segments,
@@ -294,19 +293,7 @@ class UpstreamMap:
                 run = CompletedRun(path)
                 objects = structures(run).reset_index(drop=True)
                 objects["object_id"] = objects.index
-                try:
-                    points, blocked = basisclassificaties(run, objects)
-                except VerouderdeBasisclassificaties:
-                    if not self.dialogs.confirm(
-                        "Verouderde koppelingen",
-                        "Deze run openen zonder de oude inlaatkoppelingen?",
-                        detail=(
-                            "Kies daarna bij inlaten en doorlaten ‘Bestand openen’ "
-                            "om het oorspronkelijke GeoPackage opnieuw te koppelen."
-                        ),
-                    ):
-                        return {}
-                    points, blocked = None, set()
+                points, blocked = basisclassificaties(run, objects)
                 self.run, self.objects = run, objects
                 self._remember_run(run.path)
                 self.classes = points if points is not None else self._frame([])
@@ -902,11 +889,12 @@ class UpstreamMap:
             else pd.concat(list(self.goals.values()), ignore_index=True)
         )
         classes = self.classes if not self.classes.empty else None
+        inherit = classes is not None and not self.classes_edited
         arguments = analysis_arguments(
             self.run.path,
             ALL_WEIRS if bulk else directory / GOALS_FILE,
-            directory / BASIS_BESTAND if classes is not None else None,
-            inherit=False,
+            directory / BASIS_BESTAND if classes is not None and not inherit else None,
+            inherit=inherit,
             include_waterways=waterways,
             include_parts=parts,
             qgis_project=qgis_project,

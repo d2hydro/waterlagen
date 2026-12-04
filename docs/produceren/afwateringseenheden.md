@@ -72,7 +72,7 @@ Het gekozen attribuut bepaalt de klasse. Bronopmerkingen dienen als toelichting.
 
 Een stuw heeft een groene driehoekrand. Een gemaal heeft een oranje cirkelrand. Beide symbolen hebben een witte binnenkant. Een rode ring markeert een inlaat. Een groene ring markeert een doorlaat. Een oranje stippelring geeft aan dat de locatie nog niet wordt toegepast.
 
-Bewaar de lijsten onderaan met **Doelen bewaren…** of **Inlaten en doorlaten bewaren…**. Beide knoppen schrijven een GeoPackage. Typ de naam van een doel direct in de lijst. Elke doelrij heeft een eigen prullenbak. Bij het laden bepaalt de analyse de afgaande takken opnieuw voor de gekozen run. Dat geldt ook voor een eerder opgeslagen inlaat met een enkele takkeuze.
+Bewaar de lijsten onderaan met **Doelen bewaren…** of **Inlaten en doorlaten bewaren…**. Beide knoppen schrijven een GeoPackage. Typ de naam van een doel direct in de lijst. Elke doelrij heeft een eigen prullenbak. Bij het openen van een eigen bestand bepaalt de analyse de afgaande takken opnieuw voor de gekozen run.
 
 ### Dezelfde analyse in de terminal uitvoeren
 
@@ -86,7 +86,7 @@ Zonder `--uitvoer` verschijnt het resultaat in de eerstvolgende vrije map onder 
 
 In het voorbeeld worden de inlaten uit de basisrun gebruikt. Voeg `--zonder-inlaten` toe om die inlaten over te slaan. Geef met `--inlaten inlaten-en-doorlaten.gpkg` een eigen GeoPackage op. Standaard wordt de puntenlaag `kunstwerkclassificaties` met het veld `classificatie` gelezen. Bij andere namen geeft u de laag of het veld op, bijvoorbeeld `--inlaten levering.gpkg --classificatielaag kunstwerken --classificatieveld functie`. Het veld bevat `Inlaat`, `Doorlaat` of `Uitlaat`. Zonder vastgelegd kunstwerk-ID wordt het dichtstbijzijnde passende HyDAMO-kunstwerk gekozen. Bij gelijke afstand zonder eenduidige match blijft de koppeling ter beoordeling. Liggen bij een gekoppeld kunstwerk meerdere knooppunten binnen de zoekafstand, dan kiest de berekening het dichtstbijzijnde knooppunt bij de locatie op het kunstwerk. Bij gelijke afstand tussen knooppunten blijft het punt ter beoordeling.
 
-Zijn de inlaatkoppelingen met een eerdere versie van de koppelregels opgeslagen? Open het oorspronkelijke GeoPackage opnieuw via **Bestand openen…** of geef het mee met `--inlaten`. De koppelingen worden opnieuw bepaald op de bestaande afwateringseenheden.
+De basisrun bewaart de beoordeelde koppelingen en eventuele conflicten. Een analyse met de inlaten uit die run gebruikt deze opgeslagen uitkomsten, ook bij oudere runs. Gebruik **Bestand openen…** of geef het oorspronkelijke GeoPackage mee met `--inlaten` als u de koppelingen opnieuw wilt bepalen.
 
 ### Het resultaat in QGIS openen
 
