@@ -220,6 +220,7 @@ def test_inlaatimport_accepteert_punten_in_een_generieke_geometrie_laag(
 def test_qgis_project_is_opt_in_en_behoudt_het_afvoergebied(
     completed_run, tmp_path, monkeypatch, requested, available
 ):
+    monkeypatch.syspath_prepend(str(PROJECT))
     from tools.runscript_maken import upstream_cli
 
     output = tmp_path / "scenario" / "gebied.gpkg"
