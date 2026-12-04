@@ -75,6 +75,14 @@ def test_qgis_project_contains_only_linked_structures_and_quiet_basemaps(tmp_pat
         kunstwerkcode=["108TDE", "108TDE"],
         nen3610id=["nl.wbhcode.38.stuw.108tde", "NL.WBHCODE.12.Stuw.108TDE"],
     )
+    original = tmp_path / "bron-chris.gpkg"
+    _write(
+        original,
+        "Wateraanvoersysteem",
+        [start, end, end],
+        CODE_1=["108TDE", "254B", "TEST"],
+        RIBASIM=["Inlaat", "Inlaat", "Doorlaat"],
+    )
     _write(
         scenario / "inlaten-en-doorlaten.gpkg",
         "kunstwerkclassificaties",
@@ -84,6 +92,7 @@ def test_qgis_project_contains_only_linked_structures_and_quiet_basemaps(tmp_pat
         kunstwerktype=["stuw", "stuw", "stuw"],
         kunstwerkcode=["108TDE", "254B", "TEST"],
         beoordelingsreden=["", "Geen kunstwerk binnen 2,83 m.", ""],
+        bronbestand=[str(original)] * 3,
         bronmelding=["", "", ""],
     )
     waters = base / "watersysteem.gpkg"
@@ -219,6 +228,19 @@ def test_qgis_project_contains_only_linked_structures_and_quiet_basemaps(tmp_pat
     )
     assert review is not None
     assert review.get("checked") == "Qt::Unchecked"
+    layer_list = root.findall("./layer-tree-group/layer-tree-layer")
+    assert layer_list.index(review) == layer_list.index(inlets) + 1
+    original_node = root.find(
+        "./layer-tree-group/layer-tree-layer[@name='Oorspronkelijke levering inlaten en doorlaten']"
+    )
+    assert original_node is not None
+    assert original_node.get("checked") == "Qt::Unchecked"
+    assert layer_list.index(original_node) == layer_list.index(review) + 1
+    assert (
+        original_node.attrib["source"]
+        == "../../../bron-chris.gpkg|layername=Wateraanvoersysteem"
+    )
+
     assert "classificatie = 'Inlaat'" in review.attrib["source"]
     assert "toegepast" in review.attrib["source"]
     review_layer = root.find(

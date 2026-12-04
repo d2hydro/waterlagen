@@ -441,6 +441,7 @@ def _load_applied_inlets(
         style_applied_inlets(result, goals)
         project.addMapLayer(result)
     _load_unapplied_inlets(project, path, result)
+    _load_original_inlet_sources(project, path)
 
 
 def _load_unapplied_inlets(
@@ -491,10 +492,82 @@ def _load_unapplied_inlets(
     _style_structure_markers(layer, inlet=False)
     layer.setDisplayExpression(f"{label} || char(10) || {reason}")
     layer.setMapTipTemplate(f"<b>[% {label} %]</b><br>[% {reason} %]")
-    project.addMapLayer(layer)
-    node = project.layerTreeRoot().findLayer(layer.id())
+    project.addMapLayer(layer, False)
+    root = project.layerTreeRoot()
+    applied_node = root.findLayer(applied.id()) if applied is not None else None
+    parent = applied_node.parent() if applied_node is not None else root
+    index = parent.children().index(applied_node) + 1 if applied_node is not None else 0
+    node = parent.insertLayer(index, layer)
     node.setItemVisibilityChecked(False)
     node.setExpanded(False)
+
+
+def _load_original_inlet_sources(project: QgsProject, path: Path) -> None:
+    choices_path = path.with_name("inlaten-en-doorlaten.gpkg")
+    choices = _optional_layer(choices_path, "kunstwerkclassificaties")
+    if choices is None:
+        return
+    index = choices.fields().indexFromName("bronbestand")
+    if index < 0:
+        return
+
+    sources = []
+    for value in choices.uniqueValues(index):
+        if QgsVariantUtils.isNull(value) or not str(value).strip():
+            continue
+        source = Path(str(value))
+        if not source.is_absolute():
+            source = choices_path.parent / source
+        if (
+            source != choices_path
+            and source.suffix.lower() == ".gpkg"
+            and source.is_file()
+        ):
+            sources.append(source)
+
+    root = project.layerTreeRoot()
+    for source in sorted(set(sources)):
+        try:
+            with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)) as db:
+                tables = db.execute(
+                    "SELECT table_name FROM gpkg_geometry_columns "
+                    "WHERE geometry_type_name IN ('POINT', 'MULTIPOINT', 'GEOMETRY')"
+                ).fetchall()
+            if len(tables) != 1:
+                continue
+            title = "Oorspronkelijke levering inlaten en doorlaten"
+            if len(sources) > 1:
+                title = f"{title} - {source.stem}"
+            layer = _layer(source, tables[0][0], title)
+        except (OSError, sqlite3.Error, ValueError):
+            continue
+
+        symbol = QgsMarkerSymbol.createSimple(
+            {
+                "name": "circle",
+                "color": "74,89,101,255",
+                "outline_color": "255,255,255,255",
+                "outline_width": "0.35",
+                "size": "3",
+            }
+        )
+        symbol.setDataDefinedSize(_property_by_scale(3.0, 1.5))
+        layer.setRenderer(QgsSingleSymbolRenderer(symbol))
+        fields = layer.fields().names()
+        for code in ("kunstwerkcode", "CODE_1", "code"):
+            if code in fields:
+                layer.setDisplayExpression(QgsExpression.quotedColumnRef(code))
+                break
+
+        applied = project.mapLayersByName(_APPLIED_INLETS_TITLE)
+        review = project.mapLayersByName("Inlaten ter controle")
+        neighbours = review or applied
+        node = root.findLayer(neighbours[0].id()) if neighbours else None
+        index = root.children().index(node) + 1 if node is not None else 0
+        project.addMapLayer(layer, False)
+        original = root.insertLayer(index, layer)
+        original.setItemVisibilityChecked(False)
+        original.setExpanded(False)
 
 
 _STRUCTURE_TYPE = """coalesce(nullif(lower(trim("kunstwerktype")), ''), 'punt')"""
