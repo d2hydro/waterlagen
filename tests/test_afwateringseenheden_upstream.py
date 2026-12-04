@@ -583,6 +583,33 @@ def test_even_verre_kunstwerken_vereisen_eenduidige_broncode(completed_run):
     assert rows.loc[1, "nen3610id"] == "A1"
 
 
+def test_getypeerde_inlaat_koppelt_aan_de_dichtstbijzijnde_stuw(completed_run):
+    run = CompletedRun(completed_run)
+    objects = structures(run)
+    stuw = objects.loc[objects.kunstwerktype.eq("stuw")].copy()
+    other = stuw.copy()
+    other["nen3610id"] = "NL.WBHCODE.38.Stuw.2"
+    other["kunstwerkcode"] = "S2"
+    other.geometry = [Point(10.3, 2.5)]
+    objects = pd.concat([objects, other], ignore_index=True)
+    points = gpd.GeoDataFrame(
+        {
+            "classificatie": ["Inlaat", "Inlaat", "Inlaat"],
+            "kunstwerktype": ["stuw", "stuw", "stuw"],
+            "nen3610id": [None, None, "NL.WBHCODE.38.Stuw.2"],
+        },
+        geometry=[Point(9.6, 2.5), Point(9.9, 2.5), Point(9.6, 2.5)],
+        crs=CRS,
+    )
+    decisions, blocked = assess(run, points, objects)
+    assert blocked == {(50, 60)}
+    assert decisions.loc[0, "nen3610id"] == "NL.WBHCODE.38.Stuw.1"
+    assert decisions.loc[0, "koppelstatus"] == "gekoppeld"
+    assert decisions.loc[1, "koppelstatus"] == "te beoordelen"
+    assert "even dicht" in decisions.loc[1, "beoordelingsreden"]
+    assert decisions.loc[2, "nen3610id"] == "NL.WBHCODE.38.Stuw.2"
+
+
 def test_kunstwerk_op_afstand_wordt_verklaard_en_id_blijft_leidend(completed_run):
     run = CompletedRun(completed_run)
     points = gpd.GeoDataFrame(

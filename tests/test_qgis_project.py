@@ -91,9 +91,17 @@ def test_qgis_project_contains_only_linked_structures_and_quiet_basemaps(tmp_pat
         classificatie=["Inlaat", "Inlaat", "Doorlaat"],
         kunstwerktype=["stuw", "stuw", "stuw"],
         kunstwerkcode=["108TDE", "254B", "TEST"],
-        beoordelingsreden=["", "Geen kunstwerk binnen 2,83 m.", ""],
+        beoordelingsreden=["", "", ""],
         bronbestand=[str(original)] * 3,
-        bronmelding=["", "", ""],
+        OBJECT=["Stuw", "Stuw", "Stuw"],
+        CODE_1=["108TDE", "254B", "TEST"],
+        FUNCTIE=["", "", ""],
+        WATERLOOP=["", "", ""],
+        OPMERKING=["", "", ""],
+        ZOMER=["", "", ""],
+        ZOMER_DROOG=["", "", ""],
+        WINTER=["", "", ""],
+        bronmelding=["", "Geen kunstwerk binnen 2,83 m.", ""],
     )
     waters = base / "watersysteem.gpkg"
     culvert = "duikersifonhevel:38.Duikersifonhevel.123"
@@ -248,6 +256,18 @@ def test_qgis_project_contains_only_linked_structures_and_quiet_basemaps(tmp_pat
     )
     assert review_layer is not None
     assert "beoordelingsreden" in ElementTree.tostring(review_layer, encoding="unicode")
+    columns = review_layer.findall("attributetableconfig/columns/column")
+    assert [
+        column.get("name") for column in columns if column.get("hidden") == "0"
+    ] == [
+        "OBJECT",
+        "CODE_1",
+        "controle_beoordelingsreden",
+        "classificatie",
+        "FUNCTIE",
+        "WATERLOOP",
+        "OPMERKING",
+    ]
 
     raster_layers = root.findall("./projectlayers/maplayer[@type='raster']")
     assert {layer.findtext("layername") for layer in raster_layers} == {

@@ -471,6 +471,21 @@ def _load_unapplied_inlets(
     if not layer.setSubsetString(subset) or layer.featureCount() == 0:
         return
 
+    layer.setName("Inlaten ter controle")
+    _style_structure_markers(layer, inlet=False)
+    configure_inlet_review_table(layer)
+    project.addMapLayer(layer, False)
+    root = project.layerTreeRoot()
+    applied_node = root.findLayer(applied.id()) if applied is not None else None
+    parent = applied_node.parent() if applied_node is not None else root
+    index = parent.children().index(applied_node) + 1 if applied_node is not None else 0
+    node = parent.insertLayer(index, layer)
+    node.setItemVisibilityChecked(False)
+    node.setExpanded(False)
+
+
+def configure_inlet_review_table(layer: QgsVectorLayer) -> None:
+    """Zet de brongegevens en één leesbare beoordelingsreden vooraan."""
     names = layer.fields().names()
     codes = [
         f"nullif(trim(\"{field}\"), '')"
@@ -488,18 +503,56 @@ def _load_unapplied_inlets(
         "coalesce(" + ", ".join([*reasons, fallback]) + ")" if reasons else fallback
     )
 
-    layer.setName("Inlaten ter controle")
-    _style_structure_markers(layer, inlet=False)
     layer.setDisplayExpression(f"{label} || char(10) || {reason}")
     layer.setMapTipTemplate(f"<b>[% {label} %]</b><br>[% {reason} %]")
-    project.addMapLayer(layer, False)
-    root = project.layerTreeRoot()
-    applied_node = root.findLayer(applied.id()) if applied is not None else None
-    parent = applied_node.parent() if applied_node is not None else root
-    index = parent.children().index(applied_node) + 1 if applied_node is not None else 0
-    node = parent.insertLayer(index, layer)
-    node.setItemVisibilityChecked(False)
-    node.setExpanded(False)
+
+    display_reason = "controle_beoordelingsreden"
+    index = layer.fields().indexFromName(display_reason)
+    if index < 0:
+        layer.addExpressionField(
+            reason, QgsField(display_reason, QMetaType.Type.QString)
+        )
+    else:
+        layer.updateExpressionField(index, reason)
+
+    table = layer.attributeTableConfig()
+    table.update(layer.fields())
+    columns = table.columns()
+    by_name = {column.name.casefold(): column for column in columns}
+    layout = (
+        (("OBJECT", "kunstwerktype"), "OBJECT", 96),
+        (("CODE", "CODE_1", "bron_kunstwerkcode", "kunstwerkcode"), None, 92),
+        ((display_reason,), "Beoordelingsreden", 450),
+        (("classificatie",), "Classificatie", 110),
+        (("FUNCTIE",), "FUNCTIE", 140),
+        (("WATERLOOP",), "WATERLOOP", 155),
+        (("OPMERKING", "DCOPMERKING"), "OPMERKING", 220),
+    )
+    visible = []
+    shown = set()
+    for alternatives, alias, width in layout:
+        column = next(
+            (
+                by_name[name.casefold()]
+                for name in alternatives
+                if name.casefold() in by_name
+            ),
+            None,
+        )
+        if column is None:
+            continue
+        if alias is not None:
+            layer.setFieldAlias(layer.fields().indexFromName(column.name), alias)
+        column.hidden = False
+        column.width = width
+        visible.append(column)
+        shown.add(column.name)
+
+    hidden = [column for column in columns if column.name not in shown]
+    for column in hidden:
+        column.hidden = True
+    table.setColumns(visible + hidden)
+    layer.setAttributeTableConfig(table)
 
 
 def _load_original_inlet_sources(project: QgsProject, path: Path) -> None:

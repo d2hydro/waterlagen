@@ -18,7 +18,7 @@ from .classificatiebron import (
 )
 from .objects import read_puntobjecten
 from .upstream_network import CompletedRun
-from .upstream_source_check import nearest_reference
+from .upstream_source_check import closest_structures, nearest_reference
 
 
 def structures(run: CompletedRun) -> gpd.GeoDataFrame:
@@ -253,6 +253,11 @@ def assess(
                     selected = reference
         if selected and source == "HyDAMO":
             near = local_objects.loc[local_objects.nen3610id.eq(selected.identifier)]
+        elif len(near) > 1 and not (
+            source or ambiguous or _confirmed(row, "bevestigd")
+        ):
+            near = closest_structures(near, row.geometry)
+            ambiguous = len(near) > 1
         identified = (
             len(near) == 1
             and not ambiguous

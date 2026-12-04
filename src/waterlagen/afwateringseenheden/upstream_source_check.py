@@ -166,6 +166,14 @@ class StructureReference:
     ambiguous: bool = False
 
 
+def closest_structures(
+    records: gpd.GeoDataFrame, point: BaseGeometry
+) -> gpd.GeoDataFrame:
+    """Return all structures at the minimum distance, within coordinate precision."""
+    distances = records.distance(point)
+    return records.loc[distances.le(distances.min() + 1e-8)]
+
+
 def nearest_reference(
     run,
     point,
@@ -204,8 +212,7 @@ def nearest_reference(
             same_kind = records.loc[records["type"].eq(hydamo_kind)]
             if not same_kind.empty:
                 records = same_kind
-        distances = records.distance(point)
-        closest = records.loc[distances.le(distances.min() + 1e-8)]
+        closest = closest_structures(records, point)
         if source_code and source == "HyDAMO" and len(closest) > 1:
             same_code = closest.loc[
                 closest.code.astype("string").str.casefold().eq(source_code.casefold())
