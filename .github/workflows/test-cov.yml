@@ -24,7 +24,7 @@ jobs:
     env:
       COVERAGE_FILE: coverage-data/.coverage.${{ matrix.group }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - name: Set up Pixi
         uses: prefix-dev/setup-pixi@v0.9.6
@@ -49,7 +49,7 @@ jobs:
 
       - name: Save coverage data
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: coverage-${{ matrix.group }}
           path: coverage-data/
@@ -58,7 +58,7 @@ jobs:
 
       - name: Save test timings and resource usage
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: test-results-${{ matrix.group }}
           path: test-results/
@@ -69,7 +69,7 @@ jobs:
     if: ${{ always() && needs.tests.result != 'skipped' }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - name: Set up Pixi
         uses: prefix-dev/setup-pixi@v0.9.6
@@ -79,7 +79,7 @@ jobs:
           cache: true
 
       - name: Download coverage data
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           pattern: coverage-*
           path: coverage-data
@@ -100,7 +100,7 @@ jobs:
           exit 1
 
       - name: Upload coverage to Codecov
-        uses: codecov/codecov-action@v5
+        uses: codecov/codecov-action@v6
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: coverage.xml
