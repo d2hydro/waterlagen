@@ -88,13 +88,22 @@ In het voorbeeld worden de inlaten uit de basisrun gebruikt. Voeg `--zonder-inla
 
 ### Het resultaat in QGIS openen
 
+Vink in de Runmaker onder **Uitvoer** de optie **QGIS-project maken** aan, of voeg `--qgis-project` toe aan `pixi run bovenstrooms`. Met een bruikbare QGIS-installatie verschijnt `afvoergebied.qgz` naast de GeoPackages. Als QGIS het project niet kan maken, staat de reden in `analyse.log` en blijven de GeoPackages beschikbaar.
+
+Open in QGIS de groep **Bovenstrooms afvoergebied**. Selecteer **Afwateringsdoelen**, activeer **Toon afvoergebied** via **Feature Action** en klik op een doel. Het bijbehorende vlak verschijnt in dezelfde groep met de doelcode in de laagnaam. Vink **Afwateringseenheden (hele gebied)** aan om de basiskaart uit `afwateringseenheden.gpkg` achter het resultaat te zien. Houd bij overdracht de mappenstructuur van de basisrun en het scenario aan. De kaart verwijst naar `afwateringseenheden.gpkg` in de basisrun en naar `afvoergebied.gpkg` en `modelwaterlopen.gpkg` naast het project. De modelwaterlopen bevatten de bron, code en segment-ID. Bij inzoomen tonen pijlen de richting die het model gebruikt, van het begin naar het eind van elk segment. Een zachtoranje achtergrondcirkel rond het vaste kunstwerksymbool markeert een afwateringsdoel. Een blauwe ring geeft een toegepaste inlaat aan. Een kunstwerk met beide rollen krijgt de zachtoranje achtergrond en de blauwe ring. Zet **Kunstwerken in het model** aan om stuwen, gemalen en duikers met een netwerkkoppeling te zien. De laag staat in `modelwaterlopen.gpkg` met type, code, bron-ID en bron. Bij uitzoomen worden de symbolen kleiner. Toegepaste inlaten staan boven de andere punten en blijven herkenbaar aan hun blauwe ring. Gemalen en stuwen staan boven de kleinere, lichtere duikers. Zet onder **Achtergrondkaarten** OpenStreetMap of de PDOK-luchtfoto aan. Beide achtergronden hebben 65% dekking. De rasterpunten zijn apart te openen uit `controle.gpkg`.
+
+Zet **Inlaten ter controle** aan om opgegeven inlaten te zien die geen passage hebben afgesloten. Bekijk bij een punt de reden via **Kaarttips** of in de attributentabel. De punten en redenen komen uit `inlaten-en-doorlaten.gpkg` van het scenario.
+
 | Laag | Betekenis |
 | --- | --- |
-| `afvoergebied` | Potentieel bovenstrooms afvoergebied per `doel_id`. |
+| `afvoergebied` | Potentieel bovenstrooms afvoergebied per doel, met kunstwerkcode en HyDAMO-ID als het doel een kunstwerk is. |
+| `doelen` | Gekozen doelpunten met dezelfde kenmerken en `doel_id` als het bijbehorende vlak. |
+| `toegepaste_inlaten` | Inlaten die in het scenario een of meer doorgangen sluiten. |
 | `waterlopen` | Waterloopdelen die via een toegestane route aan het doel bijdragen. |
 | `bijdragen` | De deelvlakken met hun bronsegment bij `--met-deelvlakken`. |
-| `doelcellen` | Cellen waarmee de berekening het doel begrenst. |
 | `dekkingsgrens` | Locaties waar een bijdragende route de beschikbare dekking raakt. Controleer daar of het gebied mogelijk onvolledig is. |
+
+Filter de laag `afvoergebied` in QGIS op `"kunstwerkcode" = '108TDE'` om het vlak van die stuw te bekijken. In `controle.gpkg` toont `rasterpunten_bij_doelen` de rastercelmiddens die voor de doelen zijn gebruikt. De invoerkeuzes voor alle kunstwerken staan in `inlaten-en-doorlaten.gpkg`.
 
 <span id="signaalkaart-beoordelen"></span>
 

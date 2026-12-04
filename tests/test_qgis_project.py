@@ -1,0 +1,238 @@
+"""Controleer het QGIS-project met een lokale PyQGIS-installatie."""
+
+import os
+import sqlite3
+import subprocess
+from contextlib import closing
+from pathlib import Path
+from xml.etree import ElementTree
+from zipfile import ZipFile
+
+import geopandas as gpd
+import pytest
+from shapely.geometry import LineString, Point, box
+
+from tools.runscript_maken.qgis_project import _qgis_command, create_qgis_project
+from waterlagen._geopandas import read_file
+
+
+def _write(path: Path, name: str, geometry: list, **columns: list) -> None:
+    gpd.GeoDataFrame(columns, geometry=geometry, crs="EPSG:28992").to_file(
+        path, layer=name, driver="GPKG", index=False
+    )
+
+
+def test_qgis_project_contains_only_linked_structures_and_quiet_basemaps(tmp_path):
+    env = os.environ.copy()
+    try:
+        command = _qgis_command(env)
+    except RuntimeError as error:
+        pytest.skip(str(error))
+    pyqgis = subprocess.run(
+        command,
+        input=b"from qgis.core import Qgis, QgsApplication\nfrom qgis.PyQt.QtCore import QMetaType\n",
+        env=env,
+        cwd=tmp_path,
+        capture_output=True,
+        check=False,
+        timeout=15,
+    )
+    if pyqgis.returncode:
+        pytest.skip("Geen bruikbare lokale PyQGIS-installatie.")
+
+    start = Point(175_000, 410_000)
+    end = Point(175_020, 410_000)
+    line = LineString([start, end])
+    base = tmp_path / "basis"
+    scenario = base / "bovenstrooms" / "test"
+    scenario.mkdir(parents=True)
+    source = scenario / "afvoergebied.gpkg"
+    _write(
+        source,
+        "doelen",
+        [start],
+        doel_id=["1"],
+        kunstwerkcode=["108TDE"],
+        nen3610id=["NL.WBHCODE.38.Stuw.108TDE"],
+        kunstwerktype=["stuw"],
+        naam=["Stuw 108TDE"],
+    )
+    _write(
+        source, "afvoergebied", [box(174_990, 409_990, 175_010, 410_010)], doel_id=["1"]
+    )
+    _write(
+        base / "afwateringseenheden.gpkg",
+        "afvoergebiedaanvoergebied",
+        [box(174_970, 409_970, 175_035, 410_020)],
+        segment_id=[1],
+    )
+    _write(
+        source,
+        "toegepaste_inlaten",
+        [start, end],
+        kunstwerktype=["stuw", "stuw"],
+        punt_id=["toegepast", "ander"],
+        kunstwerkcode=["108TDE", "108TDE"],
+        nen3610id=["nl.wbhcode.38.stuw.108tde", "NL.WBHCODE.12.Stuw.108TDE"],
+    )
+    _write(
+        scenario / "inlaten-en-doorlaten.gpkg",
+        "kunstwerkclassificaties",
+        [start, end, end],
+        punt_id=["toegepast", "twijfel", "open"],
+        classificatie=["Inlaat", "Inlaat", "Doorlaat"],
+        kunstwerktype=["stuw", "stuw", "stuw"],
+        kunstwerkcode=["108TDE", "254B", "TEST"],
+        beoordelingsreden=["", "Geen kunstwerk binnen 2,83 m.", ""],
+        bronmelding=["", "", ""],
+    )
+    waters = base / "watersysteem.gpkg"
+    culvert = "duikersifonhevel:38.Duikersifonhevel.123"
+    _write(
+        waters,
+        "hydroobject_segment",
+        [line],
+        segment_id=[1],
+        duiker_ids=['["' + culvert + '"]'],
+        aansluit_duiker_ids=['["bgt:456"]'],
+    )
+    stuw = "stuw:38.Stuw.108TDE"
+    gemaal = "gemaal:38.Gemaal.01"
+    _write(
+        waters,
+        "hydroobject_verbinding",
+        [start, start, end, end],
+        kunstwerk_bron_id=[stuw, stuw, gemaal, None],
+        kunstwerk_code=["108TDE", "108TDE", "01", None],
+        objecttype=["stuw", "stuw", "gemaal", None],
+    )
+    _write(
+        base / "brandlagen.gpkg",
+        "hydamo_duikers",
+        [line],
+        bron_id=[culvert],
+        code=["123"],
+    )
+    control = base / "controle.gpkg"
+    _write(
+        control,
+        "duikers_waternet",
+        [line, line, line],
+        bron_id=[culvert, "bgt:456", "los"],
+        bron=["hydamo", "bgt", "hydamo"],
+    )
+    with closing(sqlite3.connect(scenario / "controle.gpkg")) as db, db:
+        db.execute("CREATE TABLE scenario (basisrun TEXT NOT NULL)")
+        db.execute("INSERT INTO scenario VALUES (?)", (str(base),))
+
+    project = create_qgis_project(source)
+    model = scenario / "modelwaterlopen.gpkg"
+    structures = read_file(model, layer="kunstwerken").set_index("bron_id")
+    assert set(structures.index) == {stuw, gemaal, culvert, "bgt:456"}
+    assert structures.index.is_unique
+    assert structures.loc[stuw, "geometry"].equals(start)
+    assert structures.loc[culvert, "geometry"].equals(
+        line.interpolate(0.5, normalized=True)
+    )
+    assert structures.loc[culvert, "kunstwerkcode"] == "123"
+    assert structures.loc["bgt:456", "bron"] == "BGT"
+    assert read_file(model, layer="modelwaterlopen").segment_id.tolist() == [1]
+
+    with ZipFile(project) as archive:
+        (qgs,) = (name for name in archive.namelist() if name.endswith(".qgs"))
+        root = ElementTree.fromstring(archive.read(qgs))
+    node = root.find(".//layer-tree-layer[@name='Kunstwerken in het model']")
+    assert node is not None
+    assert node.get("checked") == "Qt::Unchecked"
+    group = root.find(".//layer-tree-group[@name='Bovenstrooms afvoergebied']")
+    assert group is not None
+    assert [item.get("name") for item in group.findall("layer-tree-layer")] == [
+        "Afwateringsdoelen",
+        "Afvoergebied bij gekozen doel",
+    ]
+    units = root.find(
+        "./layer-tree-group/layer-tree-layer[@name='Afwateringseenheden (hele gebied)']"
+    )
+    assert units is not None
+    assert units.get("checked") == "Qt::Unchecked"
+    assert (
+        units.get("source")
+        == "../../afwateringseenheden.gpkg|layername=afvoergebiedaanvoergebied"
+    )
+
+    root_order = root.find("./layer-tree-group/custom-order")
+    assert root_order is not None
+    assert root_order.get("enabled") == "1"
+    order = [item.text for item in root_order.findall("item")]
+    inlets = root.find(
+        "./layer-tree-group/layer-tree-layer[@name='Toegepaste inlaten']"
+    )
+    assert inlets is not None
+    assert order[0] == inlets.get("id")
+    goal_node = group.find("./layer-tree-layer[@name='Afwateringsdoelen']")
+    assert goal_node is not None
+    assert order[1] == goal_node.get("id")
+    inlet_renderer = root.find(
+        "./projectlayers/maplayer[layername='Toegepaste inlaten']/renderer-v2"
+    )
+    assert inlet_renderer is not None
+    assert [
+        category.get("label")
+        for category in inlet_renderer.findall("categories/category")
+    ] == ["Stuw · ook afwateringsdoel", "Stuw"]
+    assert "nl.wbhcode.38.stuw.108tde" in inlet_renderer.attrib["attr"]
+    assert "nl.wbhcode.12.stuw.108tde" not in inlet_renderer.attrib["attr"]
+    model_renderer = root.find(
+        "./projectlayers/maplayer[layername='Kunstwerken in het model']/renderer-v2"
+    )
+    assert model_renderer is not None
+    assert [
+        category.get("label")
+        for category in model_renderer.findall("categories/category")
+    ] == ["Gemaal", "Stuw", "Duiker/sifon/hevel"]
+    area = group.find("./layer-tree-layer[@name='Afvoergebied bij gekozen doel']")
+    waterways = root.find(
+        "./layer-tree-group/layer-tree-layer[@name='Waterlopen in het model']"
+    )
+    assert area is not None and waterways is not None
+    assert (
+        order.index(waterways.get("id"))
+        < order.index(area.get("id"))
+        < order.index(units.get("id"))
+    )
+    for title in (
+        "Afwateringsdoelen",
+        "Kunstwerken in het model",
+        "Toegepaste inlaten",
+    ):
+        markers = root.find(
+            f"./projectlayers/maplayer[layername='{title}']/renderer-v2/symbols"
+        )
+        assert markers is not None
+        for symbol in markers.findall("symbol"):
+            scale = symbol.find(
+                ".//data_defined_properties//Option[@name='size']/Option[@name='expression']"
+            )
+            assert scale is not None and "@map_scale" in scale.attrib["value"]
+    review = root.find(
+        "./layer-tree-group/layer-tree-layer[@name='Inlaten ter controle']"
+    )
+    assert review is not None
+    assert review.get("checked") == "Qt::Unchecked"
+    assert "classificatie = 'Inlaat'" in review.attrib["source"]
+    assert "toegepast" in review.attrib["source"]
+    review_layer = root.find(
+        "./projectlayers/maplayer[layername='Inlaten ter controle']"
+    )
+    assert review_layer is not None
+    assert "beoordelingsreden" in ElementTree.tostring(review_layer, encoding="unicode")
+
+    raster_layers = root.findall("./projectlayers/maplayer[@type='raster']")
+    assert {layer.findtext("layername") for layer in raster_layers} == {
+        "OpenStreetMap",
+        "PDOK-luchtfoto",
+    }
+    for raster in raster_layers:
+        renderer = raster.find(".//rasterrenderer")
+        assert renderer is not None
+        assert float(renderer.attrib["opacity"]) == pytest.approx(0.65)

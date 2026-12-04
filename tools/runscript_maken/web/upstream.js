@@ -1425,7 +1425,7 @@ resultWeirPicker.onchange = () => execute(async () => {
 });
 
 function renderResultPanel() {
-  const { groups, classes, allWeirs } = analysisArea;
+  const { groups, allWeirs } = analysisArea;
   get("result-title").textContent = analysisArea.title || "Resultaat voor";
   get("result-edit").hidden = !analysisArea.canEdit || !analysisArea.scenario;
   resultWeirPicker.hidden = !allWeirs;
@@ -1466,21 +1466,17 @@ function renderResultPanel() {
     : "Gebruikte inlaten onbekend";
   const list = get("result-classes");
   list.replaceChildren();
-  if (!classes.length) {
-    create("small", analysisArea.inputsKnown ? "Geen inlaten of doorlaten opgeslagen." : "Dit bestand bevat alleen de gebieden.", list);
+  if (!applied.length) {
+    create("small", analysisArea.inputsKnown ? "Geen inlaten toegepast." : "Dit bestand bevat alleen de gebieden.", list);
   }
-  for (const point of [...applied, ...classes.filter(point => !isAppliedInlet(point))]) {
-    const p = point.properties;
+  for (const { properties: p } of applied) {
     const name = [structureSymbol(p).label, p.kunstwerkcode || p.naam].filter(Boolean).join(" ");
     const row = create("div", "", list);
     row.className = "result-row";
-    if (isAppliedInlet(point)) {
-      const dot = create("span", "", row);
-      dot.className = "result-dot result-inlet";
-    }
+    const dot = create("span", "", row);
+    dot.className = "result-dot result-inlet";
     const label = create("span", name, row);
     label.title = p.beoordelingsreden || p.bronmelding || name;
-    create("small", (p.classificatie || "Geen klasse") + (p.koppelstatus === "gekoppeld" ? " · toegepast" : " · niet toegepast"), row);
   }
 }
 
@@ -1695,7 +1691,10 @@ function watchAnalysis(id) {
         const message = result.allWeirs
           ? "Analyse klaar. Kies een stuw om het afvoergebied te zien."
           : "Analyse klaar. Het afvoergebied staat op de kaart.";
-        status(hasResultArea(result) ? message : "Analyse klaar. Er is geen afvoergebied gevonden.");
+        const projectStatus = result.qgisCreated === true
+          ? " QGIS-project opgeslagen in de scenariomap."
+          : result.qgisCreated === false ? " QGIS-project overgeslagen. Zie analyse.log." : "";
+        status((hasResultArea(result) ? message : "Analyse klaar. Er is geen afvoergebied gevonden.") + projectStatus);
       } else {
         status("Analyse klaar. Resultaat opgeslagen in " + result.path);
       }
@@ -1758,7 +1757,8 @@ async function openScenarioDialog(start, weirs) {
   scenarioName.value = suggested.name;
   get("scenario-waterways").checked = Boolean(suggested.includeWaterways);
   get("scenario-parts").checked = Boolean(suggested.includeParts);
-  get("scenario-output-options").open = Boolean(suggested.includeWaterways || suggested.includeParts);
+  get("scenario-qgis").checked = Boolean(suggested.qgisProject);
+  get("scenario-output-options").open = Boolean(suggested.includeWaterways || suggested.includeParts || suggested.qgisProject);
   scenarioDialog.showModal();
   scenarioName.select();
   await previewScenario();
@@ -1788,11 +1788,12 @@ get("scenario-form").onsubmit = event => {
     try {
       const includeWaterways = get("scenario-waterways").checked;
       const includeParts = get("scenario-parts").checked;
+      const qgisProject = get("scenario-qgis").checked;
       const result = await api("scenario-save", {
         name, root: state.root, start: state.start, all_weirs: Boolean(state.weirs),
-        include_waterways: includeWaterways, include_parts: includeParts,
+        include_waterways: includeWaterways, include_parts: includeParts, qgis_project: qgisProject,
       });
-      if (!state.weirs) setScenario({ name, root: state.root, edition: result.edition, includeWaterways, includeParts });
+      if (!state.weirs) setScenario({ name, root: state.root, edition: result.edition, includeWaterways, includeParts, qgisProject });
       scenarioDialog.close();
       get("command").textContent = result.command;
       get("command").hidden = false;

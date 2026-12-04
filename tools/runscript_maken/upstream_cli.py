@@ -33,6 +33,7 @@ from waterlagen.afwateringseenheden.upstream_scenario import (
     write_control,
 )
 
+from .qgis_project import create_qgis_project
 from .script import format_command
 from .upstream_files import analysis_arguments, save_scenario_files, scenario_script
 
@@ -89,6 +90,11 @@ def _parser() -> argparse.ArgumentParser:
         "--met-deelvlakken",
         action="store_true",
         help="Bewaar ook de bijdragende deelvlakken",
+    )
+    parser.add_argument(
+        "--qgis-project",
+        action="store_true",
+        help="Maak ook een klikbaar QGIS-project met de aanwezige QGIS-installatie",
     )
     return parser
 
@@ -191,7 +197,9 @@ def _run(args: argparse.Namespace) -> Path:
             all_weirs=all_weirs,
         )
         metadata.update(
-            met_waterlopen=args.met_waterlopen, met_deelvlakken=args.met_deelvlakken
+            met_waterlopen=args.met_waterlopen,
+            met_deelvlakken=args.met_deelvlakken,
+            qgis_project=args.qgis_project,
         )
         if goals.empty:
             if info is None:
@@ -209,13 +217,14 @@ def _run(args: argparse.Namespace) -> Path:
             inherit=not args.zonder_inlaten and args.inlaten is None,
             include_waterways=args.met_waterlopen,
             include_parts=args.met_deelvlakken,
+            qgis_project=args.qgis_project,
         )
         project = Path(__file__).resolve().parents[2]
         script = scenario_script(
             format_command([*replay, "--uitvoer", output]), project, goals, excluded
         )
         save_scenario_files(output.parent, script, goals, points, metadata, excluded)
-        return calculate_areas(
+        result = calculate_areas(
             run,
             goals,
             points,
@@ -224,7 +233,17 @@ def _run(args: argparse.Namespace) -> Path:
             include_waterways=args.met_waterlopen,
             include_parts=args.met_deelvlakken,
             started=started,
+            scenario_result=True,
         )
+        if args.qgis_project:
+            logger.info("Maak QGIS-project.")
+            try:
+                qgis_file = create_qgis_project(result)
+            except (OSError, RuntimeError) as error:
+                logger.warning("QGIS-project niet gemaakt: %s", error)
+            else:
+                logger.info("QGIS-project: %s", qgis_file)
+        return result
 
 
 def cli() -> None:

@@ -1,5 +1,6 @@
 """Calculate potential upstream drainage areas on an existing production."""
 
+import json
 import os
 from collections import deque
 from dataclasses import dataclass
@@ -25,6 +26,7 @@ from .classificatiebron import CLASS_LAYER, lees_classificaties
 from .upstream_classes import assess, basisclassificaties, incoming_segments, structures
 from .upstream_network import CompletedRun, DrainageNetwork
 from .upstream_raster import NoTargetCell, RunGrid
+from .upstream_scenario import APPLIED_INLETS_LAYER, GOAL_SOURCE_IDS, raster_goal_points
 
 logger = get_logger(__name__)
 _MIN_REUSABLE_SEGMENTS = 128
@@ -52,18 +54,22 @@ def resolve_goals(run: CompletedRun, goals: gpd.GeoDataFrame) -> gpd.GeoDataFram
                 )
             click = row.geometry
             segment = row.get("segment_id")
+            nen_id = row.get("nen3610id")
+            code = row.get("kunstwerkcode")
             whole = str(row.get("heel_segment", "")).lower() in {"true", "1", "1.0"}
             if pd.notna(segment):
                 ids = [int(segment)]
                 if click is None or click.is_empty:
                     whole = True
-            elif pd.notna(row.get("nen3610id")):
+            elif pd.notna(nen_id):
                 if objects is None:
                     objects = structures(run)
-                matches = objects[objects.nen3610id.eq(row.nen3610id)]
+                matches = objects.loc[objects.nen3610id.eq(nen_id)]
                 if len(matches) != 1:
                     raise ValueError(f"{goal}: geen eenduidig HyDAMO-object.")
                 obj = matches.iloc[0]
+                if pd.isna(code) or not code:
+                    code = obj.kunstwerkcode
                 ids = incoming_segments(run, obj)
                 if not ids:
                     raise ValueError(
@@ -98,9 +104,9 @@ def resolve_goals(run: CompletedRun, goals: gpd.GeoDataFrame) -> gpd.GeoDataFram
                         raise
                     if objects is None:
                         objects = structures(run)
-                    obj = objects.loc[objects.nen3610id.eq(row.nen3610id)]
-                    if len(obj) != 1 or identifier not in incoming_segments(
-                        run, obj.iloc[0]
+                    candidates = objects.loc[objects.nen3610id.eq(row.nen3610id)]
+                    if len(candidates) != 1 or identifier not in incoming_segments(
+                        run, candidates.iloc[0]
                     ):
                         raise
                     cell = None
@@ -115,6 +121,8 @@ def resolve_goals(run: CompletedRun, goals: gpd.GeoDataFrame) -> gpd.GeoDataFram
                     {
                         **row.to_dict(),
                         "naam": row.naam if pd.notna(row.get("naam")) else str(goal),
+                        "kunstwerkcode": code,
+                        "nen3610id": nen_id,
                         "segment_id": identifier,
                         "heel_segment": whole,
                         "cel_x": cell.x if cell else None,
@@ -129,6 +137,8 @@ def resolve_goals(run: CompletedRun, goals: gpd.GeoDataFrame) -> gpd.GeoDataFram
                     }
                 )
     result = gpd.GeoDataFrame(records, crs=run.network.crs)
+    for field in GOAL_SOURCE_IDS:
+        result[field] = result[field].astype("string")
     if result.duplicated(["doel_id", "segment_id"]).any():
         raise ValueError("Dubbel doelsegment binnen dezelfde doel_id.")
     return result
@@ -242,6 +252,7 @@ def _result(
     area_cache: _WholeAreaCache | None = None,
     include_waterways: bool = True,
     include_parts: bool = True,
+    include_raster_points: bool = True,
 ) -> dict:
     goal = group.doel_id.iloc[0]
     selected, limits = goal_paths(run.network, group, blocked)
@@ -291,16 +302,18 @@ def _result(
     area = gpd.GeoDataFrame(
         {"status": [status]}, geometry=[outline], crs=run.network.crs
     )
-    cells = group.dropna(subset=["cel_x", "cel_y"]).copy()
-    cells = cells.set_geometry(
-        gpd.points_from_xy(cells.cel_x, cells.cel_y, crs=group.crs)
-    )
+    for field in GOAL_SOURCE_IDS:
+        values = group[field].dropna().unique()
+        area[field] = pd.array(
+            [values[0] if len(values) == 1 else None], dtype="string"
+        )
     frames = {"afvoergebied": area}
     if include_waterways:
         frames["waterlopen"] = lines
     if include_parts:
         frames["bijdragen"] = parts
-    frames["doelcellen"] = cells
+    if include_raster_points:
+        frames["doelcellen"] = raster_goal_points(group)
     if locations:
         frames["dekkingsgrens"] = gpd.GeoDataFrame(
             locations, geometry="geometry", crs=group.crs
@@ -427,8 +440,9 @@ def calculate_areas(
     include_waterways: bool = False,
     include_parts: bool = False,
     started: float | None = None,
+    scenario_result: bool = False,
 ) -> Path:
-    """Bereken de afvoergebieden voor doelen die al aan deze basisrun zijn gekoppeld."""
+    """Bereken afvoergebieden en gebruik bij scenario-uitvoer de aparte controlekaart."""
     if output.suffix.lower() != ".gpkg" or output.exists():
         raise ValueError(f"Kies een nieuw uitvoer-GeoPackage: {output}")
     if started is None:
@@ -445,10 +459,22 @@ def calculate_areas(
     output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=output.parent) as temp, RunGrid(run) as grid:
         target = Path(temp) / "analyse.gpkg"
-        # Save the original clicks, resolved network choices and effective classifications.
         goals.to_file(target, layer="doelen", index=False)
-        if points is not None:
-            points.to_file(target, layer="kunstwerkclassificaties", index=False)
+        if points is not None and not scenario_result:
+            points.to_file(target, layer=CLASS_LAYER, index=False)
+        if points is not None and scenario_result and not points.empty:
+            inlets = points.loc[
+                points.classificatie.eq("Inlaat") & points.koppelstatus.eq("gekoppeld")
+            ]
+            applied = inlets.passages.map(
+                lambda passages: any(
+                    tuple(edge) in blocked for edge in json.loads(passages)
+                )
+            ).astype(bool)
+            if applied.any():
+                inlets.loc[applied].to_file(
+                    target, layer=APPLIED_INLETS_LAYER, index=False
+                )
         pending: dict[str, list[gpd.GeoDataFrame]] = {}
         created = set()
         groups = goals.groupby("doel_id", sort=False)
@@ -471,6 +497,7 @@ def calculate_areas(
                 area_cache=area_cache,
                 include_waterways=include_waterways,
                 include_parts=include_parts,
+                include_raster_points=not scenario_result,
             )
             for name, frame in result.items():
                 pending.setdefault(name, []).append(frame)

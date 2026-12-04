@@ -38,6 +38,7 @@ from waterlagen.afwateringseenheden.upstream_classes import (
 )
 from waterlagen.afwateringseenheden.upstream_network import CompletedRun
 from waterlagen.afwateringseenheden.upstream_scenario import (
+    APPLIED_INLETS_LAYER,
     ALL_WEIRS,
     AREA_FILE,
     GOALS_FILE,
@@ -699,6 +700,8 @@ class UpstreamMap:
             reference["includeWaterways"] = True
         if info.get("met_deelvlakken"):
             reference["includeParts"] = True
+        if info.get("qgis_project"):
+            reference["qgisProject"] = True
         return reference
 
     def _open_scenario(self, values: dict) -> dict:
@@ -756,11 +759,18 @@ class UpstreamMap:
     def _edit_result_scenario(self, values: dict) -> dict:
         path = Path(values["path"])
         layers = {name for name, _ in pyogrio.list_layers(path)}
-        return {
-            "loaded": self._load_scenario_inputs(
-                path, path if CLASS_LAYER in layers else None
-            )
-        }
+        classes = path if CLASS_LAYER in layers else None
+        if classes is None:
+            info = read_scenario(path.parent)
+            if info is not None and scenario_output(path.parent, info) == path:
+                source = path.with_name(BASIS_BESTAND)
+                if info.get("inlatenbestand", source.is_file()):
+                    if not source.is_file():
+                        raise ValueError(
+                            f"Het scenariobestand {BASIS_BESTAND} ontbreekt."
+                        )
+                    classes = source
+        return {"loaded": self._load_scenario_inputs(path, classes)}
 
     def _load_scenario_inputs(
         self, goals_path: Path, classes_path: Path | None
@@ -808,6 +818,7 @@ class UpstreamMap:
             raise ValueError("Wacht tot de huidige analyse klaar is.")
         waterways = bool(values.get("include_waterways"))
         parts = bool(values.get("include_parts"))
+        qgis_project = bool(values.get("qgis_project"))
         preview = reserve_scenario(self._scenario_root(values), values.get("name"))
         directory = Path(preview["path"])
         path = directory / SCRIPT_FILE
@@ -819,7 +830,9 @@ class UpstreamMap:
             edition=preview["edition"],
             all_weirs=bulk,
         )
-        metadata.update(met_waterlopen=waterways, met_deelvlakken=parts)
+        metadata.update(
+            met_waterlopen=waterways, met_deelvlakken=parts, qgis_project=qgis_project
+        )
         goals = (
             batch.goals
             if batch is not None
@@ -833,12 +846,20 @@ class UpstreamMap:
             inherit=False,
             include_waterways=waterways,
             include_parts=parts,
+            qgis_project=qgis_project,
         )
         command = format_command([*arguments, "--uitvoer", output])
         excluded = batch.excluded if batch is not None else None
         script = scenario_script(command, self.project, goals, excluded)
         try:
-            save_scenario_files(directory, script, goals, classes, metadata, excluded)
+            save_scenario_files(
+                directory,
+                script,
+                goals,
+                classes,
+                metadata,
+                excluded,
+            )
         except (OSError, ValueError, RuntimeError):
             with suppress(OSError):
                 directory.rmdir()
@@ -886,7 +907,10 @@ class UpstreamMap:
             raise ValueError(
                 "Het afvoergebied is berekend maar het resultaatbestand ontbreekt."
             )
-        return {"state": "complete", **self._analysis_map(analysis.output)}
+        data = {"state": "complete", **self._analysis_map(analysis.output)}
+        if (data.get("scenario") or {}).get("qgisProject"):
+            data["qgisCreated"] = analysis.output.with_suffix(".qgz").is_file()
+        return data
 
     def _open_analysis(self, values: dict) -> dict:
         path = self.dialogs.open("Berekend afvoergebied openen", "*.gpkg")
@@ -954,8 +978,11 @@ class UpstreamMap:
             pass
 
         classes = []
-        if CLASS_LAYER in layers:
-            points = self._read_layer(path, CLASS_LAYER)
+        inlet_layer = (
+            APPLIED_INLETS_LAYER if APPLIED_INLETS_LAYER in layers else CLASS_LAYER
+        )
+        if inlet_layer in layers:
+            points = self._read_layer(path, inlet_layer)
             classes = _map_layer(points, CLASS_FIELDS)
         area_data = (
             {"areas": [], "bounds": self.run.network.segments.total_bounds.tolist()}
@@ -971,5 +998,5 @@ class UpstreamMap:
             "title": title,
             "scenario": scenario,
             "canEdit": can_edit,
-            "inputsKnown": CLASS_LAYER in layers or "doelen" in layers,
+            "inputsKnown": inlet_layer in layers or "doelen" in layers,
         }

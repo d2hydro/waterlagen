@@ -54,8 +54,14 @@ def test_bovenstrooms_alle_stuwen_bewaart_scenario(completed_run, details, expec
     directory = completed_run / "bovenstrooms" / "scenario-1"
     output = directory / "afvoergebied.gpkg"
     layers = set(gpd.list_layers(output)["name"])
-    assert {"afvoergebied", "doelen", "doelcellen"} <= layers
-    assert layers.intersection({"waterlopen", "bijdragen"}) == expected
+    assert layers - {"dekkingsgrens"} == {"afvoergebied", "doelen"} | expected
+    for layer in ("afvoergebied", "doelen"):
+        features = gpd.read_file(output, layer=layer)
+        assert features.kunstwerkcode.tolist() == ["S1"]
+        assert features.nen3610id.tolist() == ["NL.WBHCODE.38.Stuw.1"]
+    cells = gpd.read_file(directory / CONTROL_FILE, layer="rasterpunten_bij_doelen")
+    assert cells.kunstwerkcode.tolist() == ["S1"]
+    assert cells.geometry.tolist() == [Point(9.5, 2.5)]
     assert gpd.read_file(directory / "doelen.gpkg", layer="doelen").naam.tolist() == [
         "S1"
     ]
@@ -205,6 +211,51 @@ def test_inlaatimport_accepteert_punten_in_een_generieke_geometrie_laag(
 
     assert points.geom_type.tolist() == ["Point"]
     assert blocked == {(50, 60)}
+
+
+@pytest.mark.parametrize(
+    ("requested", "available"),
+    [(False, False), (True, False), (True, True)],
+)
+def test_qgis_project_is_opt_in_en_behoudt_het_afvoergebied(
+    completed_run, tmp_path, monkeypatch, requested, available
+):
+    from tools.runscript_maken import upstream_cli
+
+    output = tmp_path / "scenario" / "gebied.gpkg"
+    project = output.with_suffix(".qgz")
+    calls = []
+
+    def make_project(area):
+        calls.append(area)
+        assert area == output and area.is_file()
+        if not available:
+            raise RuntimeError("Geen QGIS-installatie met PyQGIS gevonden.")
+        project.write_bytes(b"voorbeeldproject")
+        return project
+
+    monkeypatch.setattr(upstream_cli, "create_qgis_project", make_project)
+    options = [
+        "--bestaande-run",
+        str(completed_run),
+        "--waterdoelen",
+        "alle-stuwen",
+        "--zonder-inlaten",
+        "--uitvoer",
+        str(output),
+    ]
+    if requested:
+        options.append("--qgis-project")
+    with upstream_cli.production_logging():
+        assert upstream_cli._run(upstream_cli._parser().parse_args(options)) == output
+    assert output.is_file()
+    assert calls == ([output] if requested else [])
+    assert project.exists() == (requested and available)
+    assert bool(read_scenario(output.parent)["qgis_project"]) == requested
+    script = (output.parent / "run.bat").read_text(encoding="utf-8")
+    assert ("--qgis-project" in script) == requested
+    log = (output.parent / "analyse.log").read_text(encoding="utf-8")
+    assert ("QGIS-project niet gemaakt" in log) == (requested and not available)
 
 
 @pytest.mark.parametrize("alle_stuwen", [False, True])

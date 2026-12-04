@@ -20,11 +20,14 @@ ALL_WEIRS = "alle-stuwen"
 CONTROL_FILE = "controle.gpkg"
 CONTROL_TABLE = "scenario"
 EXCLUDED_LAYER = "overgeslagen_stuwen"
+APPLIED_INLETS_LAYER = "toegepaste_inlaten"
+RASTER_POINTS_LAYER = "rasterpunten_bij_doelen"
 GOALS_FILE = "doelen.gpkg"
 AREA_FILE = "afvoergebied.gpkg"
 SCRIPT_FILE = "run.bat"
 LOG_FILE = "analyse.log"
 OBJECT_FIELDS = ("kunstwerktype", "kunstwerkcode", "waterbeheercode", "nen3610id")
+GOAL_SOURCE_IDS = ("kunstwerkcode", "nen3610id")
 
 
 @dataclass(frozen=True)
@@ -186,10 +189,22 @@ def scenario_metadata(
     }
 
 
+def raster_goal_points(goals: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
+    """Geef het midden van de gekoppelde rastercellen per doel."""
+    cells = goals.dropna(subset=["cel_x", "cel_y"])
+    return cells.set_geometry(
+        gpd.points_from_xy(cells.cel_x, cells.cel_y, crs=goals.crs)
+    )
+
+
 def write_control(
-    path: Path, metadata: dict, excluded: gpd.GeoDataFrame | None = None
+    path: Path,
+    metadata: dict,
+    excluded: gpd.GeoDataFrame | None = None,
+    *,
+    goals: gpd.GeoDataFrame | None = None,
 ) -> None:
-    """Schrijf de scenariogegevens en eventuele overgeslagen stuwen naar GeoPackage."""
+    """Schrijf de scenario-informatie en kaartlagen voor controle."""
     pyogrio.write_dataframe(
         pd.DataFrame([metadata]), path, layer=CONTROL_TABLE, driver="GPKG"
     )
@@ -197,6 +212,12 @@ def write_control(
         pyogrio.write_dataframe(
             excluded, path, layer=EXCLUDED_LAYER, driver="GPKG", append=True
         )
+    if goals is not None and {"cel_x", "cel_y"} <= set(goals):
+        cells = raster_goal_points(goals)
+        if not cells.empty:
+            pyogrio.write_dataframe(
+                cells, path, layer=RASTER_POINTS_LAYER, driver="GPKG"
+            )
 
 
 def read_scenario(directory: Path) -> dict | None:

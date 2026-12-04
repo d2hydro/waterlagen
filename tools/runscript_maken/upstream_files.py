@@ -25,6 +25,7 @@ def analysis_arguments(
     inherit: bool = True,
     include_waterways: bool = False,
     include_parts: bool = False,
+    qgis_project: bool = False,
 ) -> list[str | Path]:
     """Maak de argumenten voor een analyse vanaf kaart of terminal."""
     arguments: list[str | Path] = [
@@ -45,6 +46,8 @@ def analysis_arguments(
         arguments.append("--met-waterlopen")
     if include_parts:
         arguments.append("--met-deelvlakken")
+    if qgis_project:
+        arguments.append("--qgis-project")
     return arguments
 
 
@@ -86,7 +89,12 @@ def save_scenario_files(
         prepared_script = staging / SCRIPT_FILE
         save_script(script, prepared_script, directory)
         prepared_control = staging / CONTROL_FILE
-        write_control(prepared_control, metadata, excluded)
+        write_control(
+            prepared_control,
+            metadata | {"inlatenbestand": BASIS_BESTAND if prepared_classes else ""},
+            excluded,
+            goals=goals,
+        )
         _publish_analysis_files(
             {
                 directory / GOALS_FILE: prepared_goals,

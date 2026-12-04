@@ -158,7 +158,11 @@ def test_kaartselectie_blijft_herhaalbaar_na_bewerken_van_puntenlaag(
     assert _segments(kaart("selection", active=active)["lines"]) == {50}
     dialogs.source = tmp_path / "werkbestand.gpkg"
 
-    script = kaart("scenario-save", root=str(tmp_path), name="Afvoer")
+    script = kaart(
+        "scenario-save", root=str(tmp_path), name="Afvoer", qgis_project=True
+    )
+    assert "--qgis-project" in script["command"]
+    assert read_scenario(Path(script["output_directory"]))["qgis_project"]
     assert "--bestaande-run" in script["command"]
     assert "--waterdoelen" in script["command"]
     assert "--inlaten" in script["command"]
@@ -523,6 +527,78 @@ def test_resultaat_gebruikt_opgeslagen_doelen_en_inlaten(
     old = application.dispatch("upstream-analysis-open", {})
     assert len(old["areas"]) == 1
     assert not old["inputsKnown"] and old["classes"] == [] and old["goals"] == []
+
+
+def test_resultaat_toont_toegepaste_inlaten_en_bewerken_herstelt_de_invoer(
+    completed_run, tmp_path
+):
+    dialogs = _Dialogs()
+    dialogs.run = completed_run
+    application = app.RunApplication(tmp_path, dialogs)
+    application.dispatch("upstream-open", {})
+    goals = tmp_path / "doelen.gpkg"
+    classes = tmp_path / "inlaten.gpkg"
+    gpd.GeoDataFrame(
+        {"doel_id": ["stuw"], "nen3610id": ["NL.WBHCODE.38.Stuw.1"]},
+        geometry=[None],
+        crs="EPSG:28992",
+    ).to_file(goals, layer="doelen")
+    gpd.GeoDataFrame(
+        {
+            "classificatie": ["Inlaat", "Inlaat", "Doorlaat"],
+            "kunstwerkcode": ["S1", "onbekend", "andere tak"],
+        },
+        geometry=[Point(9.5, 2.5), Point(0.1, 0.1), Point(2.5, 2.5)],
+        crs="EPSG:28992",
+    ).to_file(classes, layer="kunstwerkclassificaties")
+    directory = tmp_path / "scenario-1"
+    result = directory / "afvoergebied.gpkg"
+    command = [
+        sys.executable,
+        "-m",
+        "tools.runscript_maken.upstream_cli",
+        "--bestaande-run",
+        str(completed_run),
+        "--waterdoelen",
+        str(goals),
+        "--inlaten",
+        str(classes),
+        "--uitvoer",
+        str(result),
+    ]
+    completed = subprocess.run(
+        command,
+        cwd=Path(__file__).resolve().parents[1],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+    assert set(gpd.list_layers(result).name) >= {
+        "doelen",
+        "afvoergebied",
+        "toegepaste_inlaten",
+    }
+    assert "kunstwerkclassificaties" not in set(gpd.list_layers(result).name)
+    assert read_file(result, layer="doelen").kunstwerkcode.tolist() == ["S1"]
+    assert read_file(result, layer="afvoergebied").kunstwerkcode.tolist() == ["S1"]
+
+    dialogs.scenario_source = directory
+    saved = application.dispatch("upstream-scenario-open", {})["result"]
+    assert len(saved["classes"]) == 1
+    assert saved["classes"][0]["properties"]["kunstwerkcode"] == "S1"
+    assert application.dispatch("upstream-scenario-edit", {"path": str(result)}) == {
+        "loaded": True
+    }
+    selected = application.dispatch("upstream-selection", {})
+    assert sorted(
+        point["properties"]["classificatie"] for point in selected["classes"]
+    ) == [
+        "Doorlaat",
+        "Inlaat",
+        "Inlaat",
+    ]
 
 
 def test_doel_direct_hernoemen_opslaan_en_verwijderen(completed_run, tmp_path):

@@ -1,0 +1,116 @@
+"""Maak een QGIS-project met de PyQGIS-installatie op de werkplek."""
+
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+
+def _windows_launcher() -> Path | None:
+    names = ("python-qgis-ltr.bat", "python-qgis.bat")
+    for name in names:
+        if found := shutil.which(name):
+            return Path(found)
+
+    roots = []
+    if osgeo_root := os.environ.get("OSGEO4W_ROOT"):
+        roots.append(Path(osgeo_root))
+    for variable in ("ProgramW6432", "ProgramFiles", "ProgramFiles(x86)"):
+        if program_files := os.environ.get(variable):
+            installs = sorted(
+                Path(program_files).glob("QGIS*"),
+                key=lambda path: tuple(int(n) for n in re.findall(r"\d+", path.name)),
+                reverse=True,
+            )
+            roots.extend(installs)
+    if drive := os.environ.get("SystemDrive"):
+        roots.append(Path(f"{drive}/OSGeo4W"))
+
+    for root in dict.fromkeys(roots):
+        for name in names:
+            launcher = root / "bin" / name
+            if launcher.is_file():
+                return launcher
+    return None
+
+
+def _qgis_command(env: dict[str, str]) -> str | list[str]:
+    if os.name == "nt":
+        launcher = _windows_launcher()
+        if launcher is None:
+            raise RuntimeError("Geen QGIS-installatie met PyQGIS gevonden.")
+        env["WATERLAGEN_QGIS_LAUNCHER"] = str(launcher)
+        cmd = os.environ.get("ComSpec") or str(
+            Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "cmd.exe"
+        )
+        return f'"{cmd}" /d /v:off /s /c ""%WATERLAGEN_QGIS_LAUNCHER%" -"'
+
+    if qgis := shutil.which("qgis"):
+        python = Path(qgis).resolve().with_name("python3")
+        if python.is_file():
+            return [str(python), "-"]
+    system_python = Path("/usr/bin/python3")
+    return [str(system_python if system_python.is_file() else sys.executable), "-"]
+
+
+def create_qgis_project(area: Path) -> Path:
+    """Schrijf naast het afvoergebied een zelfstandig te openen kaartproject."""
+    project = area.with_suffix(".qgz")
+    if project.exists() or project.is_symlink():
+        raise FileExistsError(f"Het QGIS-project bestaat al: {project.name}")
+
+    env = os.environ.copy()
+    for variable in (
+        "PYTHONHOME",
+        "PYTHONPATH",
+        "QGIS_PREFIX_PATH",
+        "QT_PLUGIN_PATH",
+        "GDAL_DATA",
+        "GDAL_DRIVER_PATH",
+        "PROJ_DATA",
+        "PROJ_LIB",
+    ):
+        env.pop(variable, None)
+    env.update(QT_QPA_PLATFORM="offscreen", PYTHONUTF8="1")
+    command = _qgis_command(env)
+    script = Path(__file__).with_name("_qgis_project_writer.py").read_bytes()
+    # The temporary file must sit beside the result for QGIS relative paths.
+    fd, filename = tempfile.mkstemp(
+        suffix=".qgz", prefix=".waterlagen-", dir=area.parent
+    )
+    os.close(fd)
+    temporary = Path(filename)
+    try:
+        temporary.unlink()
+        env["WATERLAGEN_QGIS_AREA"] = str(area)
+        env["WATERLAGEN_QGIS_PROJECT"] = str(temporary)
+        process = subprocess.run(
+            command,
+            input=script,
+            env=env,
+            cwd=area.parent,
+            capture_output=True,
+            check=False,
+            timeout=30,
+        )
+        if process.returncode:
+            detail = (process.stderr or process.stdout).decode(
+                "utf-8", errors="replace"
+            )
+            lines = [line.strip() for line in detail.splitlines() if line.strip()]
+            error = lines[-1] if lines else f"foutcode {process.returncode}"
+            raise RuntimeError(f"PyQGIS kon het project niet schrijven ({error}).")
+        if not temporary.is_file():
+            raise RuntimeError("PyQGIS leverde geen projectbestand op.")
+        if os.name == "nt":
+            temporary.rename(project)
+        else:
+            os.link(temporary, project)
+    except subprocess.TimeoutExpired as error:
+        raise RuntimeError("QGIS reageerde niet binnen 30 seconden.") from error
+    finally:
+        temporary.unlink(missing_ok=True)
+    return project
