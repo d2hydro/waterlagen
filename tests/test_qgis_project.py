@@ -1,5 +1,6 @@
 """Controleer het QGIS-project met een lokale PyQGIS-installatie."""
 
+import importlib.util
 import os
 import sqlite3
 import subprocess
@@ -12,8 +13,15 @@ import geopandas as gpd
 import pytest
 from shapely.geometry import LineString, Point, box
 
-from tools.runscript_maken.qgis_project import _qgis_command, create_qgis_project
 from waterlagen._geopandas import read_file
+
+REPOSITORY = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location(
+    "qgis_project_for_tests", REPOSITORY / "tools/runscript_maken/qgis_project.py"
+)
+assert spec is not None and spec.loader is not None
+qgis_project = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(qgis_project)
 
 
 def _write(path: Path, name: str, geometry: list, **columns: list) -> None:
@@ -27,7 +35,7 @@ def test_qgis_project_contains_only_linked_structures_and_quiet_basemaps(
 ):
     env = os.environ.copy()
     try:
-        command = _qgis_command(env)
+        command = qgis_project._qgis_command(env)
     except RuntimeError as error:
         pytest.skip(str(error))
     pyqgis = subprocess.run(
@@ -151,7 +159,7 @@ def test_qgis_project_contains_only_linked_structures_and_quiet_basemaps(
         [start],
         classificatie=["Inlaat"],
     )
-    project = create_qgis_project(source)
+    project = qgis_project.create_qgis_project(source)
     model = scenario / "modelwaterlopen.gpkg"
     structures = read_file(model, layer="kunstwerken").set_index("bron_id")
     assert set(structures.index) == {stuw, gemaal, culvert, "bgt:456"}
