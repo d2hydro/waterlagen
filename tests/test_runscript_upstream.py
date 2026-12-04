@@ -2,6 +2,7 @@
 
 import importlib
 import json
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -104,29 +105,56 @@ def test_scenario_start_met_opgeslagen_inlaatpassage(
         "upstream-scenario-save", {"start": True, "include_waterways": True}
     )
     arguments, _, output = launch.call_args.args
-    assert "--inlaten" not in arguments and "--zonder-inlaten" not in arguments
     assert Path(saved["path"]).is_file()
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "tools.runscript_maken.upstream_cli",
-            *arguments[4:],
-            "--uitvoer",
-            output,
-        ],
-        cwd=Path(__file__).resolve().parents[1],
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=False,
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
+    dialogs.scenario_source = output.parent
+    reloaded = app.RunApplication(tmp_path, dialogs)
+    reloaded.dispatch("upstream-open", {})
+    assert "scenario" in reloaded.dispatch("upstream-scenario-open", {})
+    draft = reloaded.dispatch("upstream-selection", {"active": active})
+    assert _segments(draft["lines"]) == {10, 30}
+
+    def run_cli(arguments):
+        result = subprocess.run(
+            [sys.executable, "-m", "tools.runscript_maken.upstream_cli", *arguments],
+            cwd=Path(__file__).resolve().parents[1],
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+
+    run_cli([*arguments[4:], "--uitvoer", output])
     assert set(read_file(output, layer="waterlopen").segment_id) == {10, 30}
     applied = read_file(output, layer="toegepaste_inlaten")
     assert [json.loads(value) for value in applied.passages] == [[[10, 20]]]
     scenario_snapshot = read_file(output.with_name(snapshot.name))
     assert [json.loads(value) for value in scenario_snapshot.passages] == [[[10, 20]]]
+
+    dialogs.allow_overwrite = True
+    assert reloaded.dispatch("upstream-scenario-edit", {"path": str(output)}) == {
+        "loaded": True
+    }
+    editing = reloaded.dispatch("upstream-selection", {"active": active})
+    assert _segments(editing["lines"]) == {10, 30}
+    saved_again = reloaded.dispatch(
+        "upstream-scenario-save", {"include_waterways": True}
+    )
+    command = shlex.split(saved_again["command"])
+    assert command[:4] == ["pixi", "run", "--locked", "bovenstrooms"]
+    output_again = Path(saved_again["output_directory"]) / output.name
+    assert "--inlaten" in command
+    assert Path(command[command.index("--inlaten") + 1]) == output_again.with_name(
+        snapshot.name
+    )
+    snapshot.unlink()
+    run_cli(command[4:])
+    assert set(read_file(output_again, layer="waterlopen").segment_id) == {10, 30}
+
+    # The same assessed file is an explicit import for a different scenario.
+    external_output = tmp_path / "extern" / output.name
+    run_cli([*command[4:-1], external_output])
+    assert set(read_file(external_output, layer="waterlopen").segment_id) == {30}
 
 
 def test_uitgelichte_route_stopt_op_eigen_doelcel(completed_run, tmp_path):

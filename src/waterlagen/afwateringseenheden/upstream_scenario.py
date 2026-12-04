@@ -13,6 +13,7 @@ import pyogrio
 
 from waterlagen._geopandas import read_file
 
+from .classificatiebron import BASIS_BESTAND
 from .upstream_classes import incoming_segments, structures
 from .upstream_network import CompletedRun
 
@@ -246,3 +247,20 @@ def scenario_output(directory: Path, info: dict) -> Path:
     ):
         raise ValueError("Ongeldige uitvoernaam in het scenario.")
     return directory / name
+
+
+def scenario_classifications(directory: Path, info: dict) -> Path | None:
+    """Vind het bij het scenario bewaarde bestand met inlaten en doorlaten."""
+    source = directory / BASIS_BESTAND
+    name = info.get("inlatenbestand", source.name if source.is_file() else "")
+    if not name:
+        return None
+    if name != BASIS_BESTAND:
+        raise ValueError(
+            "Ongeldige verwijzing naar inlaten en doorlaten in het scenario."
+        )
+    if source.is_symlink():
+        raise ValueError(f"Het scenario vereist een eigen bestand {BASIS_BESTAND}.")
+    if not source.is_file():
+        raise ValueError(f"Het scenariobestand {BASIS_BESTAND} ontbreekt.")
+    return source

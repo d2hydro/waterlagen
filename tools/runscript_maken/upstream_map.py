@@ -34,6 +34,7 @@ from waterlagen.afwateringseenheden.upstream_classes import (
     assess,
     basisclassificaties,
     incoming_segments,
+    lees_opgeslagen_classificaties,
     structures,
 )
 from waterlagen.afwateringseenheden.upstream_network import CompletedRun
@@ -47,6 +48,7 @@ from waterlagen.afwateringseenheden.upstream_scenario import (
     WeirSelection,
     read_scenario,
     reserve_scenario,
+    scenario_classifications,
     scenario_metadata,
     scenario_output,
     scenario_preview,
@@ -799,9 +801,8 @@ class UpstreamMap:
         goals = directory / GOALS_FILE
         if not goals.is_file():
             raise ValueError("In deze uitvoering ontbreekt het bestand doelen.gpkg.")
-        classes = directory / BASIS_BESTAND
         if not self._load_scenario_inputs(
-            goals, classes if classes.is_file() else None
+            goals, scenario_classifications(directory, info)
         ):
             return {}
         return {"scenario": self._scenario_reference(directory, info)}
@@ -813,13 +814,9 @@ class UpstreamMap:
         if classes is None:
             info = read_scenario(path.parent)
             if info is not None and scenario_output(path.parent, info) == path:
-                source = path.with_name(BASIS_BESTAND)
-                if info.get("inlatenbestand", source.is_file()):
-                    if not source.is_file():
-                        raise ValueError(
-                            f"Het scenariobestand {BASIS_BESTAND} ontbreekt."
-                        )
-                    classes = source
+                if info.get("bronrun") != self.run.identity:
+                    raise ValueError("Open eerst de basisrun van dit scenario.")
+                classes = scenario_classifications(path.parent, info)
         return {"loaded": self._load_scenario_inputs(path, classes)}
 
     def _load_scenario_inputs(
@@ -831,17 +828,12 @@ class UpstreamMap:
         if "bronrun" not in rows or not rows.bronrun.eq(self.run.identity).all():
             raise ValueError("Open eerst de basisrun van dit scenario.")
         goals = resolve_goals(self.run, rows)
-        points = (
-            self._read_layer(classes_path, CLASS_LAYER)
-            if classes_path
-            else self._frame([])
-        )
-        if len(points) and "punt_id" not in points:
-            points["punt_id"] = [uuid4().hex for _ in range(len(points))]
-        if len(points):
-            points, blocked = assess(self.run, points, self.objects)
+        if classes_path is None:
+            points, blocked = self._frame([]), set()
         else:
-            blocked = set()
+            points, blocked = lees_opgeslagen_classificaties(
+                self.run, classes_path, self.objects
+            )
         if (self.goals or self.classes_edited) and not self.dialogs.confirm(
             "Scenario openen",
             "Doelen en classificaties uit de opgeslagen uitvoering overnemen?",
@@ -889,12 +881,11 @@ class UpstreamMap:
             else pd.concat(list(self.goals.values()), ignore_index=True)
         )
         classes = self.classes if not self.classes.empty else None
-        inherit = classes is not None and not self.classes_edited
         arguments = analysis_arguments(
             self.run.path,
             ALL_WEIRS if bulk else directory / GOALS_FILE,
-            directory / BASIS_BESTAND if classes is not None and not inherit else None,
-            inherit=inherit,
+            directory / BASIS_BESTAND if classes is not None else None,
+            inherit=False,
             include_waterways=waterways,
             include_parts=parts,
             qgis_project=qgis_project,

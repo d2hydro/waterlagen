@@ -72,7 +72,7 @@ Het gekozen attribuut bepaalt de klasse. Bronopmerkingen dienen als toelichting.
 
 Een stuw heeft een groene driehoekrand. Een gemaal heeft een oranje cirkelrand. Beide symbolen hebben een witte binnenkant. Een rode ring markeert een inlaat. Een groene ring markeert een doorlaat. Een oranje stippelring geeft aan dat de locatie nog niet wordt toegepast.
 
-Bewaar de lijsten onderaan met **Doelen bewaren…** of **Inlaten en doorlaten bewaren…**. Beide knoppen schrijven een GeoPackage. Typ de naam van een doel direct in de lijst. Elke doelrij heeft een eigen prullenbak. Bij het openen van een eigen bestand bepaalt de analyse de afgaande takken opnieuw voor de gekozen run.
+Bewaar de lijsten onderaan met **Doelen bewaren…** of **Inlaten en doorlaten bewaren…**. Beide knoppen schrijven een GeoPackage. Typ de naam van een doel direct in de lijst. Elke doelrij heeft een eigen prullenbak. Een opgeslagen scenario gebruikt de vastgelegde koppelingen ook na heropenen en bij uitvoering via `run.bat`. Bij het openen van een eigen bestand bepaalt de analyse de afgaande takken opnieuw voor de gekozen run.
 
 ### Dezelfde analyse in de terminal uitvoeren
 

@@ -23,7 +23,13 @@ from waterlagen._geopandas import read_file
 from waterlagen.logger import get_logger
 
 from .classificatiebron import CLASS_LAYER, lees_classificaties
-from .upstream_classes import assess, basisclassificaties, incoming_segments, structures
+from .upstream_classes import (
+    assess,
+    basisclassificaties,
+    incoming_segments,
+    lees_opgeslagen_classificaties,
+    structures,
+)
 from .upstream_network import CompletedRun, DrainageNetwork
 from .upstream_raster import NoTargetCell, RunGrid
 from .upstream_scenario import APPLIED_INLETS_LAYER, GOAL_SOURCE_IDS, raster_goal_points
@@ -366,8 +372,9 @@ def read_analysis_classifications(
     inherit: bool = True,
     layer: str | None = None,
     field: str | None = None,
+    saved_scenario_input: bool = False,
 ) -> tuple[gpd.GeoDataFrame | None, set[tuple[int, int]]]:
-    """Lees de gekozen inlaten en bepaal de afgesloten netwerkpassages."""
+    """Lees de inlaten en gebruik bestaande passages voor eigen scenario-invoer."""
     custom_classification = layer is not None or field is not None
     if custom_classification and classifications is None:
         raise ValueError(
@@ -378,31 +385,34 @@ def read_analysis_classifications(
     if classifications is not None:
         layer = CLASS_LAYER if layer is None else layer
         field = "classificatie" if field is None else field
-        try:
-            rows = lees_classificaties(
-                classifications,
-                layer,
-                field,
-                require_recognized=(layer.casefold(), field.casefold())
-                != (CLASS_LAYER, "classificatie"),
-            )
-        except ValueError as error:
-            if not isinstance(error.__cause__, DataLayerError):
-                raise
-            names = ", ".join(
-                name
-                for name, kind in list_layers(classifications)
-                if kind and (kind.startswith("Point") or kind == "Unknown")
-            )
-            if not names:
+        if saved_scenario_input and not custom_classification:
+            points, blocked = lees_opgeslagen_classificaties(run, classifications)
+        else:
+            try:
+                rows = lees_classificaties(
+                    classifications,
+                    layer,
+                    field,
+                    require_recognized=(layer.casefold(), field.casefold())
+                    != (CLASS_LAYER, "classificatie"),
+                )
+            except ValueError as error:
+                if not isinstance(error.__cause__, DataLayerError):
+                    raise
+                names = ", ".join(
+                    name
+                    for name, kind in list_layers(classifications)
+                    if kind and (kind.startswith("Point") or kind == "Unknown")
+                )
+                if not names:
+                    raise ValueError(
+                        f"{classifications.name} bevat geen puntenlagen."
+                    ) from error
                 raise ValueError(
-                    f"{classifications.name} bevat geen puntenlagen."
+                    f"Kan puntenlaag '{layer}' in {classifications.name} niet openen. "
+                    f"Beschikbare puntenlagen: {names}. Kies een laag met --classificatielaag."
                 ) from error
-            raise ValueError(
-                f"Kan puntenlaag '{layer}' in {classifications.name} niet openen. "
-                f"Beschikbare puntenlagen: {names}. Kies een laag met --classificatielaag."
-            ) from error
-        points, blocked = assess(run, rows)
+            points, blocked = assess(run, rows)
         logger.info(
             "Inlaten uit %s (laag %s, veld %s). Afgesloten passages: %d.",
             classifications,

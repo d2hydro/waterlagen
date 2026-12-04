@@ -490,15 +490,50 @@ def basisclassificaties(
                 raise ValueError(
                     f"De inlaten en doorlaten van de basisrun zijn gewijzigd: {path}"
                 )
-    points = lees_classificaties(path, CLASS_LAYER, "classificatie")
-    evaluated = {"bronrun", "passages", "koppelstatus"} <= set(points)
-    if not evaluated or not points.bronrun.eq(run.identity).all():
+    return lees_opgeslagen_classificaties(run, path, objects)
+
+
+def lees_opgeslagen_classificaties(
+    run: CompletedRun, path: Path, objects: gpd.GeoDataFrame | None = None
+) -> tuple[gpd.GeoDataFrame, set[tuple[int, int]]]:
+    """Gebruik de vastgelegde passages of beoordeel een oudere, ruwe invoerlaag."""
+    points = lees_classificaties(
+        path, CLASS_LAYER, "classificatie", require_recognized=False
+    )
+    if not points.empty and not {"passages", "koppelstatus"}.intersection(points):
         return assess(run, points, objects)
     points = points.to_crs(run.network.crs)
-    inlets = points.classificatie.eq("Inlaat") & points.koppelstatus.eq("gekoppeld")
-    blocked = {
-        (int(source), int(target))
-        for passages in points.loc[inlets, "passages"]
-        for source, target in json.loads(passages)
-    }
+    if points.empty:
+        return points, set()
+    if not {"bronrun", "passages", "koppelstatus"} <= set(points):
+        raise ValueError(f"Onvolledige inlaatbeoordelingen in {path}.")
+    if not points.bronrun.fillna("").eq(run.identity).all():
+        raise ValueError(
+            f"De opgeslagen inlaatbeoordelingen horen bij een andere basisrun: {path}."
+        )
+    statuses = {"gekoppeld", "te beoordelen", "ongekoppeld", "overgeslagen"}
+    blocked: set[tuple[int, int]] = set()
+    for row in points.itertuples():
+        if row.koppelstatus not in statuses:
+            raise ValueError(
+                f"Ongeldige koppelstatus bij punt {row.punt_id} in {path}."
+            )
+        error = f"Ongeldige opgeslagen passages bij punt {row.punt_id} in {path}."
+        try:
+            values = json.loads(row.passages)
+            passages = {(source, target) for source, target in values}
+        except (TypeError, ValueError) as cause:
+            raise ValueError(error) from cause
+        if not isinstance(values, list) or any(
+            type(source) is not int
+            or type(target) is not int
+            or source not in run.network.parents.get(target, ())
+            for source, target in passages
+        ):
+            raise ValueError(error)
+        if row.koppelstatus == "gekoppeld":
+            if not passages or not row.classificatie:
+                raise ValueError(error)
+            if row.classificatie == "Inlaat":
+                blocked.update(passages)
     return points, blocked

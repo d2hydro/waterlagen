@@ -1066,6 +1066,33 @@ def test_basisrun_bewaart_oude_beslissingen_tot_expliciete_herbeoordeling(
     assert blocked == {(10, 20), (10, 30)}
 
 
+@pytest.mark.parametrize(
+    ("field", "value", "message"),
+    [
+        ("bronrun", "andere-run", "andere basisrun"),
+        ("koppelstatus", "onbekende status", "Ongeldige koppelstatus"),
+        ("passages", "geen JSON", "Ongeldige opgeslagen passages"),
+        ("passages", "[[20, 10]]", "Ongeldige opgeslagen passages"),
+    ],
+)
+def test_basisrun_stopt_bij_ongeldige_opgeslagen_inlaatbeoordeling(
+    completed_run, field, value, message
+):
+    snapshot = completed_run / "inlaten-en-doorlaten.gpkg"
+    data = {
+        "classificatie": ["Inlaat"],
+        "bronrun": [CompletedRun(completed_run).identity],
+        "koppelstatus": ["gekoppeld"],
+        "passages": ["[[10, 20]]"],
+    }
+    data[field] = [value]
+    _write(snapshot, "kunstwerkclassificaties", data, [Point(2.5, 2.5)])
+    _register_classifications(completed_run)
+
+    with pytest.raises(ValueError, match=message):
+        read_analysis_classifications(CompletedRun(completed_run), None)
+
+
 def _register_classifications(run, *, old_policy=None):
     manifest = run / "run.json"
     metadata = json.loads(manifest.read_text(encoding="utf-8"))

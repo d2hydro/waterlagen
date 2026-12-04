@@ -27,6 +27,7 @@ from waterlagen.afwateringseenheden.upstream_scenario import (
     SCRIPT_FILE,
     read_scenario,
     reserve_scenario,
+    scenario_classifications,
     scenario_metadata,
     scenario_output,
     select_weirs,
@@ -148,12 +149,23 @@ def _run(args: argparse.Namespace) -> Path:
         existing = output is not None and info is not None
         if output is not None and existing:
             info = _lock_scenario(output, run, contexts)
+        saved_scenario_input = (
+            info is not None
+            and output is not None
+            and args.inlaten is not None
+            and args.classificatielaag is None
+            and args.classificatieveld is None
+            and args.inlaten.parent.resolve() / args.inlaten.name
+            == output.with_name(BASIS_BESTAND)
+            and scenario_classifications(output.parent, info) is not None
+        )
         points, blocked = read_analysis_classifications(
             run,
             args.inlaten,
             inherit=not args.zonder_inlaten,
             layer=args.classificatielaag,
             field=args.classificatieveld,
+            saved_scenario_input=saved_scenario_input,
         )
         all_weirs = args.waterdoelen == ALL_WEIRS
         excluded = None
@@ -207,7 +219,7 @@ def _run(args: argparse.Namespace) -> Path:
             raise ValueError("Geen bruikbare waterdoelen voor deze analyse.")
         saved_inlets = (
             output.with_name(BASIS_BESTAND)
-            if args.inlaten is not None and points is not None and not points.empty
+            if points is not None and not points.empty
             else None
         )
         replay = analysis_arguments(
