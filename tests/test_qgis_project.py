@@ -14,6 +14,7 @@ import pytest
 from shapely.geometry import LineString, Point, box
 
 from waterlagen._geopandas import read_file
+from waterlagen.afwateringseenheden.classificatiebron import lees_classificaties
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location(
@@ -30,8 +31,9 @@ def _write(path: Path, name: str, geometry: list, **columns: list) -> None:
     )
 
 
+@pytest.mark.parametrize("multiple_source_layers", [False, True])
 def test_qgis_project_contains_only_linked_structures_and_quiet_basemaps(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, multiple_source_layers
 ):
     env = os.environ.copy()
     try:
@@ -93,6 +95,11 @@ def test_qgis_project_contains_only_linked_structures_and_quiet_basemaps(
         CODE_1=["108TDE", "254B", "TEST"],
         RIBASIM=["Inlaat", "Inlaat", "Doorlaat"],
     )
+    provenance = {"bronbestand": [str(original)] * 3}
+    if multiple_source_layers:
+        _write(original, "Andere punten", [end], RIBASIM=["Uitlaat"])
+        imported = lees_classificaties(original, "Wateraanvoersysteem", "RIBASIM")
+        provenance["bronlaag"] = imported.bronlaag.tolist()
     _write(
         scenario / "inlaten-en-doorlaten.gpkg",
         "kunstwerkclassificaties",
@@ -102,7 +109,6 @@ def test_qgis_project_contains_only_linked_structures_and_quiet_basemaps(
         kunstwerktype=["stuw", "stuw", "stuw"],
         kunstwerkcode=["108TDE", "254B", "TEST"],
         beoordelingsreden=["", "", ""],
-        bronbestand=[str(original)] * 3,
         OBJECT=["Stuw", "Stuw", "Stuw"],
         CODE_1=["108TDE", "254B", "TEST"],
         FUNCTIE=["", "", ""],
@@ -112,6 +118,7 @@ def test_qgis_project_contains_only_linked_structures_and_quiet_basemaps(
         ZOMER_DROOG=["", "", ""],
         WINTER=["", "", ""],
         bronmelding=["", "Geen kunstwerk binnen 2,83 m.", ""],
+        **provenance,
     )
     waters = base / "watersysteem.gpkg"
     culvert = "duikersifonhevel:38.Duikersifonhevel.123"

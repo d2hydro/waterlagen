@@ -4,6 +4,7 @@ import json
 import os
 import sqlite3
 from base64 import b64encode
+from collections import defaultdict
 from collections.abc import Iterator
 from contextlib import closing
 from pathlib import Path
@@ -578,36 +579,51 @@ def _load_original_inlet_sources(project: QgsProject, path: Path) -> None:
     choices = _optional_layer(choices_path, "kunstwerkclassificaties")
     if choices is None:
         return
-    index = choices.fields().indexFromName("bronbestand")
-    if index < 0:
+    fields = choices.fields()
+    source_index = fields.indexFromName("bronbestand")
+    if source_index < 0:
         return
-
-    sources = []
-    for value in choices.uniqueValues(index):
+    layer_index = fields.indexFromName("bronlaag")
+    indices = [source_index]
+    if layer_index >= 0:
+        indices.append(layer_index)
+    request = QgsFeatureRequest().setFlags(Qgis.FeatureRequestFlag.NoGeometry)
+    request.setSubsetOfAttributes(indices)
+    sources: dict[Path, set[str]] = defaultdict(set)
+    for row in choices.getFeatures(request):
+        value = row[source_index]
         if QgsVariantUtils.isNull(value) or not str(value).strip():
             continue
         source = Path(str(value))
         if not source.is_absolute():
             source = choices_path.parent / source
+        source = source.resolve()
         if (
-            source != choices_path
+            source != choices_path.resolve()
             and source.suffix.lower() == ".gpkg"
             and source.is_file()
         ):
-            sources.append(source)
+            value = row[layer_index] if layer_index >= 0 else None
+            name = "" if QgsVariantUtils.isNull(value) else str(value)
+            sources[source].add(name)
 
-    sources = sorted(set(sources))
-    root = project.layerTreeRoot()
-    for number, source in enumerate(sources, start=1):
+    layers = []
+    for number, (source, names) in enumerate(sorted(sources.items()), start=1):
         try:
             with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)) as db:
-                tables = db.execute(
-                    "SELECT table_name FROM gpkg_geometry_columns "
-                    "WHERE geometry_type_name IN ('POINT', 'MULTIPOINT', 'GEOMETRY')"
-                ).fetchall()
-            if len(tables) != 1:
-                continue
+                tables = {
+                    table
+                    for (table,) in db.execute(
+                        "SELECT table_name FROM gpkg_geometry_columns "
+                        "WHERE geometry_type_name IN ('POINT', 'MULTIPOINT', 'GEOMETRY')"
+                    )
+                }
         except sqlite3.Error:
+            continue
+        selected = tables.intersection(names)
+        if "" in names and len(tables) == 1:
+            selected = tables
+        if not selected:
             continue
 
         folder = path.parent / "bronleveringen"
@@ -617,11 +633,15 @@ def _load_original_inlet_sources(project: QgsProject, path: Path) -> None:
             title = f"{title} - {source.stem}"
         destination = folder / source.name
         _copy_original_inlet_source(source, destination)
-        try:
-            layer = _layer(destination, tables[0][0], title)
-        except ValueError:
-            continue
+        for name in sorted(selected):
+            layer_title = f"{title} - {name}" if len(selected) > 1 else title
+            try:
+                layers.append(_layer(destination, name, layer_title))
+            except ValueError:
+                continue
 
+    root = project.layerTreeRoot()
+    for layer in layers:
         symbol = QgsMarkerSymbol.createSimple(
             {
                 "name": "circle",

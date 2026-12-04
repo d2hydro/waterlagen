@@ -688,7 +688,10 @@ def test_runmaker_onthoudt_laatste_run_na_herstart(
     ] == str(completed_run)
 
 
-def test_runmaker_kan_classificatieattribuut_kiezen(completed_run, tmp_path):
+@pytest.mark.parametrize("geometry_type", ["Point", "Unknown"])
+def test_runmaker_kan_classificatieattribuut_kiezen(
+    completed_run, tmp_path, geometry_type
+):
     dialogs = _Dialogs()
     dialogs.run = completed_run
     dialogs.source = tmp_path / "levering.gpkg"
@@ -704,7 +707,9 @@ def test_runmaker_kan_classificatieattribuut_kiezen(completed_run, tmp_path):
         geometry=gpd.points_from_xy([9.5], [2.5]),
         crs="EPSG:28992",
     )
-    points.to_file(dialogs.source, layer="Wateraanvoersysteem")
+    points.to_file(
+        dialogs.source, layer="Wateraanvoersysteem", geometry_type=geometry_type
+    )
     points.iloc[:0].to_file(
         dialogs.source, layer="Andere punten", geometry_type="Point"
     )
@@ -735,6 +740,7 @@ def test_runmaker_kan_classificatieattribuut_kiezen(completed_run, tmp_path):
     assert exported.loc[0, "nen3610id"] == "NL.WBHCODE.38.Stuw.1"
     assert exported.loc[0, "RIBASIM"] == " doorLAAT "
     assert exported.loc[0, "LABEL"] == "INLAAT"
+    assert exported.loc[0, "bronlaag"] == "Wateraanvoersysteem"
     assert exported.loc[0, "classificatie"] == exported.loc[0, "bronklasse"] == "Inlaat"
 
 
@@ -1185,7 +1191,10 @@ def test_scenario_kan_basisclassificatie_wijzigen_en_leeg_opslaan(
     assert basisbestand.read_bytes() == basisinhoud
 
 
-def test_runmaker_toont_classificatievelden_en_aantallen(completed_run, tmp_path):
+@pytest.mark.parametrize("geometry_type", ["Point", "Unknown"])
+def test_runmaker_toont_classificatievelden_en_aantallen(
+    completed_run, tmp_path, geometry_type
+):
     source = tmp_path / "invoer.gpkg"
     test_afwateringseenheden_upstream._write(
         source,
@@ -1193,11 +1202,13 @@ def test_runmaker_toont_classificatievelden_en_aantallen(completed_run, tmp_path
         {"functie": ["Inlaat"]},
         [LineString([(0, 0), (1, 1)])],
     )
-    test_afwateringseenheden_upstream._write(
-        source,
-        "kunstwerken",
+    points = gpd.GeoDataFrame(
         {"functie": [" inLAAt ", "uitlaat", "Onbekend"]},
-        [Point(1, 2), Point(3, 4), Point(5, 6)],
+        geometry=[Point(1, 2), Point(3, 4), Point(5, 6)],
+        crs="EPSG:28992",
+    )
+    points.to_file(
+        source, layer="kunstwerken", geometry_type=geometry_type, index=False
     )
     dialogs = _Dialogs()
     dialogs.run = completed_run
@@ -1220,3 +1231,28 @@ def test_runmaker_toont_classificatievelden_en_aantallen(completed_run, tmp_path
         "counts": {"Inlaat": 1, "Doorlaat": 0, "Uitlaat": 1},
         "invalid": [{"reason": "Onbekende klasse: Onbekend.", "count": 1}],
     }
+
+
+def test_runmaker_weigert_generieke_laag_met_lijnen(completed_run, tmp_path):
+    dialogs = _Dialogs()
+    dialogs.run = completed_run
+    dialogs.source = tmp_path / "invoer.gpkg"
+    gpd.GeoDataFrame(
+        {"functie": ["Inlaat", "Uitlaat"]},
+        geometry=[Point(1, 2), LineString([(0, 0), (1, 1)])],
+        crs="EPSG:28992",
+    ).to_file(dialogs.source, layer="levering", geometry_type="Unknown", index=False)
+    application = app.RunApplication(tmp_path, dialogs)
+    application.dispatch("upstream-open", {})
+    picker = application.dispatch("upstream-classes-open", {"choose_attribute": True})
+    assert picker["layers"] == [{"name": "levering", "fields": ["functie"]}]
+    with pytest.raises(ValueError, match="vereist punten met een geldig CRS"):
+        application.dispatch(
+            "upstream-classes-load",
+            {"token": picker["token"], "layer": "levering", "field": "functie"},
+        )
+    with pytest.raises(ValueError, match="vereist punten met een geldig CRS"):
+        application.dispatch(
+            "classification_summary",
+            {"path": str(dialogs.source), "layer": "levering", "field": "functie"},
+        )

@@ -1,7 +1,9 @@
 import hashlib
 import importlib.util
 import json
+import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -123,7 +125,9 @@ def test_bundle_is_standalone_and_contains_only_public_inputs(
         }
         # The installed Runmaker needs the analysis view and its imports.
         assert {
+            "tools/runscript_maken/_qgis_project_writer.py",
             "tools/runscript_maken/analysis_console.py",
+            "tools/runscript_maken/qgis_project.py",
             "tools/runscript_maken/upstream_cli.py",
             "tools/runscript_maken/upstream_files.py",
             "tools/runscript_maken/upstream_map.py",
@@ -180,6 +184,18 @@ def test_bundle_is_standalone_and_contains_only_public_inputs(
     )
     assert result.returncode == 0, result.stderr
     assert "--area-file" in result.stdout
+    task = shlex.split(manifest["tasks"]["bovenstrooms"])
+    result = real_run(
+        [sys.executable, *task[1:], "--help"],
+        cwd=unpacked,
+        env={**os.environ, "PYTHONPATH": str(REPOSITORY / "src")},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "--bestaande-run" in result.stdout
+    assert "--qgis-project" in result.stdout
     result = real_run(
         [
             sys.executable,

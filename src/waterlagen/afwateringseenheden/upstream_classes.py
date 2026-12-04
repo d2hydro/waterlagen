@@ -20,6 +20,9 @@ from .objects import read_puntobjecten
 from .upstream_network import CompletedRun
 from .upstream_source_check import closest_structures, nearest_reference
 
+CLASSIFICATION_POLICY = "directe-passages-v2"
+_BRANCH_CHOICE_REASON = "Op dit knooppunt beginnen meerdere afgaande waterlopen."
+
 
 def structures(run: CompletedRun) -> gpd.GeoDataFrame:
     """Load the selected authorities' source objects, including unconnected objects."""
@@ -81,6 +84,20 @@ def _connections(run: CompletedRun, point: Point) -> gpd.GeoDataFrame:
     rows = run.network.connections
     nearby = rows.sindex.query(point.buffer(run.tolerance), predicate="intersects")
     return rows.iloc[nearby]
+
+
+def _segment_start(run: CompletedRun, segment: int) -> Point:
+    return Point(run.network.segments.at[segment, "geometry"].coords[0])
+
+
+def _touching_outlets(
+    run: CompletedRun, point: Point, downstream_segments: set[int]
+) -> set[int]:
+    return {
+        target
+        for target in downstream_segments
+        if _segment_start(run, target).distance(point) <= 1e-6
+    }
 
 
 def _at_object(rows: gpd.GeoDataFrame, obj: pd.Series) -> gpd.GeoDataFrame:
@@ -298,24 +315,16 @@ def assess(
                 for site, distance in site_distances.items()
                 if distance <= nearest_distance + 1e-6
             }
-        candidates = set().union(*sites)
+        candidates: set[tuple[int, int]] = set().union(*sites)
         manual = not source and _confirmed(row, "bevestigd")
         location_only = not (nen or code or kind or ambiguous)
         network_candidates = candidates
         # A structure node can group endpoints metres apart. Prefer outlets
         # starting at the structure itself, allowing only coordinate round-off.
         downstream_segments = {target for _, target in candidates}
-        touching = {
-            target
-            for target in downstream_segments
-            if Point(run.network.segments.at[target, "geometry"].coords[0]).distance(
-                point
-            )
-            <= 1e-6
-        }
+        touching = _touching_outlets(run, point, downstream_segments)
         if touching:
             candidates = {edge for edge in candidates if edge[1] in touching}
-            downstream_segments = touching
         active: set[tuple[int, int]] = set()
         requested = set()
         if manual and _value(row, "bronrun") == run.identity:
@@ -323,39 +332,30 @@ def assess(
                 (int(source), int(target))
                 for source, target in json.loads(_value(row, "passages") or "[]")
             }
+        possible_sites = [
+            candidates.intersection(edges)
+            for edges in sites
+            if not candidates.isdisjoint(edges)
+        ]
+        if len(possible_sites) > 1 and requested:
+            possible_sites = [edges for edges in possible_sites if requested <= edges]
+        site = possible_sites[0] if len(possible_sites) == 1 else set()
+        known_site = not ambiguous and (
+            selected is not None
+            or not linked.empty
+            or (not source and location_only and len(near) <= 1)
+            or (identified and bool(touching))
+        )
         if row.classificatie == "Inlaat":
             # A saved branch selection may identify the site, but never limits
             # the outlets closed at that site. Recompute from the current run.
-            possible_sites = [
-                edges & candidates for edges in sites if edges & candidates
-            ]
-            if len(possible_sites) > 1 and requested:
-                possible_sites = [
-                    edges for edges in possible_sites if requested <= edges
-                ]
-            if len(possible_sites) == 1:
-                site = possible_sites[0]
-                known_site = (
-                    selected is not None
-                    or not linked.empty
-                    or (not source and location_only and len(near) <= 1)
-                    or (identified and bool(touching))
-                )
-                if known_site or (requested and requested <= site):
-                    active = set(site)
+            if known_site or (requested and requested <= site):
+                active = site
         elif requested and requested <= network_candidates:
             active = requested
             candidates = candidates | requested
-        elif (
-            not manual
-            and (
-                selected is not None
-                or not source
-                and (not linked.empty or location_only)
-            )
-            and len(downstream_segments) == 1
-        ):
-            active = candidates.copy()
+        elif not manual and known_site and len({target for _, target in site}) == 1:
+            active = site
         source_note = ""
         if near.empty and not evidence and (not active or not generic):
             if not run.coverage.covers(row.geometry):
@@ -414,7 +414,7 @@ def assess(
             elif manual:
                 reason = "De opgeslagen passage is op dit punt niet teruggevonden."
             else:
-                reason = "Op dit knooppunt beginnen meerdere afgaande waterlopen."
+                reason = _BRANCH_CHOICE_REASON
         frame.at[index, "bronmelding"] = source_note
         for source in ("HyDAMO", "BGT"):
             item = evidence.get(source)
@@ -423,7 +423,11 @@ def assess(
             frame.at[index, prefix + "_type_nabij"] = item.kind if item else None
             frame.at[index, prefix + "_code_nabij"] = item.code if item else None
             frame.at[index, prefix + "_afstand_m"] = item.distance if item else None
-        for edge in active:
+        conflict_passages = active
+        if row.classificatie != "Inlaat" and not manual and known_site:
+            # One known site can oppose an intake before an open branch is chosen.
+            conflict_passages = site
+        for edge in conflict_passages:
             points_by_edge[edge].append(index)
         frame.at[index, "kandidaten"] = json.dumps(sorted(candidates))
         frame.at[index, "passages"] = json.dumps(sorted(active))
@@ -437,8 +441,22 @@ def assess(
             not location_only or not linked.empty or active and touching
         ):
             frame.at[index, "nen3610id"] = near.iloc[0].nen3610id
-    conflicting: dict[int, set[int]] = defaultdict(set)
     inlets = set(frame.index[frame.classificatie.eq("Inlaat")])
+    applied = _mark_conflicts(frame, inlets, points_by_edge)
+    blocked = {
+        edge
+        for edge, indices in points_by_edge.items()
+        if applied.intersection(indices)
+    }
+    return frame, blocked
+
+
+def _mark_conflicts(
+    frame: gpd.GeoDataFrame,
+    inlets: set[int],
+    points_by_edge: dict[tuple[int, int], list[int]],
+) -> set[int]:
+    conflicting: dict[int, set[int]] = defaultdict(set)
     for indices in points_by_edge.values():
         affected = set(indices)
         if affected & inlets and affected - inlets:
@@ -452,13 +470,130 @@ def assess(
             + "."
         )
         frame.at[index, "koppelstatus"] = "te beoordelen"
-    applied = inlets.difference(conflicting)
-    blocked = {
-        edge
-        for edge, indices in points_by_edge.items()
-        if applied.intersection(indices)
+    return inlets.difference(conflicting)
+
+
+def _candidates_belong_to_one_site(
+    run: CompletedRun, point: Point, candidates: set[tuple[int, int]]
+) -> bool:
+    connections = _connections(run, point)
+    sites = {
+        run.network.passages_at_end[end]
+        for end in zip(
+            connections.geometry.x,
+            connections.geometry.y,
+            connections.van_segment,
+            strict=True,
+        )
     }
-    return frame, blocked
+    matching = [site for site in sites if not candidates.isdisjoint(site)]
+    return len(matching) == 1 and candidates <= matching[0]
+
+
+def _saved_location_is_unambiguous(
+    run: CompletedRun, row: pd.Series, candidates: set[tuple[int, int]]
+) -> bool:
+    # A legacy source note could take precedence over the network assessment.
+    # Only points supplied by location alone can rely on the network here.
+    if (
+        _value(row, "beoordelingsreden")
+        or not _value(row, "bronmelding")
+        or _confirmed(row, "bevestigd")
+    ):
+        return False
+    object_fields = (
+        "nen3610id",
+        "bgt_id",
+        "kunstwerkcode",
+        "kunstwerktype",
+        "bron_type",
+        "koppelbron",
+    )
+    if any(_value(row, field) for field in object_fields):
+        return False
+    return _candidates_belong_to_one_site(run, row.geometry, candidates)
+
+
+def _matches_automatic_hydamo_link(row: pd.Series, inlet: pd.Series) -> bool:
+    if (
+        not _value(row, "nen3610id")
+        or _value(row, "koppelbron") not in {"", "HyDAMO"}
+        or _value(row, "bronmelding")
+        or _confirmed(row, "bevestigd")
+        or _confirmed(inlet, "bevestigd")
+        or not row.geometry.equals(inlet.geometry)
+    ):
+        return False
+    selectors = (
+        "nen3610id",
+        "koppelbron",
+        "kunstwerktype",
+        "bron_type",
+        "kunstwerkcode",
+        "waterbeheercode",
+    )
+    return all(
+        _value(row, field).casefold() == _value(inlet, field).casefold()
+        for field in selectors
+    )
+
+
+def _saved_outlets_share_a_site(
+    run: CompletedRun, point: Point, candidates: set[tuple[int, int]]
+) -> bool:
+    outlets = {target for _, target in candidates}
+    if any(target not in run.network.segments.index for target in outlets):
+        return False
+    # The source object may be some distance from the input point. An automatic
+    # intake at the same location already confirmed these saved passages.
+    junction = _segment_start(run, min(outlets))
+    return (
+        point.distance(junction) <= run.tolerance
+        and _touching_outlets(run, junction, outlets) == outlets
+        and _candidates_belong_to_one_site(run, junction, candidates)
+    )
+
+
+def _review_saved_conflicts(run: CompletedRun, points: gpd.GeoDataFrame) -> None:
+    if not {"kandidaten", "beoordelingsreden", "bronmelding"} <= set(points):
+        return
+    inlets = points.classificatie.eq("Inlaat") & points.koppelstatus.eq("gekoppeld")
+    unresolved = points.classificatie.isin(["Doorlaat", "Uitlaat"]) & (
+        points.koppelstatus.eq("ongekoppeld")
+    )
+    if not inlets.any() or not unresolved.any():
+        return
+    inlet_indices = set(points.index[inlets])
+    points_by_edge: dict[tuple[int, int], list[int]] = defaultdict(list)
+    for index, passages in points.loc[inlets, "passages"].items():
+        for source, target in json.loads(passages):
+            points_by_edge[int(source), int(target)].append(index)
+    for index, row in points.loc[unresolved].dropna(subset=["kandidaten"]).iterrows():
+        candidates = {
+            (int(source), int(target)) for source, target in json.loads(row.kandidaten)
+        }
+        overlap = candidates.intersection(points_by_edge)
+        if not overlap:
+            continue
+        # This legacy reason records a known site with no chosen outlet.
+        branch_choice = _value(
+            row, "beoordelingsreden"
+        ) == _BRANCH_CHOICE_REASON and not _value(row, "bronmelding")
+        known_site = branch_choice or _saved_location_is_unambiguous(
+            run, row, candidates
+        )
+        if not known_site:
+            supporting_inlets = inlet_indices.intersection(
+                *(points_by_edge.get(edge, ()) for edge in candidates)
+            )
+            known_site = any(
+                _matches_automatic_hydamo_link(row, points.loc[inlet])
+                for inlet in supporting_inlets
+            ) and _saved_outlets_share_a_site(run, row.geometry, candidates)
+        if known_site:
+            for edge in overlap:
+                points_by_edge[edge].append(index)
+    _mark_conflicts(points, inlet_indices, points_by_edge)
 
 
 def basisclassificaties(
@@ -485,10 +620,13 @@ def basisclassificaties(
     evaluated = {"bronrun", "passages", "koppelstatus"} <= set(points)
     if not evaluated or not points.bronrun.eq(run.identity).all():
         return assess(run, points, objects)
+    points = points.to_crs(run.network.crs)
+    if info.get("koppelbeleid") != CLASSIFICATION_POLICY:
+        _review_saved_conflicts(run, points)
     inlets = points.classificatie.eq("Inlaat") & points.koppelstatus.eq("gekoppeld")
     blocked = {
         (int(source), int(target))
         for passages in points.loc[inlets, "passages"]
         for source, target in json.loads(passages)
     }
-    return points.to_crs(run.network.crs), blocked
+    return points, blocked

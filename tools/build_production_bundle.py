@@ -44,6 +44,8 @@ RUNSCRIPT_FILES = (
     "tools/runscript_maken/map_tiles.py",
     "tools/runscript_maken/native_dialogs.py",
     "tools/runscript_maken/upstream_cli.py",
+    "tools/runscript_maken/qgis_project.py",
+    "tools/runscript_maken/_qgis_project_writer.py",
     "tools/runscript_maken/upstream_files.py",
     "tools/runscript_maken/upstream_map.py",
     "tools/runscript_maken/web/app.js",

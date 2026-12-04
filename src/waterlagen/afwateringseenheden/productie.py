@@ -193,6 +193,7 @@ def _classification_source(
         "wal_sha256": wal_hash,
         "laag": layer,
         "veld": field,
+        # Keep existing source signatures stable. The snapshot pins the assessment policy.
         "beleid": "directe-passages-v1",
     }
 
@@ -205,7 +206,7 @@ def _write_classifications(
     overwrite: bool,
 ) -> None:
     """Save assessed passages without changing the original network or raster."""
-    from .upstream_classes import assess
+    from .upstream_classes import CLASSIFICATION_POLICY, assess
     from .upstream_network import CompletedRun
 
     snapshot = run.path / BASIS_BESTAND
@@ -216,6 +217,7 @@ def _write_classifications(
         and previous.get("bestand") == BASIS_BESTAND
         and previous.get("laag") == CLASS_LAYER
         and previous.get("netwerk") == network_identity
+        and previous.get("koppelbeleid") == CLASSIFICATION_POLICY
         and snapshot.is_file()
         and previous.get("sha256") == _sha256(snapshot)
     ):
@@ -229,6 +231,7 @@ def _write_classifications(
         "laag": CLASS_LAYER,
         "sha256": _sha256(snapshot),
         "netwerk": network_identity,
+        "koppelbeleid": CLASSIFICATION_POLICY,
         "aantal": len(assessed),
         "gekoppeld": int(counts.get("gekoppeld", 0)),
         "overgeslagen": int(counts.get("overgeslagen", 0)),

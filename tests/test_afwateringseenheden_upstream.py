@@ -13,7 +13,11 @@ from shapely import union_all
 from shapely.geometry import LineString, Point, box
 
 from waterlagen.afwateringseenheden.upstream import analyze, resolve_goals
-from waterlagen.afwateringseenheden.upstream_classes import assess, structures
+from waterlagen.afwateringseenheden.upstream_classes import (
+    assess,
+    basisclassificaties,
+    structures,
+)
 from waterlagen.afwateringseenheden.upstream_network import (
     CompletedRun,
     DrainageNetwork,
@@ -794,6 +798,245 @@ def test_tegenstrijdige_klassen_voor_dezelfde_passage(
     assert result.beoordelingsreden.str.contains("Aangeleverde inlaat").all()
     assert result.beoordelingsreden.str.contains("Tweede levering").all()
     assert not result.passages.eq("[]").any()
+
+
+@pytest.mark.parametrize("open_class", ["Doorlaat", "Uitlaat"])
+@pytest.mark.parametrize("grouped", [False, True])
+def test_tegenstrijdige_klassen_bij_stuw_met_meerdere_takken(
+    completed_run, open_class, grouped
+):
+    run = CompletedRun(completed_run)
+    split = Point(2.5, 2.5)
+    stuw = structures(run).query("kunstwerkcode == 'S1'").set_geometry([split])
+    at_split = run.network.connections.geometry.eq(split)
+    run.network.connections.loc[at_split, "kunstwerk_bron_id"] = (
+        "stuw:38.Stuw.2" if grouped else "stuw:38.Stuw.1"
+    )
+    points = gpd.GeoDataFrame(
+        {
+            "classificatie": ["Inlaat", open_class],
+            "kunstwerktype": ["stuw", "stuw"],
+            "nen3610id": ["NL.WBHCODE.38.Stuw.1"] * 2,
+        },
+        geometry=[split, split],
+        crs=CRS,
+    )
+
+    assessed, blocked = assess(run, points, stuw)
+    assert assessed.koppelstatus.tolist() == ["te beoordelen"] * 2
+    assert assessed.beoordelingsreden.str.contains("Tegenstrijdige klassen").all()
+    assert assessed.passages.tolist() == ["[[10, 20], [10, 30]]", "[]"]
+    assert not blocked
+    assert set(run.network.select([20], blocked)) == {10, 20}
+    assert set(run.network.select([30], blocked)) == {10, 30}
+
+    # Reopen the stored decisions from before unresolved open points counted.
+    legacy = assessed.assign(
+        koppelstatus=["gekoppeld", "ongekoppeld"],
+        beoordelingsreden=[
+            "",
+            "Op dit knooppunt beginnen meerdere afgaande waterlopen.",
+        ],
+    )
+    legacy_path = run.path / "inlaten-en-doorlaten.gpkg"
+    legacy.to_file(legacy_path, layer="kunstwerkclassificaties", index=False)
+    run.metadata["kunstwerkclassificaties"] = {
+        "bestand": legacy_path.name,
+        "laag": "kunstwerkclassificaties",
+    }
+    reopened, blocked = basisclassificaties(run, stuw)
+    assert reopened.koppelstatus.tolist() == ["te beoordelen"] * 2
+    assert not blocked
+
+    (completed_run / "hydamo.gpkg").unlink()
+    reopened, blocked = basisclassificaties(run)
+    assert reopened.koppelstatus.tolist() == ["te beoordelen"] * 2
+    assert not blocked
+    assert set(run.network.select([20], blocked)) == {10, 20}
+    assert set(run.network.select([30], blocked)) == {10, 30}
+
+
+@pytest.mark.parametrize("open_class", ["Doorlaat", "Uitlaat"])
+@pytest.mark.parametrize(
+    "open_link", ["zelfde", "naast_stuw", "onbekend", "handmatig", "andere_locatie"]
+)
+def test_oude_basisrun_herkent_fysieke_splitsing_bij_nabij_knooppunt(
+    completed_run, open_class, open_link
+):
+    run = CompletedRun(completed_run)
+    run.tolerance = 2 * 2**0.5
+    split = Point(2.5, 2.5)
+    old_merge, nearby_merge = (6.5, 2.5), (5.0, 2.5)
+    segments = run.network.segments.copy()
+    segments.geometry = [
+        LineString([nearby_merge if xy == old_merge else xy for xy in line.coords])
+        for line in segments.geometry
+    ]
+    connections = run.network.connections.copy()
+    connections.geometry = connections.geometry.where(
+        ~connections.geometry.eq(Point(old_merge)), Point(nearby_merge)
+    )
+    connections.loc[connections.geometry.eq(split), "kunstwerk_bron_id"] = (
+        "stuw:38.Stuw.2"
+    )
+    run.network = DrainageNetwork(segments, connections)
+
+    stuw_id = "NL.WBHCODE.38.Stuw.1"
+    unknown_id = "NL.WBHCODE.38.Stuw.999"
+    inlet_id = unknown_id if open_link == "handmatig" else stuw_id
+    open_id = unknown_id if open_link in {"onbekend", "handmatig"} else stuw_id
+    inlet_location = Point(2.25, 2.5) if open_link == "naast_stuw" else split
+    open_location = Point(3.0, 2.5) if open_link == "andere_locatie" else inlet_location
+    stuw = structures(run).query("kunstwerkcode == 'S1'").set_geometry([split])
+    if open_link == "andere_locatie":
+        stuw = pd.concat([stuw, stuw.set_geometry([open_location])], ignore_index=True)
+    rows = gpd.GeoDataFrame(
+        {
+            "classificatie": ["Inlaat", open_class],
+            "kunstwerktype": ["stuw", "stuw"],
+            "nen3610id": [inlet_id, open_id],
+        },
+        geometry=[inlet_location, open_location],
+        crs=CRS,
+    )
+    if open_link == "handmatig":
+        rows["bevestigd"] = [True, False]
+        rows["bronrun"] = run.identity
+        rows["passages"] = ["[[10, 20], [10, 30]]", "[]"]
+    assessed, live_blocked = assess(run, rows, stuw)
+    active_edges = {(10, 20), (10, 30)}
+    legacy_statuses = ["gekoppeld", "ongekoppeld"]
+    conflict = open_link in {"zelfde", "naast_stuw"}
+    expected_statuses = ["te beoordelen"] * 2 if conflict else legacy_statuses
+    assert assessed.koppelstatus.tolist() == expected_statuses
+    assert live_blocked == (set() if conflict else active_edges)
+    assert active_edges <= set(map(tuple, json.loads(assessed.kandidaten.iloc[1])))
+
+    saved = assessed.assign(koppelstatus=legacy_statuses)
+    if conflict:
+        saved["beoordelingsreden"] = [
+            "",
+            "Bij dit punt liggen 2 verschillende netwerkknooppunten.",
+        ]
+    saved_path = run.path / "inlaten-en-doorlaten.gpkg"
+    saved.to_file(saved_path, layer="kunstwerkclassificaties", index=False)
+    run.metadata["kunstwerkclassificaties"] = {
+        "bestand": saved_path.name,
+        "laag": "kunstwerkclassificaties",
+    }
+
+    reopened, blocked = basisclassificaties(run, stuw)
+    assert reopened.koppelstatus.tolist() == expected_statuses
+    assert blocked == live_blocked
+
+    (completed_run / "hydamo.gpkg").unlink()
+    reopened, blocked = basisclassificaties(run)
+    assert reopened.koppelstatus.tolist() == expected_statuses
+    assert blocked == live_blocked
+    for target in (20, 30):
+        assert set(run.network.select([target], blocked)) == (
+            {10, target} if conflict else {target}
+        )
+
+
+@pytest.mark.parametrize("open_class", ["Doorlaat", "Uitlaat"])
+@pytest.mark.parametrize(("open_x", "conflict"), [(2.5, True), (4.5, False)])
+def test_oude_basisrun_herkent_conflict_op_eenduidige_locatie(
+    completed_run, open_class, open_x, conflict
+):
+    manifest = completed_run / "run.json"
+    metadata = json.loads(manifest.read_text(encoding="utf-8"))
+    metadata["parameters"]["resolution_m"] = 1.5
+    manifest.write_text(json.dumps(metadata), encoding="utf-8")
+    run = CompletedRun(completed_run)
+    rows = gpd.GeoDataFrame(
+        {"classificatie": ["Inlaat", open_class]},
+        geometry=[Point(2.5, 2.5), Point(open_x, 2.5)],
+        crs=CRS,
+    )
+    live, live_blocked = assess(run, rows)
+    legacy_blocked = {(10, 20), (10, 30)}
+    legacy_statuses = ["gekoppeld", "ongekoppeld"]
+    expected_statuses = ["te beoordelen"] * 2 if conflict else legacy_statuses
+    assert live.koppelstatus.tolist() == expected_statuses
+    assert live_blocked == (set() if conflict else legacy_blocked)
+    assert legacy_blocked <= set(map(tuple, json.loads(live.kandidaten.iloc[1])))
+    assert live.bronmelding.iloc[1]
+
+    # The source note hid the network assessment in this legacy format.
+    saved = live.assign(koppelstatus=legacy_statuses, beoordelingsreden=["", ""])
+    saved.to_file(
+        completed_run / "inlaten-en-doorlaten.gpkg",
+        layer="kunstwerkclassificaties",
+        index=False,
+    )
+    _register_classifications(completed_run)
+
+    reopened, blocked = basisclassificaties(CompletedRun(completed_run))
+    assert reopened.koppelstatus.tolist() == expected_statuses
+    assert blocked == live_blocked
+
+    (completed_run / "hydamo.gpkg").unlink()
+    reopened, blocked = basisclassificaties(CompletedRun(completed_run))
+    assert reopened.koppelstatus.tolist() == expected_statuses
+    assert blocked == live_blocked
+    for target in (20, 30):
+        assert set(run.network.select([target], blocked)) == (
+            {10, target} if conflict else {target}
+        )
+
+
+@pytest.mark.parametrize(
+    ("location", "types", "ids", "target", "edges"),
+    [
+        (
+            Point(9.5, 2.5),
+            ["stuw", "stuw"],
+            ["NL.WBHCODE.38.Stuw.1", "NL.WBHCODE.38.Stuw.999"],
+            60,
+            {(50, 60)},
+        ),
+        (
+            Point(2.5, 2.5),
+            [None, "punt"],
+            [None, "NL.WBHCODE.38.Stuw.999"],
+            20,
+            {(10, 20), (10, 30)},
+        ),
+    ],
+)
+def test_oude_basisrun_met_onbekend_kunstwerk_werkt_zonder_hydamo(
+    completed_run, tmp_path, location, types, ids, target, edges
+):
+    rows = gpd.GeoDataFrame(
+        {
+            "classificatie": ["Inlaat", "Doorlaat"],
+            "kunstwerktype": types,
+            "nen3610id": ids,
+        },
+        geometry=[location] * 2,
+        crs=CRS,
+    )
+    saved, blocked = assess(CompletedRun(completed_run), rows)
+    assert saved.koppelstatus.tolist() == ["gekoppeld", "ongekoppeld"]
+    assert set(map(tuple, json.loads(saved.kandidaten.iloc[1]))) == edges
+    assert blocked == edges
+    saved.to_file(
+        completed_run / "inlaten-en-doorlaten.gpkg",
+        layer="kunstwerkclassificaties",
+        index=False,
+    )
+    _register_classifications(completed_run)
+    goals = tmp_path / "doelen.gpkg"
+    _write(goals, "doelen", {"doel_id": ["beneden"], "segment_id": [target]}, [None])
+
+    (completed_run / "hydamo.gpkg").unlink()
+    output = analyze(completed_run, goals)
+
+    decisions = gpd.read_file(output, layer="kunstwerkclassificaties")
+    assert decisions.koppelstatus.tolist() == ["gekoppeld", "ongekoppeld"]
+    assert decisions.passages.tolist() == saved.passages.tolist()
+    assert list(gpd.read_file(output, layer="waterlopen").segment_id) == [target]
 
 
 @pytest.mark.parametrize("target", [0, 10])

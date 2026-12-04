@@ -27,7 +27,7 @@ def _laaginfo(path: Path, layer: str | int) -> dict:
 
 
 def puntlagen(path: Path) -> list[dict]:
-    """Geef de namen en attributen van de beschikbare puntlagen."""
+    """Geef kandidaat-puntlagen en hun attributen. Generieke lagen worden bij import gevalideerd."""
     if not path.is_file():
         raise ValueError(f"Het GeoPackage bestaat niet: {path}")
     layers = []
@@ -36,10 +36,7 @@ def puntlagen(path: Path) -> list[dict]:
     except (OSError, RuntimeError) as error:
         raise ValueError(f"Kan het GeoPackage {path.name} niet openen.") from error
     for name, kind in contents:
-        if kind and (
-            kind.split(" ", 1)[0] == "Point"
-            or (kind == "Unknown" and name == CLASS_LAYER)
-        ):
+        if kind and kind.split(" ", 1)[0] in {"Point", "Unknown"}:
             fields = _laaginfo(path, name)["fields"].tolist()
             layers.append({"name": name, "fields": fields})
     if not layers:
@@ -69,7 +66,7 @@ def lees_classificaties(
     path: Path, layer: str, field: str, *, require_recognized: bool = True
 ) -> gpd.GeoDataFrame:
     """Lees een puntenbestand met de gekozen klasse en een stabiele sleutel per punt."""
-    _laaginfo(path, layer)
+    info = _laaginfo(path, layer)
     rows = read_file(path, layer=layer, fid_as_index=True)
     if (
         rows.crs is None
@@ -85,6 +82,7 @@ def lees_classificaties(
         "klasse_opmerking",
         "bronbestand",
         "bron_fid",
+        "bronlaag",
         "kunstwerktype",
         "kunstwerkcode",
         "koppelstatus",
@@ -119,7 +117,8 @@ def lees_classificaties(
             if target == "kunstwerktype":
                 rows[target] = rows[target].astype("string").str.strip().str.lower()
     if "bronbestand" not in rows:
-        rows["bronbestand"] = str(path)
+        rows["bronbestand"] = str(path.resolve())
+        rows["bronlaag"] = info["layer_name"]
     if "bron_fid" not in rows:
         rows["bron_fid"] = rows.index
     if "punt_id" not in rows:

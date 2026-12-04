@@ -216,7 +216,7 @@ jobs:
           pixi run --locked controleer
           # Manual runs may combine newer scripts with an older package; every
           # production command must still accept its own options.
-          for task in afwateringseenheden autos dem functioneel_landgebruik inwoners; do
+          for task in afwateringseenheden autos bovenstrooms dem functioneel_landgebruik inwoners; do
             pixi run --locked "$task" --help > /dev/null
           done
           # Run the updater entry point without downloading or applying a release.
