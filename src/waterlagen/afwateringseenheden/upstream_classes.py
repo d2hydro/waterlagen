@@ -10,6 +10,8 @@ import pandas as pd
 from shapely.geometry import Point
 from shapely.ops import nearest_points
 
+from waterlagen.logger import get_logger
+
 from .classificatiebron import (
     BASIS_BESTAND,
     CLASS_LAYER,
@@ -19,6 +21,15 @@ from .classificatiebron import (
 from .objects import read_puntobjecten
 from .upstream_network import CompletedRun
 from .upstream_source_check import closest_structures, nearest_reference
+
+logger = get_logger(__name__)
+
+_NEARBY_NODES = "Bij dit punt liggen "
+_MULTIPLE_OUTLETS = "Op dit knooppunt beginnen meerdere afgaande waterlopen."
+
+
+class MissingHydamoSource(ValueError):
+    """Signal that source-dependent operations require a missing input file."""
 
 
 def structures(run: CompletedRun) -> gpd.GeoDataFrame:
@@ -35,7 +46,7 @@ def structures(run: CompletedRun) -> gpd.GeoDataFrame:
         ):
             continue
         if not Path(path).is_file():
-            raise ValueError(f"HyDAMO-bron van de run ontbreekt: {path}")
+            raise MissingHydamoSource(f"HyDAMO-bron van de run ontbreekt: {path}")
         frame = read_puntobjecten(
             Path(path),
             spatial_selection=run.coverage,
@@ -405,13 +416,15 @@ def assess(
                 name = f"{obj.kunstwerktype} {_value(obj, 'kunstwerkcode')}".strip()
                 reason = f"De waterloopverbinding bij dit punt vermeldt {name} niet."
             elif len(sites) > 1:
-                reason = f"Bij dit punt liggen {len(sites)} verschillende netwerkknooppunten."
+                reason = (
+                    f"{_NEARBY_NODES}{len(sites)} verschillende netwerkknooppunten."
+                )
             elif generic and not selected and not location_only and evidence:
                 reason = "Koppel dit punt aan het gevonden kunstwerk."
             elif manual:
                 reason = "De opgeslagen passage is op dit punt niet teruggevonden."
             else:
-                reason = "Op dit knooppunt beginnen meerdere afgaande waterlopen."
+                reason = _MULTIPLE_OUTLETS
         frame.at[index, "bronmelding"] = source_note
         for source in ("HyDAMO", "BGT"):
             item = evidence.get(source)
@@ -493,10 +506,169 @@ def basisclassificaties(
     return lees_opgeslagen_classificaties(run, path, objects)
 
 
+def _saved_structure_id(row: pd.Series) -> str:
+    if _value(row, "koppelbron") == "BGT":
+        identifier = _value(row, "bgt_id")
+        return f"bgt:{identifier.casefold()}" if identifier else ""
+    identifier = _value(row, "nen3610id").casefold().removeprefix("nl.wbhcode.")
+    return f"hydamo:{identifier}" if identifier else ""
+
+
+def _saved_structure_location(
+    objects: gpd.GeoDataFrame, point: Point, tolerance: float
+) -> Point | None:
+    nearby = objects.loc[objects.geometry.distance(point).le(tolerance)]
+    locations = closest_structures(nearby, point).geometry.drop_duplicates()
+    return locations.iloc[0] if len(locations) == 1 else None
+
+
+def _saved_network_site(
+    run: CompletedRun, point: Point, nearby: gpd.GeoDataFrame, *, nearest: bool
+) -> tuple[tuple[float, float], frozenset[tuple[int, int]]] | None:
+    # Resolve the site before intersecting saved candidates. An overlapping
+    # candidate alone cannot distinguish between different nearby nodes.
+    sites = {}
+    for connection in nearby.itertuples():
+        xy = (connection.geometry.x, connection.geometry.y)
+        passages = run.network.passages_at_end[(*xy, connection.van_segment)]
+        if passages:
+            sites[xy, passages] = connection.geometry.distance(point)
+    if not sites:
+        return None
+    closest = min(sites.values()) if nearest else run.tolerance
+    candidates = [
+        site for site, distance in sites.items() if distance <= closest + 1e-6
+    ]
+    touching = _touching_outlets(
+        run, point, {target for _, passages in candidates for _, target in passages}
+    )
+    if touching:
+        candidates = [
+            (xy, passages)
+            for xy, passages in candidates
+            if any(target in touching for _, target in passages)
+        ]
+    return candidates[0] if len(candidates) == 1 else None
+
+
+def _saved_open_passages(
+    run: CompletedRun,
+    row: pd.Series,
+    inlet_passages: dict[tuple[int, int], list[int]],
+    points: gpd.GeoDataFrame,
+    objects: gpd.GeoDataFrame | None,
+) -> set[tuple[int, int]]:
+    if _confirmed(row, "bevestigd"):
+        return set()
+    try:
+        candidates = set(map(tuple, json.loads(_value(row, "kandidaten") or "[]")))
+    except (TypeError, ValueError):
+        return set()
+    opposing = candidates.intersection(inlet_passages)
+    if not opposing:
+        return set()
+
+    # A recorded ID needs corroboration by the network or a linked intake.
+    identifier = _saved_structure_id(row)
+    location_only = not any(
+        _value(row, field)
+        for field in (
+            "koppelbron",
+            "kunstwerktype",
+            "kunstwerkcode",
+            "waterbeheercode",
+            "bron_type",
+            "bron_kunstwerkcode",
+            "bgt_id",
+            "hydamo_id_nabij",
+        )
+    )
+    if not identifier and not location_only:
+        return set()
+    point = row.geometry
+    kind = _value(row, "kunstwerktype").casefold()
+    structure_location = None
+    known_objects = None
+    if (
+        objects is not None
+        and not objects.empty
+        and identifier.startswith("hydamo:")
+        and kind in {"stuw", "gemaal"}
+    ):
+        ids = (
+            objects.nen3610id.astype("string")
+            .str.casefold()
+            .str.removeprefix("nl.wbhcode.")
+        )
+        known_objects = objects.loc[
+            ids.eq(identifier.removeprefix("hydamo:")) & objects.kunstwerktype.eq(kind)
+        ]
+        structure_location = _saved_structure_location(
+            known_objects, point, run.tolerance
+        )
+        if structure_location is not None:
+            point = structure_location
+    nearby = _connections(run, point)
+    linked = nearby.iloc[0:0]
+    if identifier.startswith("hydamo:") and "kunstwerk_bron_id" in nearby:
+        key = f"{kind}:{identifier.removeprefix('hydamo:')}"
+        linked = nearby.loc[
+            nearby.kunstwerk_bron_id.astype("string").str.casefold().eq(key)
+        ]
+    site = _saved_network_site(
+        run, point, nearby if linked.empty else linked, nearest=bool(identifier)
+    )
+    if site is None:
+        return set()
+
+    if identifier and linked.empty:
+        reason = _value(row, "beoordelingsreden")
+        # Older assessments recorded why an open class was left unlinked.
+        # Preserve evidence of a separate or unresolved structure.
+        if (
+            structure_location is None
+            and reason
+            and reason != _MULTIPLE_OUTLETS
+            and not reason.startswith(_NEARBY_NODES)
+        ):
+            return set()
+        # A grouped structure's node can carry another structure's ID. Use
+        # the matching intake's location and its already linked passages.
+        matching_inlets = set()
+        for index in {index for edge in opposing for index in inlet_passages[edge]}:
+            inlet = points.loc[index]
+            if _saved_structure_id(inlet) != identifier or _confirmed(
+                inlet, "bevestigd"
+            ):
+                continue
+            if structure_location is not None:
+                inlet_location = _saved_structure_location(
+                    known_objects, inlet.geometry, run.tolerance
+                )
+                if inlet_location is not None and inlet_location.equals(
+                    structure_location
+                ):
+                    matching_inlets.add(index)
+            elif known_objects is None:
+                inlet_site = _saved_network_site(
+                    run, inlet.geometry, _connections(run, inlet.geometry), nearest=True
+                )
+                if inlet_site == site:
+                    matching_inlets.add(index)
+        opposing = {
+            edge
+            for edge in opposing
+            if matching_inlets.intersection(inlet_passages[edge])
+        }
+    _, passages = site
+    touching = _touching_outlets(run, point, {target for _, target in passages})
+    return {edge for edge in opposing & passages if not touching or edge[1] in touching}
+
+
 def lees_opgeslagen_classificaties(
     run: CompletedRun, path: Path, objects: gpd.GeoDataFrame | None = None
 ) -> tuple[gpd.GeoDataFrame, set[tuple[int, int]]]:
-    """Gebruik de vastgelegde passages of beoordeel een oudere, ruwe invoerlaag."""
+    """Lees de vastgelegde passages en controleer ze op tegenstrijdige klassen."""
     points = lees_classificaties(
         path, CLASS_LAYER, "classificatie", require_recognized=False
     )
@@ -512,7 +684,8 @@ def lees_opgeslagen_classificaties(
             f"De opgeslagen inlaatbeoordelingen horen bij een andere basisrun: {path}."
         )
     statuses = {"gekoppeld", "te beoordelen", "ongekoppeld", "overgeslagen"}
-    blocked: set[tuple[int, int]] = set()
+    points_by_edge: dict[tuple[int, int], list[int]] = defaultdict(list)
+    inlet_passages: dict[tuple[int, int], list[int]] = defaultdict(list)
     for row in points.itertuples():
         if row.koppelstatus not in statuses:
             raise ValueError(
@@ -534,6 +707,37 @@ def lees_opgeslagen_classificaties(
         if row.koppelstatus == "gekoppeld":
             if not passages or not row.classificatie:
                 raise ValueError(error)
-            if row.classificatie == "Inlaat":
-                blocked.update(passages)
+            for edge in passages:
+                points_by_edge[edge].append(row.Index)
+                if row.classificatie == "Inlaat":
+                    inlet_passages[edge].append(row.Index)
+    if not inlet_passages:
+        return points, set()
+
+    open_points = points.loc[
+        points.koppelstatus.eq("ongekoppeld")
+        & points.classificatie.isin({"Doorlaat", "Uitlaat"})
+    ]
+    if (
+        objects is None
+        and "nen3610id" in open_points
+        and open_points.nen3610id.notna().any()
+    ):
+        try:
+            objects = structures(run)
+        except (OSError, RuntimeError, ValueError) as error:
+            logger.debug(
+                "Kan de opgeslagen koppelingen alleen met het netwerk toetsen: %s",
+                error,
+            )
+    for index, row in open_points.iterrows():
+        for edge in _saved_open_passages(run, row, inlet_passages, points, objects):
+            points_by_edge[edge].append(index)
+    inlets = set(points.index[points.classificatie.eq("Inlaat")])
+    applied = _mark_conflicts(points, inlets, points_by_edge)
+    blocked = {
+        edge
+        for edge, indices in inlet_passages.items()
+        if applied.intersection(indices)
+    }
     return points, blocked

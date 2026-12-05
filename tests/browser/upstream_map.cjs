@@ -18,6 +18,7 @@ async function testMapImagesDuringZoom() {
   let paints = 0;
   let strokes = 0;
   let nextTimer = 0;
+  let sourceWarning = "HyDAMO-bron van de run ontbreekt: hydamo.gpkg";
   window.setTimeout = callback => {
     timers.set(++nextTimer, callback);
     return nextTimer;
@@ -37,6 +38,13 @@ async function testMapImagesDuringZoom() {
   const response = result => ({ ok: true, json: async () => result });
   window.fetch = (url, init) => {
     if (url === "appearance.json") return Promise.resolve(response({ icons: {} }));
+    if (url === "api/upstream-open") return Promise.resolve(response({
+      path: "test/basis", source_warning: sourceWarning, bounds: [0, 0, 10, 10],
+      lines: [], objects: [],
+    }));
+    if (url === "api/upstream-selection") return Promise.resolve(response({
+      goals: [], classes: [], lines: [], route: [],
+    }));
     if (url === "api/upstream-analysis-status") return Promise.resolve(response({
       state: "running",
       progress: { done: 50, total: 200, elapsed: "0:02:00", remaining: "0:06:00" },
@@ -150,6 +158,23 @@ async function testMapImagesDuringZoom() {
     drawWater();
     assert.notEqual(blits.at(-1)[0], waterImage);
     assert.equal(strokes, waterStrokes + 2);
+
+    get("open-run").click();
+    await settle();
+    assert.equal(get("source-warning").hidden, false);
+    assert.equal(get("source-warning").title, sourceWarning);
+    assert.equal(get("open-classes").disabled, true);
+    assert.equal(get("choose-classes-on-map").disabled, true);
+    assert.equal(get("calculate-weirs").disabled, true);
+    assert.equal(get("choose-goals-on-map").disabled, false);
+    assert.equal(get("open-scenario").hidden, false);
+    assert.equal(get("open-scenario").disabled, false);
+    sourceWarning = "";
+    get("open-run").click();
+    await settle();
+    assert.equal(get("source-warning").hidden, true);
+    assert.equal(get("open-classes").disabled, false);
+    assert.equal(get("calculate-weirs").disabled, false);
 
     upstream.namespace.watchAnalysis("test");
     assert.equal(get("analysis-progress").hidden, false);

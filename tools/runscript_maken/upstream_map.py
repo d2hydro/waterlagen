@@ -31,6 +31,7 @@ from waterlagen.afwateringseenheden.classificatiebron import (
 )
 from waterlagen.afwateringseenheden.upstream import goal_paths, resolve_goals
 from waterlagen.afwateringseenheden.upstream_classes import (
+    MissingHydamoSource,
     assess,
     basisclassificaties,
     incoming_segments,
@@ -220,6 +221,7 @@ class UpstreamMap:
         self.dialogs = dialogs
         self.lock = RLock()
         self.run: CompletedRun | None = None
+        self.source_warning: str | None = None
         self.analysis: _AnalysisProcess | None = None
         self.weir_batch: WeirSelection | None = None
         identity = sha256(str(project.resolve()).encode()).hexdigest()[:12]
@@ -293,10 +295,16 @@ class UpstreamMap:
                 if path is None:
                     return {}
                 run = CompletedRun(path)
-                objects = structures(run).reset_index(drop=True)
-                objects["object_id"] = objects.index
+                source_warning = None
+                try:
+                    objects = structures(run).reset_index(drop=True)
+                    objects["object_id"] = objects.index
+                except MissingHydamoSource as error:
+                    source_warning = str(error)
+                    objects = None
                 points, blocked = basisclassificaties(run, objects)
                 self.run, self.objects = run, objects
+                self.source_warning = source_warning
                 self._remember_run(run.path)
                 self.classes = points if points is not None else self._frame([])
                 self.classes_edited = False
@@ -315,12 +323,31 @@ class UpstreamMap:
                     "bounds": network.segments.total_bounds.tolist(),
                     "tolerance": run.tolerance,
                     "lines": _map_layer(network.segments[["segment_id", "geometry"]]),
+                    "source_warning": source_warning,
                     "objects": _map_layer(
                         objects[[*OBJECT_FIELDS, "naam", "object_id", "geometry"]]
-                    ),
+                    )
+                    if objects is not None
+                    else [],
                 }
             if self.run is None:
                 raise ValueError("Kies eerst een voltooide run.")
+            if self.source_warning and (
+                action
+                in {
+                    "weir-goals",
+                    "classes-open",
+                    "classes-load",
+                    "classes-new",
+                    "class-save",
+                    "class-remove",
+                }
+                or action == "goal-propose"
+                and "object_id" in values
+                or action == "class-edit"
+                and ("object_id" in values or not values.get("punt_id"))
+            ):
+                raise ValueError(self.source_warning)
             handlers = {
                 "goal-propose": self._propose_goal,
                 "goal-save": self._save_goal,

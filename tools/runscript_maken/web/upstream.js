@@ -126,7 +126,7 @@ function updateMainAction() {
   const start = get("start-script");
   start.classList.toggle("primary", hasGoals && !editing);
   start.disabled = Boolean(runningAnalysis);
-  get("calculate-weirs").disabled = Boolean(runningAnalysis);
+  get("calculate-weirs").disabled = Boolean(runningAnalysis || map?.source_warning);
   start.textContent = runningAnalysis ? "Analyse loopt…" : "Analyse starten…";
 }
 
@@ -1046,7 +1046,9 @@ async function mapClick(px, py) {
   const actions = create("div", "", editor);
   actions.className = "map-add-actions";
   mapAddAction(actions, "Afwateringsdoel toevoegen", () => editGoal(goalPick));
-  mapAddAction(actions, "Inlaat, doorlaat of uitlaat toevoegen", () => editClass(location));
+  if (!map.source_warning) {
+    mapAddAction(actions, "Inlaat, doorlaat of uitlaat toevoegen", () => editClass(location));
+  }
   scheduleDraw();
 }
 
@@ -1133,31 +1135,32 @@ async function editClass(pick, { goalPick, fromList = false } = {}) {
   focusPoint(geometry.coordinates);
   const title = [kind, point.kunstwerkcode].filter(Boolean).join(" ");
   editHeading(title, geometry.coordinates, fromList);
-  create("p", "Markeer deze locatie als", editor);
-
-  const choice = create("div", "", editor);
-  choice.className = "class-choice";
-  choice.setAttribute("role", "group");
-  choice.setAttribute("aria-label", "Classificatie kiezen");
+  const canEdit = !map.source_warning;
   const existing = scene.classes.some(item => item.properties.punt_id === point.punt_id);
-  for (const classificatie of ["Inlaat", "Doorlaat", "Uitlaat"]) {
-    const control = button(classificatie, choice, () => execute(async () => {
-      await api("class-save", {
-        token: result.token,
-        classificatie,
-      });
-      if (existing) closeEditor();
-      else setTask("classes");
-      await refresh();
+  if (canEdit) {
+    create("p", "Markeer deze locatie als", editor);
+    const choice = create("div", "", editor);
+    choice.className = "class-choice";
+    choice.setAttribute("role", "group");
+    choice.setAttribute("aria-label", "Classificatie kiezen");
+    for (const classificatie of ["Inlaat", "Doorlaat", "Uitlaat"]) {
+      const control = button(classificatie, choice, () => execute(async () => {
+        await api("class-save", { token: result.token, classificatie });
+        if (existing) closeEditor();
+        else setTask("classes");
+        await refresh();
+      }));
+      if (existing) control.setAttribute("aria-pressed", String(classificatie === point.classificatie));
+    }
+    const remove = button("Verwijderen", choice, () => execute(async () => {
+      if (existing) await api("class-remove", { punt_id: point.punt_id });
+      closeEditor();
+      if (existing) await refresh();
     }));
-    if (existing) control.setAttribute("aria-pressed", String(classificatie === point.classificatie));
+    addFileIcon(remove, existing ? "Locatie verwijderen" : "Selectie verwijderen", "remove");
+  } else {
+    create("p", point.classificatie || "Geen klasse", editor);
   }
-  const remove = button("Verwijderen", choice, () => execute(async () => {
-    if (existing) await api("class-remove", { punt_id: point.punt_id });
-    closeEditor();
-    if (existing) await refresh();
-  }));
-  addFileIcon(remove, existing ? "Locatie verwijderen" : "Selectie verwijderen", "remove");
   if (point.classificatie === "Inlaat") {
     highlight = result.downstream_segments.map(id => map.bySegment.get(id));
   }
@@ -1179,7 +1182,7 @@ async function editClass(pick, { goalPick, fromList = false } = {}) {
   if (kindNearby && !alreadyLinked) {
     const distance = point[prefix + "_afstand_m"].toLocaleString("nl-NL", { maximumFractionDigits: 2 });
     create("p", source + "-" + kindNearby + " op " + distance + " m" + (id ? " · ID: " + id : ""), editor);
-    if (id) {
+    if (id && canEdit) {
       button("Koppel aan " + source + "-" + kindNearby, editor, () => execute(async () => {
         await api("class-save", {
           token: result.token, classificatie: point.classificatie, koppelbron: source, koppelid: id,
@@ -1304,7 +1307,7 @@ async function refresh(inspect) {
   classSummary.textContent = unresolved.length
     ? classCount + " · " + unresolved.length + " nog niet toegepast"
     : classCount;
-  classOptions.hidden = !scene.classes.length;
+  classOptions.hidden = !scene.classes.length || Boolean(map.source_warning);
   get("review-legend").hidden = !unresolved.length;
   get("class-legend").hidden = !scene.classes.length;
   get("goal-list").hidden = !scene.goals.length;
@@ -1324,6 +1327,13 @@ function openRun(useRecent = false) {
     clearTimeout(waterTimer);
     waterOverlay = waterRequest = undefined;
     map = result;
+    const sourceMissing = Boolean(result.source_warning);
+    const warning = get("source-warning");
+    warning.hidden = !sourceMissing;
+    warning.title = result.source_warning || "";
+    for (const id of ["show-objects", "open-classes", "choose-classes-on-map"]) {
+      get(id).disabled = sourceMissing;
+    }
     map.lines.forEach(withBounds);
     map.objects.sort((a, b) => Number(b.properties.kunstwerktype === "gemaal")
       - Number(a.properties.kunstwerktype === "gemaal"));
