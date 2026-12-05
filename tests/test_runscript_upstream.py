@@ -157,6 +157,72 @@ def test_scenario_start_met_opgeslagen_inlaatpassage(
     assert set(read_file(external_output, layer="waterlopen").segment_id) == {30}
 
 
+def test_scenario_resultaat_opent_zonder_hydamo(completed_run, tmp_path):
+    snapshot = completed_run / "inlaten-en-doorlaten.gpkg"
+    points, blocked = assess(
+        CompletedRun(completed_run),
+        gpd.GeoDataFrame(
+            {"classificatie": ["Inlaat"], "punt_id": ["stuw-1"]},
+            geometry=[Point(9.5, 2.5)],
+            crs=test_afwateringseenheden_upstream.CRS,
+        ),
+    )
+    assert blocked == {(50, 60)}
+    points.to_file(snapshot, layer="kunstwerkclassificaties", index=False)
+    test_afwateringseenheden_upstream._register_classifications(completed_run)
+
+    dialogs = _Dialogs()
+    dialogs.run = completed_run
+    application = app.RunApplication(tmp_path, dialogs)
+    application.dispatch("upstream-open", {})
+    proposal = application.dispatch("upstream-goal-propose", {"x": 10.5, "y": 2.5})
+    active = application.dispatch(
+        "upstream-goal-save",
+        {"token": proposal["token"], "naam": "Uitstroom", "segments": [60]},
+    )["active"]
+    saved = application.dispatch("upstream-scenario-save", {"include_waterways": True})
+    dialogs.scenario_source = Path(saved["output_directory"])
+    hydamo = completed_run / "hydamo.gpkg"
+    hydamo.rename(tmp_path / "verplaatste-hydamo.gpkg")
+
+    reopened = app.RunApplication(tmp_path, dialogs)
+    opened = reopened.dispatch("upstream-open", {})
+    assert str(hydamo) in opened["source_warning"]
+    assert opened["objects"] == []
+    assert opened["basisclassificaties"] == str(snapshot)
+    assert _segments(opened["lines"]) == {10, 20, 30, 40, 50, 60}
+    assert "scenario" in reopened.dispatch("upstream-scenario-open", {})
+    draft = reopened.dispatch("upstream-selection", {"active": active})
+    assert _segments(draft["lines"]) == {60}
+    detail = reopened.dispatch("upstream-class-edit", {"punt_id": "stuw-1"})
+    assert detail["downstream_segments"] == [60]
+    for action, values in (
+        ("weir-goals", {}),
+        ("goal-propose", {"object_id": 0}),
+        ("classes-open", {}),
+        ("class-edit", {"x": 9.5, "y": 2.5}),
+        ("class-save", {"token": detail["token"], "classificatie": "Doorlaat"}),
+    ):
+        with pytest.raises(ValueError, match="HyDAMO-bron van de run ontbreekt"):
+            reopened.dispatch(f"upstream-{action}", values)
+
+    arguments = shlex.split(saved["command"])[4:]
+    cli = subprocess.run(
+        [sys.executable, "-m", "tools.runscript_maken.upstream_cli", *arguments],
+        cwd=Path(__file__).resolve().parents[1],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert cli.returncode == 0, cli.stdout + cli.stderr
+    result = reopened.dispatch("upstream-scenario-open", {})["result"]
+    assert read_file(Path(result["path"]), layer="waterlopen").segment_id.tolist() == [
+        60
+    ]
+    assert result["areas"]
+
+
 def test_uitgelichte_route_stopt_op_eigen_doelcel(completed_run, tmp_path):
     dialogs = _Dialogs()
     dialogs.run = completed_run

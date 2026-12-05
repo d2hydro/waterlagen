@@ -20,6 +20,7 @@ from waterlagen.afwateringseenheden.upstream import (
 )
 from waterlagen.afwateringseenheden.upstream_classes import (
     assess,
+    lees_opgeslagen_classificaties,
     structures,
 )
 from waterlagen.afwateringseenheden.upstream_network import (
@@ -807,7 +808,7 @@ def test_tegenstrijdige_klassen_voor_dezelfde_passage(
 @pytest.mark.parametrize("open_class", ["Doorlaat", "Uitlaat"])
 @pytest.mark.parametrize("grouped", [False, True])
 def test_tegenstrijdige_klassen_bij_stuw_met_meerdere_takken(
-    completed_run, open_class, grouped
+    completed_run, tmp_path, open_class, grouped
 ):
     run = CompletedRun(completed_run)
     split = Point(2.5, 2.5)
@@ -834,13 +835,30 @@ def test_tegenstrijdige_klassen_bij_stuw_met_meerdere_takken(
     assert set(run.network.select([20], blocked)) == {10, 20}
     assert set(run.network.select([30], blocked)) == {10, 30}
 
+    snapshot = tmp_path / "ouder.gpkg"
+    assessed.assign(koppelstatus=["gekoppeld", "ongekoppeld"]).to_file(
+        snapshot, layer="kunstwerkclassificaties", index=False
+    )
+    reopened, blocked = lees_opgeslagen_classificaties(run, snapshot, stuw)
+    assert reopened.koppelstatus.tolist() == ["te beoordelen"] * 2
+    assert not blocked
+
 
 @pytest.mark.parametrize("open_class", ["Doorlaat", "Uitlaat"])
 @pytest.mark.parametrize(
-    "open_link", ["zelfde", "naast_stuw", "onbekend", "handmatig", "andere_locatie"]
+    "open_link",
+    [
+        "zelfde",
+        "naast_stuw",
+        "weerszijden",
+        "gelijke_afstand",
+        "onbekend",
+        "handmatig",
+        "andere_locatie",
+    ],
 )
 def test_beoordeling_herkent_fysieke_splitsing_bij_nabij_knooppunt(
-    completed_run, open_class, open_link
+    completed_run, tmp_path, open_class, open_link
 ):
     run = CompletedRun(completed_run)
     run.tolerance = 2 * 2**0.5
@@ -864,8 +882,12 @@ def test_beoordeling_herkent_fysieke_splitsing_bij_nabij_knooppunt(
     unknown_id = "NL.WBHCODE.38.Stuw.999"
     inlet_id = unknown_id if open_link == "handmatig" else stuw_id
     open_id = unknown_id if open_link in {"onbekend", "handmatig"} else stuw_id
-    inlet_location = Point(2.25, 2.5) if open_link == "naast_stuw" else split
-    open_location = Point(3.0, 2.5) if open_link == "andere_locatie" else inlet_location
+    inlet_location, open_location = {
+        "naast_stuw": (Point(2.25, 2.5), Point(2.25, 2.5)),
+        "weerszijden": (Point(2.4, 2.5), Point(2.6, 2.5)),
+        "gelijke_afstand": (split, Point(3.75, 2.5)),
+        "andere_locatie": (split, Point(3.0, 2.5)),
+    }.get(open_link, (split, split))
     stuw = structures(run).query("kunstwerkcode == 'S1'").set_geometry([split])
     if open_link == "andere_locatie":
         stuw = pd.concat([stuw, stuw.set_geometry([open_location])], ignore_index=True)
@@ -885,17 +907,42 @@ def test_beoordeling_herkent_fysieke_splitsing_bij_nabij_knooppunt(
     assessed, live_blocked = assess(run, rows, stuw)
     active_edges = {(10, 20), (10, 30)}
     separate_statuses = ["gekoppeld", "ongekoppeld"]
-    conflict = open_link in {"zelfde", "naast_stuw"}
+    conflict = open_link in {"zelfde", "naast_stuw", "weerszijden", "gelijke_afstand"}
     expected_statuses = ["te beoordelen"] * 2 if conflict else separate_statuses
     assert assessed.koppelstatus.tolist() == expected_statuses
     assert live_blocked == (set() if conflict else active_edges)
     assert active_edges <= set(map(tuple, json.loads(assessed.kandidaten.iloc[1])))
 
+    # Oudere beoordelingen lieten de inlaat beide takken afsluiten.
+    assessed["koppelstatus"] = separate_statuses
+    assessed.loc[0, "beoordelingsreden"] = ""
+    if conflict:
+        assessed.loc[1, "beoordelingsreden"] = (
+            "Bij dit punt liggen 2 verschillende netwerkknooppunten."
+        )
+    snapshot = tmp_path / "ouder.gpkg"
+    assessed.to_file(snapshot, layer="kunstwerkclassificaties", index=False)
+
+    reopened, blocked = lees_opgeslagen_classificaties(run, snapshot, stuw)
+    assert reopened.koppelstatus.tolist() == expected_statuses
+    assert reopened.passages.tolist() == assessed.passages.tolist()
+    assert blocked == live_blocked
+
+    (completed_run / "hydamo.gpkg").unlink()
+    reopened, blocked = lees_opgeslagen_classificaties(run, snapshot)
+    assert reopened.passages.tolist() == assessed.passages.tolist()
+    if open_link == "gelijke_afstand":
+        assert reopened.koppelstatus.tolist() == separate_statuses
+        assert blocked == active_edges
+    else:
+        assert reopened.koppelstatus.tolist() == expected_statuses
+        assert blocked == live_blocked
+
 
 @pytest.mark.parametrize("open_class", ["Doorlaat", "Uitlaat"])
 @pytest.mark.parametrize(("open_x", "conflict"), [(2.5, True), (4.5, False)])
 def test_beoordeling_herkent_conflict_op_eenduidige_locatie(
-    completed_run, open_class, open_x, conflict
+    completed_run, tmp_path, open_class, open_x, conflict
 ):
     manifest = completed_run / "run.json"
     metadata = json.loads(manifest.read_text(encoding="utf-8"))
@@ -915,6 +962,20 @@ def test_beoordeling_herkent_conflict_op_eenduidige_locatie(
     assert live_blocked == (set() if conflict else inlet_edges)
     assert inlet_edges <= set(map(tuple, json.loads(live.kandidaten.iloc[1])))
     assert live.bronmelding.iloc[1]
+
+    live["koppelstatus"] = separate_statuses
+    live.loc[0, "beoordelingsreden"] = ""
+    if conflict:
+        live.loc[1, "beoordelingsreden"] = ""
+    snapshot = tmp_path / "ouder.gpkg"
+    live.to_file(snapshot, layer="kunstwerkclassificaties", index=False)
+
+    reopened, blocked = lees_opgeslagen_classificaties(run, snapshot)
+    assert reopened.koppelstatus.tolist() == expected_statuses
+    assert reopened.passages.tolist() == live.passages.tolist()
+    assert blocked == live_blocked
+    assert sorted(run.network.select([20], blocked)) == ([10, 20] if conflict else [20])
+    assert sorted(run.network.select([30], blocked)) == ([10, 30] if conflict else [30])
 
 
 @pytest.mark.parametrize(

@@ -42,6 +42,8 @@ De Runmaker bewaart een scenario standaard onder `<basisrun>/bovenstrooms/<scena
 
 Kies rechtsboven **Scenario openen…** en selecteer de map met het gewenste scenario. Bij oudere scenario’s kunt u ook de genummerde uitvoeringsmap selecteren. Als er nog geen resultaat is, opent de Runmaker de opgeslagen doelen en classificaties. Onder **Extra kaartlagen** kiest u bijdragende waterlopen en deelvlakken. Bij een berekende uitvoering opent de resultaatkaart. Kies daar **Scenario bewerken** om de opgeslagen invoer aan te passen. Geef bij het opslaan of starten een andere naam op om een apart scenario te maken.
 
+U kunt de basiskaart, opgeslagen koppelingen en scenarioresultaten ook openen als het oorspronkelijke HyDAMO-bestand ontbreekt. Dit bestand is nodig om kunstwerken als doel te kiezen, alle stuwen te berekenen of inlaten en doorlaten te wijzigen.
+
 Na de berekening opent de resultaatkaart. Bij meerdere doelen toont **Alle doelen** de gebieden samen. Doelpunt en gebiedsrand hebben dezelfde kleur. Kies een doel om in te zoomen en de andere gebieden te vervagen.
 
 Toegepaste inlaten hebben een blauwe markering op de kaart. Klap **Niet toegepaste inlaten** uit voor de code en de reden per punt. Doorlaten en uitlaten met een koppelprobleem staan apart onder **Door- en uitlaten ter controle**. Sluit het resultaat met **×** om terug te keren naar de analyse-instellingen.
@@ -86,7 +88,7 @@ Zonder `--uitvoer` verschijnt het resultaat in de eerstvolgende vrije map onder 
 
 In het voorbeeld worden de inlaten uit de basisrun gebruikt. Voeg `--zonder-inlaten` toe om die inlaten over te slaan. Geef met `--inlaten inlaten-en-doorlaten.gpkg` een eigen GeoPackage op. Standaard wordt de puntenlaag `kunstwerkclassificaties` met het veld `classificatie` gelezen. Bij andere namen geeft u de laag of het veld op, bijvoorbeeld `--inlaten levering.gpkg --classificatielaag kunstwerken --classificatieveld functie`. Het veld bevat `Inlaat`, `Doorlaat` of `Uitlaat`. Zonder vastgelegd kunstwerk-ID wordt het dichtstbijzijnde passende HyDAMO-kunstwerk gekozen. Bij gelijke afstand zonder eenduidige match blijft de koppeling ter beoordeling. Liggen bij een gekoppeld kunstwerk meerdere knooppunten binnen de zoekafstand, dan kiest de berekening het dichtstbijzijnde knooppunt bij de locatie op het kunstwerk. Bij gelijke afstand tussen knooppunten blijft het punt ter beoordeling.
 
-De basisrun bewaart de beoordeelde koppelingen en eventuele conflicten. Een analyse met de inlaten uit die run gebruikt deze opgeslagen uitkomsten, ook bij oudere runs. Gebruik **Bestand openen…** of geef het oorspronkelijke GeoPackage mee met `--inlaten` als u de koppelingen opnieuw wilt bepalen.
+Een analyse gebruikt de opgeslagen koppelingen van de basisrun. Als een oude beoordeling een aantoonbare tegenspraak bij dezelfde doorgang bevat, krijgen de betrokken punten bij het openen de status **Te beoordelen**. Gebruik **Bestand openen…** of geef het oorspronkelijke GeoPackage mee met `--inlaten` om de koppelingen opnieuw te bepalen.
 
 ### Het resultaat in QGIS openen
 
