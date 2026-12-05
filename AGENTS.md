@@ -34,6 +34,25 @@
 - Make cache, reuse, and overwrite behavior explicit in code and docstrings.
 - Avoid abstractions that hide important filesystem, download, geospatial, or conversion behavior.
 
+## Runmaker Architecture in Planning
+
+Before designing a change that affects Runmaker navigation, workflow, or shared behavior, review how the whole application works. Start the grilling with the overall design choices, then discuss individual controls and arguments.
+
+- Walk through the current and proposed user journeys from the entry screen and data selection to running, reopening, and inspecting results. Identify where the feature belongs, what the primary action is at each step, and which options should appear when relevant.
+- Trace the affected responsibilities across the Runmaker UI, CLI, calculation code, datastore, and saved runs or scenarios. Identify where settings and results live, which defaults are shared, and how existing runs and scripts will still open and work.
+- Bring cross-cutting choices to the user with a recommendation and a concrete example. Check related screens for reusable patterns and show the proposed navigation or flow when placement is part of the decision.
+- Record the agreed structure in the implementation plan. Scale the review to the impact of the change and keep unrelated redesigns as separate proposals.
+
+## Confirming User-Facing Decisions
+
+When an implementation plan changes how users start, configure, or inspect a workflow, use the grilling skill to review the design with the user before finalizing the plan.
+
+- Keep a decision list in the plan with one row per user-facing choice. Record the exact agreement, a concrete example or acceptance check, and whether the decision is proposed, open, or confirmed. Record a rejected alternative when it explains the decision.
+- For options and arguments, list the current and proposed names, their accepted values, and which options each command takes. Discuss which arguments are required, what happens when an option is omitted, which combinations are valid, how overrides take precedence, and how existing scripts continue to work.
+- Show complete commands for the common cases with and without optional inputs. Include the Pixi task, the argument order, and the command the Runmaker writes to `run.bat`. Show the corresponding Runmaker controls when the workflow has a user interface.
+- Show the resulting folders, filenames, layers and logs. Discuss what a second run does with existing output, where users see progress, and what they can inspect after a failure.
+- Before implementation, ask the user to confirm the consolidated choices and examples. Keep open decisions visible. If implementation reveals a new choice with visible consequences, discuss that choice and update the decision list. Resolve routine internal implementation choices within the agreed design.
+
 ## Static Typing
 
 - Give public functions and methods explicit type annotations, including return types.

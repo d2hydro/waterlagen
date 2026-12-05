@@ -335,7 +335,14 @@ def _check_idle(root: Path) -> None:
     command = "import json; from waterlagen.datastore import DataStore; print(json.dumps(str(DataStore().processed_data_dir.resolve())))"
     result = _pixi(root, "run", "--locked", "python", "-c", command, capture=True)
     processed = Path(json.loads(result.stdout.strip()))
-    locks = list(processed.glob("*/*/*/.run.lock"))
+    locks = [
+        marker
+        for pattern in (
+            "*/*/*/.run.lock",
+            "afwateringseenheden/*/*/bovenstrooms/*/.run.lock",
+        )
+        for marker in processed.glob(pattern)
+    ]
     if locks:
         raise RuntimeError(
             f"Stop eerst de actieve productie. Runvergrendeling: {locks[0]}"

@@ -268,6 +268,7 @@ def _produce(
             target_dir=output / "tiles",
             tiles_path=tiles,
             workers=workers,
+            show_progress=True,
             resolution_m=RESOLUTION_M,
             gap_fill_distance_m=GAP_FILL_DISTANCE_M,
             sources=sources,

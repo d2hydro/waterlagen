@@ -1,6 +1,7 @@
 import importlib.util
 import logging
 from concurrent.futures import ProcessPoolExecutor
+from io import StringIO
 from multiprocessing import get_context
 from pathlib import Path
 from unittest.mock import Mock
@@ -10,7 +11,12 @@ import pytest
 from shapely.geometry import Polygon, box
 
 from waterlagen._cli import production_parser, run_cli
-from waterlagen._run_logging import executor_logging, production_logging, run_log
+from waterlagen._run_logging import (
+    console_progress,
+    executor_logging,
+    production_logging,
+    run_log,
+)
 from waterlagen._sources import SourcePreparation, prepare_cached, source_options
 from waterlagen.areas import (
     NAMED_AREAS,
@@ -21,6 +27,28 @@ from waterlagen.areas import (
     select_area_tiles,
 )
 from waterlagen.logger import get_logger, tile_logging
+
+
+class _Terminal(StringIO):
+    def isatty(self) -> bool:
+        return True
+
+
+@pytest.mark.parametrize("estimate", [False, True])
+def test_voortgangsbalk_toont_tijd_en_afgeronde_stappen(monkeypatch, estimate):
+    terminal = _Terminal()
+    monkeypatch.setattr("sys.stderr", terminal)
+    with console_progress("Productie", 2, "stappen", estimate=estimate) as progress:
+        progress.update()
+        progress.refresh()
+
+    display = terminal.getvalue()
+    assert "50%" in display
+    assert "1/2 stappen" in display
+    assert "━" in display and "─" in display
+    assert "verstreken" in display
+    assert ("nog ca." in display) is estimate
+
 
 PRODUCTS = [
     "autos",
@@ -254,13 +282,17 @@ def test_runmaker_passes_selected_paths_to_each_workflow(
         datastore_file=profile,
     )
     [command] = read_commands(_commands(options)[0])
-    assert command[:4] == ["pixi", "run", "--locked", product]
+    executable = ["pixi", "run", "--locked"]
+    if product == "afwateringseenheden":
+        executable.extend(["--environment", "afwateringseenheden"])
+    executable.append(product)
+    assert command[: len(executable)] == executable
     path = project / "scripts" / f"{product}.py"
     module = "workflow" if product == "dem" else "productie"
     workflow = Mock(return_value=output)
     monkeypatch.setattr(f"waterlagen.{product}.{module}.main", workflow)
     monkeypatch.setenv("WATERLAGEN_DATASTORE", "onjuist.datastore")
-    monkeypatch.setattr("sys.argv", [str(path), *command[4:]])
+    monkeypatch.setattr("sys.argv", [str(path), *command[len(executable) :]])
     runpy.run_path(str(path), run_name="__main__")
 
     workflow.assert_called_once()

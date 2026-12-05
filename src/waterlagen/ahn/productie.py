@@ -125,9 +125,10 @@ def _find_local_tile(
     store: DataStore, directory: Path, version: AHNVersion, name: str
 ) -> Path | None:
     """Return a reusable tile from the source folder or the local download folder."""
-    candidates = [directory / f"{name}.tif"]
-    if store.ahn_download_dir:
-        candidates.append(store.ahn_download_dir / f"AHN{version}" / f"{name}.tif")
+    candidates = (
+        directory / f"{name}.tif",
+        store.ahn_download_directory / f"AHN{version}" / f"{name}.tif",
+    )
     for path in candidates:
         if _is_reusable_ahn_tile(path):
             return path
@@ -192,7 +193,11 @@ def _download_directory(
 ) -> Path:
     """Choose where missing tiles are written; shared folders must be reachable."""
     if not custom:
-        return directory
+        try:
+            directory.mkdir(parents=True, exist_ok=True)
+        except PermissionError:
+            pass
+        return download_target(store, directory, version, len(pending))
     override = getattr(store, f"ahn{version}_data_dir")
     if store.ahn_data_dir and store.ahn_data_dir.is_dir() and not override:
         try:

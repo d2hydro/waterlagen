@@ -1,6 +1,7 @@
 const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const path=require('node:path');
+const {SourceTextModule}=require('node:vm');
 const {JSDOM,VirtualConsole}=require('jsdom');
 const acorn=require('acorn');
 const directory=path.resolve(__dirname,'../../tools/runscript_maken/web');
@@ -29,6 +30,9 @@ window.SVGElement.prototype.hasPointerCapture=()=>false;
 window.SVGElement.prototype.setPointerCapture=()=>{};
 const feature={type:'Feature',properties:{},geometry:{type:'Polygon',coordinates:[[[4.7,52.6],[4.7,52.61],[4.71,52.61],[4.71,52.6],[4.7,52.6]]]}};
 window.fetch=async(url,init)=>{
+ if(new URL(url,window.location.href).pathname.endsWith('/upstream.html')){
+  return {ok:true,text:async()=>fs.readFileSync(path.join(directory,'upstream.html'),'utf8')};
+ }
  const action=String(url).replace('api/','');
  const values=init?JSON.parse(init.body):{};
  window.requests.push({action,values});
@@ -95,13 +99,24 @@ const checks=`
  assert(q('#rm-area-menu').hidden);
  assert.equal(q('#rm-workers').value,'8');
  assert.equal(q('#rm-run-name').value,'kaartproef');
+ const offlineChoice=q('#rm-offline'), refreshChoice=q('#rm-refresh');
+ offlineChoice.click();
+ assert(offlineChoice.checked && !refreshChoice.checked);
+ refreshChoice.click();
+ assert(refreshChoice.checked && !offlineChoice.checked);
+ offlineChoice.click();
+ assert(offlineChoice.checked && !refreshChoice.checked);
+ offlineChoice.click();
+ assert(!offlineChoice.checked && !refreshChoice.checked);
  assert.equal(collectValues().output_root,'');
+ assert.equal(q('#rm-output-path').textContent,'');
  assert.equal(q('#rm-output-browse').textContent,'Resultatenmap kiezen…');
  q('#rm-output-browse').click();await settle();assert.equal(collectValues().output_root,'D:/resultaten proef');
  assert(!q('#rm-output-reset').hidden && q('#rm-output-path').textContent==='D:/resultaten proef');
  window.outputChoice={cancelled:true};
  q('#rm-output-browse').click();await settle();assert.equal(collectValues().output_root,'D:/resultaten proef');
  q('#rm-output-reset').click();assert.equal(collectValues().output_root,'');assert(q('#rm-output-reset').hidden);
+ assert.equal(q('#rm-output-path').textContent,'');
  q('#rm-ahn-result').click();await settle();
  assert(!q('#rm-ahn-result-notice').hidden);
  assert.equal(q('#rm-ahn-result-error').getAttribute('role'),'alert');
@@ -216,7 +231,7 @@ const checks=`
  assert(selected.has('38'));assert(q('#rm-list input[value="38"]').checked);
  q('#rm-list input[value="38"]').click();assert(!selected.has('38'));
  const extra=optionButtons.get('dem');extra.click();
- assert.equal(optionPanels.get('dem').parentElement,root);
+ assert.equal(optionPanels.get('dem').parentElement,productionPanel);
  assert(!optionPanels.get('dem').hidden);
  const floorSettings=demPanel.querySelector('details.floor-settings');
  assert.equal(floorSettings.querySelector('summary').textContent,'Vloerpeil van gebouwen');
@@ -251,6 +266,24 @@ const checks=`
  scriptPreview.click();assert(!scriptPreview.open);
  assert(window.requests.find(r=>r.action==='preview').values.extra_options.some(o=>o.flag==='building-workers'&&o.value==='3'));
  optionButtons.get('afwateringseenheden').click();
+ const drainageOptions=optionPanels.get('afwateringseenheden');
+ const analysisLink=drainageOptions.querySelector('#rm-open-upstream');
+ assert(analysisLink && !drainageOptions.hidden);
+ assert(!q('[role="tablist"]'));
+ analysisLink.click();await settle();
+ assert(productionPanel.hidden && !q('#upstream-panel').hidden);
+ assert.equal(q('#rm-workspace-title').textContent,'Bovenstrooms afvoergebied');
+ assert(q('#rm-header-tools').hidden);
+ assert(q('#rm-analysis-tools #open-scenario'));
+ const analysisApp=q('#upstream-app');
+ assert(analysisApp);
+ q('#rm-back-to-layer-options').click();
+ assert(!productionPanel.hidden && q('#upstream-panel').hidden);
+ assert(!drainageOptions.hidden);
+ assert.equal(document.activeElement,analysisLink);
+ analysisLink.click();await settle();
+ assert.equal(q('#upstream-app'),analysisApp);
+ q('#rm-back-to-layer-options').click();
  const brandInput=q('[data-layer="afwateringseenheden"][data-kind="toml"]');
  const brandGroup=brandInput.closest('.brandlagen-group');
  const brandToggle=brandGroup.querySelector('.brandlagen-toggle');
@@ -306,6 +339,8 @@ const checks=`
  for(let i=0;i<20;i++){q('#rm-zoom-in').click();}
  assert(zoom>32);q('#rm-reset').click();assert.equal(zoom,overviewZoom);
  // De gebiedskeuze en de samenvatting horen bij dezelfde groep.
+ assert.equal(q('#rm-load').closest('.tools'),q('#rm-header-tools'));
+ assert.equal(q('#rm-load').textContent,'Runscript openen…');
  assert.equal(q('.area-setup').nextElementSibling,q('.map-pane'));
  assert.equal(q('.area-choices').closest('section'),q('.area-setup'));
  assert.equal(q('#rm-background').parentElement,q('.map'));
@@ -476,10 +511,12 @@ const checks=`
  assert(runNotice.hidden,'De gewijzigde velden bevestigen dat de run geladen is');
  assert(q('#rm-list input[value="38"]').checked);assert.equal(q('#rm-run-mode').value,'overwrite');
  assert(landuseStatus.hidden);
- window.loadedRun={mode:'authorities',authorities:['38'],layers:['dem'],run_id:'met-bron',workers:8,run_mode:'resume',extra_options:[{layer:'dem',flag:'landuse-run',value:'D:/afgerond'},{layer:'dem',flag:'ahn-vrt',value:'D:/terrein.vrt'}]};
+ window.loadedRun={mode:'authorities',authorities:['38'],layers:['dem'],run_id:'met-bron',workers:8,run_mode:'resume',download_root:'D:/lokale AHN',extra_options:[{layer:'dem',flag:'landuse-run',value:'D:/afgerond'},{layer:'dem',flag:'ahn-vrt',value:'D:/terrein.vrt'}]};
  q('#rm-load').click();await settle();
  assert(!landuseField.closest('label').hidden);
  assert.equal(landuseField.value,'D:/afgerond');
+ assert.equal(collectValues().download_root,'D:/lokale AHN');
+ assert(q('#rm-run-details').hidden);
  assert(source.value==='vrt' && !dtmField.hidden && dtmInput.value==='D:/terrein.vrt');
  assert(collectValues().extra_options.some(o=>o.flag==='landuse-run'&&o.value==='D:/afgerond'));
  window.loadedRun={...window.loadedRun,extra_options:[]};
@@ -504,7 +541,19 @@ const checks=`
 `;
 (async()=>{
  try{
-  const running=window.eval('(async()=>{'+script+'\n'+checks+'})()');
+  const context=dom.getInternalVMContext();
+  const analysisStub=new SourceTextModule('',{context});
+  await analysisStub.link(()=>{throw new Error('Geen analyse-import verwacht');});
+  await analysisStub.evaluate();
+  const workspace=new SourceTextModule(fs.readFileSync(path.join(directory,'workspace_tabs.js'),'utf8'),{
+   context,
+   importModuleDynamically(name){assert.equal(name,'./upstream.js');return analysisStub;},
+  });
+  await workspace.link(()=>{throw new Error('Geen statische workspace-import verwacht');});
+  await workspace.evaluate();
+  const app=new SourceTextModule(script+'\n'+checks,{context,identifier:'app.js met DOM-controles'});
+  await app.link(name=>new SourceTextModule(fs.readFileSync(path.join(directory,name),'utf8'),{context}));
+  const running=app.evaluate();
   assert(window.document.querySelector('#loading .startup-spinner'));
   await new Promise(r=>setTimeout(r,1250));
   assert.equal(window.document.querySelector('#rm-startup-message').textContent,'Waterschapsgrenzen downloaden…');

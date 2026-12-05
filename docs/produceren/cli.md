@@ -14,7 +14,11 @@ pixi run --locked inwoners --area alkmaar_centrum
 pixi run --locked autos --area alkmaar_centrum
 ```
 
-Voeg `--help` toe voor de opties van een kaartlaag.
+Voeg `--help` toe voor de opties van een kaartlaag. Werkt u vanuit een Git-checkout? Gebruik voor afwateringseenheden `pixi run --locked --environment afwateringseenheden afwateringseenheden`. De Runmaker kiest de omgeving op basis van de projectmap.
+
+### Eigen HyDAMO gebruiken
+
+Geef bij Afwateringseenheden een eigen GeoPackage op met `--eigen-hydamo` en kies één waterschap met `--waterbeheercode`. Waterlagen kan dan een korte `nen3610id` die gelijk is aan `code` aanvullen met de waterbeheercode en laagnaam. Bij herhaalde codes onderscheidt Waterlagen de objecten met hun bron-FID. De uitlevering zelf blijft intact.
 
 ## Gebieden
 
@@ -50,7 +54,7 @@ Gebruik bijvoorbeeld `--area nederland`, `--waterbeheercode 38` (Aa en Maas) of 
     | `--data-dir PAD` | Bronmap en productiemap onder `PAD/source_data` en `PAD/processed_data`. |
     | `--output-root PAD` | Productiemap, ook voor automatisch geproduceerde afhankelijkheden. |
     | `--datastore BESTAND` | Gebruik de bron- en resultaatpaden uit dit datastorebestand. |
-    | `--ahn-download-dir PAD` | Sta downloads van ontbrekende AHN-tegels toe in `PAD/AHN4` tot en met `PAD/AHN6` als de gedeelde AHN-map alleen-lezen is. |
+    | `--ahn-download-dir PAD` | Kies voor deze run een andere AHN-downloadmap voor ontbrekende tegels bij een alleen-lezen bronmap. |
     | `--run-id NAAM` | Eigen runnaam; standaard een UTC-tijdstempel. |
     | `--resume` | Hervat de expliciet benoemde, compatibele run. |
     | `--overwrite` | Bereken de uitvoer van die compatibele run opnieuw. |

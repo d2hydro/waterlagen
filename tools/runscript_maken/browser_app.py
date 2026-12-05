@@ -4,6 +4,8 @@ import os
 from dataclasses import asdict, replace
 from datetime import datetime
 from pathlib import Path
+from subprocess import Popen
+from threading import Lock
 from typing import TYPE_CHECKING, cast
 
 from waterlagen._filesystem import replace_file
@@ -151,6 +153,10 @@ class RunApplication:
         self.boundaries = None
         self.startup_message = "Gebiedsgrenzen opzoeken in de datastore…"
         self.coverage = CoveragePreview()
+        self.upstream_map = None
+        self._upstream_lock = Lock()
+        self._production_roots: set[Path] = set()
+        self._production_windows: list[Popen] = []
 
     def bootstrap(self) -> dict:
         if self.boundaries is None:
@@ -162,7 +168,6 @@ class RunApplication:
             **self.boundaries,
             "layers": list(LAYERS.items()),
             "project": str(self.project),
-            "default_output_root": str(DataStore().processed_data_dir.resolve()),
             "crs": str(settings.crs),
             "run_id": datetime.now().strftime("proef-%Y%m%d-%H%M%S"),
             "options": {
@@ -203,9 +208,18 @@ class RunApplication:
         options, report = self._command_options(values)
         if report is not None and values.get("ahn_coverage_result"):
             options = replace(options, ahn_coverage_report=Path(report.filename))
-        return _window_commands(options)
+        return _window_commands(options, self.project)
 
     def dispatch(self, action: str, values: dict) -> dict:
+        if action.startswith("upstream-"):
+            from .upstream_map import UpstreamMap
+
+            with self._upstream_lock:
+                if self.upstream_map is None:
+                    self.upstream_map = UpstreamMap(self.project, self.dialogs)
+                return self.upstream_map.dispatch(
+                    action.removeprefix("upstream-"), values
+                )
         if action == "startup_status":
             return {"message": self.startup_message}
         if action == "bootstrap":
@@ -225,19 +239,13 @@ class RunApplication:
                 raise ValueError("Er is nog geen AHN-overzicht voor deze run.")
             webbrowser.open(report.resolve().as_uri())
             return {}
-        if action == "choose_download_root":
-            path = self.dialogs.directory(
-                "Sta ontbrekende AHN-tegels toe in deze map",
-                initialdir=DataStore().source_data_dir,
-            )
-            return {"path": str(path)} if path else {"cancelled": True}
         if action == "choose_output_root":
-            initial = (
-                Path(values["current"])
-                if values.get("current")
-                else DataStore().processed_data_dir
+            initial = Path(values["current"]) if values.get("current") else None
+            path = self.dialogs.directory(
+                "Kies de resultatenmap",
+                initialdir=initial,
+                fallback=DataStore().processed_data_dir,
             )
-            path = self.dialogs.directory("Kies de resultatenmap", initialdir=initial)
             return {"path": str(path)} if path else {"cancelled": True}
         if action == "ahn_coverage":
             options = run_settings(values)
@@ -279,15 +287,19 @@ class RunApplication:
             if report is not None:
                 report_path = save_report(report, path.parent)
                 options = replace(options, ahn_coverage_report=report_path)
-            commands = _window_commands(options)
-            script = build_batch_script(commands, self.project, path)
-            process = save_script(
-                script,
-                path,
-                self.project,
-                start=bool(values.get("start")),
-                replace_file=replace_file,
-            )
+            commands = _window_commands(options, self.project)
+            script = build_batch_script(commands, self.project)
+            with self._upstream_lock:
+                process = save_script(
+                    script,
+                    path,
+                    self.project,
+                    start=bool(values.get("start")),
+                    replace_file=replace_file,
+                )
+                if process is not None:
+                    self._production_windows.append(process)
+                    self._production_roots.add(options.results_directory)
             return {
                 "path": str(path),
                 "started": process is not None,
@@ -343,6 +355,29 @@ class RunApplication:
                 "layer": "gebied",
                 "feature": save_polygon(coordinates, path),
             }
+        if action == "classification_summary":
+            from waterlagen.afwateringseenheden.classificatiebron import (
+                lees_classificaties,
+            )
+
+            source = lees_classificaties(
+                Path(values["path"]),
+                values["layer"],
+                values["field"],
+                require_recognized=False,
+            )
+            classes = source["classificatie"].str.casefold()
+            invalid = source.loc[classes.eq(""), "klasse_opmerking"].value_counts()
+            return {
+                "counts": {
+                    label: int(classes.eq(label.casefold()).sum())
+                    for label in ("Inlaat", "Doorlaat", "Uitlaat")
+                },
+                "invalid": [
+                    {"reason": reason, "count": int(count)}
+                    for reason, count in invalid.items()
+                ],
+            }
         if action in {"browse", "validate_path"}:
             option = next(
                 (
@@ -366,14 +401,41 @@ class RunApplication:
                 path = Path(values["path"])
             try:
                 checked = validate_option_path(option, path)
+                if option.flag == "inlaten-doorlaten":
+                    from waterlagen.afwateringseenheden.classificatiebron import (
+                        puntlagen,
+                    )
+
+                    return {"path": str(checked), "layers": puntlagen(checked)}
             except ValueError as error:
                 return {"path": str(path), "error": str(error)}
             return {"path": str(checked)}
         if action == "brand_edit":
             return {"path": self.dialogs.brandlagen(values.get("path", ""))}
         if action == "update":
-            _start_code_update(self.project)
-            return {"closing": True}
+            with self._upstream_lock:
+                analysis = (
+                    self.upstream_map.analysis
+                    if self.upstream_map is not None
+                    else None
+                )
+                if analysis is not None and analysis.process.poll() is None:
+                    raise ValueError(
+                        "Wacht met code bijwerken. De bovenstroomse analyse draait nog."
+                    )
+                self._production_windows = [
+                    process
+                    for process in self._production_windows
+                    if process.poll() is None
+                ]
+                if self._production_windows:
+                    raise ValueError(
+                        "Sluit het productievenster zodra de run klaar is en werk de code daarna bij."
+                    )
+                roots = self._production_roots.copy()
+                if values.get("output_root"):
+                    roots.add(Path(values["output_root"]))
+                return _start_code_update(self.project, tuple(roots))
         raise ValueError("Onbekende opdracht.")
 
 

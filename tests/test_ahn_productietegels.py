@@ -12,7 +12,7 @@ from rasterio.transform import from_origin
 from shapely.geometry import box
 
 from waterlagen._sources import SourcePreparation
-from waterlagen.ahn import dekking, productie
+from waterlagen.ahn import dekking, productie, storage
 from waterlagen.datastore import DataStore
 
 
@@ -141,6 +141,24 @@ def test_offline_shared_source_reuses_local_tile(tmp_path, monkeypatch, tile):
         productie._prepare_version(store, area, SourcePreparation(offline=True), 4)
 
 
+def test_readonly_inferred_ahn_source_uses_the_default_download_map(
+    tmp_path, monkeypatch, tile
+):
+    store = DataStore(_env_file=(), data_dir=tmp_path)
+    source = store.ahn_tiles(4)
+    source.mkdir(parents=True)
+    monkeypatch.setattr(
+        storage, "writable", lambda path: path != source and path.is_dir()
+    )
+    url = "https://example.invalid/M_01.tif"
+    area = select_tile(monkeypatch, "url", url)
+    serve_tile(monkeypatch, url, tile)
+
+    expected = store.source_data_dir / "ahn_downloads" / "AHN4/M_01.tif"
+    assert productie._prepare_version(store, area, SourcePreparation(), 4) == [expected]
+    assert list(source.iterdir()) == []
+
+
 def test_readonly_shared_root_uses_local_download_if_generation_folder_is_absent(
     tmp_path, monkeypatch, tile
 ):
@@ -170,5 +188,8 @@ def test_readonly_shared_root_uses_local_download_if_generation_folder_is_absent
         store, area, SourcePreparation(offline=True), 4
     ) == [expected]
     store.ahn_download_dir = None
-    with pytest.raises(PermissionError, match="alleen-lezen"):
-        productie._prepare_version(store, area, SourcePreparation(), 4)
+    default = store.source_data_dir / "ahn_downloads" / "AHN4/M_01.tif"
+    assert productie._prepare_version(store, area, SourcePreparation(), 4) == [default]
+    assert productie._prepare_version(
+        store, area, SourcePreparation(offline=True), 4
+    ) == [default]

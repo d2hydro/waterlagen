@@ -1,7 +1,9 @@
 import hashlib
 import importlib.util
 import json
+import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -96,6 +98,7 @@ def test_bundle_is_standalone_and_contains_only_public_inputs(
             "autos",
             "inwoners",
             "afwateringseenheden",
+            "bovenstrooms",
             "functioneel_landgebruik",
             "dem",
         }
@@ -120,6 +123,21 @@ def test_bundle_is_standalone_and_contains_only_public_inputs(
             *builder.RUNSCRIPT_FILES,
             *(f"scripts/{name}" for name in builder.PRODUCTION_SCRIPTS),
         }
+        # The installed Runmaker needs the analysis view and its imports.
+        assert {
+            "tools/runscript_maken/_qgis_project_writer.py",
+            "tools/runscript_maken/analysis_console.py",
+            "tools/runscript_maken/qgis_project.py",
+            "tools/runscript_maken/upstream_cli.py",
+            "tools/runscript_maken/upstream_files.py",
+            "tools/runscript_maken/upstream_map.py",
+            "tools/runscript_maken/web/classification_options.js",
+            "tools/runscript_maken/web/file_icon.js",
+            "tools/runscript_maken/web/upstream.css",
+            "tools/runscript_maken/web/upstream.html",
+            "tools/runscript_maken/web/upstream.js",
+            "tools/runscript_maken/web/workspace_tabs.js",
+        } <= members
         template = "docs/reference/voorbeelden/brandlagen.toml"
         assert archive.read(template) == (repository / template).read_bytes()
         assert archive.read(".datastore") == b"DATA_DIR=./data\n"
@@ -141,6 +159,10 @@ def test_bundle_is_standalone_and_contains_only_public_inputs(
         assert "@VERSION@" not in readme
         assert tag.removeprefix("v") in readme
         manifest = tomllib.loads(archive.read("pixi.toml").decode())
+        assert (
+            manifest["tasks"]["bovenstrooms"]
+            == "python -m tools.runscript_maken.upstream_cli"
+        )
         for task in manifest["tasks"].values():
             command = task if isinstance(task, str) else task.get("cmd", "")
             for script in re.findall(r"\./(scripts/\S+\.py)", command):
@@ -162,6 +184,18 @@ def test_bundle_is_standalone_and_contains_only_public_inputs(
     )
     assert result.returncode == 0, result.stderr
     assert "--area-file" in result.stdout
+    task = shlex.split(manifest["tasks"]["bovenstrooms"])
+    result = real_run(
+        [sys.executable, *task[1:], "--help"],
+        cwd=unpacked,
+        env={**os.environ, "PYTHONPATH": str(REPOSITORY / "src")},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert "--bestaande-run" in result.stdout
+    assert "--qgis-project" in result.stdout
     result = real_run(
         [
             sys.executable,

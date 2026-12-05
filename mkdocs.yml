@@ -22,6 +22,7 @@ nav:
   - Bewerkte lagen:
       - Overzicht: bewerkte-lagen/index.md
       - Afwateringseenheden: bewerkte-lagen/afwateringseenheden.md
+      - Potentieel bovenstrooms afvoergebied: bewerkte-lagen/bovenstrooms-afvoergebied.md
       - Auto's: bewerkte-lagen/autos.md
       - Functioneel landgebruik: bewerkte-lagen/functioneel-landgebruik.md
       - Hoogtemodel (DEM, WSWO): bewerkte-lagen/dem.md

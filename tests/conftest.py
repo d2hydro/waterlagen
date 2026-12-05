@@ -68,6 +68,14 @@ def _isolate_datastore_env(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _isolate_local_preferences(request, monkeypatch, tmp_path_factory):
+    """Bewaar Runmaker-voorkeuren tijdelijk tijdens tests."""
+    if request.node.path.name.startswith("test_runscript_"):
+        preferences = tmp_path_factory.mktemp("waterlagen-preferences")
+        monkeypatch.setenv("LOCALAPPDATA", str(preferences))
+
+
+@pytest.fixture(autouse=True)
 def _set_temp_env(monkeypatch):
     """Redirect temp dirs to a workspace location to avoid system temp permissions."""
     temp_root = Path(os.environ.get("PYTEST_TEMP_ROOT", _select_temp_root()))

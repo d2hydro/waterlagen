@@ -1,8 +1,13 @@
+import { addFileIcon } from "./file_icon.js";
+import { addClassificationControls, classificationFlags } from "./classification_options.js";
+
 const { extent, geoMercator, geoPath } = window.d3;
 const root = document.getElementById("run-map-preview");
 const q = (s) => root.querySelector(s);
+const productionPanel = q("#production-panel");
 const data = await loadApplication();
 let outputRoot = "";
+let downloadRoot = "";
 let filePath = "",
   fileLayer = "",
   fileFeature = null,
@@ -93,17 +98,6 @@ for (const button of root.querySelectorAll(".run-field .info")) {
     help.hidden = !help.hidden;
     button.setAttribute("aria-expanded", String(!help.hidden));
   };
-}
-function addFileIcon(button, description) {
-  button.replaceChildren();
-  button.classList.add("file-browse");
-  button.setAttribute("aria-label", description);
-  const icon = svgElement("svg", {
-    viewBox: "0 0 24 24", fill: "none", stroke: "currentColor",
-    "stroke-width": "1.7", "stroke-linecap": "round", "stroke-linejoin": "round",
-    "aria-hidden": "true",
-  }, button);
-  svgElement("path", { d: "M3 19V5h7l2 3h9v3M3 19h16l3-8H6Z" }, icon);
 }
 addFileIcon(q("#rm-file-demo"), "Bestand openen");
 const layers = data.layers;
@@ -467,8 +461,9 @@ q("#rm-undo").onclick = () => {
   remember();
 };
 q("#rm-finish").onclick = finishPolygon;
-const optionPanels = new Map(),
-  optionButtons = new Map();
+const optionPanels = new Map([["run", q("#rm-run-details")]]),
+  optionButtons = new Map([["run", q("#rm-run-options")]]);
+let classificationControls;
 function addOptionGroup(fields, title, flags) {
   const details = document.createElement("details");
   details.className = "option-group";
@@ -504,6 +499,11 @@ function toggleOptions(key) {
     panel.querySelector("header button").focus();
   }
 }
+q("#rm-run-options").onclick = () => toggleOptions("run");
+q("#rm-run-details-close").onclick = () => {
+  closeOptions();
+  q("#rm-run-options").focus();
+};
 for (const [index, [key, name]] of layers.entries()) {
   const row = q("#rm-layers").children[index];
   const button = row.querySelector(".extra");
@@ -556,6 +556,8 @@ for (const [index, [key, name]] of layers.entries()) {
         choice.textContent = option.flag === "ahn-version" ? (value ? "AHN" + value : "Nieuwste beschikbare AHN") : value;
         input.append(choice);
       }
+    } else if (classificationFlags.slice(1).includes(option.flag)) {
+      input = document.createElement("select");
     } else {
       input = document.createElement("input");
       input.type =
@@ -615,6 +617,7 @@ for (const [index, [key, name]] of layers.entries()) {
     }
   }
   if (key === "dem") {
+    fields.append(q("#rm-ahn-result-controls").content.cloneNode(true));
     const floor = addOptionGroup(fields, "Vloerpeil van gebouwen", [
       "building-initial-buffer-m", "building-buffer-step-m", "building-max-search-distance-m",
       "building-percentile", "building-offset-m", "building-workers",
@@ -624,18 +627,26 @@ for (const [index, [key, name]] of layers.entries()) {
   }
   if (key === "afwateringseenheden") {
     addOptionGroup(fields, "HyDAMO en Rijkswateren", ["eigen-hydamo", "rijkswateren-url"]);
+    const classification = addOptionGroup(fields, "Inlaten en doorlaten", classificationFlags);
+    classificationControls = addClassificationControls(classification, api);
     addOptionGroup(fields, "Afstroming en duikers", [
       "dem-resampling", "duiker-tolerance", "max-aansluitlengte",
       "max-complex-routelengte", "overige-waterschappen",
     ]);
+    fields.append(q("#rm-drainage-analysis-control").content.cloneNode(true));
   }
-  root.append(panel);
+  productionPanel.append(panel);
   button.setAttribute("aria-expanded", "false");
   button.setAttribute("aria-controls", panel.id);
   button.onclick = () => toggleOptions(key);
   optionPanels.set(key, panel);
   optionButtons.set(key, button);
 }
+productionPanel.addEventListener("runmaker:leave-production", closeOptions);
+productionPanel.addEventListener("runmaker:return-to-drainage-options", () => {
+  toggleOptions("afwateringseenheden");
+  q("#rm-open-upstream").focus();
+});
 document.addEventListener("pointerdown", (event) => {
   if (
     ![...optionPanels.values(), ...optionButtons.values()].some((element) =>
@@ -645,10 +656,11 @@ document.addEventListener("pointerdown", (event) => {
     closeOptions();
   }
 });
-root.addEventListener("keydown", (event) => {
-  if (event.key === "Escape") {
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !event.defaultPrevented) {
     for (const [key, panel] of optionPanels) {
       if (!panel.hidden) {
+        event.preventDefault();
         closeOptions();
         optionButtons.get(key).focus();
         break;
@@ -1258,7 +1270,7 @@ function collectValues() {
     layers: [...q("#rm-layers").querySelectorAll("input:checked")].map((input) => input.value),
     run_id: q("#rm-run-name").value,
     output_root: outputRoot,
-    download_root: q("#rm-download-path").textContent,
+    download_root: downloadRoot,
     workers: q("#rm-workers").value,
     run_mode: q("#rm-run-mode").value,
     refresh_sources: q("#rm-refresh").checked,
@@ -1491,6 +1503,11 @@ function addOptionActions(label, input, option, layer) {
     feedback.textContent = text;
     input.setAttribute("aria-invalid", String(Boolean(text)));
   };
+  actions.append(input, choose);
+  label.append(actions, feedback);
+  if (option.flag === "inlaten-doorlaten") {
+    return;
+  }
   input.addEventListener("input", () => showError());
   input.addEventListener("change", () => {
     const value = input.value;
@@ -1513,8 +1530,6 @@ function addOptionActions(label, input, option, layer) {
         scheduleLandusePreview();
       }
     });
-  actions.append(input, choose);
-  label.append(actions, feedback);
   if (option.kind === "toml") {
     addBrandlagenControls(label, input, choose, actions);
   }
@@ -1786,8 +1801,7 @@ async function loadRun() {
   selected = new Set(run.authorities);
   q("#rm-run-name").value = run.run_id;
   setOutputRoot(run.output_root || "");
-  q("#rm-download-path").textContent = run.download_root || "";
-  q("#rm-download-reset").hidden = !run.download_root;
+  downloadRoot = run.download_root || "";
   q("#rm-workers").value = run.workers;
   q("#rm-run-mode").value = run.run_mode;
   q("#rm-refresh").checked = run.refresh_sources;
@@ -1797,6 +1811,7 @@ async function loadRun() {
     input.checked = run.layers.includes(input.value);
   }
   for (const input of root.querySelectorAll("[data-flag]")) {
+    if (classificationFlags.includes(input.dataset.flag)) continue;
     const saved = run.extra_options.find(
       (option) => option.layer === input.dataset.layer && option.flag === input.dataset.flag,
     );
@@ -1807,6 +1822,7 @@ async function loadRun() {
       input.dispatchEvent(new Event("input"));
     }
   }
+  await classificationControls?.restore(run.extra_options);
   if (run.extra_options.some((field) => field.flag === "ahn-vrt" && field.value)) {
     q("#rm-ahn-source").value = "vrt";
   }
@@ -1837,11 +1853,17 @@ async function loadRun() {
   updateCoverage();
   coverageReport = run.ahn_coverage_report || "";
   if (run.ahn_coverage) shownCoverage(run.ahn_coverage);
+  if (run.output_root || run.offline || run.refresh_sources || run.debug) {
+    toggleOptions("run");
+  }
 }
 
 function runValues() {
   updateCoverage();
   const values = collectValues();
+  if (values.layers.includes("afwateringseenheden")) {
+    classificationControls?.validate();
+  }
   if (values.layers.includes("dem") && q("#rm-ahn-source").value === "vrt" && !q('[data-flag="ahn-vrt"]').value.trim()) {
     throw new Error("Kies een VRT-bestand voor de eigen DTM.");
   }
@@ -1865,12 +1887,19 @@ async function saveRun(start) {
 
 function setOutputRoot(path) {
   outputRoot = path;
-  q("#rm-output-path").textContent = path || "Standaard: " + data.default_output_root;
+  q("#rm-output-path").textContent = path;
   q("#rm-output-reset").hidden = !path;
   updateCoverage();
 }
 
 function initializeForm() {
+  const offline = q("#rm-offline");
+  const refresh = q("#rm-refresh");
+  for (const [choice, other] of [[offline, refresh], [refresh, offline]]) {
+    choice.addEventListener("input", () => {
+      if (choice.checked) other.checked = false;
+    });
+  }
   root.addEventListener("input", () => { scheduleLandusePreview(); updateCoverage(); });
   root.addEventListener("change", () => scheduleLandusePreview());
   root.addEventListener("change", () => updateCoverage());
@@ -1901,17 +1930,6 @@ function initializeForm() {
       q("#rm-ahn-result-error").textContent = error.message;
     });
   };
-  q("#rm-download-browse").onclick = () => act(q("#rm-download-browse"), async () => {
-    const result = await api("choose_download_root");
-    if (result.path) {
-      q("#rm-download-path").textContent = result.path;
-      q("#rm-download-reset").hidden = false;
-    }
-  });
-  q("#rm-download-reset").onclick = () => {
-    q("#rm-download-path").textContent = "";
-    q("#rm-download-reset").hidden = true;
-  };
   q("#rm-output-reset").onclick = () => {
     setOutputRoot("");
     scheduleLandusePreview();
@@ -1939,13 +1957,16 @@ function initializeForm() {
     });
   q("#rm-update").onclick = () =>
     act(q("#rm-update"), async () => {
-      await api("update");
-      message("Code bijwerken is gestart", {
+      const result = await api("update", { output_root: outputRoot });
+      message(result.message || "Code bijwerken is gestart", {
         anchor: q("#rm-update"),
-        detail: "Open Run maken opnieuw na het bijwerken.",
+        detail: result.detail || (result.closing ? "Open de Runmaker opnieuw na het bijwerken." : ""),
       });
-      for (const button of root.querySelectorAll("button")) {
-        button.disabled = true;
+      if (result.closing) {
+        q("#rm-load").disabled = true;
+        for (const button of productionPanel.querySelectorAll("button:not(.toast-close)")) {
+          button.disabled = true;
+        }
       }
     });
 

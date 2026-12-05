@@ -162,6 +162,8 @@ def open_window(
     import tkinter as tk
     from tkinter import filedialog, messagebox, ttk
 
+    from .native_dialogs import choose_path
+
     root = tk.Tk()
     root.title(title)
     if icon is not None:
@@ -344,7 +346,9 @@ def open_window(
                 if sys.platform == "win32"
                 else build_script(plan.commands)
             )
-            filename = filedialog.asksaveasfilename(
+            filename = choose_path(
+                filedialog.asksaveasfilename,
+                "save",
                 parent=root,
                 title="Runscript opslaan",
                 initialdir=project,
@@ -359,7 +363,7 @@ def open_window(
             if not filename:
                 return
             if Path(filename).suffix.lower() == ".bat":
-                script = build_batch_script(plan.commands, project, Path(filename))
+                script = build_batch_script(plan.commands, project)
             else:
                 script = build_script(plan.commands)
             save_script(script, Path(filename), project, start=start)

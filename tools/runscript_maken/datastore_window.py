@@ -12,7 +12,7 @@ from waterlagen_paths import ahn_tile_directory, profile_path, resolve_profile_v
 
 from dotenv import dotenv_values, set_key, unset_key
 
-from .native_dialogs import create_run_window
+from .native_dialogs import choose_path, create_run_window
 
 
 SOURCES = {
@@ -35,6 +35,7 @@ LABELS = {
     "PROCESSED_DATA_DIR": "Resultaten",
     "FUNCTIONEEL_LANDGEBRUIK_DATA_DIR": "Landgebruikarchief",
     "AHN_DATA_DIR": "AHN-hoofdmap",
+    "AHN_DOWNLOAD_DIR": "    AHN-downloadmap",
     **{f"AHN{v}_DATA_DIR": f"    AHN{v} · tegels" for v in (6, 5, 4)},
     **{name.upper() + "_DATA_DIR": label for label, name in SOURCES.items()},
     "BAG_FILE": "    BAG · bestand",
@@ -59,6 +60,7 @@ def profile_paths(path: Path, values: dict) -> dict[str, Path]:
         "SOURCE_DATA_DIR": sources,
         "PROCESSED_DATA_DIR": get("PROCESSED_DATA_DIR", base / "processed_data"),
         "AHN_DATA_DIR": ahn,
+        "AHN_DOWNLOAD_DIR": get("AHN_DOWNLOAD_DIR", sources / "ahn_downloads"),
     }
     result["FUNCTIONEEL_LANDGEBRUIK_DATA_DIR"] = get(
         "FUNCTIONEEL_LANDGEBRUIK_DATA_DIR",
@@ -122,11 +124,7 @@ def choose_profile(project: Path) -> Path | None:
     import hashlib
 
     root = create_run_window()
-    root.title("Waterlagen · Datastore kiezen")
-    root.geometry(
-        f"{min(960, root.winfo_screenwidth() - 50)}x{min(740, root.winfo_screenheight() - 90)}"
-    )
-    root.minsize(620, 450)
+    root.title("Waterlagen · Runmaker")
     identity = hashlib.sha256(str(project.resolve()).encode()).hexdigest()[:12]
     prefs = (
         Path(os.getenv("LOCALAPPDATA") or Path.home())
@@ -141,8 +139,10 @@ def choose_profile(project: Path) -> Path | None:
             pass
     state = {}
     result = None
+    profile_name = tk.StringVar()
     path_text = tk.StringVar()
     info = tk.StringVar()
+    locations_visible = False
     expanded_sources: set[str] = set()
     messages = Queue()
     revision = 0
@@ -186,22 +186,27 @@ def choose_profile(project: Path) -> Path | None:
     card.pack(expand=True, fill="both")
     card.columnconfigure(0, weight=1)
     card.rowconfigure(3, weight=1)
-    ttk.Label(card, text="Datastore kiezen", style="Title.TLabel").grid(
-        row=0, sticky="w"
-    )
+    ttk.Label(card, text="Runmaker", style="Title.TLabel").grid(row=0, sticky="w")
     profile = ttk.Frame(card)
-    profile.grid(row=1, sticky="ew", pady=(8, 12))
+    profile.grid(row=1, sticky="ew", pady=(10, 8))
     profile.columnconfigure(0, weight=1)
+    ttk.Label(profile, textvariable=profile_name, style="Group.TLabel").grid(
+        row=0, column=0, sticky="w"
+    )
 
     def path_field(parent, variable):
         return ttk.Entry(
             parent, textvariable=variable, state="readonly", style="Path.TEntry"
         )
 
-    path_field(profile, path_text).grid(row=0, column=0, sticky="ew")
-    ttk.Separator(card).grid(row=2, sticky="ew")
-    viewport = ttk.Frame(card)
-    viewport.grid(row=3, sticky="nsew")
+    locations = ttk.Frame(card)
+    locations.grid(row=3, sticky="nsew")
+    locations.grid_remove()
+    locations.columnconfigure(0, weight=1)
+    locations.rowconfigure(1, weight=1)
+    path_field(locations, path_text).grid(row=0, sticky="ew", pady=(4, 6))
+    viewport = ttk.Frame(locations)
+    viewport.grid(row=1, sticky="nsew")
     viewport.columnconfigure(0, weight=1)
     viewport.rowconfigure(0, weight=1)
     canvas = tk.Canvas(viewport, bg=paper, highlightthickness=0, yscrollincrement=18)
@@ -218,7 +223,7 @@ def choose_profile(project: Path) -> Path | None:
     )
 
     def wheel(event):
-        if rows.winfo_height() > canvas.winfo_height():
+        if locations_visible and rows.winfo_height() > canvas.winfo_height():
             canvas.yview_scroll(-1 if event.delta > 0 else 1, "units")
 
     root.bind("<MouseWheel>", wheel)
@@ -256,8 +261,24 @@ def choose_profile(project: Path) -> Path | None:
         for child in rows.winfo_children():
             child.destroy()
         status_widgets.clear()
-        paths = profile_paths(state["path"], state["values"])
+        path = state["path"]
         values = state["values"]
+        profile_name.set(
+            "Standaarddatastore" if path == project / ".datastore" else path.name
+        )
+        path_text.set(str(path))
+        dirty = values != state["original"]
+        if dirty:
+            info.set("Gewijzigde paden")
+        elif locations_visible:
+            info.set("Ontbrekende openbare brongegevens worden zo nodig gedownload.")
+        else:
+            info.set("")
+        primary.configure(text="Opslaan en openen" if dirty else "Runmaker openen")
+        if not locations_visible:
+            return
+
+        paths = profile_paths(path, values)
         own_files = {}
         row = 0
 
@@ -321,7 +342,12 @@ def choose_profile(project: Path) -> Path | None:
             directory = name.upper() + "_DATA_DIR"
             file_key = name.upper() + "_FILE"
             if name == "ahn":
-                details = ("AHN6_DATA_DIR", "AHN5_DATA_DIR", "AHN4_DATA_DIR")
+                details = (
+                    "AHN6_DATA_DIR",
+                    "AHN5_DATA_DIR",
+                    "AHN4_DATA_DIR",
+                    "AHN_DOWNLOAD_DIR",
+                )
             elif file_key in paths:
                 details = (file_key,)
             else:
@@ -330,18 +356,36 @@ def choose_profile(project: Path) -> Path | None:
             if directory in expanded_sources:
                 for detail in details:
                     add(detail, indent=25)
-        path_text.set(str(state["path"]))
-        dirty = values != state["original"]
-        info.set(
-            "Gewijzigde paden"
-            if dirty
-            else "Deze mappen mogen leeg zijn. Ontbrekende openbare brongegevens worden zo nodig gedownload."
-        )
-        primary.configure(text="Opslaan en openen" if dirty else "Runmaker openen")
         if own_files:
             threading.Thread(
                 target=inspect_files, args=(own_files, revision), daemon=True
             ).start()
+
+    def resize_window():
+        root.update_idletasks()
+        if locations_visible:
+            width = min(960, root.winfo_screenwidth() - 50)
+            height = min(740, root.winfo_screenheight() - 90)
+            root.minsize(min(620, width), min(450, height))
+        else:
+            width = min(520, root.winfo_screenwidth() - 50)
+            height = root.winfo_reqheight()
+            root.minsize(min(460, width), height)
+        root.geometry(f"{width}x{height}")
+
+    def toggle_locations():
+        nonlocal locations_visible
+        locations_visible = not locations_visible
+        if locations_visible:
+            locations.grid()
+            save_copy.grid()
+            disclosure.configure(text="▾  Mappen en bestanden")
+        else:
+            locations.grid_remove()
+            save_copy.grid_remove()
+            disclosure.configure(text="▸  Mappen en bestanden")
+        render()
+        resize_window()
 
     def toggle_source(key):
         if key in expanded_sources:
@@ -383,9 +427,12 @@ def choose_profile(project: Path) -> Path | None:
             "Andere datastore openen", "Wijzigingen verwerpen?", parent=root
         ):
             return
-        path = filedialog.askopenfilename(
+        path = choose_path(
+            filedialog.askopenfilename,
+            "open",
             parent=root,
             title="Datastore openen",
+            initialdir=state["path"].parent,
             filetypes=[
                 ("Waterlagen-datastore", "*.datastore"),
                 ("Alle bestanden", "*"),
@@ -400,14 +447,18 @@ def choose_profile(project: Path) -> Path | None:
         options = dict(
             parent=root,
             title=LABELS[key].strip(),
-            initialdir=str(effective.parent if file else effective),
+            initialdir=effective.parent if file else effective,
+            key=f"datastore:{key}",
         )
         if file:
-            selected = filedialog.askopenfilename(
-                **options, filetypes=[("GeoPackage", "*.gpkg")]
+            selected = choose_path(
+                filedialog.askopenfilename,
+                "open",
+                **options,
+                filetypes=[("GeoPackage", "*.gpkg")],
             )
         else:
-            selected = filedialog.askdirectory(**options)
+            selected = choose_path(filedialog.askdirectory, "directory", **options)
         if selected:
             state["values"][key] = Path(selected).as_posix()
             render()
@@ -415,7 +466,9 @@ def choose_profile(project: Path) -> Path | None:
     def save(copy=False):
         target = state["path"]
         if copy:
-            selected = filedialog.asksaveasfilename(
+            selected = choose_path(
+                filedialog.asksaveasfilename,
+                "save",
                 parent=root,
                 title="Eigen datastore opslaan",
                 initialdir=target.parent,
@@ -460,12 +513,19 @@ def choose_profile(project: Path) -> Path | None:
             pass
         close()
 
-    ttk.Button(
-        profile, text="Datastore openen…", image=folder, compound="left", command=browse
-    ).grid(row=0, column=1, padx=(8, 0))
-    ttk.Button(buttons, text="Opslaan als…", command=lambda: save(True)).grid(
-        row=0, column=1, padx=8
+    ttk.Button(profile, text="Andere kiezen…", command=browse).grid(
+        row=0, column=1, padx=(8, 0)
     )
+    disclosure = ttk.Button(
+        card,
+        text="▸  Mappen en bestanden",
+        style="Disclosure.TButton",
+        command=toggle_locations,
+    )
+    disclosure.grid(row=2, sticky="w")
+    save_copy = ttk.Button(buttons, text="Opslaan als…", command=lambda: save(True))
+    save_copy.grid(row=0, column=1, padx=8)
+    save_copy.grid_remove()
     primary = ttk.Button(
         buttons, text="Runmaker openen", style="Primary.TButton", command=accept
     )
@@ -492,6 +552,7 @@ def choose_profile(project: Path) -> Path | None:
     root.protocol("WM_DELETE_WINDOW", close)
     if not load(current):
         load(project / ".datastore")
+    resize_window()
     timer = root.after(150, update_status)
     root.mainloop()
     return result

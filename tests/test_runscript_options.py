@@ -110,9 +110,22 @@ def test_all_layer_cli_options_are_available_and_commands_parse(
         if flag.startswith("--")
     } - common
     manual_flags = {option.flag for option in options.EXTRA_OPTIONS[layer]}
-    # The Run Maker attaches its own coverage report for a checked DEM version.
-    generated_flags = {"ahn-coverage-report"} if layer == "dem" else set()
-    assert manual_flags | generated_flags == flags
+    generated_flags = {
+        "dem": {"ahn-coverage-report"},
+        # These flags belong to the separate upstream analysis workflow.
+        "afwateringseenheden": {
+            "analyse-uitvoer",
+            "bestaande-run",
+            "bovenstrooms-gebied",
+            "inlaten",
+            "kunstwerkclassificaties",
+            "uitvoer",
+            "waterdoelen",
+            "zonder-basisclassificaties",
+            "zonder-inlaten",
+        },
+    }
+    assert manual_flags | generated_flags.get(layer, set()) == flags
 
     # Exercise the custom VRT here; the fixed version is mutually exclusive.
     tested = [
@@ -130,6 +143,10 @@ def test_all_layer_cli_options_are_available_and_commands_parse(
                 value = str(int(float(value)))
         elif option.kind == "choice":
             value = "average"
+        elif option.flag == "classificatielaag":
+            value = "kunstwerken"
+        elif option.flag == "classificatieveld":
+            value = "functie"
         elif option.kind in {"file", "toml", "directory"}:
             value = str(make_input(tmp_path, option))
         else:

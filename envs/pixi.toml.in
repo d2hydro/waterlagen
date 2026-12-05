@@ -15,6 +15,7 @@ waterlagen = "==@VERSION@"
 controleer = 'python -c "from waterlagen._environment import main; main()"'
 run-maken = "python tools/runscript_maken.py"
 afwateringseenheden = "python ./scripts/afwateringseenheden.py"
+bovenstrooms = "python -m tools.runscript_maken.upstream_cli"
 autos = "python ./scripts/autos.py"
 dem = "python ./scripts/dem.py"
 functioneel_landgebruik = "python ./scripts/functioneel_landgebruik.py"

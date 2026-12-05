@@ -219,7 +219,7 @@ def normaliseer_waterschapsgrenzen(
                 nen3610id,
             )
             continue
-        logger.warning(
+        logger.debug(
             "Waterschapsgrens %s has no waterbeheercode; using %s parsed from "
             "NEN3610 ID %s",
             result.at[index, "naam"],

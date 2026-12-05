@@ -189,6 +189,8 @@ def open_custom_layer(
     import tkinter as tk
     from tkinter import filedialog, messagebox, ttk
 
+    from .native_dialogs import choose_path
+
     window = tk.Toplevel(parent)
     window.title("Brandlaag aanpassen" if layer else "Eigen brandlaag")
     window.transient(parent.winfo_toplevel())
@@ -237,7 +239,9 @@ def open_custom_layer(
         layer_input.grid(row=3, column=0, columnspan=2, sticky="ew")
 
         def choose_file() -> None:
-            filename = filedialog.askopenfilename(
+            filename = choose_path(
+                filedialog.askopenfilename,
+                "open",
                 parent=window,
                 title="Eigen brandlaag kiezen",
                 filetypes=[("*.gpkg", "*.gpkg")],
@@ -316,6 +320,8 @@ def open_options(
     """Open de gekozen brandlagen en bewaar aanpassingen in een TOML."""
     import tkinter as tk
     from tkinter import filedialog, messagebox, ttk
+
+    from .native_dialogs import choose_path
 
     window = tk.Toplevel(parent)
     window.title("Brandlagen instellen")
@@ -480,8 +486,12 @@ def open_options(
         return True
 
     def choose_existing() -> None:
-        filename = filedialog.askopenfilename(
-            parent=window, title="Brandlagen openen", filetypes=[("*.toml", "*.toml")]
+        filename = choose_path(
+            filedialog.askopenfilename,
+            "open",
+            parent=window,
+            title="Brandlagen openen",
+            filetypes=[("*.toml", "*.toml")],
         )
         if filename:
             load_file(Path(filename))
@@ -493,10 +503,12 @@ def open_options(
                 raise ValueError(
                     "Vink minstens één brandlaag aan of voeg een eigen laag toe."
                 )
-            filename = filedialog.asksaveasfilename(
+            filename = choose_path(
+                filedialog.asksaveasfilename,
+                "save",
                 parent=window,
                 title="Brandlagen opslaan als",
-                initialdir=str(loaded_path.parent) if loaded_path else None,
+                initialdir=loaded_path.parent if loaded_path else None,
                 initialfile=f"{loaded_path.stem}-aangepast.toml"
                 if loaded_path
                 else "brandlagen.toml",

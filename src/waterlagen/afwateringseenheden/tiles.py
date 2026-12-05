@@ -11,7 +11,6 @@ from time import perf_counter
 from typing import Any, Literal
 
 import geopandas as gpd
-import numpy as np
 import pandas as pd
 import rasterio
 from shapely import get_parts, union_all
@@ -27,7 +26,7 @@ from waterlagen._geopackage import (
     write_geopackage_layer,
     write_geopackage_layer_atomically,
 )
-from waterlagen._run_logging import executor_logging
+from waterlagen._run_logging import console_progress, executor_logging
 from waterlagen.datastore import DataStore
 from waterlagen.logger import get_logger, tile_logging
 from waterlagen.raster.tiles import TILES_LAYER, Tile, read_tiles, tile_from_row
@@ -52,6 +51,7 @@ from .raster import (
     WatersysteemRasters,
     _grid_for_square,
     _prepare_rasters,
+    has_target_cells,
     prepare_watersysteem_rasters,
 )
 
@@ -242,14 +242,7 @@ def _calculation_geometry(tile: Tile, *, tile_buffer_m: float) -> BaseGeometry:
 
 def _has_segment_cells(rasters: WatersysteemRasters) -> bool:
     """Return whether any segment cell overlaps a valid DEM elevation."""
-    with rasterio.open(rasters.hydroobject_segment_path) as segment:
-        segment_cells = segment.read(1, masked=True).filled(0) != 0
-    if not segment_cells.any():
-        return False
-    with rasterio.open(rasters.dem_path) as dem:
-        elevations = dem.read(1, masked=True)
-    valid_dem = ~np.ma.getmaskarray(elevations) & np.isfinite(elevations.data)
-    return bool(np.any(segment_cells & valid_dem))
+    return has_target_cells(rasters.hydroobject_segment_path, rasters.dem_path)
 
 
 def _empty_like_subcatchments(
@@ -867,11 +860,14 @@ def _calculate_tiles_parallel(
     results: dict[str, AfwateringseenhedenTileResult] = {}
     failures: dict[str, str] = {}
     logger.info("Calculating %s tiles with %s worker processes", len(jobs), workers)
-    with ProcessPoolExecutor(
-        max_workers=min(workers, len(jobs)),
-        mp_context=multiprocessing.get_context("spawn"),
-        **executor_logging(),
-    ) as executor:
+    with (
+        console_progress("Afwateringseenheden", len(jobs), "tegels") as progress,
+        ProcessPoolExecutor(
+            max_workers=min(workers, len(jobs)),
+            mp_context=multiprocessing.get_context("spawn"),
+            **executor_logging(),
+        ) as executor,
+    ):
         futures = {executor.submit(_calculate_tile_worker, job): job for job in jobs}
         for future in as_completed(futures):
             job = futures[future]
@@ -882,6 +878,7 @@ def _calculate_tiles_parallel(
                 logger.exception("Failed afwateringseenheden tile %s", job.tile.tile_id)
                 continue
             results[job.tile.tile_id] = result
+            progress.update()
             logger.info(
                 "Completed tile %s (%s/%s) in %.1f s, buffer %s m, boundary issue: %s, skipped: %s",
                 job.tile.tile_id,
@@ -914,13 +911,16 @@ def _run_tile_jobs(
     tile_results = []
     failures = []
     errors = []
-    for job in jobs:
-        try:
-            tile_results.append(_calculate_tile_timed(job))
-        except Exception as error:
-            logger.exception("Failed afwateringseenheden tile %s", job.tile.tile_id)
-            failures.append(f"{job.tile.tile_id}: {error}")
-            errors.append(error)
+    with console_progress("Afwateringseenheden", len(jobs), "tegels") as progress:
+        for job in jobs:
+            try:
+                tile_results.append(_calculate_tile_timed(job))
+            except Exception as error:
+                logger.exception("Failed afwateringseenheden tile %s", job.tile.tile_id)
+                failures.append(f"{job.tile.tile_id}: {error}")
+                errors.append(error)
+            else:
+                progress.update()
     if len(errors) == 1:
         raise errors[0]
     if failures:
@@ -1210,6 +1210,7 @@ def calculate_afwateringseenheden_tiles(
         if result.skipped_reason is not None
     ]
 
+    logger.info("Tegels samenvoegen en afwateringseenheden wegschrijven.")
     merged_subcatchments, gap_fill = _merge_with_gap_fill(
         tile_results, output_area, resolution_m
     )

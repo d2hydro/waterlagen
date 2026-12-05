@@ -59,6 +59,30 @@ class WatersysteemRasters:
         return self.dem_path.with_name(BRANDBRON_FILENAME)
 
 
+def has_target_cells(segment_path: Path, dem_path: Path | None) -> bool:
+    """Controleer of een segmentcel binnen de geldige dekking van het DEM valt."""
+    with rasterio.open(segment_path) as segments:
+        if dem_path is None:
+            return any(
+                np.any(segments.read(1, window=window, masked=True).filled(0))
+                for _, window in segments.block_windows(1)
+            )
+        with rasterio.open(dem_path) as dem:
+            if segments.shape != dem.shape or segments.transform != dem.transform:
+                raise ValueError(
+                    "Het segmentraster en hoogteraster liggen niet op hetzelfde raster."
+                )
+            for _, window in segments.block_windows(1):
+                targets = segments.read(1, window=window, masked=True).filled(0)
+                if not targets.any():
+                    continue
+                heights = dem.read(1, window=window, masked=True)
+                valid = ~np.ma.getmaskarray(heights) & np.isfinite(heights.data)
+                if np.any((targets != 0) & valid):
+                    return True
+    return False
+
+
 def _write_brandbron(
     path: Path,
     sources: np.ndarray,

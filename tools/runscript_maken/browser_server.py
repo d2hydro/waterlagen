@@ -194,10 +194,10 @@ def open_browser(project: Path) -> None:
 
     try:
         if sys.platform == "win32":
-            # Pixi starts hidden. Show the independent map window normally.
+            # Pixi starts hidden; open the Windows Runmaker maximized.
             startup = subprocess.STARTUPINFO()
             startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-            startup.wShowWindow = 1  # SW_SHOWNORMAL
+            startup.wShowWindow = 3  # SW_SHOWMAXIMIZED
             try:
                 desktop = subprocess.Popen(
                     [

@@ -55,7 +55,7 @@ def test_preview_is_only_readable_commands(options):
         "pixi run --locked dem --waterbeheercode 12 --run-id hhnk-proef --ahn-version latest --workers 8",
         "pixi run --locked inwoners --waterbeheercode 12 --run-id hhnk-proef",
         "pixi run --locked autos --waterbeheercode 12 --run-id hhnk-proef",
-        "pixi run --locked afwateringseenheden --waterbeheercode 12 --run-id hhnk-proef --workers 8",
+        "pixi run --locked --environment afwateringseenheden afwateringseenheden --waterbeheercode 12 --run-id hhnk-proef --workers 8",
     ]
 
 
@@ -338,18 +338,22 @@ try {{
     assert result.returncode == 0, result.stderr
     calls = json.loads(trace.read_text(encoding="utf-8-sig"))
     expected_layers = list(options.layers) if exit_code == 0 else [options.layers[0]]
-    assert [call[2] for call in calls] == expected_layers, result.stdout + result.stderr
-    for call in calls:
+    for call, layer in zip(calls, expected_layers, strict=True):
         assert call[:2] == ["run", "--locked"]
+        task = 2
+        if layer == "afwateringseenheden":
+            assert call[2:4] == ["--environment", "afwateringseenheden"]
+            task = 4
+        assert call[task] == layer, result.stdout + result.stderr
         if polygon:
-            assert call[3:7] == [
+            assert call[task + 1 : task + 5] == [
                 "--area-file",
                 str(polygon_path),
                 "--area-layer",
                 "gebied",
             ]
         else:
-            assert call[3:5] == ["--waterbeheercode", "12"]
+            assert call[task + 1 : task + 3] == ["--waterbeheercode", "12"]
         assert "runscript_maken.py" not in " ".join(call)
         assert "--resume" not in call
         assert "--refresh-sources" not in call

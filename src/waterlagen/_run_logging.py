@@ -5,10 +5,12 @@ import multiprocessing
 import os
 import sys
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from logging.handlers import QueueHandler, QueueListener
 from pathlib import Path
+
+from tqdm import tqdm
 
 _context: ContextVar[str] = ContextVar(
     "production_log_context", default="voorbereiding"
@@ -40,7 +42,13 @@ class _RunWriter(logging.Handler):
         if record.levelno >= logging.WARNING or (
             record.levelno >= logging.INFO and record.process == self.parent_pid
         ):
-            self.terminal.handle(record)
+            pause = (
+                tqdm.external_write_mode(file=sys.stderr)
+                if sys.stderr.isatty()
+                else nullcontext()
+            )
+            with pause:
+                self.terminal.handle(record)
         if self.file is None:
             self.pending.append(record)
         else:
@@ -69,6 +77,33 @@ class _RunWriter(logging.Handler):
             self.file.close()
         self.terminal.close()
         super().close()
+
+
+def console_progress(
+    label: str, total: int, unit: str, *, initial: int = 0, estimate: bool = True
+) -> tqdm:
+    """Toon een balk voor afgewerkte tegels of stappen in de terminal."""
+    try:
+        "─━·".encode(sys.stderr.encoding or "utf-8")
+    except UnicodeEncodeError:
+        bar_characters, separator = " -", " | "
+    else:
+        bar_characters, separator = "─━", " · "
+    layout = "{desc}  {percentage:3.0f}%  {bar:18}  {n_fmt}/{total_fmt} {unit}"
+    layout += separator + "{elapsed} verstreken"
+    if estimate:
+        layout += separator + "nog ca. {remaining}"
+    return tqdm(
+        total=total,
+        initial=initial,
+        desc=label,
+        unit=unit,
+        ascii=bar_characters,
+        bar_format=layout,
+        colour="blue",
+        dynamic_ncols=True,
+        disable=not sys.stderr.isatty() or total == 0,
+    )
 
 
 def _queue_handler(queue, level: int) -> QueueHandler:
@@ -121,10 +156,10 @@ def production_logging(*, debug: bool = False) -> Iterator[None]:
 
 
 @contextmanager
-def run_log(path: Path) -> Iterator[None]:
+def run_log(path: Path, *, filename: str = "productie.log") -> Iterator[None]:
     """Attach the top-level run file; nested runs retain the same writer."""
     if _writer is not None:
-        _writer.attach(path / "productie.log")
+        _writer.attach(path / filename)
     with log_context(str(path)):
         yield
 

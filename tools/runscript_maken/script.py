@@ -10,7 +10,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-SIBLING_FLAGS = {"--datastore", "--ahn-coverage-report"}
+SIBLING_FLAGS = {
+    "--datastore",
+    "--ahn-coverage-report",
+    "--bovenstrooms-gebied",
+    "--waterdoelen",
+    "--analyse-uitvoer",
+    "--uitvoer",
+    "--kunstwerkclassificaties",
+}
 
 
 @dataclass(frozen=True)
@@ -81,15 +89,11 @@ def _batch_argument(value: str) -> str:
     return '"' + value.replace("%", "%%") + '"'
 
 
-def build_batch_script(
-    commands: Sequence[str], project: Path, path: Path | None = None
-) -> str:
+def build_batch_script(commands: Sequence[str], project: Path) -> str:
     """Maak een zelfstandig BAT-bestand met de gekozen commando's."""
     if not commands:
         raise ValueError("Kies minstens één opdracht.")
     folder = str(project.resolve()).replace("%", "%%")
-    if path is None or path.parent.resolve() == project.resolve():
-        folder = "%~dp0"
     lines = [
         "@echo off",
         "setlocal DisableDelayedExpansion",
@@ -97,22 +101,17 @@ def build_batch_script(
         f'cd /d "{folder}"',
         "if errorlevel 1 goto einde",
         "",
+        "@echo on",
     ]
     for command in commands:
         words = read_commands(command.removeprefix("& "))[0]
-        encoded = [_batch_argument(word) for word in words]
-        if path is not None:
-            for flag in SIBLING_FLAGS.intersection(words):
-                index = words.index(flag) + 1
-                sibling = Path(words[index]).resolve()
-                if sibling.parent == path.parent.resolve():
-                    encoded[index] = '"%~dp0' + sibling.name.replace("%", "%%") + '"'
-        lines.append(" ".join(encoded))
-        lines.append("if errorlevel 1 goto einde")
+        lines.append(" ".join(_batch_argument(word) for word in words))
+        lines.append("@if errorlevel 1 goto einde")
     lines.extend(
         [
             "",
             ":einde",
+            "@echo off",
             'set "run_exit_code=%errorlevel%"',
             "pause",
             "exit /b %run_exit_code%",
@@ -244,9 +243,11 @@ def read_batch_commands(text: str) -> list[list[str]]:
     """Lees de commando's uit een BAT-runfile zonder het bestand uit te voeren."""
     wrappers = {
         "@echo off",
+        "@echo on",
         "setlocal disabledelayedexpansion",
         "chcp 65001 >nul",
         "if errorlevel 1 goto einde",
+        "@if errorlevel 1 goto einde",
         ":einde",
         'set "run_exit_code=%errorlevel%"',
         "pause",
