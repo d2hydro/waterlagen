@@ -284,8 +284,30 @@ def route_discharge(
     uncertain: set[int],
     outlets: set[Passage],
     terminal_outlets: set[int] | None = None,
+    intake_remainders: set[int] | None = None,
 ) -> DischargeResult:
-    """Bereken de segmentdebieten en boek alleen bestemmingen in de gebiedsbalans."""
+    """Bereken de segmentdebieten en boek alleen bestemmingen in de gebiedsbalans.
+
+    Onverdeelde afvoer op een segment uit ``intake_remainders`` is water van
+    de aanloop tussen splitsing en inlaat. Het kan in een netwerk met één
+    stroomrichting niet terug en staat als ``restant_inlaat`` in de balans.
+    """
+    result = _route(graph, local, blocked, rules, uncertain, outlets, terminal_outlets)
+    for row in result.balance_rows:
+        if row["bestemming"] == "onverdeeld" and row["segment_id"] in (intake_remainders or ()):
+            row["bestemming"] = "restant_inlaat"
+    return result
+
+
+def _route(
+    graph: dict[int, set[int]],
+    local: dict[int, Flow],
+    blocked: set[Passage],
+    rules: dict[Passage, Rule],
+    uncertain: set[int],
+    outlets: set[Passage],
+    terminal_outlets: set[int] | None,
+) -> DischargeResult:
     open_graph = {
         source: {target for target in targets if (source, target) not in blocked}
         for source, targets in graph.items()

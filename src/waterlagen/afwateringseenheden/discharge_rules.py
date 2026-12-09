@@ -11,7 +11,9 @@ from zipfile import ZipFile
 import geopandas as gpd
 import pandas as pd
 import pyogrio
+from shapely import union_all
 from shapely.geometry import Point
+from shapely.geometry.base import BaseGeometry
 
 from waterlagen._geopandas import read_file
 
@@ -23,6 +25,12 @@ from .upstream_network import CompletedRun
 SEASONS = {"zomer": "zomer", "droge-zomer": "zomer_droog", "winter": "winter"}
 POINTS_LAYER = "verdeelpunten"
 RULES_TABLE = "verdeelregels"
+# Rijkswaterstaat beheert de rijkswateren. Een inlaat binnen deze afstand
+# neemt water uit een rijkswater; in Aa en Maas ligt de grens tussen 137 m
+# (257IA) en 239 m (205KNN).
+RIJKSWATER_BEHEERDER = "80"
+RIJKSWATER_GRENS_M = 150.0
+AT_STRUCTURE = "Seizoensdebiet op de kunstwerkpassage toegepast."
 LABELS: dict[str, RuleKind] = {
     "debiet (m³/s)": "debiet",
     "maximumdebiet (m³/s)": "maximum",
@@ -50,6 +58,11 @@ class PreparedRules:
     intake_passages: dict[str, Passage] = field(default_factory=dict)
     terminal_outlets: set[int] = field(default_factory=set)
     warnings: list[str] = field(default_factory=list)
+    # Kunstwerksegmenten waar alleen water van de aanloop achter de splitsing
+    # kan blijven staan. De waterbalans toont dat als apart restant.
+    intake_remainders: set[int] = field(default_factory=set)
+    # Opgegeven inname uit een rijkswater dat niet in het netwerk ligt.
+    external_supply: dict[Passage, float] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -61,7 +74,43 @@ class Placement:
     distance: float = 0.0
     alternative: int | None = None
     uncertain: int | None = None
-    approach: tuple[int, ...] = ()
+    # Segmenten waarvan het water zonder splitsing het kunstwerk bereikt:
+    # de aanloop vanaf de splitsing plus eventuele zijtakken.
+    feeders: tuple[int, ...] = ()
+    # Alle splitsingspassages naar het kunstwerk. Meer dan één kan alleen
+    # bij een gesloten inlaat: dan krijgt elke tak naar het kunstwerk 0 m³/s.
+    splits: tuple[Passage, ...] = ()
+
+
+@dataclass(frozen=True)
+class IntakeLink:
+    """Een inlaatregel, met de passages waar die regel de afvoer stuurt."""
+
+    point_id: str
+    splits: tuple[Passage, ...]
+    intake: Passage
+    rule: Rule
+    demand: Rule
+    from_rijkswater: bool = False
+
+    @property
+    def at_split(self) -> bool:
+        return self.splits != (self.intake,)
+
+
+def rijkswateren_buiten_netwerk(run: CompletedRun) -> BaseGeometry | None:
+    """Geef de rijkswateren als de run ze kent maar niet in het netwerk opneemt."""
+    if run.metadata["parameters"].get("met_rijkswateren"):
+        return None
+    path = run.path / "watersysteem.gpkg"
+    layer = "hydroobject_primair"
+    if not path.is_file() or layer not in pyogrio.list_layers(path)[:, 0]:
+        return None
+    lines = pyogrio.read_dataframe(path, layer=layer, columns=["waterbeheercode"])
+    state = lines.waterbeheercode.astype("string").str.strip().eq(RIJKSWATER_BEHEERDER)
+    if not state.any():
+        return None
+    return union_all(lines.geometry[state.fillna(False)].to_crs(run.network.crs).values)
 
 
 def _text(row: pd.Series, name: str) -> str:
@@ -296,9 +345,15 @@ def _splitting_point(
     start: int,
     *,
     follow_tributaries: bool,
+    close_all: bool = False,
 ) -> Placement:
-    # Stop on each upstream route at its first split. A tributary without a
-    # split contributes water but cannot determine the percentage.
+    """Zoek de splitsing bovenstrooms waar een regel voor het kunstwerk geldt.
+
+    Elke route stopt bij de eerste splitsing. Een zijtak zonder splitsing
+    levert water maar bepaalt de verdeling niet. Met ``close_all`` mogen
+    meerdere splitsingen: een gesloten inlaat stuurt dan op elke splitsing
+    niets naar het kunstwerk.
+    """
     next_segment: dict[int, int] = {}
     pending = [start]
     candidates: list[Passage] = []
@@ -323,6 +378,26 @@ def _splitting_point(
     if not candidates:
         return Placement(
             None, "te beoordelen", "Stroomopwaarts is geen splitsing gevonden."
+        )
+    feeders = (start, *sorted(next_segment))
+    splits = tuple(sorted(candidates))
+    # Sluiten helpt alleen als elke splitsing nog een andere open tak heeft.
+    escape = all(
+        source != start and open_graph[source] - {t for s, t in splits if s == source}
+        for source, _ in splits
+    )
+    if len(splits) > 1 and close_all and escape:
+        nearest = min(
+            splits, key=lambda split: _approach_length(run, next_segment, split[1], start)
+        )
+        return Placement(
+            nearest,
+            "afgeleid",
+            f"{len(splits)} splitsingen bovenstrooms sturen niets naar het kunstwerk.",
+            "splitsing",
+            _approach_length(run, next_segment, nearest[1], start),
+            feeders=feeders,
+            splits=splits,
         )
     if len(candidates) > 1:
         sources = {source for source, _ in candidates}
@@ -359,19 +434,26 @@ def _splitting_point(
             seen.add(other)
             pending.extend(open_graph[other] - seen)
 
-    approach = [target]
-    while approach[-1] != start:
-        approach.append(next_segment[approach[-1]])
-    distance = fsum(run.network.segments.at[i, "geometry"].length for i in approach)
     return Placement(
         (source, target),
         "afgeleid",
         "Eerste eenduidige splitsing stroomopwaarts langs de verbonden aanloop.",
         "splitsing",
-        distance,
+        _approach_length(run, next_segment, target, start),
         next(iter(alternatives)) if len(alternatives) == 1 else None,
-        approach=tuple(approach),
+        feeders=feeders,
+        splits=((source, target),),
     )
+
+
+def _approach_length(
+    run: CompletedRun, next_segment: dict[int, int], first: int, start: int
+) -> float:
+    """Lengte van de aanloop vanaf de splitsing tot en met het kunstwerksegment."""
+    approach = [first]
+    while approach[-1] != start:
+        approach.append(next_segment[approach[-1]])
+    return fsum(run.network.segments.at[i, "geometry"].length for i in approach)
 
 
 def _automatic(
@@ -384,6 +466,7 @@ def _automatic(
     *,
     direct_intake: bool,
     follow_tributaries: bool,
+    close_all: bool = False,
 ) -> Placement:
     linked = _text(row, "koppelstatus") == "gekoppeld"
     category = _text(row, "classificatie")
@@ -399,30 +482,79 @@ def _automatic(
             "te beoordelen",
             _text(row, "beoordelingsreden") or "Geen gekoppelde passage.",
         )
-    if role == "verdelen":
-        if len(passages) != 1:
-            return Placement(
-                None, "te beoordelen", "Meerdere gekoppelde passages bij het kunstwerk."
-            )
-        upstream = _splitting_point(run, open_graph, parents, passages[0][0], follow_tributaries=follow_tributaries)
-        if upstream.edge is None and direct_intake:
-            return Placement(
-                passages[0], "toegepast",
-                f"Seizoensdebiet op de kunstwerkpassage toegepast. {upstream.reason}",
-                "kunstwerk",
-            )
-        return upstream
     if len(passages) != 1:
         return Placement(
             None, "te beoordelen", "Meerdere gekoppelde passages bij het kunstwerk."
         )
     edge = passages[0]
-    if direct_intake:
-        return Placement(edge, "toegepast", "Seizoensdebiet op de kunstwerkpassage toegepast.", "kunstwerk")
+    if role == "verdelen" or direct_intake:
+        # Een inlaatregel stuurt de afvoer bij de eerste splitsing, zodat een
+        # overschot de andere tak kiest in plaats van vast te lopen.
+        upstream = _splitting_point(
+            run, open_graph, parents, edge[0],
+            follow_tributaries=follow_tributaries, close_all=close_all,
+        )
+        if upstream.edge is None and direct_intake:
+            return Placement(
+                edge, "toegepast",
+                f"{AT_STRUCTURE} {upstream.reason}",
+                "kunstwerk",
+            )
+        return upstream
     if edge[1] not in open_graph[edge[0]]:
         return Placement(None, "te beoordelen", "De gekoppelde passage is gesloten.")
     return Placement(
         edge, "gekoppeld", "Opgeslagen passage van het kunstwerk.", "kunstwerk"
+    )
+
+
+def _intake_link(
+    point_id: str,
+    placement: Placement,
+    intake: Passage,
+    rule: Rule,
+    local_flows: dict[int, Flow],
+    *,
+    from_rijkswater: bool,
+) -> IntakeLink:
+    """Bepaal hoeveel water de splitsing naar de inlaattak moet sturen."""
+    at_split = placement.mode == "splitsing"
+    splits = placement.splits if at_split else (intake,)
+    if from_rijkswater:
+        # Het rijkswater levert de inname; afwatering gaat naar de andere tak.
+        demand = Rule("debiet", 0.0)
+    elif rule.kind == "percentage" or not at_split:
+        demand = rule
+    else:
+        # Water dat zonder splitsing het kunstwerk bereikt, telt al mee.
+        supply = fsum(local_flows.get(i, Flow()).known for i in placement.feeders)
+        demand = replace(rule, value=max(0.0, rule.value - supply))
+    return IntakeLink(point_id, splits, intake, rule, demand, from_rijkswater)
+
+
+def _intake_reason(link: IntakeLink, placement: Placement) -> str:
+    unit = "%" if link.rule.kind == "percentage" else "m³/s"
+    where = (
+        "bij de bovenstroomse splitsing"
+        if len(link.splits) == 1
+        else f"bij {len(link.splits)} bovenstroomse splitsingen"
+    )
+    if not link.at_split and link.from_rijkswater:
+        why = placement.reason.removeprefix(AT_STRUCTURE).strip()
+        source = f"Afwatering van bovenstrooms kan niet om. {why}"
+    elif not link.at_split:
+        source = placement.reason
+    elif link.from_rijkswater:
+        source = f"Afwatering gaat {where} naar de andere tak."
+    else:
+        source = f"Bronregel {link.rule.value:g} {unit} {where} toegepast."
+    if not link.from_rijkswater:
+        return source
+    if link.rule.value == 0:
+        return f"Inlaat uit rijkswater dicht. {source}"
+    return (
+        f"Inname uit rijkswater: {link.rule.value:g} m³/s aangevoerd zonder "
+        f"controle op beschikbaarheid. {source}"
     )
 
 
@@ -479,8 +611,20 @@ def prepare_rules(
     *,
     local_flows: dict[int, Flow] | None = None,
     closed_bypasses: set[Passage] | None = None,
+    rijkswateren: BaseGeometry | None = None,
 ) -> PreparedRules:
-    """Koppel seizoensregels aan de splitsingen en bijbehorende kunstwerkpassages."""
+    """Koppel seizoensregels aan de splitsingen en bijbehorende kunstwerkpassages.
+
+    Een debiet- of maximumregel van een inlaat geldt bij de eerste splitsing
+    bovenstrooms, net als een percentage. Water dat zonder splitsing het
+    kunstwerk bereikt, telt mee voor de regel. Wat daarvan niet door de inlaat
+    kan, staat in ``intake_remainders``.
+
+    ``rijkswateren`` bevat rijkswateren die niet in het netwerk liggen. Een
+    inlaat daarlangs levert het opgegeven debiet als externe aanvoer, zonder
+    controle op beschikbaarheid. Afwatering van bovenstrooms gaat dan niet
+    door de inlaat.
+    """
     base = _normalized(base)
     if "functie" in base:
         base["bronfunctie"] = base["functie"]
@@ -499,7 +643,7 @@ def prepare_rules(
             parents[target].add(source)
 
     result = PreparedRules()
-    intake_links: list[tuple[str, Passage, Passage, Rule, Rule]] = []
+    intake_links: list[IntakeLink] = []
     proposals: dict[Passage, list[tuple[Rule, dict, dict | None]]] = defaultdict(list)
     for _, row in points.iterrows():
         point_id = _text(row, "punt_id")
@@ -561,11 +705,22 @@ def prepare_rules(
                 and rule is not None
                 and rule.kind in {"debiet", "maximum"}
             )
+            from_rijkswater = (
+                direct_intake
+                and rijkswateren is not None
+                and row.geometry.distance(rijkswateren) <= RIJKSWATER_GRENS_M
+            )
             placement = (
                 _manual_placement(run, row, record, graph, blocked)
                 if manual_rule
-                else _automatic(run, row, role, open_graph, parents, passages, direct_intake=direct_intake,
-                                follow_tributaries=rule is not None and rule.kind == "percentage")
+                else _automatic(
+                    run, row, role, open_graph, parents, passages,
+                    direct_intake=direct_intake,
+                    follow_tributaries=rule is not None
+                    and (rule.kind == "percentage" or direct_intake),
+                    # Bij een dichte inlaat stuurt elke splitsing 0 m³/s naar het kunstwerk.
+                    close_all=direct_intake and (rule.value == 0 or from_rijkswater),
+                )
             )
             if (
                 category == "Inlaat"
@@ -577,20 +732,15 @@ def prepare_rules(
                 intake = passages[0]
                 if intake in (closed_bypasses or set()) and rule.value > 0:
                     invalid = "De opgegeven afvoer loopt door een expliciet afgesloten omweg."
-                elif placement.mode == "kunstwerk":
-                    intake_links.append((point_id, intake, intake, rule, rule))
                 else:
-                    unit = "%" if rule.kind == "percentage" else "m³/s"
+                    link = _intake_link(
+                        point_id, placement, intake, rule, local_flows or {},
+                        from_rijkswater=from_rijkswater,
+                    )
+                    intake_links.append(link)
                     placement = replace(
-                        placement, status="toegepast",
-                        reason=f"Bronregel {rule.value:g} {unit} bij de bovenstroomse splitsing toegepast.",
+                        placement, status="toegepast", reason=_intake_reason(link, placement)
                     )
-                    # Lokale toevoer op de aanloop bereikt het kunstwerk ook.
-                    supply = fsum(
-                        (local_flows or {}).get(i, Flow()).known for i in placement.approach
-                    )
-                    demand = rule if rule.kind == "percentage" else replace(rule, value=max(0.0, rule.value - supply))
-                    intake_links.append((point_id, placement.edge, intake, rule, demand))
             if invalid:
                 if placement.edge is not None:
                     result.uncertain.add(placement.edge[0])
@@ -645,6 +795,7 @@ def prepare_rules(
                 rule is not None
                 and placement.edge
                 and placement.status != "te beoordelen"
+                and not from_rijkswater
                 and (
                     category == "Doorlaat"
                     or direct_intake
@@ -653,25 +804,26 @@ def prepare_rules(
                     and category != "Inlaat"
                 )
             ):
+                for source, target in placement.splits or (placement.edge,):
+                    branch = {
+                        "punt_id": point_id,
+                        "kunstwerkcode": code,
+                        "van_segment": source,
+                        "naar_segment": target,
+                        "soort_waarde": rule.kind,
+                        "bronwaarde": value,
+                        "eenheid": "%" if rule.kind == "percentage" else "m³/s",
+                        "aandeel_pct": rule.value if rule.kind == "percentage" else None,
+                        "herkomst": "bronpercentage"
+                        if rule.kind == "percentage"
+                        else "bronwaarde",
+                        "label": f"{rule.value:g} %"
+                        if rule.kind == "percentage"
+                        else f"{rule.value:g} m³/s ({rule.kind})",
+                        "geometry": run.network.segments.at[target, "geometry"],
+                    }
+                    proposals[source, target].append((rule, branch, point_record))
                 source, target = placement.edge
-                branch = {
-                    "punt_id": point_id,
-                    "kunstwerkcode": code,
-                    "van_segment": source,
-                    "naar_segment": target,
-                    "soort_waarde": rule.kind,
-                    "bronwaarde": value,
-                    "eenheid": "%" if rule.kind == "percentage" else "m³/s",
-                    "aandeel_pct": rule.value if rule.kind == "percentage" else None,
-                    "herkomst": "bronpercentage"
-                    if rule.kind == "percentage"
-                    else "bronwaarde",
-                    "label": f"{rule.value:g} %"
-                    if rule.kind == "percentage"
-                    else f"{rule.value:g} m³/s ({rule.kind})",
-                    "geometry": run.network.segments.at[target, "geometry"],
-                }
-                proposals[placement.edge].append((rule, branch, point_record))
                 if placement.alternative is not None and rule.kind == "percentage":
                     other = placement.alternative
                     share = 100 - rule.value
@@ -755,15 +907,24 @@ def prepare_rules(
         else:
             result.rules[edge] = active[0][0]
             result.branches.extend(item[1] for item in active)
-    for point_id, split, intake, rule, demand in intake_links:
-        if split[0] in result.uncertain:
+    for link in intake_links:
+        if any(source in result.uncertain for source, _ in link.splits):
             continue
-        result.intake_passages[point_id] = intake
-        result.rules[split] = demand
-        if rule.value > 0:
-            result.open_intakes.add(intake)
-            if rule.kind != "percentage":
-                result.rules[intake] = rule
+        result.intake_passages[link.point_id] = link.intake
+        if link.at_split:
+            result.rules.update(dict.fromkeys(link.splits, link.demand))
+            result.intake_remainders.add(link.intake[0])
+        if link.from_rijkswater:
+            # De inlaat voert rijkswater aan. Voor afwatering blijft hij dicht.
+            if link.rule.value > 0:
+                result.external_supply[link.intake] = link.rule.value
+            continue
+        # Een nul houdt de inlaat dicht. Anders begrenst een debiet of maximum
+        # de doorvoer; een percentage is al bij de splitsing toegepast.
+        if link.rule.value > 0:
+            result.open_intakes.add(link.intake)
+            if link.rule.kind != "percentage":
+                result.rules[link.intake] = link.rule
     result.branches = [
         branch
         for branch in result.branches

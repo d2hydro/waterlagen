@@ -3,6 +3,7 @@
 import importlib
 import json
 import sys
+from math import fsum
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -478,6 +479,128 @@ def test_201k_seizoensdebiet_op_enige_doorgang(supply, through, remaining):
     residual = sum(row["q_bekend_m3s"] for row in result.balance_rows
                    if row["segment_id"] == 4 and row["bestemming"] == "onverdeeld")
     assert residual == pytest.approx(remaining)
+
+
+def _intake(value, **fields):
+    """Inlaat 114MAS op passage 4 → 5; segment 1 splitst naar 2 (aanloop) en 3."""
+    return _class_points([{
+        "punt_id": "114MAS", "kunstwerkcode": "114MAS", "classificatie": "Inlaat",
+        "koppelstatus": "gekoppeld", "FUNCTIE": "Inlaten", "ZOMER": value,
+        "passages": "[[4,5]]", **fields,
+    }])
+
+
+def _route_intake(graph, local, rules, edge=(4, 5)):
+    flows = dict(local)
+    for (_, target), value in rules.external_supply.items():
+        flows[target] = flows.get(target, Flow()) + Flow(value)
+    return route_discharge(
+        graph, flows, {edge} - rules.open_intakes, rules.rules, rules.uncertain,
+        rules.outlets, intake_remainders=rules.intake_remainders,
+    )
+
+
+def _balance(result, category):
+    return fsum(
+        row["q_bekend_m3s"] for row in result.balance_rows if row["bestemming"] == category
+    )
+
+
+def test_dichte_inlaat_stuurt_afvoer_bij_splitsing_naar_andere_tak():
+    run = _seasons_run()
+    graph = downstream(run.network)
+    rules = prepare_rules(run, _intake("0"), None, "zomer", graph, {(4, 5)})
+    result = _route_intake(graph, {1: Flow(1.0), 2: Flow(0.02)}, rules)
+    assert rules.points[0]["puntlocatie"] == "splitsing"
+    assert result.passages[1, 2].value == 0
+    assert result.passages[1, 3].value == pytest.approx(1.0)
+    assert result.flows[5].value == 0
+    # Lokale afvoer op de aanloop kan niet terug en blijft zichtbaar.
+    assert _balance(result, "restant_inlaat") == pytest.approx(0.02)
+    assert _balance(result, "onverdeeld") == 0
+
+
+@pytest.mark.parametrize(
+    ("aanloop", "naar_inlaat", "andere_tak", "restant"),
+    [(0.05, 0.15, 0.85, 0.0), (0.3, 0.0, 1.0, 0.1)],
+)
+def test_begrensde_inlaat_telt_aanloop_mee(aanloop, naar_inlaat, andere_tak, restant):
+    run = _seasons_run()
+    graph = downstream(run.network)
+    local = {1: Flow(1.0), 2: Flow(aanloop)}
+    rules = prepare_rules(run, _intake("0,2"), None, "zomer", graph, {(4, 5)}, local_flows=local)
+    result = _route_intake(graph, local, rules)
+    assert result.passages[1, 2].value == pytest.approx(naar_inlaat)
+    assert result.passages[1, 3].value == pytest.approx(andere_tak)
+    assert result.passages[4, 5].value == pytest.approx(0.2)
+    assert _balance(result, "restant_inlaat") == pytest.approx(restant)
+
+
+def test_debietregel_volgt_zijtak_zonder_splitsing():
+    run = _seasons_run()
+    graph = downstream(run.network)
+    graph[10] = {4}
+    rules = prepare_rules(run, _intake("0,5"), None, "zomer", graph, {(4, 5)},
+                          local_flows={1: Flow(2.0), 10: Flow(0.3)})
+    assert rules.points[0]["puntlocatie"] == "splitsing"
+    result = _route_intake(graph, {1: Flow(2.0), 10: Flow(0.3)}, rules)
+    # De zijtak levert 0,3; de splitsing vult aan tot 0,5.
+    assert result.passages[1, 2].value == pytest.approx(0.2)
+    assert result.passages[4, 5].value == pytest.approx(0.5)
+    assert _balance(result, "restant_inlaat") == 0
+
+
+def test_dichte_inlaat_sluit_elke_splitsing_op_de_zijtakken():
+    # Een zijtak met een eigen splitsing (20 → 10 of 21) komt bij 4 samen.
+    base = _seasons_run().network
+    extra = gpd.GeoDataFrame(
+        {"segment_id": [20, 10, 21], "bron_id": ["zijbron", "zijtak-in", "zijtak-uit"]},
+        geometry=[LineString([(2, 2), (2, 1)]), LineString([(2, 1), (2, 0)]),
+                  LineString([(2, 1), (1, 2)])],
+        crs=CRS,
+    )
+    links = gpd.GeoDataFrame(
+        {"van_segment": [20, 20, 10], "naar_segment": [10, 21, 4]},
+        geometry=[Point(2, 1), Point(2, 1), Point(2, 0)], crs=CRS,
+    )
+    run = SimpleNamespace(
+        network=DrainageNetwork(
+            pd.concat([base.segments.reset_index(drop=True)[["segment_id", "bron_id", "geometry"]], extra], ignore_index=True),
+            pd.concat([base.connections, links], ignore_index=True),
+        ),
+        tolerance=0.1,
+    )
+    graph = downstream(run.network)
+    local = {1: Flow(1.0), 20: Flow(0.5), 2: Flow(0.01)}
+    rules = prepare_rules(run, _intake("0"), None, "zomer", graph, {(4, 5)}, local_flows=local)
+    assert rules.points[0]["puntlocatie"] == "splitsing"
+    assert {(1, 2), (20, 10)} <= set(rules.rules)
+    result = _route_intake(graph, local, rules)
+    assert result.passages[1, 3].value == pytest.approx(1.0)
+    assert result.passages[20, 21].value == pytest.approx(0.5)
+    assert _balance(result, "restant_inlaat") == pytest.approx(0.01)
+    assert _balance(result, "onverdeeld") == 0
+
+
+@pytest.mark.parametrize(("afstand", "aan_rijkswater"), [(40, True), (400, False)])
+def test_inlaat_aan_rijkswater_buiten_netwerk_krijgt_gevraagd_debiet(afstand, aan_rijkswater):
+    run = _seasons_run()
+    graph = downstream(run.network)
+    rijkswater = LineString([(3, afstand), (10, afstand)])
+    local = {1: Flow(0.01), 2: Flow(0.02)}
+    rules = prepare_rules(run, _intake("0,5"), None, "zomer", graph, {(4, 5)},
+                          local_flows=local, rijkswateren=rijkswater)
+    result = _route_intake(graph, local, rules)
+    if aan_rijkswater:
+        # Geen controle op aanvoer: het rijkswater levert de volle 0,5 m³/s.
+        assert rules.external_supply == {(4, 5): 0.5}
+        assert result.flows[5].value == pytest.approx(0.5)
+        assert result.passages[1, 3].value == pytest.approx(0.01)
+        assert _balance(result, "restant_inlaat") == pytest.approx(0.02)
+        assert "rijkswater" in rules.points[0]["reden"]
+    else:
+        assert not rules.external_supply
+        assert result.flows[5].value == pytest.approx(0.03)
 
 
 @pytest.mark.parametrize("source_value, expected", [("0,7", 0.6), ("0", 0.0), ("70%", None)])

@@ -27,6 +27,7 @@ from waterlagen.afwateringseenheden.discharge_rules import (
     SourceRules,
     prepare_rules,
     read_rule_source,
+    rijkswateren_buiten_netwerk,
 )
 from waterlagen.afwateringseenheden.discharge_supply import LocalSupply, local_supply
 from waterlagen.afwateringseenheden.omwegen import assess_omwegen, read_omwegen
@@ -141,16 +142,18 @@ def analyse_discharge(options: DischargeOptions) -> DischargeAnalysis:
     rules = prepare_rules(
         run, classes, rule_source, options.season, graph, blocked,
         local_flows=local.flows, closed_bypasses=closed_bypasses,
+        rijkswateren=rijkswateren_buiten_netwerk(run),
     )
     blocked = blocked - rules.open_intakes
     result = route_discharge(
         graph,
-        local.flows,
+        _with_external_supply(local.flows, rules.external_supply),
         blocked,
         rules.rules,
         rules.uncertain,
         rules.outlets,
         rules.terminal_outlets,
+        rules.intake_remainders,
     )
     warnings = list(rules.warnings)
     warnings.extend(notice.message() for notice in result.notices)
@@ -180,6 +183,16 @@ def analyse_discharge(options: DischargeOptions) -> DischargeAnalysis:
         warnings,
         monotonic() - started,
     )
+
+
+def _with_external_supply(
+    local: dict[int, Flow], supply: dict[Passage, float]
+) -> dict[int, Flow]:
+    """Voeg inname uit rijkswater toe benedenstrooms van de inlaat."""
+    flows = dict(local)
+    for (_, target), value in supply.items():
+        flows[target] = flows.get(target, Flow()) + Flow(value)
+    return flows
 
 
 def _bounds_frame(
@@ -246,12 +259,20 @@ def _write_layers(target: Path, analysis: DischargeAnalysis, metadata: dict) -> 
         if pd.notna(code):
             for source, _ in json.loads(point.passages or "[]"):
                 codes.setdefault(source, set()).add(str(code))
+    intake_segments = {source for source, _ in analysis.rules.intake_passages.values()}
     for row in result.balance_rows:
-        if row["bestemming"] != "onverdeeld" or row["q_bekend_m3s"] <= 0:
+        if (
+            row["bestemming"] not in {"onverdeeld", "restant_inlaat"}
+            or row["q_bekend_m3s"] <= 0
+        ):
             continue
         i = row["segment_id"]
         if i in loop_ids:
             reason = "Lus zonder open uitgang"
+        elif row["bestemming"] == "restant_inlaat":
+            reason = "Lokale afvoer tussen splitsing en inlaat"
+        elif i in intake_segments:
+            reason = "Inlaat dicht of begrensd; geen bruikbare splitsing bovenstrooms"
         elif any((i, j) not in analysis.blocked for j in outgoing[i]):
             reason = "Restant na toepassing van de debietregels"
         else:
@@ -265,11 +286,13 @@ def _write_layers(target: Path, analysis: DischargeAnalysis, metadata: dict) -> 
         })
     for point in analysis.rules.points:
         intake = analysis.rules.intake_passages.get(point["punt_id"])
-        if intake is not None:
-            passage_flow = result.passages.get(intake)
-            point["q_kunstwerk_m3s"] = 0.0 if intake in analysis.blocked else (
-                passage_flow.value if passage_flow is not None else None
-            )
+        if intake is None:
+            continue
+        passage_flow = result.passages.get(intake)
+        if intake in analysis.blocked:
+            point["q_kunstwerk_m3s"] = analysis.rules.external_supply.get(intake, 0.0)
+        else:
+            point["q_kunstwerk_m3s"] = passage_flow.value if passage_flow else None
     point_columns = [
         "q_kunstwerk_m3s",
         "punt_id",
@@ -443,19 +466,21 @@ def _write_balance(control: Path, analysis: DischargeAnalysis) -> None:
         ],
     )
     local = fsum(flow.known for flow in analysis.local.flows.values())
+    external = fsum(analysis.rules.external_supply.values())
     unknown_area = fsum(analysis.local.missing_area.values())
-    totals = {"q_lokaal_bekend_m3s": local}
+    totals = {"q_lokaal_bekend_m3s": local, "q_aanvoer_rijkswater_m3s": external}
     for category in (
         "uitlaat",
         "bestemming_onbekend",
         "onverdeeld",
+        "restant_inlaat",
         "verdeling_onzeker",
         "lusverdeling_onzeker",
     ):
         selection = entries.loc[entries.bestemming.eq(category)]
         totals[f"q_{category}_m3s"] = fsum(selection.q_bekend_m3s)
         totals[f"{category}_onzeker"] = bool(selection.q_onzeker.any())
-    totals["balansverschil_m3s"] = local - fsum(entries.q_bekend_m3s)
+    totals["balansverschil_m3s"] = local + external - fsum(entries.q_bekend_m3s)
     totals["hectare_zonder_bronterm"] = unknown_area / 10_000
     pyogrio.write_dataframe(entries, control, layer="balansposten", driver="GPKG")
     pyogrio.write_dataframe(
