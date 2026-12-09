@@ -12,7 +12,6 @@ from pathlib import Path
 from xml.etree import ElementTree
 from zipfile import BadZipFile, ZipFile
 
-
 _QGIS_TIMEOUT_SECONDS = 300
 
 
@@ -64,7 +63,7 @@ def _qgis_command(env: dict[str, str]) -> str | list[str]:
 
 
 def _stop_qgis(process: subprocess.Popen[bytes]) -> None:
-    if os.name == "nt":
+    if sys.platform == "win32":
         system_root = Path(os.environ.get("SystemRoot", r"C:\Windows"))
         taskkill = system_root / "System32" / "taskkill.exe"
         try:

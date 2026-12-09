@@ -2,10 +2,10 @@
 
 import geopandas as gpd
 import pytest
+from afwateringseenheden import productie
 from shapely.geometry import Polygon
 
 from waterlagen import areas
-from waterlagen.afwateringseenheden import productie
 from waterlagen.datastore import DataStore
 
 

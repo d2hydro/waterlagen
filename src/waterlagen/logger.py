@@ -13,13 +13,15 @@ _LOG_CONFIGURED = False
 
 
 @contextmanager
-def tile_logging(path: Path) -> Iterator[None]:
+def tile_logging(path: Path, *, namespaces: tuple[str, ...] = ()) -> Iterator[None]:
     """Temporarily route package logs to one tile, restoring parent logging.
 
     Parameters
     ----------
     path : pathlib.Path
         Tile log file. Its parent directory is created when needed.
+    namespaces : tuple of str, optional
+        Collect these producer logger namespaces as well as Waterlagen.
 
     Yields
     ------
@@ -33,21 +35,19 @@ def tile_logging(path: Path) -> Iterator[None]:
             yield
         return
     path.parent.mkdir(parents=True, exist_ok=True)
-    logger = get_logger("waterlagen")
-    handlers, level, propagate = logger.handlers[:], logger.level, logger.propagate
+    loggers = [get_logger(name) for name in dict.fromkeys(("waterlagen", *namespaces))]
+    previous = [(logger.handlers, logger.level, logger.propagate) for logger in loggers]
     handler = logging.FileHandler(path, encoding="utf-8")
     handler.setFormatter(
         logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
     )
-    logger.handlers = [handler]
-    logger.setLevel(logging.INFO)
-    logger.propagate = False
+    for logger in loggers:
+        logger.handlers, logger.level, logger.propagate = [handler], logging.INFO, False
     try:
         yield
     finally:
-        logger.handlers = handlers
-        logger.setLevel(level)
-        logger.propagate = propagate
+        for logger, state in zip(loggers, previous, strict=True):
+            logger.handlers, logger.level, logger.propagate = state
         handler.close()
 
 

@@ -1,11 +1,11 @@
 """Classify short parallel routes for target selection and burning."""
 
+import json
+import math
 from collections import defaultdict
 from collections.abc import Iterator
 from dataclasses import dataclass
 from itertools import combinations
-import json
-import math
 
 import geopandas as gpd
 from shapely.geometry import Point

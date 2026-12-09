@@ -9,24 +9,23 @@ import numpy as np
 import pandas as pd
 import pytest
 import rasterio
-from rasterio.transform import from_origin
-from shapely import union_all
-from shapely.geometry import LineString, Point, box
-
-from waterlagen.afwateringseenheden.upstream import (
+from afwateringseenheden.upstream import (
     analyze,
     read_analysis_classifications,
     resolve_goals,
 )
-from waterlagen.afwateringseenheden.upstream_classes import (
+from afwateringseenheden.upstream_classes import (
     assess,
     lees_opgeslagen_classificaties,
     structures,
 )
-from waterlagen.afwateringseenheden.upstream_network import (
+from afwateringseenheden.upstream_network import (
     CompletedRun,
     DrainageNetwork,
 )
+from rasterio.transform import from_origin
+from shapely import union_all
+from shapely.geometry import LineString, Point, box
 
 CRS = "EPSG:28992"
 
@@ -306,7 +305,7 @@ def test_bovenstroomse_analyse_toont_een_schatting(
     import logging
     from itertools import count
 
-    from waterlagen.afwateringseenheden import upstream
+    from afwateringseenheden import upstream
 
     goals = tmp_path / "doelen.gpkg"
     _write(
@@ -336,7 +335,7 @@ def test_gebiedsberekening_hergebruikt_alleen_hele_bovenstroomse_gebieden(
 ):
     import logging
 
-    from waterlagen.afwateringseenheden import upstream
+    from afwateringseenheden import upstream
 
     goals = tmp_path / "doelen.gpkg"
     _write(
@@ -1242,7 +1241,7 @@ def test_cli_erft_classificaties_uit_basisrun(
 def test_classificatiebron_bewaart_ongeldige_regels_als_signaal(
     completed_run, tmp_path
 ):
-    from waterlagen.afwateringseenheden.classificatiebron import lees_classificaties
+    from afwateringseenheden.classificatiebron import lees_classificaties
 
     source = tmp_path / "classificaties.gpkg"
     _write(

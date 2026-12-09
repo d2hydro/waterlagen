@@ -8,6 +8,22 @@ editorial_status: ai
 
 Kies **Afwateringseenheden** in de [Run Maker](index.md). De standaardbronnen worden automatisch opgehaald. Wilt u aanvullende lagen inbranden? Zie [extra brandlagen](#test-met-eigen-gebied-en-brandlagen).
 
+## Uitvoeren met de zelfstandige installatie
+
+Installeer beide wheels (`waterlagen` en `afwateringseenheden`) in een omgeving
+met GDAL en PCRaster uit conda-forge. Gebruik een bestaand `.datastore`-profiel
+om dezelfde broncache en resultaatmappen te gebruiken.
+
+```text
+afwateringseenheden --datastore .datastore --area waterschap_38 --run-id eerste-run
+bovenstrooms --bestaande-run "data/processed_data/afwateringseenheden/waterschap_38/eerste-run" --waterdoelen alle-stuwen
+```
+
+Vervang het pad bij `--bestaande-run` als het profiel een andere resultaatmap
+gebruikt. Een voltooide basisrun met het volledige netwerk en de tegelrasters
+kan direct worden geopend voor analyse. Zie de [Python-API](../reference/afwateringseenheden.md)
+voor productie en analyse vanuit Python.
+
 <span id="uitvoer-en-hervatten"></span>
 <span id="controle-in-qgis"></span>
 <span id="brandlagen-controleren-in-qgis"></span>

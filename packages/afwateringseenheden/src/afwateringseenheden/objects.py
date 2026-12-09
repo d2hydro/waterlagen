@@ -1,8 +1,8 @@
 """Read and select HyDAMO source objects for the watersysteem workflow."""
 
+import re
 from collections.abc import Collection, Iterable, Mapping
 from pathlib import Path
-import re
 
 import geopandas as gpd
 import pandas as pd

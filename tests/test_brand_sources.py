@@ -8,17 +8,17 @@ from dataclasses import replace
 import geopandas as gpd
 import pytest
 import requests
-from shapely.geometry import LineString, MultiPolygon, box
-
-from waterlagen._production import _file_identity, production_run
-from waterlagen._sources import SourcePreparation
-from waterlagen.afwateringseenheden import (
+from afwateringseenheden import (
     Brandlaag,
     BrandlagenConfig,
     read_brandlagen_config,
 )
-from waterlagen.afwateringseenheden import brand_sources as module
-from waterlagen.afwateringseenheden.brandlagen import _brand_identity
+from afwateringseenheden import brand_sources as module
+from afwateringseenheden.brandlagen import _brand_identity
+from shapely.geometry import LineString, MultiPolygon, box
+
+from waterlagen._production import _file_identity, production_run
+from waterlagen._sources import SourcePreparation
 from waterlagen.areas import ProductionArea
 from waterlagen.bgt.duikers import prepare_bgt_culverts
 from waterlagen.datastore import DataStore
@@ -55,7 +55,7 @@ def write(path, layer, geometries=None, **attributes):
 
 
 def config(store, provider="osm", layer="osm_canals", path=None):
-    from waterlagen.afwateringseenheden._public_brand_sources import (
+    from afwateringseenheden._public_brand_sources import (
         PUBLIC_BRAND_SOURCES,
     )
 
@@ -741,7 +741,8 @@ def test_regional_bgt_geofilter_uses_rd_and_preserves_unknown_archive(
 def test_production_prepares_full_tile_context_before_ahn_and_resume_is_read_only(
     store, monkeypatch, osm_download
 ):
-    from waterlagen.afwateringseenheden import productie
+    from afwateringseenheden import productie
+
     from waterlagen.areas import area_from_bounds
 
     area = area_from_bounds((184285, 392054, 185285, 393054))
@@ -956,7 +957,8 @@ def test_legacy_archive_metadata_is_reused_in_named_area(store):
 def test_production_resume_keeps_original_fallback_after_new_area_download(
     store, monkeypatch, osm_download
 ):
-    from waterlagen.afwateringseenheden import productie
+    from afwateringseenheden import productie
+
     from waterlagen.areas import area_from_bounds
 
     area = area_from_bounds((184285, 392054, 185285, 393054))

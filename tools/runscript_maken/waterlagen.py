@@ -143,7 +143,7 @@ def _validate(options: RunSettings) -> None:
         options.brandlagen_config is not None
         and "afwateringseenheden" in options.layers
     ):
-        from waterlagen.afwateringseenheden.config import read_brandlagen_config
+        from afwateringseenheden.config import read_brandlagen_config
 
         try:
             read_brandlagen_config(options.brandlagen_config)

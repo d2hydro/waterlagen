@@ -1,14 +1,14 @@
 """Directed upstream selection for a completed drainage production."""
 
+import json
+import math
 from collections import defaultdict, deque
 from functools import cached_property
 from pathlib import Path
-import json
-import math
 
 import geopandas as gpd
 import rasterio
-from shapely import get_point, get_coordinates
+from shapely import get_coordinates, get_point
 from shapely.geometry import LineString, Point
 from shapely.ops import substring
 

@@ -79,7 +79,7 @@ DOWNLOADS = {
     ],
 }
 PRODUCTS = {
-    "afwateringseenheden": "waterlagen.afwateringseenheden.productie",
+    "afwateringseenheden": "afwateringseenheden.productie",
     "autos": "waterlagen.autos.productie",
     "dem": "waterlagen.dem.workflow",
     "functioneel_landgebruik": "waterlagen.functioneel_landgebruik.productie",
@@ -382,14 +382,14 @@ def test_dem_example_requests_full_building_context_and_passes_config(
 def test_afwatering_example_connects_steps_and_passes_settings(
     tmp_path, monkeypatch, source_kind
 ):
-    from waterlagen.afwateringseenheden import (
+    from afwateringseenheden import (
         AfwateringseenhedenTilesResult,
         Brandlaag,
         BrandlagenConfig,
         WatersysteemResult,
         WatersysteemSources,
     )
-    from waterlagen.afwateringseenheden.brand_sources import PreparedBrandSources
+    from afwateringseenheden.brand_sources import PreparedBrandSources
 
     downloads = _mock_downloads(monkeypatch, tmp_path)
     hydro = gpd.GeoDataFrame(
@@ -401,7 +401,7 @@ def test_afwatering_example_connects_steps_and_passes_settings(
         crs="EPSG:28992",
     )
     points = gpd.GeoDataFrame(geometry=[Point(111550, 516000)], crs=hydro.crs)
-    module = "waterlagen.afwateringseenheden"
+    module = "afwateringseenheden"
     read_sources = _mock_api(
         monkeypatch,
         module,

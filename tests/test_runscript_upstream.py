@@ -14,15 +14,14 @@ from urllib.request import urlopen
 import geopandas as gpd
 import pytest
 import test_afwateringseenheden_upstream
+from afwateringseenheden.upstream import analyze
+from afwateringseenheden.upstream_classes import assess
+from afwateringseenheden.upstream_network import CompletedRun
+from afwateringseenheden.upstream_scenario import read_scenario
 from shapely.geometry import LineString, Point, Polygon, box
 from test_runscript_browser import app, server_module
 
 from waterlagen._geopandas import read_file
-from waterlagen.afwateringseenheden.upstream import analyze
-from waterlagen.afwateringseenheden.upstream_classes import assess
-from waterlagen.afwateringseenheden.upstream_network import CompletedRun
-from waterlagen.afwateringseenheden.upstream_scenario import read_scenario
-
 
 completed_run = test_afwateringseenheden_upstream.completed_run
 

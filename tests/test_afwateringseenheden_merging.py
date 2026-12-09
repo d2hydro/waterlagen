@@ -2,10 +2,10 @@ from pathlib import Path
 
 import geopandas as gpd
 import pytest
+from afwateringseenheden import SubcatchmentResult
+from afwateringseenheden import tiles as tiles_module
 from shapely.geometry import LineString, Polygon, box
 
-from waterlagen.afwateringseenheden import SubcatchmentResult
-from waterlagen.afwateringseenheden import tiles as tiles_module
 from waterlagen.raster.tiles import Tile
 from waterlagen.settings import settings
 

@@ -6,17 +6,17 @@ import geopandas as gpd
 import numpy as np
 import pytest
 import rasterio
-from osgeo import gdal
-from rasterio.transform import from_origin
-from shapely.geometry import LineString, box
-
-from waterlagen.afwateringseenheden import (
+from afwateringseenheden import (
     Brandlaag,
     BrandlagenConfig,
     prepare_watersysteem_rasters,
 )
-from waterlagen.afwateringseenheden import raster as raster_module
-from waterlagen.afwateringseenheden._coverage import _file_version
+from afwateringseenheden import raster as raster_module
+from afwateringseenheden._coverage import _file_version
+from osgeo import gdal
+from rasterio.transform import from_origin
+from shapely.geometry import LineString, box
+
 from waterlagen.settings import settings
 
 CRS = settings.crs
@@ -222,8 +222,9 @@ def test_fill_dem_nodata_fills_internal_gaps() -> None:
 
 
 def test_waternet_exclusion_updates_dem_targets_and_provenance(source_paths, tmp_path):
-    from waterlagen.afwateringseenheden.sources import WatersysteemSources
-    from waterlagen.afwateringseenheden.waternet import prepare_waternet
+    from afwateringseenheden.sources import WatersysteemSources
+    from afwateringseenheden.waternet import prepare_waternet
+
     from waterlagen.raster.grid import RasterGrid
 
     ahn_path, network_path = source_paths
@@ -732,7 +733,7 @@ def test_float_burn_rejects_nodata_collision_and_overflow(
     ],
 )
 def test_dem_resampling_real_warp_and_metadata(source_paths, tmp_path, method):
-    from waterlagen.afwateringseenheden._resampling import _validate_dem_resampling
+    from afwateringseenheden._resampling import _validate_dem_resampling
 
     method_options = {} if method is None else {"dem_resampling": method}
     method = method or "min"

@@ -1,25 +1,25 @@
 """Culvert route, classification, persistence and raster regression tests."""
 
-from contextlib import closing
 import hashlib
 import json
 import sqlite3
+from contextlib import closing
 
 import geopandas as gpd
 import numpy as np
 import pytest
 import rasterio
+from afwateringseenheden import (
+    Brandlaag,
+    BrandlagenConfig,
+    calculate_subcatchments,
+    prepare_watersysteem,
+    prepare_watersysteem_rasters,
+    write_watersysteem,
+)
 from shapely.geometry import LineString, Point, box
 
 from waterlagen import _geopandas as wgpd
-from waterlagen.afwateringseenheden import (
-    Brandlaag,
-    BrandlagenConfig,
-    prepare_watersysteem,
-    write_watersysteem,
-    prepare_watersysteem_rasters,
-    calculate_subcatchments,
-)
 
 
 def lines(geometries, ids=None):

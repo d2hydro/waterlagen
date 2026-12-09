@@ -9,6 +9,8 @@ from threading import Lock
 from typing import TYPE_CHECKING, cast
 
 from waterlagen._filesystem import replace_file
+from waterlagen.ahn.dekking import AHNVersion
+from waterlagen.ahn.dekkingsrapport import CoverageReport, read_report, save_report
 from waterlagen.areas import (
     area_file_layers,
     area_from_bounds,
@@ -16,8 +18,6 @@ from waterlagen.areas import (
     parse_authority_codes,
 )
 from waterlagen.datastore import DataStore
-from waterlagen.ahn.dekking import AHNVersion
-from waterlagen.ahn.dekkingsrapport import CoverageReport, read_report, save_report
 from waterlagen.settings import settings
 
 from .ahn_preview import CoveragePreview, summary
@@ -356,7 +356,7 @@ class RunApplication:
                 "feature": save_polygon(coordinates, path),
             }
         if action == "classification_summary":
-            from waterlagen.afwateringseenheden.classificatiebron import (
+            from afwateringseenheden.classificatiebron import (
                 lees_classificaties,
             )
 
@@ -402,7 +402,7 @@ class RunApplication:
             try:
                 checked = validate_option_path(option, path)
                 if option.flag == "inlaten-doorlaten":
-                    from waterlagen.afwateringseenheden.classificatiebron import (
+                    from afwateringseenheden.classificatiebron import (
                         puntlagen,
                     )
 

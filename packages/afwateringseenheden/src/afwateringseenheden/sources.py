@@ -21,7 +21,6 @@ from .objects import (
     read_hydroobjecten,
     read_puntobjecten,
 )
-
 from .own_hydamo import qualify_local_ids
 
 logger = get_logger(__name__)

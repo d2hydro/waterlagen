@@ -9,18 +9,16 @@ import pandas as pd
 import pyogrio
 import pytest
 import test_afwateringseenheden_upstream
-from shapely.geometry import Point
-
-from waterlagen.afwateringseenheden.upstream import read_analysis_classifications
-from waterlagen.afwateringseenheden.upstream_network import CompletedRun
-
-from waterlagen.afwateringseenheden.upstream_scenario import (
+from afwateringseenheden.upstream import read_analysis_classifications
+from afwateringseenheden.upstream_network import CompletedRun
+from afwateringseenheden.upstream_scenario import (
     CONTROL_FILE,
     CONTROL_TABLE,
     read_scenario,
     scenario_output,
     scenario_preview,
 )
+from shapely.geometry import Point
 
 completed_run = test_afwateringseenheden_upstream.completed_run
 PROJECT = Path(__file__).resolve().parents[1]
@@ -221,7 +219,7 @@ def test_qgis_project_is_opt_in_en_behoudt_het_afvoergebied(
     completed_run, tmp_path, monkeypatch, requested, available
 ):
     monkeypatch.syspath_prepend(str(PROJECT))
-    from tools.runscript_maken import upstream_cli
+    from afwateringseenheden import upstream_cli
 
     output = tmp_path / "scenario" / "gebied.gpkg"
     project = output.with_suffix(".qgz")
@@ -247,7 +245,7 @@ def test_qgis_project_is_opt_in_en_behoudt_het_afvoergebied(
     ]
     if requested:
         options.append("--qgis-project")
-    with upstream_cli.production_logging():
+    with upstream_cli.production_logging(namespaces=("afwateringseenheden",)):
         assert upstream_cli._run(upstream_cli._parser().parse_args(options)) == output
     assert output.is_file()
     assert calls == ([output] if requested else [])
@@ -266,7 +264,7 @@ def test_qgis_fout_behoudt_geslaagde_cli_analyse(
     completed_run, tmp_path, monkeypatch, capsys, defect
 ):
     monkeypatch.syspath_prepend(str(PROJECT))
-    from tools.runscript_maken import qgis_project, upstream_cli
+    from afwateringseenheden import qgis_project, upstream_cli
 
     # Exercise the actual subprocess, archive verification, cleanup and CLI exit.
     writer = """
@@ -334,7 +332,7 @@ def test_scenario_blijft_gekoppeld_na_onderbreking(
     completed_run, tmp_path, monkeypatch, alle_stuwen
 ):
     monkeypatch.syspath_prepend(str(PROJECT))
-    from tools.runscript_maken import upstream_cli
+    from afwateringseenheden import upstream_cli
 
     source = tmp_path / "waterdoelen.gpkg"
     test_afwateringseenheden_upstream._write(

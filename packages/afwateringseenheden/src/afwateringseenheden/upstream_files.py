@@ -6,15 +6,14 @@ from tempfile import mkdtemp
 
 import geopandas as gpd
 
-from waterlagen.afwateringseenheden.classificatiebron import BASIS_BESTAND, CLASS_LAYER
-from waterlagen.afwateringseenheden.upstream_scenario import (
+from afwateringseenheden.classificatiebron import BASIS_BESTAND, CLASS_LAYER
+from afwateringseenheden.upstream_scenario import (
     CONTROL_FILE,
     GOALS_FILE,
     SCRIPT_FILE,
     write_control,
 )
-
-from .script import build_batch_script, save_script
+from waterlagen._run_script import build_batch_script
 
 
 def analysis_arguments(
@@ -26,13 +25,11 @@ def analysis_arguments(
     include_waterways: bool = False,
     include_parts: bool = False,
     qgis_project: bool = False,
+    command: tuple[str, ...] = ("bovenstrooms",),
 ) -> list[str | Path]:
     """Maak de argumenten voor een analyse vanaf kaart of terminal."""
     arguments: list[str | Path] = [
-        "pixi",
-        "run",
-        "--locked",
-        "bovenstrooms",
+        *command,
         "--bestaande-run",
         basisrun,
         "--waterdoelen",
@@ -87,7 +84,7 @@ def save_scenario_files(
                 prepared_classes, layer=CLASS_LAYER, driver="GPKG", index=False
             )
         prepared_script = staging / SCRIPT_FILE
-        save_script(script, prepared_script, directory)
+        prepared_script.write_text(script, encoding="utf-8")
         prepared_control = staging / CONTROL_FILE
         write_control(
             prepared_control,

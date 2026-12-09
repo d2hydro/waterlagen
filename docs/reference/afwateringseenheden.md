@@ -15,7 +15,7 @@ Met `calculate_afwateringseenheden_tiles` kiest u zelf de rekenbuffer (`tile_buf
 
 ??? info "Tegelberekening · `calculate_afwateringseenheden_tiles`"
 
-    ::: waterlagen.afwateringseenheden.calculate_afwateringseenheden_tiles
+    ::: afwateringseenheden.calculate_afwateringseenheden_tiles
 
 <a id="randfilter-en-aanvulling"></a>
 
@@ -41,7 +41,7 @@ Gebruik `write_duiker_signaalkaart(run_dir)` om de signaalkaart van een bestaand
 
 ??? info "Signaalkaart · `write_duiker_signaalkaart`"
 
-    ::: waterlagen.afwateringseenheden.write_duiker_signaalkaart
+    ::: afwateringseenheden.write_duiker_signaalkaart
 
 <span id="brandlagen-meegeven"></span>
 
@@ -51,7 +51,7 @@ Gebruik `write_duiker_signaalkaart(run_dir)` om de signaalkaart van een bestaand
 
     ```python
     from pathlib import Path
-    from waterlagen.afwateringseenheden import read_brandlagen_config
+    from afwateringseenheden import read_brandlagen_config
 
     brandlagen = read_brandlagen_config(Path("brandlagen.toml"))
     ```
@@ -59,3 +59,17 @@ Gebruik `write_duiker_signaalkaart(run_dir)` om de signaalkaart van een bestaand
     Geef de configuratie als `brandlagen=brandlagen` mee aan de productiefunctie.
 
     [Download een voorbeeld-TOML](voorbeelden/brandlagen.toml){ .md-button .md-button--primary download="brandlagen.toml" }
+
+
+## Bovenstrooms afvoergebied
+
+Gebruik `analyze` met de map van een voltooide basisrun en een GeoPackage met de
+laag `doelen`. De functie geeft het pad naar het resultaat terug.
+
+```python
+from pathlib import Path
+
+from afwateringseenheden.upstream import analyze
+
+afvoergebied = analyze(Path("basisrun"), Path("doelen.gpkg"))
+```

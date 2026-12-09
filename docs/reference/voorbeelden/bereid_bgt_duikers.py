@@ -2,13 +2,13 @@
 
 from pathlib import Path
 
-from shapely.ops import unary_union
-
-from waterlagen._sources import SourcePreparation
-from waterlagen.afwateringseenheden.tiles import (
+from afwateringseenheden.tiles import (
     _calculation_geometry,
     _tiles_for_gebied,
 )
+from shapely.ops import unary_union
+
+from waterlagen._sources import SourcePreparation
 from waterlagen.areas import resolve_area
 from waterlagen.bgt.duikers import prepare_bgt_culverts
 from waterlagen.datastore import DataStore

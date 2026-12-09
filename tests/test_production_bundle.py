@@ -125,11 +125,8 @@ def test_bundle_is_standalone_and_contains_only_public_inputs(
         }
         # The installed Runmaker needs the analysis view and its imports.
         assert {
-            "tools/runscript_maken/_qgis_project_writer.py",
             "tools/runscript_maken/analysis_console.py",
-            "tools/runscript_maken/qgis_project.py",
             "tools/runscript_maken/upstream_cli.py",
-            "tools/runscript_maken/upstream_files.py",
             "tools/runscript_maken/upstream_map.py",
             "tools/runscript_maken/web/classification_options.js",
             "tools/runscript_maken/web/file_icon.js",

@@ -17,6 +17,7 @@ _context: ContextVar[str] = ContextVar(
 )
 _queue = None
 _writer = None
+_namespaces: tuple[str, ...] = ("waterlagen",)
 
 
 class _ContextFilter(logging.Filter):
@@ -114,13 +115,17 @@ def _queue_handler(queue, level: int) -> QueueHandler:
 
 
 @contextmanager
-def production_logging(*, debug: bool = False) -> Iterator[None]:
+def production_logging(
+    *, debug: bool = False, namespaces: tuple[str, ...] = ()
+) -> Iterator[None]:
     """Collect production logs without permanently changing caller handlers.
 
     Parameters
     ----------
     debug : bool, optional
         Include diagnostic messages in the run file, default False.
+    namespaces : tuple of str, optional
+        Collect these producer logger namespaces as well as Waterlagen.
 
     Yields
     ------
@@ -129,30 +134,34 @@ def production_logging(*, debug: bool = False) -> Iterator[None]:
         nested productions and worker processes share its queue and writer.
         The root logger is left untouched and package handlers are restored.
     """
-    global _queue, _writer
+    global _queue, _writer, _namespaces
     if _queue is not None:
         yield
         return
-    logger = logging.getLogger("waterlagen")
-    previous = logger.handlers[:], logger.level, logger.propagate
+    _namespaces = tuple(dict.fromkeys(("waterlagen", *namespaces)))
+    loggers = [logging.getLogger(name) for name in _namespaces]
+    previous = [(logger.handlers, logger.level, logger.propagate) for logger in loggers]
     level = logging.DEBUG if debug else logging.INFO
     queue = multiprocessing.get_context("spawn").Queue()
     writer = _RunWriter(level)
     listener = QueueListener(queue, writer, respect_handler_level=True)
     _queue, _writer = queue, writer
     handler = _queue_handler(queue, level)
-    logger.handlers, logger.level, logger.propagate = [handler], level, False
+    for logger in loggers:
+        logger.handlers, logger.level, logger.propagate = [handler], level, False
     listener.start()
     try:
         yield
     finally:
         listener.stop()
-        logger.handlers, logger.level, logger.propagate = previous
+        for logger, state in zip(loggers, previous, strict=True):
+            logger.handlers, logger.level, logger.propagate = state
         handler.close()
         writer.close()
         queue.close()
         queue.join_thread()
         _queue, _writer = None, None
+        _namespaces = ("waterlagen",)
 
 
 @contextmanager
@@ -174,15 +183,17 @@ def log_context(description: str) -> Iterator[None]:
         _context.reset(token)
 
 
-def initialize_worker(queue, context: str, level: int) -> None:
+def initialize_worker(
+    queue, context: str, level: int, namespaces: tuple[str, ...]
+) -> None:
     """Route spawned-worker records to the parent writer."""
     global _queue
     _queue = queue
     _context.set(context)
-    logger = logging.getLogger("waterlagen")
-    logger.handlers = [_queue_handler(queue, level)]
-    logger.setLevel(level)
-    logger.propagate = False
+    handler = _queue_handler(queue, level)
+    for name in namespaces:
+        logger = logging.getLogger(name)
+        logger.handlers, logger.level, logger.propagate = [handler], level, False
 
 
 def executor_logging() -> dict:
@@ -191,7 +202,12 @@ def executor_logging() -> dict:
         return {}
     return {
         "initializer": initialize_worker,
-        "initargs": (_queue, _context.get(), logging.getLogger("waterlagen").level),
+        "initargs": (
+            _queue,
+            _context.get(),
+            logging.getLogger("waterlagen").level,
+            _namespaces,
+        ),
     }
 
 

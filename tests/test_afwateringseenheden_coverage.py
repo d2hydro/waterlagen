@@ -6,12 +6,12 @@ import geopandas as gpd
 import numpy as np
 import pytest
 import rasterio
+from afwateringseenheden._coverage import _coverage_mask, _source_extent
 from osgeo import gdal
 from rasterio.transform import from_origin
 from rasterio.warp import transform_bounds
 from shapely.geometry import box
 
-from waterlagen.afwateringseenheden._coverage import _coverage_mask, _source_extent
 from waterlagen.raster.grid import RasterGrid
 
 CRS = "EPSG:28992"
@@ -162,7 +162,7 @@ def test_coverage_can_be_reprojected_to_a_shifted_target_grid(tmp_path) -> None:
 def test_coverage_reads_metadata_only_even_for_all_nodata(
     tmp_path, monkeypatch
 ) -> None:
-    from waterlagen.afwateringseenheden import _coverage
+    from afwateringseenheden import _coverage
 
     path = _source(tmp_path / "empty.tif")
     with rasterio.open(path, "r+") as dataset:
@@ -194,7 +194,7 @@ def test_coverage_reads_metadata_only_even_for_all_nodata(
 def test_nodata_at_source_edges_is_filled_but_gaps_between_extents_are_not(
     tmp_path,
 ) -> None:
-    from waterlagen.afwateringseenheden.raster import _resample_dem
+    from afwateringseenheden.raster import _resample_dem
 
     paths = [_source(tmp_path / f"{i}.tif", x=x) for i, x in enumerate([0, 12])]
     vrt = _vrt(tmp_path / "test.vrt", paths)
@@ -207,10 +207,9 @@ def test_nodata_at_source_edges_is_filled_but_gaps_between_extents_are_not(
 
 
 def test_resampling_clears_values_on_excluded_source_boundary(tmp_path) -> None:
+    from afwateringseenheden.raster import _resample_dem
     from rasterio.enums import Resampling
     from rasterio.warp import reproject
-
-    from waterlagen.afwateringseenheden.raster import _resample_dem
 
     # Een 1m-bron begint op x=3: precies het midden van een 2m-doelcel.
     path = _source(tmp_path / "source.tif", x=3)
@@ -241,8 +240,8 @@ def test_resampling_clears_values_on_excluded_source_boundary(tmp_path) -> None:
 
 @pytest.mark.parametrize("method", ["nearest", "bilinear", "average", "min", "max"])
 def test_dem_methods_fill_only_covered_cells(tmp_path, method):
-    from waterlagen.afwateringseenheden._resampling import _validate_dem_resampling
-    from waterlagen.afwateringseenheden.raster import _resample_dem
+    from afwateringseenheden._resampling import _validate_dem_resampling
+    from afwateringseenheden.raster import _resample_dem
 
     path = _source(tmp_path / "source.tif")
     boundary = tmp_path / "boundary.gpkg"

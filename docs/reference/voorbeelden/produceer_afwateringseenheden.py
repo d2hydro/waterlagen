@@ -4,14 +4,7 @@ from math import ceil, floor
 from pathlib import Path
 
 import geopandas as gpd
-from shapely.geometry import box
-
-from waterlagen._sources import SourcePreparation
-from waterlagen.administratieve_gebieden import (
-    DEFAULT_BESTUURLIJKE_GEBIEDEN_YEAR,
-    download_bestuurlijke_gebieden,
-)
-from waterlagen.afwateringseenheden import (
+from afwateringseenheden import (
     BrandlagenConfig,
     calculate_afwateringseenheden_tiles,
     prepare_watersysteem,
@@ -20,8 +13,15 @@ from waterlagen.afwateringseenheden import (
     read_watersysteem_sources,
     write_watersysteem,
 )
-from waterlagen.afwateringseenheden.brand_sources import prepare_brand_sources
-from waterlagen.afwateringseenheden.waternet import prepare_waternet
+from afwateringseenheden.brand_sources import prepare_brand_sources
+from afwateringseenheden.waternet import prepare_waternet
+from shapely.geometry import box
+
+from waterlagen._sources import SourcePreparation
+from waterlagen.administratieve_gebieden import (
+    DEFAULT_BESTUURLIJKE_GEBIEDEN_YEAR,
+    download_bestuurlijke_gebieden,
+)
 from waterlagen.ahn import download_ahn
 from waterlagen.areas import NAMED_AREAS, NAMED_AREAS_CRS
 from waterlagen.datastore import DataStore

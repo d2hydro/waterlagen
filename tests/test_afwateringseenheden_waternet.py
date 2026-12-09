@@ -6,19 +6,19 @@ import geopandas as gpd
 import numpy as np
 import pytest
 import rasterio
-from shapely.geometry import LineString, MultiLineString, MultiPolygon, box
-
-from waterlagen.afwateringseenheden.config import (
+from afwateringseenheden.config import (
     Brandlaag,
     BrandlagenConfig,
     read_brandlagen_config,
 )
-from waterlagen.afwateringseenheden.sources import WatersysteemSources
-from waterlagen.afwateringseenheden.waternet import (
+from afwateringseenheden.sources import WatersysteemSources
+from afwateringseenheden.waternet import (
     _classify_culverts,
     prepare_waternet,
     read_waternet,
 )
+from shapely.geometry import LineString, MultiLineString, MultiPolygon, box
+
 from waterlagen.raster.grid import RasterGrid
 from waterlagen.settings import settings
 
@@ -233,7 +233,7 @@ def test_polygon_culvert_does_not_count_duplicate_endpoints_twice():
 
 
 def test_old_contact_policy_is_rejected_and_rebuilt(tmp_path, monkeypatch):
-    from waterlagen.afwateringseenheden import waternet
+    from afwateringseenheden import waternet
 
     with monkeypatch.context() as legacy:
         legacy.setattr(
@@ -524,8 +524,9 @@ def test_waternet_switch_is_no_longer_accepted(tmp_path, value):
 
 @pytest.mark.parametrize("additional_sources", [False, True])
 def test_production_always_prepares_waternet(tmp_path, monkeypatch, additional_sources):
-    from waterlagen.afwateringseenheden import productie
-    from waterlagen.afwateringseenheden.tiles import AfwateringseenhedenTilesResult
+    from afwateringseenheden import productie
+    from afwateringseenheden.tiles import AfwateringseenhedenTilesResult
+
     from waterlagen.areas import area_from_bounds
     from waterlagen.datastore import DataStore
 
@@ -620,8 +621,8 @@ def test_stale_preparation_is_rejected(tmp_path):
 
 
 def test_side_connection_reaches_primary_target_through_burned_culvert(tmp_path):
-    from waterlagen.afwateringseenheden import prepare_watersysteem_rasters
-    from waterlagen.afwateringseenheden.pcraster import calculate_subcatchments
+    from afwateringseenheden import prepare_watersysteem_rasters
+    from afwateringseenheden.pcraster import calculate_subcatchments
 
     data = sources(
         primary=[line((1, 21), (39, 21))],
@@ -680,7 +681,7 @@ def test_side_connection_reaches_primary_target_through_burned_culvert(tmp_path)
 
 
 def burn_optional(tmp_path, features):
-    from waterlagen.afwateringseenheden.brandlagen import (
+    from afwateringseenheden.brandlagen import (
         BRAND_LAYER,
         _optional_burn_raster,
         _PreparedBrandlagen,
@@ -750,7 +751,7 @@ def test_hydamo_and_rws_duplicates_always_precede_optional_priority(source_file)
 
 
 def test_own_culvert_without_source_uses_object_priority(tmp_path):
-    from waterlagen.afwateringseenheden.brandlagen import read_brandlagen
+    from afwateringseenheden.brandlagen import read_brandlagen
 
     geometry = line((11, 21), (29, 21))
     path = tmp_path / "eigen.gpkg"

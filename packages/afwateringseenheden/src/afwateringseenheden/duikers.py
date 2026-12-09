@@ -1,16 +1,17 @@
 """Match culverts to existing primary routes without creating network nodes."""
 
-from collections import defaultdict
-from dataclasses import dataclass
 import hashlib
 import json
 import math
+from collections import defaultdict
+from dataclasses import dataclass
 
 import geopandas as gpd
 import pandas as pd
 from shapely import force_2d, line_merge
 from shapely.geometry import LineString, MultiLineString, Point, box
 from shapely.ops import substring
+
 from waterlagen.logger import get_logger
 
 from .lines import _ensure_bron_id, _prepare_hydroobjecten, _to_project_crs

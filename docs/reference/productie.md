@@ -24,7 +24,7 @@ Kies een kaartlaag voor de aanroep, de standaardinstellingen en de uitvoer.
 
 ??? info "Afwateringseenheden berekenen · `main`"
 
-    ::: waterlagen.afwateringseenheden.productie.main
+    ::: afwateringseenheden.productie.main
 
 <span id="functioneel-landgebruik"></span>
 

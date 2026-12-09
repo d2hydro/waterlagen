@@ -1,9 +1,9 @@
 """Prepare and split primary HyDAMO hydroobjecten into a watersysteem."""
 
+import math
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
-import math
 
 import geopandas as gpd
 import pandas as pd

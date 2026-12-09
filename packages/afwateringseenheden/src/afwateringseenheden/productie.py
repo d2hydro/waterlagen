@@ -8,6 +8,32 @@ from pathlib import Path
 import geopandas as gpd
 from shapely.ops import unary_union
 
+from afwateringseenheden import (
+    calculate_afwateringseenheden_tiles,
+    prepare_watersysteem,
+    write_watersysteem,
+)
+from afwateringseenheden.brand_sources import (
+    prepare_bgt_signal_source,
+    prepare_brand_sources,
+)
+from afwateringseenheden.brandlagen import (
+    _brand_identity,
+    _prepare_brandlagen,
+)
+from afwateringseenheden.config import DEFAULT_TILE_SIZE_M, BrandlagenConfig
+from afwateringseenheden.pcraster import require_pcraster
+from afwateringseenheden.raster import _grid_for_square
+from afwateringseenheden.sources import (
+    CONNECTION_POLICY,
+    SOURCE_POLICY,
+    read_watersysteem_sources,
+    validate_authority_options,
+)
+from afwateringseenheden.tiles import (
+    _calculation_geometry,
+    _tiles_for_gebied,
+)
 from waterlagen._geopackage import write_geopackage_layer_atomically
 from waterlagen._geopandas import read_file
 from waterlagen._production import (
@@ -17,32 +43,6 @@ from waterlagen._production import (
     validate_run_target,
 )
 from waterlagen._sources import SourcePreparation, source_options
-from waterlagen.afwateringseenheden import (
-    calculate_afwateringseenheden_tiles,
-    prepare_watersysteem,
-    write_watersysteem,
-)
-from waterlagen.afwateringseenheden.brand_sources import (
-    prepare_bgt_signal_source,
-    prepare_brand_sources,
-)
-from waterlagen.afwateringseenheden.brandlagen import (
-    _brand_identity,
-    _prepare_brandlagen,
-)
-from waterlagen.afwateringseenheden.config import DEFAULT_TILE_SIZE_M, BrandlagenConfig
-from waterlagen.afwateringseenheden.pcraster import require_pcraster
-from waterlagen.afwateringseenheden.raster import _grid_for_square
-from waterlagen.afwateringseenheden.sources import (
-    CONNECTION_POLICY,
-    SOURCE_POLICY,
-    read_watersysteem_sources,
-    validate_authority_options,
-)
-from waterlagen.afwateringseenheden.tiles import (
-    _calculation_geometry,
-    _tiles_for_gebied,
-)
 from waterlagen.ahn.productie import prepare_ahn
 from waterlagen.areas import (
     Area,
@@ -469,6 +469,7 @@ def main(
         resume=resume,
         overwrite=overwrite,
         parameters=run_parameters,
+        producer="afwateringseenheden",
     ) as run:
         if (
             inlaten_doorlaten is not None

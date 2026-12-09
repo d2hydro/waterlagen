@@ -18,19 +18,15 @@ from uuid import uuid4
 import geopandas as gpd
 import pandas as pd
 import pyogrio
-from shapely import get_parts
-from shapely.geometry import Point
-
-from waterlagen._geopandas import read_file
-from waterlagen.afwateringseenheden.classificatiebron import (
+from afwateringseenheden.classificatiebron import (
     BASIS_BESTAND,
     CLASS_LAYER,
     KLASSEN,
     lees_classificaties,
     puntlagen,
 )
-from waterlagen.afwateringseenheden.upstream import goal_paths, resolve_goals
-from waterlagen.afwateringseenheden.upstream_classes import (
+from afwateringseenheden.upstream import goal_paths, resolve_goals
+from afwateringseenheden.upstream_classes import (
     MissingHydamoSource,
     assess,
     basisclassificaties,
@@ -38,10 +34,15 @@ from waterlagen.afwateringseenheden.upstream_classes import (
     lees_opgeslagen_classificaties,
     structures,
 )
-from waterlagen.afwateringseenheden.upstream_network import CompletedRun
-from waterlagen.afwateringseenheden.upstream_scenario import (
-    APPLIED_INLETS_LAYER,
+from afwateringseenheden.upstream_files import (
+    analysis_arguments,
+    save_scenario_files,
+    scenario_script,
+)
+from afwateringseenheden.upstream_network import CompletedRun
+from afwateringseenheden.upstream_scenario import (
     ALL_WEIRS,
+    APPLIED_INLETS_LAYER,
     AREA_FILE,
     GOALS_FILE,
     OBJECT_FIELDS,
@@ -55,13 +56,16 @@ from waterlagen.afwateringseenheden.upstream_scenario import (
     scenario_preview,
     select_weirs,
 )
+from shapely import get_parts
+from shapely.geometry import Point
+
+from waterlagen._geopandas import read_file
 from waterlagen.datastore import DataStore
 
 from .analysis_console import read_progress
 from .map_tiles import tile_layout
 from .native_dialogs import NativeDialogs
 from .script import format_command
-from .upstream_files import analysis_arguments, save_scenario_files, scenario_script
 
 CLASS_FIELDS = (
     "punt_id",
@@ -916,6 +920,7 @@ class UpstreamMap:
             include_waterways=waterways,
             include_parts=parts,
             qgis_project=qgis_project,
+            command=("pixi", "run", "--locked", "bovenstrooms"),
         )
         command = format_command([*arguments, "--uitvoer", output])
         excluded = batch.excluded if batch is not None else None

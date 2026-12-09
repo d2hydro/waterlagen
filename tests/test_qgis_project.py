@@ -1,6 +1,5 @@
 """Controleer het QGIS-project met een lokale PyQGIS-installatie."""
 
-import importlib.util
 import os
 import sqlite3
 import subprocess
@@ -13,18 +12,11 @@ from zipfile import ZipFile
 
 import geopandas as gpd
 import pytest
+from afwateringseenheden import qgis_project
+from afwateringseenheden.classificatiebron import lees_classificaties
 from shapely.geometry import LineString, Point, box
 
 from waterlagen._geopandas import read_file
-from waterlagen.afwateringseenheden.classificatiebron import lees_classificaties
-
-REPOSITORY = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location(
-    "qgis_project_for_tests", REPOSITORY / "tools/runscript_maken/qgis_project.py"
-)
-assert spec is not None and spec.loader is not None
-qgis_project = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(qgis_project)
 
 
 def _write(path: Path, name: str, geometry: list, **columns: list) -> None:

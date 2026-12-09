@@ -6,24 +6,24 @@ import geopandas as gpd
 import numpy as np
 import pytest
 import rasterio
+from afwateringseenheden import Brandlaag, BrandlagenConfig
+from afwateringseenheden import productie as production
 from shapely.geometry import LineString, Point, box
 
-from waterlagen.afwateringseenheden import Brandlaag, BrandlagenConfig
-from waterlagen.afwateringseenheden import productie as production
 from waterlagen.areas import ProductionArea, area_from_bounds
 from waterlagen.datastore import DataStore
 
 
 def test_small_waternet_workflow_create_resume_and_overwrite(tmp_path):
-    from test_afwateringseenheden_duikers import ahn
-    from test_afwateringseenheden_waternet import line, optional, sources
-
-    from waterlagen.afwateringseenheden import (
+    from afwateringseenheden import (
         prepare_watersysteem,
         prepare_watersysteem_rasters,
         write_watersysteem,
     )
-    from waterlagen.afwateringseenheden.waternet import prepare_waternet
+    from afwateringseenheden.waternet import prepare_waternet
+    from test_afwateringseenheden_duikers import ahn
+    from test_afwateringseenheden_waternet import line, optional, sources
+
     from waterlagen.raster.grid import RasterGrid
 
     data = sources(
@@ -504,8 +504,8 @@ def test_pcraster_productie_schrijft_classificaties_voor_analyse(
     tmp_path, monkeypatch, conflict, own_delivery
 ):
     pytest.importorskip("pcraster")
-    from waterlagen.afwateringseenheden import upstream_classes
-    from waterlagen.afwateringseenheden.upstream import analyze
+    from afwateringseenheden import upstream_classes
+    from afwateringseenheden.upstream import analyze
 
     store = DataStore(data_dir=tmp_path, _env_file=None)
     area = ProductionArea("waterschap_38", box(2, 2, 46, 22), "EPSG:28992")

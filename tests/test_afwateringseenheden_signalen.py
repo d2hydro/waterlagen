@@ -1,15 +1,15 @@
 """BGT-only signal selection, existing connections and minimal output schema."""
 
-from functools import partial
 import shutil
+from functools import partial
 
 import geopandas as gpd
 import pandas as pd
 import pyogrio
 import pytest
+from afwateringseenheden import signalen, write_duiker_signaalkaart
 from shapely.geometry import LineString, MultiLineString, MultiPolygon, box
 
-from waterlagen.afwateringseenheden import signalen, write_duiker_signaalkaart
 from waterlagen.settings import settings
 
 
@@ -769,7 +769,7 @@ def test_polygon_checks_all_overlapped_primary_targets(
         ),
         crs=settings.crs,
     ).to_file(tmp_path / "watersysteem.gpkg", layer="hydroobject_verbinding")
-    from waterlagen.afwateringseenheden import _signaalverbindingen
+    from afwateringseenheden import _signaalverbindingen
 
     targets["bron_id"] = targets.segment_key
     targets.to_file(tmp_path / "watersysteem.gpkg", layer="hydroobject_segment")
@@ -798,7 +798,7 @@ def test_polygon_boundary_touch_does_not_add_an_unconnected_target(
         crs=settings.crs,
     ).to_file(tmp_path / "afwateringseenheden.gpkg", layer="afvoergebiedaanvoergebied")
     write_primary_target_route(tmp_path, connected=True)
-    from waterlagen.afwateringseenheden import _signaalverbindingen
+    from afwateringseenheden import _signaalverbindingen
 
     targets = read(tmp_path / "watersysteem.gpkg", "hydroobject_segment")
     targets["bron_id"] = targets.segment_key

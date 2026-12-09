@@ -29,8 +29,14 @@ from waterlagen._geopackage import (
 from waterlagen._run_logging import console_progress, executor_logging
 from waterlagen.datastore import DataStore
 from waterlagen.logger import get_logger, tile_logging
-from waterlagen.raster.tiles import TILES_LAYER, Tile, read_tiles, tile_from_row
-from waterlagen.raster.tiles import _snap_bounds, _tile_id
+from waterlagen.raster.tiles import (
+    TILES_LAYER,
+    Tile,
+    _snap_bounds,
+    _tile_id,
+    read_tiles,
+    tile_from_row,
+)
 from waterlagen.settings import settings
 
 from ._coverage import _landsgrens_version
@@ -830,7 +836,9 @@ def _calculate_tile_worker(job: _TileJob) -> AfwateringseenhedenTileResult:
     job.output_dir.mkdir(parents=True, exist_ok=True)
     settings.crs = job.crs
     with (
-        tile_logging(job.output_dir / "workflow.log"),
+        tile_logging(
+            job.output_dir / "workflow.log", namespaces=("afwateringseenheden",)
+        ),
         rasterio.Env(
             GDAL_NUM_THREADS="1", VRT_NUM_THREADS="1", GDAL_CACHEMAX=256 * 1024 * 1024
         ),

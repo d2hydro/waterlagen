@@ -44,7 +44,7 @@ jobs:
           xvfb-run -a /usr/bin/time -v -o test-results/resources.txt \
             pixi run --environment afwateringseenheden pytest \
             -m "${{ matrix.marker }}" --strict-markers \
-            --cov=src/waterlagen --cov-report= --cov-fail-under=0 \
+            --cov --cov-report= --cov-fail-under=0 \
             --durations=30 --junitxml=test-results/pytest.xml
 
       - name: Save coverage data

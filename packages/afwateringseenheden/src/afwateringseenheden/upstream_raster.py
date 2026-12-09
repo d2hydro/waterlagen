@@ -16,6 +16,7 @@ from shapely.geometry import Point, box, shape
 from shapely.geometry.base import BaseGeometry
 
 from waterlagen._geopandas import read_file
+
 from .upstream_network import CompletedRun
 
 BLOCK = 128

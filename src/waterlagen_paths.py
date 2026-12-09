@@ -1,5 +1,6 @@
 """Resolve Waterlagen paths before opening a datastore."""
 
+import argparse
 import os
 from collections.abc import Mapping
 from pathlib import Path
@@ -37,3 +38,14 @@ def ahn_tile_directory(sources: Path, version: int, root: Path | None = None) ->
     if version != 4:
         ahn = ahn / f"ahn{version}"
     return ahn / "dtm_05"
+
+
+def select_datastore() -> None:
+    """Selecteer het datastoreprofiel voordat productiemodules worden geimporteerd."""
+    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
+    parser.add_argument("--datastore", type=Path)
+    options, _ = parser.parse_known_args()
+    if options.datastore is not None:
+        if not options.datastore.is_file():
+            parser.error(f"Datastorebestand ontbreekt: {options.datastore}")
+        os.environ["WATERLAGEN_DATASTORE"] = str(options.datastore.resolve())

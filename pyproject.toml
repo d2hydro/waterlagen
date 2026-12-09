@@ -58,6 +58,7 @@ only-include = [
   "src/waterlagen/_overpass.py",
   "src/waterlagen/_production.py",
   "src/waterlagen/_run_lock.py",
+  "src/waterlagen/_run_script.py",
   "src/waterlagen/_run_logging.py",
   "src/waterlagen/_sources.py",
   "src/waterlagen/_styles.py",
@@ -95,7 +96,7 @@ testpaths = ["tests"]
 markers = ["online: integration test that downloads from a live external service"]
 
 [tool.coverage.run]
-source = ["src/waterlagen"]
+source = ["src/waterlagen", "packages/afwateringseenheden/src/afwateringseenheden"]
 concurrency = ["multiprocessing", "thread"]
 parallel = true
 relative_files = true
@@ -105,7 +106,7 @@ fail_under = 90
 
 
 [tool.mypy]
-files = ["src/waterlagen", "src/waterlagen_paths.py"]
+files = ["src/waterlagen", "src/waterlagen_paths.py", "packages/afwateringseenheden/src"]
 python_version = "3.11"
 ignore_missing_imports = true
 

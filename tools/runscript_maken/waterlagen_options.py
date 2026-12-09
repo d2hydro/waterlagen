@@ -478,7 +478,7 @@ def validate_option_path(option: ExtraOption, value: str | Path) -> Path:
                 "Ongeldige codetabel. Gebruik UTF-8 en puntkomma’s."
             ) from error
     elif suffix == ".toml":
-        from waterlagen.afwateringseenheden.config import read_brandlagen_config
+        from afwateringseenheden.config import read_brandlagen_config
 
         try:
             read_brandlagen_config(path)
@@ -537,7 +537,7 @@ def extra_arguments(
         if not is_default or option.flag == "building-workers":
             arguments.extend(["--" + option.flag, argument])
     if classifications:
-        from waterlagen.afwateringseenheden.classificatiebron import lees_classificaties
+        from afwateringseenheden.classificatiebron import lees_classificaties
 
         if set(classifications) != set(CLASSIFICATION_FLAGS):
             raise ValueError(
