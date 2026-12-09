@@ -16,9 +16,9 @@ from waterlagen.datastore import DataStore
 from waterlagen.functioneel_landgebruik.landgebruik_berekenen import (
     FunctioneelLandgebruikSources,
 )
-from waterlagen.functioneel_landgebruik.osm_drinkwater import download_osm_drinkwater
 from waterlagen.hydamo import download_hydamo
 from waterlagen.liwo import FILENAME, download_raster, polygonize_selected
+from waterlagen.osm_drinkwater import download_osm_drinkwater
 from waterlagen.top10nl import download_top10nl
 from waterlagen.waterketen_damo import download_waterketen_damo
 

@@ -14,7 +14,9 @@ def main() -> None:
     """Check the installed release and raster libraries from a project folder."""
     project_dir = Path.cwd().resolve()
     manifest = tomllib.loads((project_dir / "pixi.toml").read_text("utf-8"))
-    requirement = manifest["pypi-dependencies"]["waterlagen"]
+    dev = manifest.get("feature", {}).get("dev", {})
+    dependencies = manifest.get("pypi-dependencies", dev.get("pypi-dependencies", {}))
+    requirement = dependencies["waterlagen"]
     installed = version("waterlagen")
     if isinstance(requirement, str) and installed != requirement.removeprefix("=="):
         raise RuntimeError(f"Verwacht Waterlagen {requirement}, gevonden {installed}")
@@ -28,9 +30,7 @@ def main() -> None:
     from waterlagen import datastore
 
     # Import each entry script without starting production.
-    tasks = manifest.get(
-        "tasks", manifest.get("feature", {}).get("dev", {}).get("tasks", {})
-    )
+    tasks = manifest.get("tasks", dev.get("tasks", {}))
     for task in tasks.values():
         command = task if isinstance(task, str) else task.get("cmd", "")
         arguments = shlex.split(command)

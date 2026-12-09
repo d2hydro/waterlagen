@@ -18,10 +18,10 @@ from waterlagen.functioneel_landgebruik import (
     bouw_functioneel_landgebruik,
 )
 from waterlagen.functioneel_landgebruik.gebouwen import ensure_building_index
-from waterlagen.functioneel_landgebruik.osm_drinkwater import download_osm_drinkwater
 from waterlagen.hydamo import download_hydamo
 from waterlagen.liwo import FILENAME, download_raster, polygonize_selected
 from waterlagen.logger import production_logging
+from waterlagen.osm_drinkwater import download_osm_drinkwater
 from waterlagen.settings import settings
 from waterlagen.top10nl import download_top10nl
 from waterlagen.waterketen_damo import download_waterketen_damo

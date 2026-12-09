@@ -64,7 +64,7 @@ DOWNLOADS = {
     ],
     "osm_drinkwater": [
         Call(
-            "waterlagen.functioneel_landgebruik.osm_drinkwater",
+            "waterlagen.osm_drinkwater",
             "download_osm_drinkwater",
         )
     ],

@@ -44,14 +44,51 @@ tag-pattern = '^v?(?P<version>\d{4}\.\d{1,2}\.\d+(?:(?:a|b|rc)\d+)?(?:\.post\d+)
 [tool.hatch.version.raw-options]
 version_scheme = "no-guess-dev"
 
-[tool.hatch.build.targets.wheel]
-packages = ["src/waterlagen", "src/waterlagen_paths.py"]
-include = [
-  "src/waterlagen/styles/*.qml",
-  "src/waterlagen/ahn/bladindex/*",
-  "src/waterlagen/functioneel_landgebruik/*.csv",
-  "src/waterlagen/functioneel_landgebruik/drinkwater_beoordelingen.json",
+[tool.hatch.build]
+only-include = [
+  "src/waterlagen/__init__.py",
+  "src/waterlagen/_cli.py",
+  "src/waterlagen/_crs.py",
+  "src/waterlagen/_downloads.py",
+  "src/waterlagen/_filesystem.py",
+  "src/waterlagen/_geopackage.py",
+  "src/waterlagen/_geopandas.py",
+  "src/waterlagen/_geoparquet.py",
+  "src/waterlagen/_http.py",
+  "src/waterlagen/_overpass.py",
+  "src/waterlagen/_production.py",
+  "src/waterlagen/_run_lock.py",
+  "src/waterlagen/_run_logging.py",
+  "src/waterlagen/_sources.py",
+  "src/waterlagen/_styles.py",
+  "src/waterlagen/administratieve_gebieden",
+  "src/waterlagen/ahn",
+  "src/waterlagen/areas.py",
+  "src/waterlagen/bag",
+  "src/waterlagen/bgt",
+  "src/waterlagen/brp",
+  "src/waterlagen/cbs",
+  "src/waterlagen/datastore.py",
+  "src/waterlagen/dijkringen",
+  "src/waterlagen/hydamo",
+  "src/waterlagen/liwo.py",
+  "src/waterlagen/logger.py",
+  "src/waterlagen/osm_drinkwater",
+  "src/waterlagen/osm_waterlopen.py",
+  "src/waterlagen/raster",
+  "src/waterlagen/rijkswateren",
+  "src/waterlagen/settings.py",
+  "src/waterlagen/styles/hwh_waterschapsgrenzenimso_geopackage_IMWA — waterschap.qml",
+  "src/waterlagen/styles/tiles.qml",
+  "src/waterlagen/top10nl",
+  "src/waterlagen/waterketen_damo",
+  "src/waterlagen_paths.py",
 ]
+
+[tool.hatch.build.targets.wheel]
+sources = ["src"]
+# Development still runs the product code from the checkout during migration.
+dev-mode-dirs = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

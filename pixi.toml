@@ -5,7 +5,6 @@ platforms = ["win-64", "linux-64"]
 
 [dependencies]
 python = ">=3.11"
-pillow = "*"
 gdal = "*"
 geopandas = "*"
 pydantic = ">=2"
@@ -22,11 +21,19 @@ tqdm = "*"
 
 [feature.dev.dependencies]
 mypy = "*"
+pillow = "*"
 pip = "*"
 pytest = "*"
 pytest-cov = "*"
 pytest-xdist = "*"
 ruff = "==0.15.0"
+
+[feature.dev.pypi-dependencies]
+waterlagen = { path = ".", editable = true }
+ipykernel = "*"
+
+[feature.brondata-wheel.dependencies]
+pip = "*"
 
 [feature.dev.tasks]
 controleer = 'python -c "from waterlagen._environment import main; main()"'
@@ -57,11 +64,8 @@ docs-serve = "mkdocs serve --livereload"
 docs-build = "mkdocs build --strict"
 docs-deploy = "mkdocs gh-deploy --force"
 
-[pypi-dependencies]
-waterlagen = { path = ".", editable = true }
-ipykernel = "*"
-
 [environments]
-default = ["dev"]
+default = { features = ["dev"], solve-group = "brondata" }
 docs = ["docs", "dev"]
 afwateringseenheden = ["dev", "afwateringseenheden"]
+brondata-wheel = { features = ["brondata-wheel"], solve-group = "brondata" }

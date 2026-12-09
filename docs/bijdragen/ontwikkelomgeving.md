@@ -32,3 +32,19 @@ De volledige testsuite met dekkingscontrole draait met `pixi run --environment a
 Bij een pull request naar `main` draaien de offline en online tests zodra de PR klaar is voor beoordeling. Lokaal kiest u met `pytest -m "not online"` of `pytest -m online` dezelfde groepen. De online tests downloaden AHN-, BAG- en BGT-gegevens.
 
 Werkt u aan parallel rekenen? Zie [tests en meetresultaten voor afwateringseenheden](afwateringseenheden-scaling.md).
+
+## Brondata-wheel controleren
+
+Bouw en installeer de `waterlagen`-wheel in de aparte Pixi-omgeving. Vervang
+`<wheel>` door het gegenereerde bestand in `dist/brondata/`.
+
+```console
+pixi run --locked -e brondata-wheel python -m pip wheel --no-deps --wheel-dir dist/brondata .
+pixi run --locked -e brondata-wheel python -m pip install --no-deps --force-reinstall <wheel>
+pixi run --locked -e brondata-wheel python -I tests/check_brondata_wheel.py
+```
+
+De controle gebruikt een bestaand `.datastore`-profiel en een vaste AHN-uitsnede
+offline. De producties uit de checkout blijven tijdens de packageverhuizing
+toetsbaar in de ontwikkelomgeving met de
+[offline productiereferenties](https://github.com/d2hydro/waterlagen/issues/132).

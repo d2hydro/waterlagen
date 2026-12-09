@@ -2,9 +2,9 @@
 
 from pathlib import Path
 
-from waterlagen.functioneel_landgebruik.osm_drinkwater import download_osm_drinkwater
 from waterlagen.datastore import DataStore
 from waterlagen.logger import production_logging
+from waterlagen.osm_drinkwater import download_osm_drinkwater
 
 DATA_DIR = Path("data")  # Pas aan naar een map met voldoende vrije ruimte.
 OVERWRITE = False  # True vervangt bestaande bronbestanden.

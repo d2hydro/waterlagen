@@ -14,7 +14,7 @@ from waterlagen.functioneel_landgebruik.kassen_rwzi_drinkwater import (
 from waterlagen.functioneel_landgebruik.landgebruik_berekenen import (
     FunctioneelLandgebruikSources,
 )
-from waterlagen.functioneel_landgebruik.osm_drinkwater import (
+from waterlagen.osm_drinkwater.download import (
     BUILDING_LAYER,
     DRINKWATER_LAYER,
     REVIEWS_PATH,
@@ -174,7 +174,7 @@ def test_missing_geometry_does_not_replace_existing_output(tmp_path):
 
 
 def test_multipolygon_hole_stays_out_of_matching():
-    from waterlagen.functioneel_landgebruik.osm_drinkwater import _polygon
+    from waterlagen.osm_drinkwater.download import _polygon
 
     outer = [
         {"lon": x, "lat": y}

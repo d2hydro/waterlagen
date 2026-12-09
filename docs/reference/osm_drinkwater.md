@@ -8,4 +8,4 @@ editorial_status: ai
 
 ??? info "Drinkwaterlocaties downloaden · `download_osm_drinkwater`"
 
-    ::: waterlagen.functioneel_landgebruik.osm_drinkwater.download_osm_drinkwater
+    ::: waterlagen.osm_drinkwater.download_osm_drinkwater
