@@ -2,6 +2,7 @@
 
 import gzip
 import json
+import os
 from contextlib import nullcontext
 from dataclasses import replace
 from types import SimpleNamespace
@@ -72,10 +73,14 @@ def test_refresh_daily_and_http_304(tmp_path, monkeypatch):
         return dekking.coverage(tmp_path, product, needed, offline=False)
 
     assert check().missing == {"112000_515000": "B"}
+    cache = tmp_path / f"publicatie-{product}.json.gz"
+    modified = cache.stat().st_mtime_ns
     now[0] += 3600
     assert check().missing == {"112000_515000": "B"}
     now[0] += dekking.MAX_AGE
     assert not check().missing
+    # Two publications may have the same timestamp on the datastore.
+    os.utime(cache, ns=(modified, modified))
     updated = dekking.refresh(tmp_path, lambda _: None, product=product, force=True)
     assert updated.checked == now[0] and updated.by_location == {
         "111000_515000": a,

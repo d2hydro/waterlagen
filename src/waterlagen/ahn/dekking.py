@@ -150,7 +150,7 @@ def _validate(publication: Publication) -> Publication:
 
 
 @lru_cache(maxsize=15)
-def _read(path: Path, modified: int, product: Product) -> Publication:
+def _read(path: Path, version: tuple[int, int, int], product: Product) -> Publication:
     data = json.loads(gzip.decompress(path.read_bytes()))
     if path.name == "publicatie-ahn6.json.gz":
         if data["url"] != Product.AHN6_KM.url:
@@ -187,7 +187,9 @@ def publication(cache: Path, product: Product = Product.AHN6_KM) -> Publication:
         sources.append(cache / "publicatie-ahn6.json.gz")
     for path in sources:
         try:
-            candidates.append(_read(path, path.stat().st_mtime_ns, product))
+            stat = path.stat()
+            version = (stat.st_mtime_ns, stat.st_size, stat.st_ino)
+            candidates.append(_read(path, version, product))
         except FileNotFoundError:
             continue
         except (

@@ -68,7 +68,8 @@ def test_landuse_prepares_all_standard_sources_and_reuses_them(tmp_path, monkeyp
 
     def write(path):
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(str(len(calls)))
+        with path.open("ab") as stream:
+            stream.write(b"v")
         return path
 
     targets = {
