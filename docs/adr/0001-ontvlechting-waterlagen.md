@@ -33,7 +33,7 @@ HydroDEM verwijst tevens naar de gebruikte landgebruikrun. WSWO leidt daarvan en
 | --- | --- |
 | Eén gezamenlijke Runmaker beheert datastoreprofielen en maakt runscripts voor Pixi-taken. | De gebruiker kiest profiel, product, gebied en invoer. Op de kaart een afvoerdoel aanwijzen is invoerselectie. Een opgeslagen script kan worden heropend en aangepast. |
 | Runmaker kan de taak starten en toont voortgang, fouten en logs. Het product rekent. Resultaten worden in QGIS geïnspecteerd. | Direct starten en het opgeslagen `run.bat` uitvoeren geven met dezelfde invoer hetzelfde resultaat. Een DEM-run schrijft onder `processed_data/dem/<gebied>/<run-id>/` onder meer `dem.tif`, `run.json` en `productie.log`. |
-| Imports en CLI’s mogen bij de ontvlechting wijzigen. De gezamenlijke productieomgeving legt een geteste combinatie van packageversies vast. | De korte overstapinstructie beschrijft installatie, nieuwe aanroepen en hergebruik van `.datastore`, broncache en bestaande resultaten. |
+| Imports en CLI’s mogen bij de ontvlechting wijzigen. Elke productieomgeving legt een geteste combinatie van packageversies vast. | De korte overstapinstructie beschrijft installatie, nieuwe aanroepen en hergebruik van `.datastore`, broncache en bestaande resultaten. |
 | Hervatten van runs van vóór de overstap is optioneel voor alle vijf producties. | Voor #117 wordt openen van een voltooide oude basisrun als analyse-invoer getoetst. Als dat niet lukt, vermelden de bekende beperkingen dat een nieuwe basisrun nodig is. Een conversiescript is optioneel. |
 
 Een bestaand voorbeeld van de opdracht in `run.bat` is hieronder weergegeven. De gebruiker kiest in Runmaker voor HydroDEM, Alkmaar Centrum, de nieuwste AHN-generatie per blad en één worker. Bij wijziging van de CLI worden het opgeslagen commando en de directe uitvoering samen getoetst.
@@ -41,6 +41,12 @@ Een bestaand voorbeeld van de opdracht in `run.bat` is hieronder weergegeven. De
 ```bat
 pixi run --locked dem --area alkmaar_centrum --run-id proef --ahn-version latest --workers 1
 ```
+
+## Productie-zips bij een GitHub Release
+
+De release biedt twee downloads. `afwateringseenheden-productie.zip` start de Pixi-omgeving voor Afwateringseenheden en `wswo-productie.zip` die voor WSWO. Beide bevatten dezelfde Runmaker rechtstreeks uit de repository op de releasetag. De Runmaker blijft buiten de drie Python-packages. Zo kan een gebruiker elk product met Runmaker bedienen of het zelfstandig via CLI en Python installeren.
+
+Eén productie-`pixi.lock` legt beide omgevingen vast. Beide zips bevatten dit bestand byte voor byte identiek. Wijzigt de lockfile, dan bouwt de releaseworkflow beide zips opnieuw, ook als alleen de versie van Afwateringseenheden is gewijzigd. De overige packages behouden dan hun versie. [Runmaker (#138)](https://github.com/d2hydro/waterlagen/issues/138) · [Releasecontroles (#139)](https://github.com/d2hydro/waterlagen/issues/139)
 
 ## Uitvoering en overdracht
 
