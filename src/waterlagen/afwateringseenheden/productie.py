@@ -47,8 +47,8 @@ from waterlagen.ahn.productie import prepare_ahn
 from waterlagen.areas import (
     Area,
     ProductionArea,
-    area_name,
     area_authority_codes,
+    area_name,
     ensure_land_boundary,
     resolve_area,
     resolve_workers,
@@ -69,6 +69,7 @@ from .signalen import BGT_SOURCE, write_duiker_signaalkaart
 from .waternet import WATERNET_POLICY, prepare_waternet
 
 logger = get_logger(__name__)
+_DEFAULT_TILE_BUFFER_M = 2000
 
 
 def _compatible_run_parameters(
@@ -393,7 +394,7 @@ def main(
     )
     selected = resolve_area(area, store, preparation)
     workers = resolve_workers(workers, settings.afwateringseenheden_workers)
-    tile_size, tile_buffer = DEFAULT_TILE_SIZE_M, 2000
+    tile_size, tile_buffer = DEFAULT_TILE_SIZE_M, _DEFAULT_TILE_BUFFER_M
     tiles = _tiles_for_gebied(
         selected.geometry, tile_size_m=tile_size, origin_x=0, origin_y=0
     )

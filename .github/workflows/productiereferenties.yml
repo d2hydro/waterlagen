@@ -1,0 +1,52 @@
+name: Offline productiereferenties
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  productiereferenties:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Set up Pixi
+        uses: prefix-dev/setup-pixi@v0.9.6
+        with:
+          pixi-version: v0.70.1
+          environments: afwateringseenheden
+          cache: true
+
+      - name: Measure serial and parallel tests
+        env:
+          PYTEST_DISABLE_PLUGIN_AUTOLOAD: "1"
+          PYTEST_XDIST_AUTO_NUM_WORKERS: "3"
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/reference-serial" "$RUNNER_TEMP/reference-parallel"
+          pixi run --locked --environment afwateringseenheden python -c "import pcraster"
+          tests=(pixi run --locked --environment afwateringseenheden pytest
+            -p no:cacheprovider --disable-warnings -q -m 'not online'
+            tests/test_productiereferenties.py --durations=0)
+
+          set +e
+          export TMPDIR="$RUNNER_TEMP/reference-serial"
+          /usr/bin/time -f %e -o "$TMPDIR/seconds" timeout 300s "${tests[@]}"
+          serial_status=$?
+          serial_seconds=$(tail -1 "$TMPDIR/seconds")
+          export TMPDIR="$RUNNER_TEMP/reference-parallel"
+          /usr/bin/time -f %e -o "$TMPDIR/seconds" timeout 300s "${tests[@]}" -p xdist.plugin -n auto
+          parallel_status=$?
+          parallel_seconds=$(tail -1 "$TMPDIR/seconds")
+          set -e
+
+          {
+            printf '### Offline productiereferenties\n\n'
+            printf 'Serieel %s s (status %s)\n\n' "$serial_seconds" "$serial_status"
+            printf 'Parallel %s s (status %s, maximaal 3 workers)\n' "$parallel_seconds" "$parallel_status"
+          } >> "$GITHUB_STEP_SUMMARY"
+          test "$serial_status" -eq 0 && test "$parallel_status" -eq 0

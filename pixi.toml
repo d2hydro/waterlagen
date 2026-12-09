@@ -25,6 +25,7 @@ mypy = "*"
 pip = "*"
 pytest = "*"
 pytest-cov = "*"
+pytest-xdist = "*"
 ruff = "==0.15.0"
 
 [feature.dev.tasks]
