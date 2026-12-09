@@ -33,6 +33,7 @@ from waterlagen.ahn.productie import (
     export_ahn_versions,
     prepare_ahn,
 )
+from waterlagen.ahn.provenance import AHNSelection
 from waterlagen.areas import (
     Area,
     ProductionArea,
@@ -215,7 +216,8 @@ def main(
             # Keep existing mosaics or rebuild them from the pinned sheets.
             ahn_vrt = run.path / "input" / "ahn.vrt"
             version_vrt = ahn_vrt.with_name("ahn_versie.vrt")
-            pinned = "ahn" in run.metadata.get("source_provenance", {})
+            recorded = run.metadata.get("source_provenance", {}).get("ahn")
+            pinned = recorded is not None
             if ahn_version is not None and (pinned or has_source_mosaic(run.path)):
                 _verify_pinned_report(run.metadata, accepted)
             if not ahn_vrt.exists() or not version_vrt.exists():
@@ -247,6 +249,8 @@ def main(
                         else {}
                     ),
                 )
+            elif pinned:
+                AHNSelection.model_validate(recorded).check_source_files()
         else:
             run.record_local_source("ahn", ahn_vrt)
         ensure_land_boundary(store, preparation)

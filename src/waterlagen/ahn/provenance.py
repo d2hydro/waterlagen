@@ -36,7 +36,7 @@ class AHNSheet(BaseModel):
         )
 
     def check_file(self) -> None:
-        """Require the original local input when rebuilding a mosaic."""
+        """Check the original local TIFF and its external mask."""
         if self.file_identity != _file_identity(
             self.path
         ) or self.mask_identity != _file_identity(
@@ -90,3 +90,9 @@ class AHNSelection(BaseModel):
     kind: Literal["ahn_selection"] = "ahn_selection"
     source_owner: str = "Stuurgroep AHN"
     publications: list[AHNPublicationSelection]
+
+    def check_source_files(self) -> None:
+        """Require the same original sources when reusing the selection."""
+        for publication in self.publications:
+            for sheet in publication.sheets:
+                sheet.check_file()

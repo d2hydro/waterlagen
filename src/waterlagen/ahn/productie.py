@@ -659,9 +659,7 @@ def prepare_ahn(
             run.record_source("ahn", selection.model_dump(mode="json"))
     else:
         selection = AHNSelection.model_validate(recorded)
-        for group in selection.publications:
-            for sheet in group.sheets:
-                sheet.check_file()
+        selection.check_source_files()
     sources = {
         sheet.path: group.generation
         for group in selection.publications
