@@ -552,7 +552,7 @@ def test_production_always_prepares_waternet(tmp_path, monkeypatch, additional_s
         features["bron_id"] = [f"{prefix}-{i}" for i in range(len(features))]
     monkeypatch.setattr(productie, "read_watersysteem_sources", lambda *a, **kw: data)
     monkeypatch.setattr(productie, "ensure_land_boundary", lambda *a: placeholder)
-    monkeypatch.setattr(productie, "prepare_ahn", lambda *a: placeholder)
+    monkeypatch.setattr(productie, "prepare_ahn", lambda *_, **_options: placeholder)
     monkeypatch.setattr(productie, "_grid_for_square", lambda *a, **kw: grid())
     bgt_source = tmp_path / "bgt_signalen.gpkg"
     bgt = frame([box(8, 2, 12, 8)])

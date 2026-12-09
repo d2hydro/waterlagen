@@ -729,6 +729,11 @@ def test_landuse_run_validation_checks_real_companions(
     metadata = json.loads((result.parent / "run.json").read_text())
     assert metadata["workers"] == 2
     assert metadata["landuse_dependency"]["path"] == str(run.resolve())
+    assert metadata["source_provenance"]["ahn"] == {
+        "kind": "local",
+        "origin": "unknown",
+        "path": str(ahn.resolve()),
+    }
     with pytest.raises(ValueError, match="neighbour context"):
         inputs.validate_landuse_run(run, Area.nederland, 6)
     with rasterio.open(building_paths(selected.paths[0])[0], "r+") as ids:

@@ -244,7 +244,16 @@ def _produce(
         status["sources"] = {
             name: str(path) if path else None for name, path in vars(sources).items()
         }
-        run.record_inputs(vars(sources))
+        local_sources = set()
+        if bgt_path is not None or store.bgt_file is not None:
+            local_sources.add("bgt_gpkg")
+        if store.bag_file is not None:
+            local_sources.add("bag_gpkg")
+        if store.brp_file is not None:
+            local_sources.add("brp_gpkg")
+        if store.top10nl_file is not None:
+            local_sources.add("top10nl_gpkg")
+        run.record_inputs(vars(sources), local_sources=local_sources)
         stage("Landelijk tegelrooster maken")
         landgebied_path = ensure_land_boundary(store, preparation)
         tiles = build_tiles(

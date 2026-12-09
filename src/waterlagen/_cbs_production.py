@@ -131,7 +131,7 @@ def produce(
             ),
         )
         inputs = {"bag": bag, "buurtkaart": buurt, "cbs": cbs}
-        run.record_inputs(inputs)
+        run.record_inputs(inputs, local_sources=("bag",) if store.bag_file else ())
         progress.update()
         progress.set_description_str("Buurtgegevens voorbereiden")
         # A missing companion invalidates the complete shared preparation.

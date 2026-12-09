@@ -57,6 +57,10 @@ def serve_tile(monkeypatch, url, tile):
     monkeypatch.setattr(import_module("waterlagen.ahn.download"), "http_get", get)
 
 
+def prepare_version_paths(*args):
+    return [sheet.path for sheet in productie._prepare_version(*args).sheets]
+
+
 def test_custom_ahn6_folder_keeps_ahn4_download_in_ahn4_folder(
     tmp_path, monkeypatch, tile
 ):
@@ -64,7 +68,7 @@ def test_custom_ahn6_folder_keeps_ahn4_download_in_ahn4_folder(
     url = "https://example.invalid/M_01.tif"
     area = select_tile(monkeypatch, "url", url)
     serve_tile(monkeypatch, url, tile)
-    paths = productie._prepare_version(store, area, SourcePreparation(), 4)
+    paths = prepare_version_paths(store, area, SourcePreparation(), 4)
     assert paths == [store.ahn_tiles(4) / "M_01.tif"]
     assert paths[0].is_file()
 
@@ -80,13 +84,11 @@ def test_reuse_validates_existing_tile_once(tmp_path, monkeypatch, tile):
     with patch.object(
         productie, "_is_reusable_ahn_tile", wraps=productie._is_reusable_ahn_tile
     ) as check:
-        assert productie._prepare_version(store, area, SourcePreparation(), 4) == [
-            cached
-        ]
+        assert prepare_version_paths(store, area, SourcePreparation(), 4) == [cached]
     check.assert_called_once_with(cached)
 
 
-def test_download_uses_actual_publication_url_and_year(tmp_path, monkeypatch, tile):
+def test_download_uses_actual_publication_url_and_year(tmp_path, monkeypatch):
     store = DataStore(_env_file=(), data_dir=tmp_path)
     planned = "AHN6_2025_M_012000_377000"
     name = "AHN6_2026_M_12000_377000"
@@ -103,8 +105,27 @@ def test_download_uses_actual_publication_url_and_year(tmp_path, monkeypatch, ti
     )
     monkeypatch.setattr(dekking, "refresh", lambda *args, **kwargs: publication)
     monkeypatch.setattr(dekking, "required", lambda *args: {"12000_377000": "blad"})
+    left, _, _, top = dekking.kilometer_bounds("12000_377000")
+    tile = tmp_path / "kilometer.tif"
+    with rasterio.open(
+        tile,
+        "w",
+        driver="GTiff",
+        width=2000,
+        height=2000,
+        count=1,
+        dtype="int16",
+        crs=28992,
+        transform=from_origin(left, top, 0.5, 0.5),
+        nodata=-32768,
+        compress="deflate",
+        tiled=True,
+        blockxsize=256,
+        blockysize=256,
+    ) as raster:
+        raster.write(np.ones((2000, 2000), dtype="int16"), 1)
     serve_tile(monkeypatch, actual_url, tile)
-    paths = productie._prepare_version(store, area, SourcePreparation(), 6)
+    paths = prepare_version_paths(store, area, SourcePreparation(), 6)
     assert paths == [store.ahn_tiles(6) / f"{name}.tif"]
     assert paths[0].is_file()
 
@@ -118,11 +139,8 @@ def test_unpublished_ahn6_stays_unavailable_offline(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(dekking, "refresh", lambda *args, **kwargs: empty)
     monkeypatch.setattr(dekking, "publication", lambda cache, product: empty)
-    assert productie._prepare_version(store, area, SourcePreparation(), 6) == []
-    assert (
-        productie._prepare_version(store, area, SourcePreparation(offline=True), 6)
-        == []
-    )
+    assert prepare_version_paths(store, area, SourcePreparation(), 6) == []
+    assert prepare_version_paths(store, area, SourcePreparation(offline=True), 6) == []
 
 
 def test_offline_shared_source_reuses_local_tile(tmp_path, monkeypatch, tile):
@@ -135,10 +153,10 @@ def test_offline_shared_source_reuses_local_tile(tmp_path, monkeypatch, tile):
     cached = store.ahn_download_dir / "AHN4/M_01.tif"
     cached.parent.mkdir(parents=True)
     tile.rename(cached)
-    assert productie._prepare_version(store, area, SourcePreparation(), 4) == [cached]
+    assert prepare_version_paths(store, area, SourcePreparation(), 4) == [cached]
     cached.unlink()
     with pytest.raises(FileNotFoundError, match="offline"):
-        productie._prepare_version(store, area, SourcePreparation(offline=True), 4)
+        prepare_version_paths(store, area, SourcePreparation(offline=True), 4)
 
 
 def test_readonly_inferred_ahn_source_uses_the_default_download_map(
@@ -155,7 +173,7 @@ def test_readonly_inferred_ahn_source_uses_the_default_download_map(
     serve_tile(monkeypatch, url, tile)
 
     expected = store.source_data_dir / "ahn_downloads" / "AHN4/M_01.tif"
-    assert productie._prepare_version(store, area, SourcePreparation(), 4) == [expected]
+    assert prepare_version_paths(store, area, SourcePreparation(), 4) == [expected]
     assert list(source.iterdir()) == []
 
 
@@ -183,13 +201,13 @@ def test_readonly_shared_root_uses_local_download_if_generation_folder_is_absent
 
     monkeypatch.setattr(Path, "mkdir", readonly)
     expected = store.ahn_download_dir / "AHN4/M_01.tif"
-    assert productie._prepare_version(store, area, SourcePreparation(), 4) == [expected]
-    assert productie._prepare_version(
-        store, area, SourcePreparation(offline=True), 4
-    ) == [expected]
+    assert prepare_version_paths(store, area, SourcePreparation(), 4) == [expected]
+    assert prepare_version_paths(store, area, SourcePreparation(offline=True), 4) == [
+        expected
+    ]
     store.ahn_download_dir = None
     default = store.source_data_dir / "ahn_downloads" / "AHN4/M_01.tif"
-    assert productie._prepare_version(store, area, SourcePreparation(), 4) == [default]
-    assert productie._prepare_version(
-        store, area, SourcePreparation(offline=True), 4
-    ) == [default]
+    assert prepare_version_paths(store, area, SourcePreparation(), 4) == [default]
+    assert prepare_version_paths(store, area, SourcePreparation(offline=True), 4) == [
+        default
+    ]

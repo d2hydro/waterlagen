@@ -582,7 +582,7 @@ def test_pcraster_productie_schrijft_classificaties_voor_analyse(
 
     monkeypatch.setattr(production, "ensure_land_boundary", lambda *_: boundary)
     monkeypatch.setattr(production, "prepare_bgt_signal_source", lambda *_, **kw: bgt)
-    monkeypatch.setattr(production, "prepare_ahn", lambda *_: elevation)
+    monkeypatch.setattr(production, "prepare_ahn", lambda *_, **_options: elevation)
     monkeypatch.setattr(production, "DEFAULT_TILE_SIZE_M", 24)
     geometry = production._calculation_geometry
     calculate = production.calculate_afwateringseenheden_tiles

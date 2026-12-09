@@ -4,7 +4,7 @@ import argparse
 import hashlib
 import json
 import re
-from collections.abc import Iterator, Mapping
+from collections.abc import Collection, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -89,6 +89,10 @@ def _file_identity(path: Path, ancestors: tuple[Path, ...] = ()) -> dict[str, ob
     return identity
 
 
+def _local_source(path: Path) -> dict[str, object]:
+    return {"kind": "local", "origin": "unknown", "path": str(path.resolve())}
+
+
 @dataclass
 class ProductionRun:
     """One run's directory and provenance; inputs are checked before output reuse."""
@@ -104,12 +108,19 @@ class ProductionRun:
         )
         replace_file(temporary, self.path / "run.json")
 
-    def record_inputs(self, sources: Mapping[str, Path | None]) -> None:
+    def record_inputs(
+        self,
+        sources: Mapping[str, Path | None],
+        *,
+        local_sources: Collection[str] = (),
+    ) -> None:
         """Validate paths, sizes and modification times before producing outputs.
 
         VRTs use content hashes and include their referenced local files.
         Missing optional inputs are recorded explicitly. A changed input requires
         a new run ID, including when outputs would otherwise be overwritten.
+        Explicit local overrides carry an unknown origin separately from their
+        filesystem identity.
         """
         inputs = {
             name: _file_identity(path) if path is not None else None
@@ -121,7 +132,29 @@ class ProductionRun:
                 f"Runfolder '{self.path}' heeft andere bronbestanden. Kies een nieuwe --run-id; bestaande uitvoer is niet hergebruikt."
             )
         self.metadata["inputs"] = inputs
+        for name in sorted(local_sources):
+            path = sources[name]
+            if path is not None:
+                self._set_source(name, _local_source(path))
         self._save()
+
+    def _set_source(self, name: str, provenance: dict[str, object]) -> None:
+        recorded = self.metadata.setdefault("source_provenance", {})
+        if name in recorded and recorded[name] != provenance:
+            raise ValueError(
+                f"Runfolder '{self.path}' heeft andere bronherkomst voor {name}. "
+                "Kies een nieuwe --run-id."
+            )
+        recorded[name] = provenance
+
+    def record_source(self, name: str, provenance: dict[str, object]) -> None:
+        """Pin source provenance separately from the format of derived inputs."""
+        self._set_source(name, provenance)
+        self._save()
+
+    def record_local_source(self, name: str, path: Path) -> None:
+        """Record a local override whose source is unspecified."""
+        self.record_source(name, _local_source(path))
 
 
 def validate_run_target(
@@ -163,6 +196,7 @@ def production_run(
     resume: bool = False,
     overwrite: bool = False,
     parameters: dict[str, object],
+    producer: str = "waterlagen",
 ) -> Iterator[ProductionRun]:
     """Create or explicitly reuse ``dataset/scope/run_id`` under processed data.
 
@@ -173,11 +207,20 @@ def production_run(
     validate_run_options(run_id, resume=resume, overwrite=overwrite)
     run_id = run_id or default_run_id()
     path = (processed_data_dir / dataset / scope / run_id).resolve()
+    source_package = "waterlagen"
+    source_version = version(source_package)
+    producer_version = (
+        source_version if producer == source_package else version(producer)
+    )
+    packages = {
+        "producer": {"name": producer, "version": producer_version},
+        "source_data": {"name": source_package, "version": source_version},
+    }
     identity = {
         "dataset": dataset,
         "scope": scope,
         "run_id": run_id,
-        "software_version": version("waterlagen"),
+        "software_version": producer_version,
         "parameters": parameters,
     }
     if resume or overwrite:
@@ -195,12 +238,19 @@ def production_run(
     with production_lock(path):
         if resume or overwrite:
             metadata = json.loads((path / "run.json").read_text(encoding="utf-8"))
-            if any(metadata.get(key) != value for key, value in identity.items()):
+            if (
+                any(metadata.get(key) != value for key, value in identity.items())
+                or metadata.get("packages", packages) != packages
+            ):
                 raise ValueError(
                     f"Runfolder '{path}' heeft andere instellingen, software of mapping-CSV. Kies een nieuwe --run-id."
                 )
         else:
-            metadata = {**identity, "created": datetime.now(UTC).isoformat()}
+            metadata = {
+                **identity,
+                "packages": packages,
+                "created": datetime.now(UTC).isoformat(),
+            }
         run = ProductionRun(path, metadata)
         run.metadata.update(
             status="running",

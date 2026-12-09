@@ -112,7 +112,11 @@ def test_dem_produces_landuse_beside_interrupted_run_with_same_name(
 
     assert produced == [result.path]
     assert result.path != interrupted
-    assert run.metadata["landuse_dependency"]["created_by_dem"] is True
+    saved = json.loads((run.path / "run.json").read_text(encoding="utf-8"))
+    assert saved["landuse_dependency"] == {
+        "path": str(result.path.resolve()),
+        "created_by_dem": True,
+    }
     assert {p: p.read_bytes() for p in interrupted.iterdir()} == files
 
 

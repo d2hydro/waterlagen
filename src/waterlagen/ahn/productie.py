@@ -24,6 +24,7 @@ from shapely.geometry.base import BaseGeometry
 from waterlagen._crs import same_crs
 from waterlagen._geopackage import write_geopackage_layer_atomically
 from waterlagen._geopandas import read_file
+from waterlagen._production import ProductionRun
 from waterlagen._sources import SourcePreparation, prepare_cached
 from waterlagen.ahn import AHNService, dekking, download_ahn, get_tiles_features
 from waterlagen.ahn.dekking import AHNVersion as AHNVersion
@@ -33,6 +34,7 @@ from waterlagen.ahn.download import (
     _temporary_tile_path,
     array_float_m_to_cm_int,
 )
+from waterlagen.ahn.provenance import AHNPublicationSelection, AHNSelection, AHNSheet
 from waterlagen.ahn.storage import download_target, reachable_source
 from waterlagen.datastore import DataStore
 from waterlagen.logger import get_logger
@@ -96,7 +98,7 @@ def _select_latest(
     geometry: BaseGeometry,
     preparation: SourcePreparation,
     versions: tuple[AHNVersion, ...],
-) -> list[tuple[AHNVersion, gpd.GeoDataFrame]]:
+) -> list[tuple[AHNVersion, dekking.Publication, list[str]]]:
     remaining = set(dekking.required(geometry, dekking.Product.AHN6_KM))
     chosen = []
     for version in sorted(set(versions), reverse=True):
@@ -110,9 +112,7 @@ def _select_latest(
         )
         locations = sorted(remaining & publication.by_location.keys())
         if locations:
-            chosen.append(
-                (version, dekking.tile_index(publication, locations, version))
-            )
+            chosen.append((version, publication, locations))
             remaining.difference_update(locations)
     if remaining:
         raise ValueError(
@@ -245,23 +245,66 @@ def _prepare_version(
     geometry: BaseGeometry,
     preparation: SourcePreparation,
     version: AHNVersion,
-) -> list[Path]:
-    """Return validated tile paths for one AHN generation."""
-    if version == 4:
-        selected = _pdok_tiles(geometry, preparation, store.ahn_cache())
-    else:
-        product = dekking.FIXED[version]
-        needed = dekking.sheets_for_area(geometry, settings.crs, product)
-        publication = dekking.available_publication(
-            store.ahn_cache(),
-            product,
-            offline=preparation.offline,
-            force=preparation.refresh,
+    *,
+    pdok: bool = True,
+    fixed_coverage: dekking.SheetCoverage | None = None,
+) -> AHNPublicationSelection:
+    """Prepare a fixed generation using its native TOP or kilometer sheets."""
+    if pdok and version == 4:
+        return _prepare_pdok_sheets(store, geometry, preparation)
+    product = dekking.FIXED[version]
+    coverage = fixed_coverage or dekking.coverage(
+        store.ahn_cache(),
+        product,
+        dekking.sheets_for_area(geometry, settings.crs, product),
+        offline=preparation.offline,
+        force=preparation.refresh,
+    )
+    return _prepare_published_sheets(
+        store, preparation, version, coverage.publication, coverage.available
+    )
+
+
+def _prepare_published_sheets(
+    store: DataStore,
+    preparation: SourcePreparation,
+    version: AHNVersion,
+    publication: dekking.Publication,
+    locations: list[str],
+) -> AHNPublicationSelection:
+    tiles = dekking.tile_index(publication, locations, version)
+    paths = _prepare_tiles(
+        store, preparation, version, tiles, kilometer=publication.product.kilometer
+    )
+    sheets = []
+    for location, path, expected in zip(locations, paths, tiles.geometry, strict=True):
+        if publication.product.kilometer:
+            _validate_kilometer(path, expected)
+        name = publication.by_location[location]
+        sheets.append(
+            AHNSheet.from_file(
+                path, location=location, name=name, download_url=publication.urls[name]
+            )
         )
-        selected = dekking.tile_index(
-            publication, sorted(needed.keys() & publication.by_location.keys()), version
+    return AHNPublicationSelection.from_index(version, sheets, publication)
+
+
+def _prepare_pdok_sheets(
+    store: DataStore, geometry: BaseGeometry, preparation: SourcePreparation
+) -> AHNPublicationSelection:
+    tiles = _pdok_tiles(geometry, preparation, store.ahn_cache())
+    paths = _prepare_tiles(store, preparation, 4, tiles)
+    urls = tiles["url"] if "url" in tiles else [None] * len(tiles)
+    sheets = [
+        AHNSheet.from_file(
+            path,
+            location=name,
+            name=name,
+            download_url=url if isinstance(url, str) else None,
         )
-    return _prepare_tiles(store, preparation, version, selected, kilometer=version == 6)
+        for path, name, url in zip(paths, tiles.index, urls, strict=True)
+    ]
+    return AHNPublicationSelection.from_index(4, sheets)
 
 
 def _encoding(raster: rasterio.io.DatasetReader) -> Encoding:
@@ -541,6 +584,54 @@ def _validate_kilometer(path: Path, expected: BaseGeometry) -> None:
             )
 
 
+def prepare_ahn_selection(
+    store: DataStore,
+    geometry: BaseGeometry,
+    preparation: SourcePreparation,
+    *,
+    versions: tuple[AHNVersion, ...] = (4,),
+    pdok_ahn4: bool = True,
+    fixed_coverage: dekking.SheetCoverage | None = None,
+) -> AHNSelection:
+    """Prepare the original terrain sheets and return their realized selection.
+
+    With multiple generations, require one tile per official kilometer sheet.
+    A fixed DEM generation uses the native TOP or kilometer product, with any
+    previously checked coverage passed in by the DEM workflow. The standard
+    AHN4 drainage selection uses the PDOK index.
+    """
+    versions = tuple(sorted(set(versions), reverse=True))
+    if not versions:
+        raise ValueError("Kies ten minste één AHN-versie.")
+    if len(versions) > 1:
+        rd = dekking.as_rd(geometry, settings.crs)
+        chosen = _select_latest(store.ahn_cache(), rd, preparation, versions)
+        selection = AHNSelection(
+            publications=[
+                _prepare_published_sheets(
+                    store, preparation, version, publication, locations
+                )
+                for version, publication, locations in chosen
+            ]
+        )
+    else:
+        selection = AHNSelection(
+            publications=[
+                _prepare_version(
+                    store,
+                    geometry,
+                    preparation,
+                    versions[0],
+                    pdok=pdok_ahn4,
+                    fixed_coverage=fixed_coverage,
+                )
+            ]
+        )
+    if not any(group.sheets for group in selection.publications):
+        raise ValueError("Geen gepubliceerde AHN-tegels in het benodigde rekengebied")
+    return selection
+
+
 def prepare_ahn(
     store: DataStore,
     geometry: BaseGeometry,
@@ -550,58 +641,40 @@ def prepare_ahn(
     versions: tuple[AHNVersion, ...] = (4,),
     include_version_raster: bool = False,
     fixed_coverage: dekking.SheetCoverage | None = None,
+    run: ProductionRun | None = None,
 ) -> Path:
-    """Prepare a terrain mosaic from the selected AHN product.
-
-    With multiple generations, require one tile per official kilometer sheet.
-    A fixed DEM generation uses the native TOP or kilometer product, with any
-    previously checked coverage passed in by the DEM workflow. The standard
-    AHN4 drainage mosaic retains its original cache and product.
-    """
-    versions = tuple(sorted(set(versions), reverse=True))
-    if not versions:
-        raise ValueError("Kies ten minste één AHN-versie.")
-    if not include_version_raster and versions == (4,):
-        paths = _prepare_version(store, geometry, preparation, 4)
-        if not paths:
-            raise ValueError(
-                "Geen gepubliceerde AHN-tegels in het benodigde rekengebied"
-            )
-        return prepare_cached(
-            target_vrt,
-            {path.name: path for path in paths},
-            lambda: create_vrt_file(target_vrt, files=paths),
+    """Build a terrain VRT and pin its original sheets when preparing a run."""
+    pdok = not include_version_raster and set(versions) == {4}
+    recorded = run.metadata.get("source_provenance", {}).get("ahn") if run else None
+    if recorded is None:
+        selection = prepare_ahn_selection(
+            store,
+            geometry,
+            preparation,
+            versions=versions,
+            pdok_ahn4=pdok,
+            fixed_coverage=fixed_coverage,
         )
-
-    kilometer = len(versions) > 1 or versions == (6,)
-    if len(versions) > 1:
-        rd = dekking.as_rd(geometry, settings.crs)
-        chosen = _select_latest(store.ahn_cache(), rd, preparation, versions)
+        if run is not None:
+            run.record_source("ahn", selection.model_dump(mode="json"))
     else:
-        version = versions[0]
-        coverage = fixed_coverage or dekking.coverage(
-            store.ahn_cache(),
-            dekking.FIXED[version],
-            dekking.sheets_for_area(geometry, settings.crs, dekking.FIXED[version]),
-            offline=preparation.offline,
-            force=preparation.refresh,
-        )
-        chosen = [
-            (
-                version,
-                dekking.tile_index(coverage.publication, coverage.available, version),
-            )
-        ]
-
-    sources: dict[Path, AHNVersion] = {}
-    for version, tiles in chosen:
-        paths = _prepare_tiles(store, preparation, version, tiles, kilometer=kilometer)
-        for path, expected in zip(paths, tiles.geometry, strict=True):
-            if kilometer:
-                _validate_kilometer(path, expected)
-            sources[path.resolve()] = version
+        selection = AHNSelection.model_validate(recorded)
+        for group in selection.publications:
+            for sheet in group.sheets:
+                sheet.check_file()
+    sources = {
+        sheet.path: group.generation
+        for group in selection.publications
+        for sheet in group.sheets
+    }
     if not sources:
         raise ValueError("Geen gepubliceerde AHN-tegels in het benodigde rekengebied")
+    if pdok:
+        return prepare_cached(
+            target_vrt,
+            {path.name: path for path in sources},
+            lambda: create_vrt_file(target_vrt, files=list(sources)),
+        )
     sources = _normalize_sources(store, sources)
     _mosaic(target_vrt, sources)
     return target_vrt

@@ -212,17 +212,18 @@ def main(
         run.record_inputs(inputs)
         version_vrt = None
         if ahn_vrt is None:
-            # Keep a pinned VRT on resume; download_ahn validates/reuses its cache.
+            # Keep existing mosaics or rebuild them from the pinned sheets.
             ahn_vrt = run.path / "input" / "ahn.vrt"
             version_vrt = ahn_vrt.with_name("ahn_versie.vrt")
-            if ahn_version is not None and has_source_mosaic(run.path):
+            pinned = "ahn" in run.metadata.get("source_provenance", {})
+            if ahn_version is not None and (pinned or has_source_mosaic(run.path)):
                 _verify_pinned_report(run.metadata, accepted)
             if not ahn_vrt.exists() or not version_vrt.exists():
                 search_area = _ahn_search_area(
                     selected, paths, config, dependency.resolution_m
                 )
                 fixed_coverage = None
-                if ahn_version is not None:
+                if ahn_version is not None and not pinned:
                     fixed_coverage = _check_fixed_coverage(
                         run,
                         store,
@@ -239,12 +240,15 @@ def main(
                     preparation,
                     versions=versions,
                     include_version_raster=True,
+                    run=run,
                     **(
                         {"fixed_coverage": fixed_coverage}
                         if fixed_coverage is not None
                         else {}
                     ),
                 )
+        else:
+            run.record_local_source("ahn", ahn_vrt)
         ensure_land_boundary(store, preparation)
         result = bouw_dem_tiles(
             run.path,

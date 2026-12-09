@@ -532,7 +532,16 @@ def main(
         )
         run.metadata["rws_duikersifonhevel_present"] = sources.rws_culverts_present
         ahn = prepare_ahn(
-            store, context, run.path / "berekening" / "ahn" / "ahn.vrt", preparation
+            store,
+            context,
+            run.path / "berekening" / "ahn" / "ahn.vrt",
+            preparation,
+            run=(
+                run
+                if previous_inputs is None
+                or "ahn" in run.metadata.get("source_provenance", {})
+                else None
+            ),
         )
         inputs = {
             **source_paths,
@@ -552,7 +561,16 @@ def main(
                 for i, source in enumerate(brandlagen.lagen)
             }
         )
-        run.record_inputs(inputs)
+        local_sources = {
+            f"brandlaag_{i}"
+            for i, source in enumerate(brandlagen.lagen)
+            if source.openbare_bron is None
+        }
+        if eigen_hydamo is not None:
+            local_sources.add("eigen_hydamo")
+        run.record_inputs(inputs, local_sources=local_sources)
+        if inlaten_doorlaten is not None:
+            run.record_local_source("inlaten_doorlaten", Path(inlaten_doorlaten))
         bgt_selection = read_file(bgt_duikers, layer="bgt_duiker", bbox=context.bounds)
         bgt_selection = bgt_selection.loc[bgt_selection.intersects(context)]
         write_geopackage_layer_atomically(
