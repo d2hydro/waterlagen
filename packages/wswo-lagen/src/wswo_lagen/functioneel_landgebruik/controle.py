@@ -11,21 +11,21 @@ from waterlagen import _geopandas as wgpd
 from waterlagen._crs import same_crs
 from waterlagen._downloads import validate_geopackage
 from waterlagen.datastore import DataStore
-from waterlagen.functioneel_landgebruik import FunctioneelLandgebruikLayers
-from waterlagen.functioneel_landgebruik.bag_panden_en_verblijfsobjecten import (
+from wswo_lagen.functioneel_landgebruik import FunctioneelLandgebruikLayers
+from wswo_lagen.functioneel_landgebruik.bag_panden_en_verblijfsobjecten import (
     BagSourceData,
     _bounds_including_panden,
     read_bag_source_data,
 )
-from waterlagen.functioneel_landgebruik.bronnen_voorbereiden import (
+from wswo_lagen.functioneel_landgebruik.bronnen_voorbereiden import (
     classify_bag_panden,
     prepare_gemalen,
 )
-from waterlagen.functioneel_landgebruik.gemalen import link_pumping_stations
-from waterlagen.functioneel_landgebruik.kassen_rwzi_drinkwater import (
+from wswo_lagen.functioneel_landgebruik.gemalen import link_pumping_stations
+from wswo_lagen.functioneel_landgebruik.kassen_rwzi_drinkwater import (
     SpecialBuildingSources,
 )
-from waterlagen.functioneel_landgebruik.landgebruikstabel import (
+from wswo_lagen.functioneel_landgebruik.landgebruikstabel import (
     DEFAULT_MAPPING_CSV,
     LanduseTable,
     load_landuse_table,

@@ -4,7 +4,7 @@ from contextlib import closing
 
 import pytest
 
-from waterlagen.functioneel_landgebruik.bag_zoekindex import (
+from wswo_lagen.functioneel_landgebruik.bag_zoekindex import (
     ensure_bag_link_index,
     find_vbo_fids,
 )
@@ -121,7 +121,7 @@ def test_local_cache_reuses_external_bag_index_without_touching_archive(
 def test_local_cache_does_not_publish_index_when_bag_changes_during_build(
     tmp_path, monkeypatch
 ):
-    from waterlagen.functioneel_landgebruik import bag_zoekindex as index_module
+    from wswo_lagen.functioneel_landgebruik import bag_zoekindex as index_module
 
     source = tmp_path / "bag.gpkg"
     make_source(source)

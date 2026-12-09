@@ -5,11 +5,11 @@ import pandas as pd
 import pytest
 from shapely.geometry import Point, box
 
-from waterlagen.functioneel_landgebruik.kassen_rwzi_drinkwater import (
+from wswo_lagen.functioneel_landgebruik.kassen_rwzi_drinkwater import (
     SpecialBuildingSources,
     apply_special_building_classes,
 )
-from waterlagen.functioneel_landgebruik.landgebruikstabel import load_landuse_table
+from wswo_lagen.functioneel_landgebruik.landgebruikstabel import load_landuse_table
 
 
 def buildings(geometries):
@@ -186,7 +186,7 @@ def test_rwzi_does_not_silently_replace_other_special_class(tmp_path, conflict):
 
 def test_damo_source_discovered_only_when_present(tmp_path):
     from waterlagen.datastore import DataStore
-    from waterlagen.functioneel_landgebruik import FunctioneelLandgebruikSources
+    from wswo_lagen.functioneel_landgebruik import FunctioneelLandgebruikSources
 
     store = DataStore(data_dir=tmp_path)
     assert FunctioneelLandgebruikSources.from_datastore(store).rwzi_gpkg is None
@@ -196,7 +196,7 @@ def test_damo_source_discovered_only_when_present(tmp_path):
 
 
 def test_rwzi_production_codes_and_excluded_bag_status(tmp_path):
-    from waterlagen.functioneel_landgebruik.bronnen_voorbereiden import prepare_bag
+    from wswo_lagen.functioneel_landgebruik.bronnen_voorbereiden import prepare_bag
 
     top, damo, bag = [tmp_path / f"{name}.gpkg" for name in ["top", "damo", "bag"]]
     write_top(top)

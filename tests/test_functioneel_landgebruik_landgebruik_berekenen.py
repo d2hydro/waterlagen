@@ -7,11 +7,11 @@ import rasterio
 from shapely.geometry import box
 
 from waterlagen.datastore import DataStore
-from waterlagen.functioneel_landgebruik import (
+from wswo_lagen.functioneel_landgebruik import (
     FunctioneelLandgebruikSources,
     bouw_functioneel_landgebruik,
 )
-from waterlagen.functioneel_landgebruik import landgebruik_berekenen as build_mod
+from wswo_lagen.functioneel_landgebruik import landgebruik_berekenen as build_mod
 from waterlagen.raster.config import RasterOutputConfig
 
 

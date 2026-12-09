@@ -6,9 +6,9 @@ import pytest
 import rasterio
 from shapely.geometry import box
 
-from waterlagen.functioneel_landgebruik import parallel as parallel_mod
-from waterlagen.functioneel_landgebruik.nodata_verklaren import LanduseDiagnostics
-from waterlagen.functioneel_landgebruik.parallel import (
+from wswo_lagen.functioneel_landgebruik import parallel as parallel_mod
+from wswo_lagen.functioneel_landgebruik.nodata_verklaren import LanduseDiagnostics
+from wswo_lagen.functioneel_landgebruik.parallel import (
     FunctioneelLandgebruikTileJob,
     TileBuildError,
     bouw_functioneel_landgebruik_tiles,
@@ -235,7 +235,7 @@ def test_parallel_reuses_merged_control_without_permanent_tile_controls(
     _patch_executor(monkeypatch)
     landgebied = gpd.GeoDataFrame(geometry=[box(*tiles.total_bounds)], crs=tiles.crs)
     monkeypatch.setattr(
-        "waterlagen.functioneel_landgebruik.nodata_verklaren.read_landsgrens",
+        "wswo_lagen.functioneel_landgebruik.nodata_verklaren.read_landsgrens",
         lambda *, path=None: landgebied,
     )
 
@@ -350,7 +350,7 @@ def test_default_datastore_uses_same_sources_as_single_tile(
     tmp_path, monkeypatch, with_gemalen
 ):
     from waterlagen.datastore import DataStore
-    from waterlagen.functioneel_landgebruik.landgebruik_berekenen import (
+    from wswo_lagen.functioneel_landgebruik.landgebruik_berekenen import (
         FunctioneelLandgebruikSources,
     )
 

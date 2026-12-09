@@ -13,8 +13,8 @@ from waterlagen.administratieve_gebieden import (
 from waterlagen.ahn import download_ahn
 from waterlagen.areas import NAMED_AREAS, NAMED_AREAS_CRS
 from waterlagen.datastore import DataStore
-from waterlagen.dem import DemConfig, bouw_dem_tiles
-from waterlagen.functioneel_landgebruik.gebouwen import building_paths
+from wswo_lagen.dem import DemConfig, bouw_dem_tiles
+from wswo_lagen.functioneel_landgebruik.gebouwen import building_paths
 from waterlagen.logger import production_logging
 from waterlagen.settings import settings
 

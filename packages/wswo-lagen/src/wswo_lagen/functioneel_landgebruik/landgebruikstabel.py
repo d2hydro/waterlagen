@@ -162,7 +162,7 @@ def _validate_mapping(row: LanduseMapping, *, context: str) -> None:
 def _validate_function(row: LanduseMapping, *, context: str) -> None:
     """Keep BAG identity checks shared with classification of in-memory tables."""
     # Import at call time: bag_landgebruik itself uses LanduseTable.
-    from waterlagen.functioneel_landgebruik.bag_landgebruik import FLOOR_MAPPING_IDS
+    from wswo_lagen.functioneel_landgebruik.bag_landgebruik import FLOOR_MAPPING_IDS
 
     mapping_id = row.ids[0]
     if not mapping_id.startswith("BAG-"):

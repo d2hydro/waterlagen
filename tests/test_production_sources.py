@@ -10,7 +10,7 @@ from shapely.geometry import box
 from waterlagen._sources import SourcePreparation
 from waterlagen.ahn import productie as ahn
 from waterlagen.datastore import DataStore
-from waterlagen.functioneel_landgebruik import sources
+from wswo_lagen.functioneel_landgebruik import sources
 
 
 @pytest.mark.parametrize("crs", ["EPSG:28992", "EPSG:4326"])

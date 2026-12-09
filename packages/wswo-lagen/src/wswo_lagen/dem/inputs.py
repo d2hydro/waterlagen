@@ -17,12 +17,12 @@ from waterlagen._run_lock import run_is_locked
 from waterlagen._sources import SourcePreparation
 from waterlagen.areas import Area, ProductionArea, select_area_tiles
 from waterlagen.datastore import DataStore
-from waterlagen.functioneel_landgebruik import productie as landuse_production
-from waterlagen.functioneel_landgebruik.gebouwen import (
+from wswo_lagen.functioneel_landgebruik import productie as landuse_production
+from wswo_lagen.functioneel_landgebruik.gebouwen import (
     building_paths,
     validate_buildings,
 )
-from waterlagen.functioneel_landgebruik.paths import source_path
+from wswo_lagen.functioneel_landgebruik.paths import source_path
 from waterlagen.logger import get_logger
 from waterlagen.raster.tiles import read_tiles, tile_filename, tile_from_row
 from waterlagen.settings import settings

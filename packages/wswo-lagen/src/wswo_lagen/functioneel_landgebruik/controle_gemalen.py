@@ -4,12 +4,12 @@ from dataclasses import replace
 from pathlib import Path
 
 from waterlagen.datastore import DataStore
-from waterlagen.functioneel_landgebruik import (
+from wswo_lagen.functioneel_landgebruik import (
     FunctioneelLandgebruikSources,
     bouw_functioneel_landgebruik,
 )
-from waterlagen.functioneel_landgebruik.controle import main as controle_bag
-from waterlagen.functioneel_landgebruik.landgebruikstabel import DEFAULT_MAPPING_CSV
+from wswo_lagen.functioneel_landgebruik.controle import main as controle_bag
+from wswo_lagen.functioneel_landgebruik.landgebruikstabel import DEFAULT_MAPPING_CSV
 from waterlagen.logger import get_logger
 
 logger = get_logger(__name__)

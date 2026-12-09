@@ -8,7 +8,7 @@ import geopandas as gpd
 import pytest
 from shapely.geometry import box
 from runscript_test_inputs import make_input
-from waterlagen.functioneel_landgebruik.landgebruikstabel import DEFAULT_MAPPING_CSV
+from wswo_lagen.functioneel_landgebruik.landgebruikstabel import DEFAULT_MAPPING_CSV
 from test_runscript_maken import generator, script_helpers
 
 runfiles = importlib.import_module("runscript_tool_tests.waterlagen_runfile")

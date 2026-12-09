@@ -7,8 +7,8 @@ from pathlib import Path
 from waterlagen._sources import SourcePreparation
 from waterlagen.areas import area_from_bounds, area_from_file, resolve_area
 from waterlagen.datastore import DataStore
-from waterlagen.dem.config import DemConfig
-from waterlagen.dem.inputs import find_landuse_input, validate_landuse_run
+from wswo_lagen.dem.config import DemConfig
+from wswo_lagen.dem.inputs import find_landuse_input, validate_landuse_run
 
 from .waterlagen import RunSettings, _scope
 

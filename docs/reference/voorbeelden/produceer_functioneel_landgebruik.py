@@ -13,11 +13,11 @@ from waterlagen.bag import download_bag_light
 from waterlagen.bgt import download_bgt
 from waterlagen.brp import download_brp
 from waterlagen.datastore import DataStore
-from waterlagen.functioneel_landgebruik import (
+from wswo_lagen.functioneel_landgebruik import (
     FunctioneelLandgebruikSources,
     bouw_functioneel_landgebruik,
 )
-from waterlagen.functioneel_landgebruik.gebouwen import ensure_building_index
+from wswo_lagen.functioneel_landgebruik.gebouwen import ensure_building_index
 from waterlagen.hydamo import download_hydamo
 from waterlagen.liwo import FILENAME, download_raster, polygonize_selected
 from waterlagen.logger import production_logging

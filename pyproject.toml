@@ -78,7 +78,7 @@ only-include = [
   "src/waterlagen/raster",
   "src/waterlagen/rijkswateren",
   "src/waterlagen/settings.py",
-  "src/waterlagen/styles/hwh_waterschapsgrenzenimso_geopackage_IMWA — waterschap.qml",
+  "src/waterlagen/styles/hwh_waterschapsgrenzenimso_geopackage_IMWA â€” waterschap.qml",
   "src/waterlagen/styles/tiles.qml",
   "src/waterlagen/top10nl",
   "src/waterlagen/waterketen_damo",
@@ -99,6 +99,7 @@ markers = ["online: integration test that downloads from a live external service
 source = [
   "src/waterlagen",
   "packages/afwateringseenheden/src/afwateringseenheden",
+  "packages/wswo-lagen/src",
   "waterlagen_run_script",
 ]
 concurrency = ["multiprocessing", "thread"]
@@ -110,7 +111,7 @@ fail_under = 90
 
 
 [tool.mypy]
-files = ["src/waterlagen", "src/waterlagen_paths.py", "packages/afwateringseenheden/src", "tools/runscript_maken/waterlagen_run_script.py"]
+files = ["src/waterlagen", "src/waterlagen_paths.py", "packages/afwateringseenheden/src", "packages/wswo-lagen/src", "tools/runscript_maken/waterlagen_run_script.py"]
 python_version = "3.11"
 ignore_missing_imports = true
 

@@ -32,9 +32,13 @@ scipy = "*"
 [feature.dev.pypi-dependencies]
 waterlagen = { path = ".", editable = true }
 afwateringseenheden = { path = "packages/afwateringseenheden", editable = true }
+wswo-lagen = { path = "packages/wswo-lagen", editable = true }
 ipykernel = "*"
 
 [feature.brondata-wheel.dependencies]
+pip = "*"
+
+[feature.wswo-wheel.dependencies]
 pip = "*"
 
 [feature.afwateringseenheden-wheel.dependencies]
@@ -77,3 +81,5 @@ docs = ["docs", "dev"]
 afwateringseenheden = { features = ["dev", "afwateringseenheden"], solve-group = "drainage" }
 brondata-wheel = { features = ["brondata-wheel"], solve-group = "brondata" }
 afwateringseenheden-wheel = { features = ["afwateringseenheden-wheel"], solve-group = "drainage" }
+
+wswo-wheel = { features = ["wswo-wheel"], solve-group = "brondata" }

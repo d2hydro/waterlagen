@@ -6,7 +6,7 @@ import shutil
 import geopandas as gpd
 from shapely.geometry import Point, box
 
-from waterlagen.functioneel_landgebruik.landgebruikstabel import DEFAULT_MAPPING_CSV
+from wswo_lagen.functioneel_landgebruik.landgebruikstabel import DEFAULT_MAPPING_CSV
 
 
 def make_input(folder, option):

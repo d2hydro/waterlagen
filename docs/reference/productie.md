@@ -30,13 +30,13 @@ Kies een kaartlaag voor de aanroep, de standaardinstellingen en de uitvoer.
 
 ??? info "Landgebruik berekenen · `main`"
 
-    ::: waterlagen.functioneel_landgebruik.productie.main
+    ::: wswo_lagen.functioneel_landgebruik.productie.main
 
 <span id="dem"></span>
 
 ??? info "DEM berekenen · `main`"
 
-    ::: waterlagen.dem.workflow.main
+    ::: wswo_lagen.dem.workflow.main
 
 ## Gebieden
 

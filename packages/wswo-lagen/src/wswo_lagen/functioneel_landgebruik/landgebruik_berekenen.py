@@ -24,17 +24,17 @@ from waterlagen.bag import download_bag_light
 from waterlagen.bgt import download_bgt
 from waterlagen.brp import download_brp
 from waterlagen.datastore import DataStore
-from waterlagen.functioneel_landgebruik.aanvullen import (
+from wswo_lagen.functioneel_landgebruik.aanvullen import (
     _fill_gaps,
     _fill_metadata,
     _source_path,
     _validate_outputs,
     _validate_radius,
 )
-from waterlagen.functioneel_landgebruik.bag_panden_en_verblijfsobjecten import (
+from wswo_lagen.functioneel_landgebruik.bag_panden_en_verblijfsobjecten import (
     _bounds_including_panden,
 )
-from waterlagen.functioneel_landgebruik.bronnen_voorbereiden import (
+from wswo_lagen.functioneel_landgebruik.bronnen_voorbereiden import (
     _prepare_top10nl_layer,
     prepare_bag,
     prepare_bgt_layer,
@@ -44,25 +44,25 @@ from waterlagen.functioneel_landgebruik.bronnen_voorbereiden import (
     prepare_water,
     prepare_wegen,
 )
-from waterlagen.functioneel_landgebruik.gebouwen import (
+from wswo_lagen.functioneel_landgebruik.gebouwen import (
     identify_buildings,
     validate_buildings,
     write_buildings,
 )
-from waterlagen.functioneel_landgebruik.gemalen import link_pumping_stations
-from waterlagen.functioneel_landgebruik.kassen_rwzi_drinkwater import (
+from wswo_lagen.functioneel_landgebruik.gemalen import link_pumping_stations
+from wswo_lagen.functioneel_landgebruik.kassen_rwzi_drinkwater import (
     SpecialBuildingSources,
 )
-from waterlagen.functioneel_landgebruik.landgebruikstabel import (
+from wswo_lagen.functioneel_landgebruik.landgebruikstabel import (
     LanduseTable,
     load_landuse_table,
 )
-from waterlagen.functioneel_landgebruik.legenda import build_colormap, write_qgis_style
-from waterlagen.functioneel_landgebruik.nodata_verklaren import (
+from wswo_lagen.functioneel_landgebruik.legenda import build_colormap, write_qgis_style
+from wswo_lagen.functioneel_landgebruik.nodata_verklaren import (
     LanduseDiagnostics,
     validate_diagnostics,
 )
-from waterlagen.functioneel_landgebruik.rasteriseren import rasterize_features
+from wswo_lagen.functioneel_landgebruik.rasteriseren import rasterize_features
 from waterlagen.logger import get_logger
 from waterlagen.raster.config import RasterOutputConfig
 from waterlagen.raster.grid import RasterGrid

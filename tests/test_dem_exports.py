@@ -7,7 +7,7 @@ import rasterio
 from osgeo import gdal
 from rasterio.transform import from_origin
 
-from waterlagen.dem import exports
+from wswo_lagen.dem import exports
 from waterlagen.raster.vrt import _run_cog_validator
 
 
@@ -204,7 +204,7 @@ def test_ahn_summary_matches_version_counts(tmp_path, monkeypatch):
     import numpy as np
 
     from waterlagen._production import ProductionRun
-    from waterlagen.dem.workflow import _write_ahn_summary
+    from wswo_lagen.dem.workflow import _write_ahn_summary
 
     monkeypatch.setenv("WATERLAGEN_DATASTORE", str(tmp_path / "gebied.datastore"))
     folders = {"AHN6": str(tmp_path / "AHN6")}
@@ -225,7 +225,7 @@ def test_ahn_summary_does_not_guess_a_datastore_file(tmp_path, monkeypatch):
     import numpy as np
 
     from waterlagen._production import ProductionRun
-    from waterlagen.dem.workflow import _write_ahn_summary
+    from wswo_lagen.dem.workflow import _write_ahn_summary
 
     monkeypatch.delenv("WATERLAGEN_DATASTORE", raising=False)
     monkeypatch.chdir(tmp_path)

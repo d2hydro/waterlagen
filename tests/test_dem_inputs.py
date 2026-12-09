@@ -8,7 +8,7 @@ from waterlagen._production import production_run
 from waterlagen._run_lock import production_lock
 from waterlagen.areas import Area, area_from_bounds, resolve_workers, select_area_tiles
 from waterlagen.datastore import DataStore
-from waterlagen.dem import inputs
+from wswo_lagen.dem import inputs
 
 
 def grid():

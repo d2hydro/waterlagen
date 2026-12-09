@@ -81,8 +81,8 @@ DOWNLOADS = {
 PRODUCTS = {
     "afwateringseenheden": "afwateringseenheden.productie",
     "autos": "waterlagen.autos.productie",
-    "dem": "waterlagen.dem.workflow",
-    "functioneel_landgebruik": "waterlagen.functioneel_landgebruik.productie",
+    "dem": "wswo_lagen.dem.workflow",
+    "functioneel_landgebruik": "wswo_lagen.functioneel_landgebruik.productie",
     "inwoners": "waterlagen.inwoners.productie",
 }
 
@@ -282,7 +282,7 @@ def test_landuse_example_passes_editable_settings_and_all_sources(
     downloads = _mock_downloads(monkeypatch, tmp_path)
     index = _mock_api(
         monkeypatch,
-        "waterlagen.functioneel_landgebruik.gebouwen",
+        "wswo_lagen.functioneel_landgebruik.gebouwen",
         "ensure_building_index",
         tmp_path / "index.sqlite",
     )
@@ -294,7 +294,7 @@ def test_landuse_example_passes_editable_settings_and_all_sources(
     )
     build = _mock_api(
         monkeypatch,
-        "waterlagen.functioneel_landgebruik",
+        "wswo_lagen.functioneel_landgebruik",
         "bouw_functioneel_landgebruik",
         tmp_path / "landuse.tif",
     )
@@ -341,7 +341,7 @@ def test_dem_example_requests_full_building_context_and_passes_config(
 ):
     downloads = _mock_downloads(monkeypatch, tmp_path)
     build = _mock_api(
-        monkeypatch, "waterlagen.dem", "bouw_dem_tiles", tmp_path / "dem.tif"
+        monkeypatch, "wswo_lagen.dem", "bouw_dem_tiles", tmp_path / "dem.tif"
     )
     landuse_dir = (
         tmp_path

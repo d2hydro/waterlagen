@@ -2,7 +2,7 @@ import geopandas as gpd
 from geopandas.testing import assert_geodataframe_equal
 from shapely.geometry import Point, box
 
-from waterlagen.functioneel_landgebruik.bag_panden_en_verblijfsobjecten import (
+from wswo_lagen.functioneel_landgebruik.bag_panden_en_verblijfsobjecten import (
     read_bag_source_data,
 )
 

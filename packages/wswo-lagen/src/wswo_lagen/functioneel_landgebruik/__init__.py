@@ -1,9 +1,9 @@
-from waterlagen.functioneel_landgebruik.landgebruik_berekenen import (
+from wswo_lagen.functioneel_landgebruik.landgebruik_berekenen import (
     FunctioneelLandgebruikLayers,
     FunctioneelLandgebruikSources,
     bouw_functioneel_landgebruik,
 )
-from waterlagen.functioneel_landgebruik.parallel import (
+from wswo_lagen.functioneel_landgebruik.parallel import (
     FunctioneelLandgebruikTileJob,
     TileBuildError,
     bouw_functioneel_landgebruik_tiles,

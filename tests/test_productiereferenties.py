@@ -23,9 +23,9 @@ from waterlagen._geopandas import read_file
 from waterlagen.areas import area_from_bounds
 from waterlagen.autos.productie import main as produce_autos
 from waterlagen.datastore import DataStore
-from waterlagen.dem.workflow import main as produce_dem
-from waterlagen.functioneel_landgebruik import parallel as landuse_parallel
-from waterlagen.functioneel_landgebruik import productie as landuse
+from wswo_lagen.dem.workflow import main as produce_dem
+from wswo_lagen.functioneel_landgebruik import parallel as landuse_parallel
+from wswo_lagen.functioneel_landgebruik import productie as landuse
 from waterlagen.inwoners.productie import main as produce_inwoners
 
 WSWO_AREA = (111420, 515250, 111560, 515360)

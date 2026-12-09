@@ -2,8 +2,8 @@ import geopandas as gpd
 import pytest
 from shapely.geometry import GeometryCollection, box
 
-from waterlagen.functioneel_landgebruik.bronnen_voorbereiden import prepare_water
-from waterlagen.functioneel_landgebruik.landgebruik_berekenen import (
+from wswo_lagen.functioneel_landgebruik.bronnen_voorbereiden import prepare_water
+from wswo_lagen.functioneel_landgebruik.landgebruik_berekenen import (
     FunctioneelLandgebruikLayers,
     FunctioneelLandgebruikSources,
     _download_missing_sources,

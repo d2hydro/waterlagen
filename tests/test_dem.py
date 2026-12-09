@@ -10,11 +10,11 @@ from shapely.geometry import box
 
 from waterlagen import _geopandas as wgpd
 from waterlagen.ahn import interpolate
-from waterlagen.dem import DemConfig, bouw_dem_tiles
-from waterlagen.dem.gebouwen import calculate_building_elevations
-from waterlagen.dem.productie import _tile_paths
-from waterlagen.functioneel_landgebruik import landgebruik_berekenen as landuse
-from waterlagen.functioneel_landgebruik.gebouwen import (
+from wswo_lagen.dem import DemConfig, bouw_dem_tiles
+from wswo_lagen.dem.gebouwen import calculate_building_elevations
+from wswo_lagen.dem.productie import _tile_paths
+from wswo_lagen.functioneel_landgebruik import landgebruik_berekenen as landuse
+from wswo_lagen.functioneel_landgebruik.gebouwen import (
     building_paths,
     ensure_building_index,
 )
@@ -329,7 +329,7 @@ def test_dem_donor_only_in_neighbouring_tile(tmp_path, landuse_inputs):
 
 
 def test_landuse_calls_same_helper(monkeypatch):
-    from waterlagen.functioneel_landgebruik.aanvullen import _fill_gaps
+    from wswo_lagen.functioneel_landgebruik.aanvullen import _fill_gaps
 
     calls = []
     actual = interpolate.interpolate_masked
@@ -367,7 +367,7 @@ def test_explicit_vrt_priority(tmp_path):
 
 
 def test_hydrodem_metadata_and_values(tmp_path, landuse_inputs, monkeypatch):
-    from waterlagen.dem import productie
+    from wswo_lagen.dem import productie
 
     data = np.full((64, 64), -123, dtype="int16")
     ahn = write_ahn(tmp_path / "ahn.tif", data, scale=0.01)
@@ -501,7 +501,7 @@ def test_parallel_tiles_match_sequential_and_resume_with_different_workers(
 
 @pytest.fixture
 def height_batches(tmp_path, landuse_inputs, monkeypatch):
-    import waterlagen.dem.productie as production
+    import wswo_lagen.dem.productie as production
 
     buildings = gpd.GeoDataFrame(
         {"gebouw_id": [1, 2, 3], "identificatie": ["a", "b", "c"]},
@@ -527,7 +527,7 @@ def test_height_batches_parallel_match_serial_and_assign_ids_once(
 ):
     import pandas as pd
 
-    from waterlagen.dem.productie import _prepare_heights
+    from wswo_lagen.dem.productie import _prepare_heights
 
     tiles, ahn = height_batches
     outputs = []
@@ -556,7 +556,7 @@ def test_height_batches_resume_after_merge_failure(
 ):
     import json
 
-    import waterlagen.dem.productie as production
+    import wswo_lagen.dem.productie as production
 
     tiles, ahn = height_batches
     target = tmp_path / "gebouwhoogten.gpkg"
@@ -599,7 +599,7 @@ def test_height_batches_resume_after_merge_failure(
 def test_height_batches_reuse_legacy_partial_table(
     tmp_path, height_batches, monkeypatch, recovery
 ):
-    import waterlagen.dem.productie as production
+    import wswo_lagen.dem.productie as production
 
     tiles, ahn = height_batches
     target = tmp_path / "gebouwhoogten.gpkg"
@@ -663,7 +663,7 @@ def _completed_landuse_run(tmp_path, landuse_inputs, nested):
         )
     )
     if nested:
-        from waterlagen.functioneel_landgebruik.paths import source_path
+        from wswo_lagen.functioneel_landgebruik.paths import source_path
 
         for original in landuse_inputs:
             old = run / "tiles" / original.name
@@ -688,7 +688,7 @@ def test_landuse_run_validation_checks_real_companions(
     tmp_path, landuse_inputs, monkeypatch, nested
 ):
     from waterlagen.areas import Area
-    from waterlagen.dem import inputs
+    from wswo_lagen.dem import inputs
 
     run = _completed_landuse_run(tmp_path, landuse_inputs, nested)
     monkeypatch.setattr(inputs, "tile_filename", lambda _, tile: f"{tile.tile_id}.tif")
@@ -698,7 +698,7 @@ def test_landuse_run_validation_checks_real_companions(
     # on small real rasters; no national data or network access is involved.
     from types import SimpleNamespace
 
-    from waterlagen.dem import workflow as script
+    from wswo_lagen.dem import workflow as script
 
     boundary_dir = tmp_path / "boundaries"
     boundary_dir.mkdir()
@@ -755,7 +755,7 @@ def test_dem_rejects_changed_original_ahn_with_existing_mosaics(
     from waterlagen.ahn import dekking
     from waterlagen.areas import area_from_bounds
     from waterlagen.datastore import DataStore
-    from waterlagen.dem import workflow
+    from wswo_lagen.dem import workflow
 
     store = DataStore(_env_file=(), data_dir=tmp_path)
     dependency = _completed_landuse_run(tmp_path, landuse_inputs, nested=True)
@@ -957,7 +957,7 @@ def test_dem_only_requires_coverage_inside_selected_cores(tmp_path, landuse_inpu
 
 
 def test_coverage_counts_water_outside_and_unknown_landuse(tmp_path):
-    from waterlagen.dem.productie import DemTilePaths, _check_coverage
+    from wswo_lagen.dem.productie import DemTilePaths, _check_coverage
 
     missing = np.full((4, 4), -9999, dtype="float32")
     terrain = write_ahn(tmp_path / "terrain.tif", missing)
@@ -1032,7 +1032,7 @@ def test_new_coverage_policy_reuses_unpublished_legacy_tiles(
 ):
     import json
 
-    import waterlagen.dem.productie as production
+    import wswo_lagen.dem.productie as production
 
     data = np.full((64, 64), 10, dtype="float32")
     data[:, :32] = -9999
@@ -1120,8 +1120,8 @@ def test_interpolation_respects_radial_limit_without_chaining(distance):
 
 
 def test_landuse_writes_new_tile_folder_companions(tmp_path, landuse_inputs):
-    from waterlagen.functioneel_landgebruik.gebouwen import validate_buildings
-    from waterlagen.functioneel_landgebruik.paths import source_path
+    from wswo_lagen.functioneel_landgebruik.gebouwen import validate_buildings
+    from wswo_lagen.functioneel_landgebruik.paths import source_path
 
     target = (
         tmp_path
@@ -1161,7 +1161,7 @@ def test_landuse_writes_new_tile_folder_companions(tmp_path, landuse_inputs):
 def test_missing_float_export_repairs_without_rebuilding_integer_dem(
     tmp_path, landuse_inputs, monkeypatch
 ):
-    from waterlagen.dem import exports, productie
+    from wswo_lagen.dem import exports, productie
 
     validations = []
     validate = exports.validate_float_dem
@@ -1215,7 +1215,7 @@ def test_missing_float_export_repairs_without_rebuilding_integer_dem(
 def test_tile_failure_finishes_other_dem_tiles_without_publication(
     tmp_path, landuse_inputs, monkeypatch
 ):
-    from waterlagen.dem import productie
+    from wswo_lagen.dem import productie
 
     ahn = write_ahn(tmp_path / "failure_ahn.tif", np.ones((64, 64), dtype="float32"))
     target = tmp_path / "failed_dem"
@@ -1248,7 +1248,7 @@ def test_checked_fixed_script_can_be_resaved_after_a_new_buffer_gap(
 
     project = Path(__file__).resolve().parents[1]
     monkeypatch.syspath_prepend(str(project))
-    from scripts import dem
+    from wswo_lagen.dem import cli as dem
     from tools.runscript_maken.browser_app import RunApplication
     from tools.runscript_maken.script import read_commands
     from tools.runscript_maken.waterlagen import _commands
@@ -1257,7 +1257,7 @@ def test_checked_fixed_script_can_be_resaved_after_a_new_buffer_gap(
     from waterlagen.ahn.dekkingsrapport import read_report
     from waterlagen.areas import area_from_bounds
     from waterlagen.datastore import DataStore
-    from waterlagen.dem import workflow
+    from wswo_lagen.dem import workflow
 
     profile = tmp_path / "test.datastore"
     profile.write_text("DATA_DIR=./data\n", "utf-8")

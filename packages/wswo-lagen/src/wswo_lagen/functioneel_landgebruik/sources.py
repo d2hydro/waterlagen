@@ -13,7 +13,7 @@ from waterlagen.bgt.download import (
 from waterlagen.bgt.productie import main as prepare_bgt
 from waterlagen.brp import download_brp
 from waterlagen.datastore import DataStore
-from waterlagen.functioneel_landgebruik.landgebruik_berekenen import (
+from wswo_lagen.functioneel_landgebruik.landgebruik_berekenen import (
     FunctioneelLandgebruikSources,
 )
 from waterlagen.hydamo import download_hydamo

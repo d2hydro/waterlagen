@@ -15,7 +15,7 @@ import geopandas as gpd
 import numpy as np
 import pandas as pd
 
-from waterlagen.functioneel_landgebruik.bag_panden_en_verblijfsobjecten import (
+from wswo_lagen.functioneel_landgebruik.bag_panden_en_verblijfsobjecten import (
     _format_area,
     _group_verblijfsobjecten_by_pand,
     _invalid_area_reason,

@@ -12,7 +12,7 @@ import numpy as np
 import pandas as pd
 
 from waterlagen._crs import same_crs
-from waterlagen.functioneel_landgebruik.landgebruikstabel import (
+from wswo_lagen.functioneel_landgebruik.landgebruikstabel import (
     LanduseTable,
     load_landuse_table,
 )

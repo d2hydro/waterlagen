@@ -8,14 +8,14 @@ from shapely.geometry import box
 from waterlagen import _production
 from waterlagen.datastore import DataStore
 from waterlagen.areas import ProductionArea
-from waterlagen.functioneel_landgebruik import FunctioneelLandgebruikSources
+from wswo_lagen.functioneel_landgebruik import FunctioneelLandgebruikSources
 
 AREA = ProductionArea("nederland", box(0, 0, 10000, 5000), "EPSG:28992")
 
 
 @pytest.fixture(autouse=True)
 def local_selection(monkeypatch, tmp_path):
-    from waterlagen.functioneel_landgebruik import productie
+    from wswo_lagen.functioneel_landgebruik import productie
 
     monkeypatch.setattr(productie, "resolve_area", lambda *args: AREA)
     monkeypatch.setattr(
@@ -30,7 +30,7 @@ def local_selection(monkeypatch, tmp_path):
 
 
 def _load_landgebruik_script():
-    from waterlagen.functioneel_landgebruik import productie
+    from wswo_lagen.functioneel_landgebruik import productie
 
     return productie
 
@@ -44,6 +44,7 @@ def test_csv_mismatch_explains_runfolder_and_recovery(tmp_path, monkeypatch):
         "functioneel_landgebruik",
         "nederland",
         run_id="test",
+        producer="wswo-lagen",
         parameters={
             "area": AREA.identity,
             "building_ids": True,

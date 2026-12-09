@@ -9,18 +9,18 @@ import geopandas as gpd
 import pytest
 from shapely.geometry import box
 
-from waterlagen.functioneel_landgebruik.bronnen_voorbereiden import (
+from wswo_lagen.functioneel_landgebruik.bronnen_voorbereiden import (
     _assign_source_codes,
     prepare_bgt_layer,
 )
-from waterlagen.functioneel_landgebruik.landgebruikstabel import (
+from wswo_lagen.functioneel_landgebruik.landgebruikstabel import (
     BUILTIN_RULE_IDS,
     DEFAULT_MAPPING_CSV,
     HEADER_ALIASES,
     MAPPING_FIELDS,
     load_landuse_table,
 )
-from waterlagen.functioneel_landgebruik.legenda import build_colormap, write_qgis_style
+from wswo_lagen.functioneel_landgebruik.legenda import build_colormap, write_qgis_style
 
 LEGACY_CSV = Path(__file__).parent / "fixtures" / "landgebruik_legacy.csv"
 # Fixed counterpart from the CSV migration (9a3b329), independent of production edits.

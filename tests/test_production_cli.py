@@ -142,6 +142,11 @@ def _load_cli(product):
         from afwateringseenheden import cli
 
         return product, cli, cli.productie
+    if product in ("dem", "functioneel_landgebruik"):
+        from importlib import import_module
+
+        cli = import_module(f"wswo_lagen.{product}.cli")
+        return product, cli, cli.workflow if product == "dem" else cli.productie
     path = Path(__file__).parents[1] / "scripts" / f"{product}.py"
     spec = importlib.util.spec_from_file_location(product, path)
     module = importlib.util.module_from_spec(spec)
@@ -297,7 +302,12 @@ def test_runmaker_passes_selected_paths_to_each_workflow(
     if product == "afwateringseenheden":
         monkeypatch.setattr(productie, "main", workflow)
     else:
-        monkeypatch.setattr(f"waterlagen.{product}.{module}.main", workflow)
+        package = (
+            "wswo_lagen"
+            if product in ("dem", "functioneel_landgebruik")
+            else "waterlagen"
+        )
+        monkeypatch.setattr(f"{package}.{product}.{module}.main", workflow)
     monkeypatch.setenv("WATERLAGEN_DATASTORE", "onjuist.datastore")
     monkeypatch.setattr("sys.argv", [str(path), *command[len(executable) :]])
     runpy.run_path(str(path), run_name="__main__")
@@ -402,12 +412,11 @@ def test_invalid_arguments_do_not_start_production(arguments):
 
 @pytest.mark.parametrize("offset", [None, "0", "0.15"])
 def test_dem_cli_passes_building_offset(tmp_path, monkeypatch, offset):
-    path = Path(__file__).parents[1] / "scripts" / "dem.py"
-    spec = importlib.util.spec_from_file_location("dem", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    from wswo_lagen.dem import cli as module
+
+    path = "dem"
     main = Mock(return_value=tmp_path / "result")
-    monkeypatch.setattr(module, "main", main)
+    monkeypatch.setattr(module.workflow, "main", main)
     arguments = [str(path), "--data-dir", str(tmp_path)]
     if offset is not None:
         arguments.extend(["--building-offset-m", offset])

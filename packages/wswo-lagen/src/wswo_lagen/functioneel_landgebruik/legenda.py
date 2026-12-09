@@ -10,7 +10,7 @@ from xml.etree import ElementTree as ET
 from osgeo import gdal
 
 from waterlagen._filesystem import replace_file
-from waterlagen.functioneel_landgebruik.landgebruikstabel import LanduseTable
+from wswo_lagen.functioneel_landgebruik.landgebruikstabel import LanduseTable
 from waterlagen.logger import get_logger
 from waterlagen.raster.vrt import create_cog_file, validate_raster_attribute_table
 

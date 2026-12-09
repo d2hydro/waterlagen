@@ -18,7 +18,7 @@ from waterlagen.ahn import download as ahn_download
 from waterlagen.ahn.provenance import AHNSelection
 from waterlagen.areas import area_from_bounds
 from waterlagen.datastore import DataStore
-from waterlagen.dem import workflow
+from wswo_lagen.dem import workflow
 
 FIELDS = {4: "url", 5: "AHN5_05M_M", 6: "dtm_05"}
 

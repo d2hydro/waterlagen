@@ -9,29 +9,29 @@ from shapely.geometry.base import BaseGeometry
 
 from waterlagen import _geopandas as wgpd
 from waterlagen._crs import same_crs
-from waterlagen.functioneel_landgebruik.bag_gebruiksfunctie import (
+from wswo_lagen.functioneel_landgebruik.bag_gebruiksfunctie import (
     determine_bag_functions,
 )
-from waterlagen.functioneel_landgebruik.bag_landgebruik import determine_bag_classes
-from waterlagen.functioneel_landgebruik.bag_panden_en_verblijfsobjecten import (
+from wswo_lagen.functioneel_landgebruik.bag_landgebruik import determine_bag_classes
+from wswo_lagen.functioneel_landgebruik.bag_panden_en_verblijfsobjecten import (
     BagSourceData,
     read_bag_source_data,
 )
-from waterlagen.functioneel_landgebruik.bag_verdiepingen import determine_bag_floors
-from waterlagen.functioneel_landgebruik.dijkligging import _buitendijks_mask
-from waterlagen.functioneel_landgebruik.gemalen import (
+from wswo_lagen.functioneel_landgebruik.bag_verdiepingen import determine_bag_floors
+from wswo_lagen.functioneel_landgebruik.dijkligging import _buitendijks_mask
+from wswo_lagen.functioneel_landgebruik.gemalen import (
     classify_pumping_stations,
 )
-from waterlagen.functioneel_landgebruik.kassen_rwzi_drinkwater import (
+from wswo_lagen.functioneel_landgebruik.kassen_rwzi_drinkwater import (
     SpecialBuildingSources,
     apply_special_building_classes,
 )
-from waterlagen.functioneel_landgebruik.landgebruikstabel import (
+from wswo_lagen.functioneel_landgebruik.landgebruikstabel import (
     LanduseMapping,
     LanduseTable,
     load_landuse_table,
 )
-from waterlagen.functioneel_landgebruik.nodata_verklaren import LanduseDiagnostics
+from wswo_lagen.functioneel_landgebruik.nodata_verklaren import LanduseDiagnostics
 from waterlagen.logger import get_logger
 from waterlagen.settings import settings
 

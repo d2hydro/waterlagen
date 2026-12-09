@@ -9,7 +9,7 @@
 import geopandas as gpd
 import pandas as pd
 
-from waterlagen.functioneel_landgebruik.landgebruikstabel import (
+from wswo_lagen.functioneel_landgebruik.landgebruikstabel import (
     LanduseMapping,
     LanduseTable,
     _validate_function,

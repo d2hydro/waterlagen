@@ -4,7 +4,7 @@ import pytest
 from shapely.geometry import Point, box
 from test_functioneel_landgebruik_kassen_rwzi_drinkwater import buildings
 
-from waterlagen.functioneel_landgebruik.gemalen import (
+from wswo_lagen.functioneel_landgebruik.gemalen import (
     classify_pumping_stations,
     link_pumping_stations,
 )
@@ -141,7 +141,7 @@ def test_control_and_national_raster_use_same_pump_decisions(tmp_path):
 
     from waterlagen import _geopandas as wgpd
     from waterlagen.datastore import DataStore
-    from waterlagen.functioneel_landgebruik import (
+    from wswo_lagen.functioneel_landgebruik import (
         FunctioneelLandgebruikSources,
         bouw_functioneel_landgebruik,
     )
@@ -209,7 +209,7 @@ def test_control_and_national_raster_use_same_pump_decisions(tmp_path):
     script = runpy.run_path(
         str(
             Path(__file__).parents[1]
-            / "src/waterlagen/functioneel_landgebruik/controle.py"
+            / "packages/wswo-lagen/src/wswo_lagen/functioneel_landgebruik/controle.py"
         )
     )
     control_path = script["main"](store, bounds=(0, 0, 25, 12), stap=6)

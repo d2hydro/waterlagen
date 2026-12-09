@@ -8,7 +8,7 @@ from math import isfinite
 from pathlib import Path
 from typing import Literal
 
-from waterlagen.dem.config import DemConfig
+from wswo_lagen.dem.config import DemConfig
 from waterlagen.rijkswateren.download import RIJKSWATEREN_URL
 from waterlagen.settings import settings
 
@@ -403,7 +403,7 @@ def _validate_geopackage(path: Path, flag: str) -> None:
     if flag == "eigen-hydamo":
         required = {"hydroobject", "gemaal", "stuw", "duikersifonhevel"}
     else:
-        from waterlagen.functioneel_landgebruik.landgebruik_berekenen import (
+        from wswo_lagen.functioneel_landgebruik.landgebruik_berekenen import (
             FunctioneelLandgebruikLayers,
         )
 
@@ -467,7 +467,7 @@ def validate_option_path(option: ExtraOption, value: str | Path) -> Path:
         except rasterio.errors.RasterioIOError as error:
             raise ValueError("Kan de DTM-VRT niet openen.") from error
     elif suffix == ".csv":
-        from waterlagen.functioneel_landgebruik.landgebruikstabel import (
+        from wswo_lagen.functioneel_landgebruik.landgebruikstabel import (
             load_landuse_table,
         )
 

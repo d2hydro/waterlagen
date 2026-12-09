@@ -8,7 +8,7 @@ import numpy as np
 import rasterio as rio
 
 from waterlagen.ahn import interpolate
-from waterlagen.functioneel_landgebruik.paths import source_path
+from wswo_lagen.functioneel_landgebruik.paths import source_path
 
 # Stable IDs, independent of CSV ordering, optional sources and burn priority.
 SOURCE_LAYERS = {

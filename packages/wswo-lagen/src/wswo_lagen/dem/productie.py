@@ -36,11 +36,11 @@ from waterlagen._run_logging import console_progress, executor_logging
 from waterlagen.administratieve_gebieden import read_landsgrens
 from waterlagen.ahn import interpolate
 from waterlagen.areas import resolve_workers
-from waterlagen.functioneel_landgebruik.gebouwen import (
+from wswo_lagen.functioneel_landgebruik.gebouwen import (
     building_paths,
     validate_buildings,
 )
-from waterlagen.functioneel_landgebruik.paths import source_path
+from wswo_lagen.functioneel_landgebruik.paths import source_path
 from waterlagen.logger import get_logger, tile_logging
 from waterlagen.raster.overviews import build_raster_overviews
 from waterlagen.raster.tiles import _tile_id
@@ -643,7 +643,7 @@ class _HeightBatch:
 
 def _height_batch_worker(batch: _HeightBatch) -> Path:
     with (
-        tile_logging(batch.output.with_suffix(".log")),
+        tile_logging(batch.output.with_suffix(".log"), namespaces=("wswo_lagen",)),
         rasterio.open(batch.ahn_path) as ahn,
     ):
         heights = calculate_building_elevations(
@@ -825,7 +825,10 @@ def _build_tile_worker(
     tile, ahn_path, height_path, target_dir, config, overwrite = arguments
     heights = _tile_heights(tile, height_path)
     with (
-        tile_logging(_tile_paths(target_dir, tile).terrain.parent / "workflow.log"),
+        tile_logging(
+            _tile_paths(target_dir, tile).terrain.parent / "workflow.log",
+            namespaces=("wswo_lagen",),
+        ),
         rasterio.open(ahn_path) as ahn,
     ):
         return _build_tile(tile, ahn, heights, target_dir, config, overwrite)

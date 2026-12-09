@@ -11,7 +11,7 @@ import numpy as np
 import pandas as pd
 
 from waterlagen._crs import same_crs
-from waterlagen.functioneel_landgebruik.bag_panden_en_verblijfsobjecten import (
+from wswo_lagen.functioneel_landgebruik.bag_panden_en_verblijfsobjecten import (
     _group_verblijfsobjecten_by_pand,
     _invalid_area_reason,
     _shared_area_reason,

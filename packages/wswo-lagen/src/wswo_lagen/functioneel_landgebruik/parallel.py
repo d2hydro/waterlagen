@@ -16,24 +16,24 @@ from waterlagen._crs import same_crs
 from waterlagen._filesystem import replace_file
 from waterlagen._run_logging import console_progress, executor_logging
 from waterlagen.datastore import DataStore
-from waterlagen.functioneel_landgebruik.aanvullen import (
+from wswo_lagen.functioneel_landgebruik.aanvullen import (
     _validate_outputs,
     _validate_radius,
 )
-from waterlagen.functioneel_landgebruik.bag_zoekindex import ensure_bag_link_index
-from waterlagen.functioneel_landgebruik.gebouwen import (
+from wswo_lagen.functioneel_landgebruik.bag_zoekindex import ensure_bag_link_index
+from wswo_lagen.functioneel_landgebruik.gebouwen import (
     ensure_building_index,
     validate_buildings,
 )
-from waterlagen.functioneel_landgebruik.landgebruik_berekenen import (
+from wswo_lagen.functioneel_landgebruik.landgebruik_berekenen import (
     FunctioneelLandgebruikLayers,
     FunctioneelLandgebruikSources,
     _download_missing_sources,
     _validate_sources_exist,
     bouw_functioneel_landgebruik,
 )
-from waterlagen.functioneel_landgebruik.landgebruikstabel import load_landuse_table
-from waterlagen.functioneel_landgebruik.nodata_verklaren import (
+from wswo_lagen.functioneel_landgebruik.landgebruikstabel import load_landuse_table
+from wswo_lagen.functioneel_landgebruik.nodata_verklaren import (
     extract_diagnostics,
     merge_diagnostics,
     validate_diagnostics,
@@ -87,7 +87,9 @@ def _build_tile_worker(job: FunctioneelLandgebruikTileJob) -> Path:
     started = perf_counter()
     # Central logging does not create a per-tile log directory.
     job.target_path.parent.mkdir(parents=True, exist_ok=True)
-    with tile_logging(job.target_path.parent / "workflow.log"):
+    with tile_logging(
+        job.target_path.parent / "workflow.log", namespaces=("wswo_lagen",)
+    ):
         return _run_tile_job(job, started)
 
 

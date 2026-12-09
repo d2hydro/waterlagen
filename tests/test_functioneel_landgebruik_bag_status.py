@@ -2,7 +2,7 @@ import geopandas as gpd
 import pytest
 from shapely.geometry import Point, box
 
-from waterlagen.functioneel_landgebruik.bronnen_voorbereiden import prepare_bag
+from wswo_lagen.functioneel_landgebruik.bronnen_voorbereiden import prepare_bag
 
 
 @pytest.mark.parametrize("with_vbo", [False, True])

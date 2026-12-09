@@ -4,7 +4,7 @@ import pytest
 from geopandas.testing import assert_geodataframe_equal
 from shapely.geometry import Point, box
 
-from waterlagen.functioneel_landgebruik.bag_verdiepingen import determine_bag_floors
+from wswo_lagen.functioneel_landgebruik.bag_verdiepingen import determine_bag_floors
 
 
 @pytest.mark.parametrize(

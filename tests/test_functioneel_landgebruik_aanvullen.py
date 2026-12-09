@@ -6,8 +6,8 @@ import pytest
 import rasterio
 from shapely.geometry import box
 
-from waterlagen.functioneel_landgebruik import landgebruik_berekenen as build
-from waterlagen.functioneel_landgebruik.aanvullen import (
+from wswo_lagen.functioneel_landgebruik import landgebruik_berekenen as build
+from wswo_lagen.functioneel_landgebruik.aanvullen import (
     DONOR_ALLOWED,
     SOURCE_LAYERS,
     _fill_gaps,

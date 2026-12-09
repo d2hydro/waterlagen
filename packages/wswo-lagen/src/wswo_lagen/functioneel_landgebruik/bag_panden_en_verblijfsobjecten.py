@@ -8,7 +8,7 @@ import geopandas as gpd
 import pandas as pd
 
 from waterlagen import _geopandas as wgpd
-from waterlagen.functioneel_landgebruik.bag_zoekindex import (
+from wswo_lagen.functioneel_landgebruik.bag_zoekindex import (
     ensure_bag_link_index,
     find_vbo_fids,
 )

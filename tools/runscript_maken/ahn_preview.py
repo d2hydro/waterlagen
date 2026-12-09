@@ -15,8 +15,8 @@ from waterlagen.areas import (
     resolve_area,
 )
 from waterlagen.datastore import DataStore
-from waterlagen.dem import DemConfig
-from waterlagen.dem.workflow import dem_parameters, has_source_mosaic, pending_coverage
+from wswo_lagen.dem import DemConfig
+from wswo_lagen.dem.workflow import dem_parameters, has_source_mosaic, pending_coverage
 
 from .waterlagen import RunSettings, _scope
 

@@ -4,6 +4,14 @@ editorial_status: ai
 
 # DEM produceren
 
+Installeer voor zelfstandig gebruik `waterlagen` en `wswo-lagen` in een GIS-omgeving. Afwateringseenheden en PCRaster zijn niet nodig. Start bijvoorbeeld:
+
+```bash
+dem --datastore team.datastore --area alkmaar_centrum --run-id proef
+```
+
+De Python-ingang is `wswo_lagen.dem.workflow.main`. De Pixi-taak `pixi run dem` gebruikt dezelfde CLI. Bestaande datastoreprofielen, broncache en resultaten blijven bruikbaar. Hervat een nieuwe, onderbroken productie met dezelfde opties en `--resume`; de vastgelegde landgebruikrun blijft gekoppeld. Hervatten van producties van vóór de overstap is niet gegarandeerd: kies daarvoor zo nodig een nieuwe run-ID.
+
 <span id="starten"></span>
 
 Kies **DEM (hoogte)** in de [Run Maker](index.md). Het gebied selecteert volledige tegels. Het hoogtemodel kan hierdoor buiten de gekozen grens doorlopen.

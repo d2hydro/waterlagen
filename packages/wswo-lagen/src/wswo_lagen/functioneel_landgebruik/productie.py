@@ -24,21 +24,21 @@ from waterlagen.areas import (
     select_area_tiles,
 )
 from waterlagen.datastore import DataStore
-from waterlagen.functioneel_landgebruik import (
+from wswo_lagen.functioneel_landgebruik import (
     bouw_functioneel_landgebruik_tiles,
 )
-from waterlagen.functioneel_landgebruik.aanvullen import DONOR_ALLOWED, SOURCE_LAYERS
-from waterlagen.functioneel_landgebruik.landgebruikstabel import (
+from wswo_lagen.functioneel_landgebruik.aanvullen import DONOR_ALLOWED, SOURCE_LAYERS
+from wswo_lagen.functioneel_landgebruik.landgebruikstabel import (
     DEFAULT_MAPPING_CSV,
     LanduseTable,
     load_landuse_table,
 )
-from waterlagen.functioneel_landgebruik.legenda import (
+from wswo_lagen.functioneel_landgebruik.legenda import (
     create_landuse_cog,
     write_qgis_style,
 )
-from waterlagen.functioneel_landgebruik.paths import building_paths, source_path
-from waterlagen.functioneel_landgebruik.sources import prepare_sources
+from wswo_lagen.functioneel_landgebruik.paths import building_paths, source_path
+from wswo_lagen.functioneel_landgebruik.sources import prepare_sources
 from waterlagen.logger import get_logger
 from waterlagen.raster.tiles import build_tiles, read_tiles
 from waterlagen.raster.vrt import create_cog_file, create_vrt_file
@@ -141,6 +141,7 @@ def main(
             "diagnostics": CONTROLE_OPSLAAN,
             "csv_sha256": hashlib.sha256(mapping_csv.read_bytes()).hexdigest(),
         },
+        producer="wswo-lagen",
     ) as run:
         return _produce(
             store,

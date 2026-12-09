@@ -8,10 +8,10 @@ import pytest
 from shapely.geometry import box
 
 from waterlagen.datastore import DataStore
-from waterlagen.functioneel_landgebruik.kassen_rwzi_drinkwater import (
+from wswo_lagen.functioneel_landgebruik.kassen_rwzi_drinkwater import (
     _match_site_buildings,
 )
-from waterlagen.functioneel_landgebruik.landgebruik_berekenen import (
+from wswo_lagen.functioneel_landgebruik.landgebruik_berekenen import (
     FunctioneelLandgebruikSources,
 )
 from waterlagen.osm_drinkwater.download import (

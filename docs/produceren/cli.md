@@ -84,7 +84,7 @@ Bekijk `productie.log` bij een fout. Controleer `run.json` voor de eindstatus. M
     | Taak `landgebruik` | Taak `functioneel_landgebruik` |
     | Losse downloadscripts, waaronder `bag.py`, `brp.py` en `top10nl.py` | Automatische bronvoorbereiding of de bestaande Python-downloadfuncties. |
     | `bgt_actuele_vlakken.py`, `liwo_overstromingsgevoelige_gebieden.py` | Automatische landgebruikvoorbereiding; losse bewerking via Python. |
-    | `controle_bag_landgebruik.py`, `controle_gemalen_landgebruik.py` | `waterlagen.functioneel_landgebruik.controle` en `controle_gemalen`. |
+    | `controle_bag_landgebruik.py`, `controle_gemalen_landgebruik.py` | `wswo_lagen.functioneel_landgebruik.controle` en `controle_gemalen`. |
     | `statistiek_inwoners_autos.py` | `waterlagen.vbo_buurt.statistiek`. |
     | `controleer_productie.py` | `pixi run controleer` blijft beschikbaar en roept de omgevingscontrole in de package aan. Zie [Installatie](installatie.md). |
     | Benchmarks en profilers onder `scripts/` | Ontwikkelgereedschap onder `tools/`. |

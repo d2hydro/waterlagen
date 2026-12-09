@@ -8,8 +8,8 @@ import pytest
 import rasterio
 from shapely.geometry import MultiPolygon, box
 
-from waterlagen.functioneel_landgebruik.bag_landgebruik import determine_bag_classes
-from waterlagen.functioneel_landgebruik.bronnen_voorbereiden import (
+from wswo_lagen.functioneel_landgebruik.bag_landgebruik import determine_bag_classes
+from wswo_lagen.functioneel_landgebruik.bronnen_voorbereiden import (
     _prepare_top10nl_layer,
     prepare_bgt_layer,
     prepare_brp,
@@ -17,11 +17,11 @@ from waterlagen.functioneel_landgebruik.bronnen_voorbereiden import (
     prepare_water,
     prepare_wegen,
 )
-from waterlagen.functioneel_landgebruik.landgebruik_berekenen import (
+from wswo_lagen.functioneel_landgebruik.landgebruik_berekenen import (
     FunctioneelLandgebruikSources,
     bouw_functioneel_landgebruik,
 )
-from waterlagen.functioneel_landgebruik.landgebruikstabel import (
+from wswo_lagen.functioneel_landgebruik.landgebruikstabel import (
     DEFAULT_MAPPING_CSV,
     load_landuse_table,
 )

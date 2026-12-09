@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 from waterlagen.datastore import DataStore
-from waterlagen.dem import inputs
+from wswo_lagen.dem import inputs
 from test_runscript_maken import generator
 
 preview = importlib.import_module("runscript_tool_tests.dem_preview")
