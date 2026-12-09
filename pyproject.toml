@@ -78,7 +78,7 @@ only-include = [
   "src/waterlagen/raster",
   "src/waterlagen/rijkswateren",
   "src/waterlagen/settings.py",
-  "src/waterlagen/styles/hwh_waterschapsgrenzenimso_geopackage_IMWA â€” waterschap.qml",
+  "src/waterlagen/styles/hwh_waterschapsgrenzenimso_geopackage_IMWA — waterschap.qml",
   "src/waterlagen/styles/tiles.qml",
   "src/waterlagen/top10nl",
   "src/waterlagen/waterketen_damo",

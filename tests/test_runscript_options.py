@@ -74,6 +74,8 @@ def test_all_layer_cli_options_are_available_and_commands_parse(
 ):
     if layer == "afwateringseenheden":
         from afwateringseenheden import cli as module
+    elif layer in {"functioneel_landgebruik", "dem"}:
+        module = importlib.import_module(f"wswo_lagen.{layer}.cli")
     else:
         spec = importlib.util.spec_from_file_location(
             f"option_cli_{layer}", REPOSITORY / "scripts" / f"{layer}.py"

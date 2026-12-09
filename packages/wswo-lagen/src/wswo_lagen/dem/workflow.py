@@ -542,14 +542,14 @@ def _write_ahn_summary(
         "verdeling": shares,
     }
     run._save()
-    headline = f"{Path(profile).name if profile else 'Standaardopslag'} Â· {choice}"
-    summary = " Â· ".join(
+    headline = f"{Path(profile).name if profile else 'Standaardopslag'} · {choice}"
+    summary = " · ".join(
         f"{'Geen bronhoogte' if v == '0' else 'AHN' + v} {stats['percentage']:g}%"
         for v, stats in shares.items()
     )
     get_logger(__name__).info("%s | %s", headline, summary)
     (run.path / "ahn_overzicht.html").write_text(
         '<!doctype html><meta charset="utf-8"><title>AHN-herkomst</title><style>body{font:18px system-ui;margin:3rem;color:#153446}</style>'
-        + f'<p title="{html.escape(profile or "", quote=True)}"><b>{html.escape(headline)}</b></p><p>{html.escape(summary)} Â· <a href="ahn_versie.tif">Open versiekaart</a></p>',
+        + f'<p title="{html.escape(profile or "", quote=True)}"><b>{html.escape(headline)}</b></p><p>{html.escape(summary)} · <a href="ahn_versie.tif">Open versiekaart</a></p>',
         encoding="utf-8",
     )
