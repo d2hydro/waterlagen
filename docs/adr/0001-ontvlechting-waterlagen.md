@@ -46,6 +46,10 @@ pixi run --locked dem --area alkmaar_centrum --run-id proef --ahn-version latest
 
 De eerste stap legt een blijvende, versiebeheerde set kleine uitsneden van echte brondata vast. De vijf producties draaien daarmee samen binnen vijf minuten in de ingerichte CI-omgeving, offline. De referentie omvat zowel bewerkte basisdata als productielagen. Zo is bij iedere verhuizing controleerbaar welke rasterwaarden, geometrieën of attributen afwijken.
 
+De pytest-regressie roept de vijf productie-ingangen aan met de normale algoritmen en rasterresoluties. Alleen in de test worden de rekenkernen en de positieve afwateringsbuffer verkleind. Vergelijk bij het vastleggen van de referentie hetzelfde binnengebied met een ruimere context om randeffecten te herkennen. Borg de productiestandaarden afzonderlijk: 5 km voor landgebruik en 10 km met 2 km buffer rondom voor afwateringseenheden.
+
+Meet deze testgroep op dezelfde ingerichte CI-runner met Pixi en pytest, zowel serieel als parallel met pytest-xdist en afzonderlijke tijdelijke mappen. Kies de snelste stabiele uitvoering binnen het beschikbare geheugen, begrens zo nodig het aantal workers en leg de werkelijke CI-duur vast bij de regressietest.
+
 De volgorde op de featurebranch is vastgelegd in de [acht sub-issues van #126](https://github.com/d2hydro/waterlagen/issues/126). Na het vastleggen van referentie-uitvoer en bronselectie kunnen #125 en #130 op dat contract voortbouwen. Hun publicatie- en prestatieonderzoek hoeft de packageverhuizing niet op te houden. #117 kan parallel doorwerken op de grens tussen bron en product. De definitieve Docker-image gebruikt de geteste combinatie van packages en CLI’s. [Docker-distributie (#124)](https://github.com/d2hydro/waterlagen/issues/124)
 
 De drie softwarepackages behouden de MIT-licentie en bestaande rechtenvermeldingen. De betrokken partijen stellen rechthebbenden, credits en beheer per package vast. Het beoogde beheer door LVO en de beheersafspraken voor Afwateringseenheden worden bij de overdracht bevestigd. Datasetlicenties worden per product bepaald. [Auteurschap en beheer (#131)](https://github.com/d2hydro/waterlagen/issues/131)
