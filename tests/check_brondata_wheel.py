@@ -50,8 +50,23 @@ def check_installation() -> None:
         dependency = canonicalize_name(Requirement(requirement).name)
         assert dependency not in {"afwateringseenheden", "wswo-lagen", "pcraster"}
 
+    import waterlagen_paths
+    import waterlagen_run_script
+
+    assert Path(waterlagen_paths.__file__).is_relative_to(Path(sys.prefix).resolve())
+    assert Path(waterlagen_run_script.__file__).is_relative_to(
+        Path(sys.prefix).resolve()
+    )
+    assert waterlagen_run_script.read_commands("pixi run dem --help") == [
+        ["pixi", "run", "dem", "--help"]
+    ]
     assert installed.files is not None
     files = set(installed.files)
+    licenses = [entry for entry in files if entry.name == "LICENSE"]
+    assert len(licenses) == 1
+    license_text = installed.locate_file(licenses[0]).read_text("utf-8")
+    assert "MIT License" in license_text
+    assert "Permission is hereby granted" in license_text
     styles = {entry.name for entry in files if entry.suffix == ".qml"}
     assert styles == {
         "hwh_waterschapsgrenzenimso_geopackage_IMWA — waterschap.qml",

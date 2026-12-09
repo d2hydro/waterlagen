@@ -14,10 +14,15 @@ from waterlagen_paths import ahn_tile_directory, profile_path, resolve_profile_v
 
 logger = get_logger(__name__)
 
-_checkout = Path(__file__).resolve().parents[2]
+_checkout = Path(__file__).resolve().parents[4]
 # A source checkout keeps data beside the code. An installed package uses the
 # folder it is started from, never a folder inside the Python environment.
-repo_root = _checkout if (_checkout / "pyproject.toml").is_file() else Path.cwd()
+repo_root = (
+    _checkout
+    if (_checkout / "pixi.toml").is_file()
+    and (_checkout / "packages/waterlagen/pyproject.toml").is_file()
+    else Path.cwd()
+)
 default_data_path = repo_root / "data"
 
 

@@ -18,7 +18,7 @@ Deze module is bedoeld om alle GIS basislagen (rasters en features) te `download
 Voor het zelf produceren van waterlagen zie de [documentatie](https://d2hydro.github.io/waterlagen/produceren). Hierin wordt deze module automatisch geinstalleerd.
 
 ## Zelf installeren
-Zorg voor een conda (of pixi) met de juiste ondersteunende packages zie [dependencies] in de [pyproject.toml](https://github.com/d2hydro/waterlagen/blob/main/pyproject.toml). Voeg hier waterlagen toe met
+Zorg voor een conda (of pixi) met de juiste ondersteunende packages zie [dependencies] in de [pyproject.toml](https://github.com/d2hydro/waterlagen/blob/main/packages/waterlagen/pyproject.toml). Voeg hier waterlagen toe met
 
 ```
 pip install waterlagen

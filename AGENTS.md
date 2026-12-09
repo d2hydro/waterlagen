@@ -3,7 +3,7 @@
 ## Project Context
 
 - `waterlagen` is a Python package for downloading, processing, and producing standardized GIS base layers for water-management use cases.
-- Package code lives in `src/waterlagen`.
+- Package code lives in `packages/waterlagen/src/waterlagen`; each distribution has its own `pyproject.toml` under `packages/`.
 - Command-style workflows live in `scripts`.
 - Tests live in `tests`.
 - Documentation lives in `docs` and is built with MkDocs.

@@ -30,7 +30,7 @@ Werk de betreffende bronpagina, laagbeschrijving of productie-instructie bij wan
 Bouw lokale wheels en toets beide uitgepakte productomgevingen buiten de checkout:
 
 ```console
-pixi run --locked -e wswo-wheel python -m pip wheel --no-deps --wheel-dir .tmp/runmaker-wheels . ./packages/wswo-lagen ./packages/afwateringseenheden
+pixi run --locked -e wswo-wheel python -m pip wheel --no-deps --wheel-dir .tmp/runmaker-wheels ./packages/waterlagen ./packages/wswo-lagen ./packages/afwateringseenheden
 pixi run --locked -e wswo-wheel python tests/check_runmaker_bundles.py --wheel-dir .tmp/runmaker-wheels --output-dir ../runmaker-proef
 ```
 

@@ -28,7 +28,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/brondata-wheel"
           pixi run --locked -e brondata-wheel python -m pip wheel --no-deps \
-            --wheel-dir "$RUNNER_TEMP/brondata-wheel" .
+            --wheel-dir "$RUNNER_TEMP/brondata-wheel" ./packages/waterlagen
           pixi run --locked -e brondata-wheel python -m pip install --no-deps \
             --force-reinstall "$RUNNER_TEMP"/brondata-wheel/waterlagen-*.whl
           pixi run --locked -e brondata-wheel python -m pip check
@@ -54,7 +54,7 @@ jobs:
           wheels="$RUNNER_TEMP/afwateringseenheden-wheel"
           mkdir -p "$wheels"
           pixi run --locked -e afwateringseenheden-wheel python -m pip wheel --no-deps \
-            --wheel-dir "$wheels" . ./packages/afwateringseenheden
+            --wheel-dir "$wheels" ./packages/waterlagen ./packages/afwateringseenheden
           pixi run --locked -e afwateringseenheden-wheel python -m pip install --no-deps \
             --force-reinstall "$wheels"/waterlagen-*.whl "$wheels"/afwateringseenheden-*.whl
           pixi run --locked -e afwateringseenheden-wheel python -m pip check
@@ -80,7 +80,7 @@ jobs:
           wheels="$RUNNER_TEMP/wswo-wheel"
           mkdir -p "$wheels"
           pixi run --locked -e wswo-wheel python -m pip wheel --no-deps \
-            --wheel-dir "$wheels" . ./packages/wswo-lagen
+            --wheel-dir "$wheels" ./packages/waterlagen ./packages/wswo-lagen
           pixi run --locked -e wswo-wheel python -m pip install --no-deps \
             --force-reinstall "$wheels"/waterlagen-*.whl "$wheels"/wswo_lagen-*.whl
           pixi run --locked -e wswo-wheel python -m pip check
@@ -106,7 +106,7 @@ jobs:
           wheels="$RUNNER_TEMP/runmaker-wheels"
           mkdir -p "$wheels"
           pixi run --locked -e wswo-wheel python -m pip wheel --no-deps \
-            --wheel-dir "$wheels" . ./packages/wswo-lagen ./packages/afwateringseenheden
+            --wheel-dir "$wheels" ./packages/waterlagen ./packages/wswo-lagen ./packages/afwateringseenheden
           xvfb-run -a pixi run --locked -e wswo-wheel python tests/check_runmaker_bundles.py \
             --wheel-dir "$wheels" --output-dir "$RUNNER_TEMP/runmaker-bundles"
 

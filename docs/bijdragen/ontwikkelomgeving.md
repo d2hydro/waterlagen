@@ -12,6 +12,11 @@ cd waterlagen
 pixi install
 ```
 
+De drie distributies staan onder `packages/waterlagen/`, `packages/wswo-lagen/`
+en `packages/afwateringseenheden/`, elk met een eigen `pyproject.toml`, `src/`
+en licentie. De Pixi-workspace, tests, documentatie en Runmaker blijven op
+repositoryniveau. Voer onderstaande opdrachten uit vanuit de repositoryroot.
+
 ## Uw wijziging controleren
 
 | Taak | Opdracht |
@@ -39,7 +44,7 @@ Bouw en installeer de `waterlagen`-wheel in de aparte Pixi-omgeving. Vervang
 `<wheel>` door het gegenereerde bestand in `dist/brondata/`.
 
 ```console
-pixi run --locked -e brondata-wheel python -m pip wheel --no-deps --wheel-dir dist/brondata .
+pixi run --locked -e brondata-wheel python -m pip wheel --no-deps --wheel-dir dist/brondata ./packages/waterlagen
 pixi run --locked -e brondata-wheel python -m pip install --no-deps --force-reinstall <wheel>
 pixi run --locked -e brondata-wheel python -I tests/check_brondata_wheel.py
 ```

@@ -78,7 +78,9 @@ RUNMAKER_EXE = "tools/runscript_maken/desktop/Waterlagen.Runmaker.exe"
 
 def release_version(tag: str, repository: Path) -> str:
     """Use the same tag pattern as hatch-vcs, rejecting paths and shell input."""
-    project = tomllib.loads((repository / "pyproject.toml").read_text("utf-8"))
+    project = tomllib.loads(
+        (repository / "packages/waterlagen/pyproject.toml").read_text("utf-8")
+    )
     pattern = project["tool"]["hatch"]["version"]["tag-pattern"]
     match = re.fullmatch(pattern, tag)
     if match is None:

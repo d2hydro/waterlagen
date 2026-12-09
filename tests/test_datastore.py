@@ -139,11 +139,13 @@ def test_installed_package_import_creates_no_folders(tmp_path):
     site = tmp_path / "env" / "Lib" / "site-packages"
     site.mkdir(parents=True)
     shutil.copytree(
-        project / "src" / "waterlagen",
+        project / "packages" / "waterlagen" / "src" / "waterlagen",
         site / "waterlagen",
         ignore=shutil.ignore_patterns("__pycache__"),
     )
-    shutil.copy(project / "src" / "waterlagen_paths.py", site)
+    shutil.copy(
+        project / "packages" / "waterlagen" / "src" / "waterlagen_paths.py", site
+    )
     work = tmp_path / "werkmap"
     work.mkdir()
     code = (

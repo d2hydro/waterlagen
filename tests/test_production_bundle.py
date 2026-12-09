@@ -58,7 +58,7 @@ def test_bundle_is_standalone_and_contains_only_public_inputs(
     real_run = subprocess.run
     repository = tmp_path / "private-checkout"
     for path in [
-        "pyproject.toml",
+        "packages/waterlagen/pyproject.toml",
         "pixi.toml",
         "LICENSE",
         "envs/pixi.toml.in",
@@ -186,7 +186,7 @@ def test_bundle_is_standalone_and_contains_only_public_inputs(
     result = real_run(
         [sys.executable, *task[1:], "--help"],
         cwd=unpacked,
-        env={**os.environ, "PYTHONPATH": str(REPOSITORY / "src")},
+        env={**os.environ, "PYTHONPATH": str(REPOSITORY / "packages/waterlagen/src")},
         capture_output=True,
         text=True,
         check=False,

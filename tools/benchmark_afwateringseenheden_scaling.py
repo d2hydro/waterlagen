@@ -127,7 +127,9 @@ def discover(root: Path) -> None:
         },
         "production_hashes": {
             str(p): hashlib.sha256(p.read_bytes()).hexdigest()
-            for p in Path("src/waterlagen/afwateringseenheden").glob("*.py")
+            for p in Path("packages/afwateringseenheden/src/afwateringseenheden").glob(
+                "*.py"
+            )
         },
     }
     save(root / "discovery.json", info)

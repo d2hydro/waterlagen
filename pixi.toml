@@ -30,7 +30,7 @@ ruff = "==0.15.0"
 scipy = "*"
 
 [feature.dev.pypi-dependencies]
-waterlagen = { path = ".", editable = true }
+waterlagen = { path = "packages/waterlagen", editable = true }
 afwateringseenheden = { path = "packages/afwateringseenheden", editable = true }
 wswo-lagen = { path = "packages/wswo-lagen", editable = true }
 ipykernel = "*"
