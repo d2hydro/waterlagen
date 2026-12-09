@@ -8,7 +8,7 @@ from math import isfinite
 from pathlib import Path
 from typing import Literal
 
-from wswo_lagen.dem.config import DemConfig
+from importlib.util import find_spec
 from waterlagen.rijkswateren.download import RIJKSWATEREN_URL
 from waterlagen.settings import settings
 
@@ -66,7 +66,13 @@ CLASSIFICATION_HELP = HelpText(
 )
 
 
-DEM = DemConfig()
+# Only load product configuration when that product is installed.
+if find_spec("wswo_lagen") is not None:
+    from wswo_lagen.dem.config import DemConfig
+
+    DEM = DemConfig()
+else:
+    DEM = None
 EXTRA_OPTIONS = {
     "functioneel_landgebruik": (
         ExtraOption(
@@ -220,7 +226,9 @@ EXTRA_OPTIONS = {
             str(DEM.interpolation_max_distance_m),
             minimum=0,
         ),
-    ),
+    )
+    if DEM is not None
+    else (),
     "inwoners": (
         ExtraOption(
             "no-geoparquet",

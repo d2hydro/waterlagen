@@ -25,6 +25,19 @@ Werk de betreffende bronpagina, laagbeschrijving of productie-instructie bij wan
 
     Voeg een offline test toe aan `tests/test_python_examples.py`. Draai dat testbestand en bouw de handleiding. Controleer ook de begeleidende tekst bij gewijzigde functies. Op menselijk beheerde pagina’s volgen alleen gegenereerde API-blokken en ingelezen voorbeelden automatisch hun bron.
 
+## Productiezips toetsen
+
+Bouw lokale wheels en toets beide uitgepakte productomgevingen buiten de checkout:
+
+```console
+pixi run --locked -e wswo-wheel python -m pip wheel --no-deps --wheel-dir .tmp/runmaker-wheels . ./packages/wswo-lagen ./packages/afwateringseenheden
+pixi run --locked -e wswo-wheel python tests/check_runmaker_bundles.py --wheel-dir .tmp/runmaker-wheels --output-dir ../runmaker-proef
+```
+
+Op Linux is voor de vensterproef een display nodig, bijvoorbeeld via `xvfb-run -a` vóór de tweede opdracht. De proef bouwt beide zips met één lockfile, controleert de meegeleverde Runmaker en toetst heropenen, directe opdrachten en de geïnstalleerde product-CLI's. De zelfstandige Python-producties worden afzonderlijk getoetst met de wheelproeven in `tests/check_wswo_wheel.py` en `tests/check_afwateringseenheden_wheel.py`.
+
+Voor gepubliceerde packageversies bouwt `pixi run python -m tools.build_product_bundles` met `--waterlagen-version`, `--wswo-version` en `--afwateringseenheden-version` beide zips onder `dist/`. Met `--lockfile` kan dezelfde reeds getoetste lockfile worden hergebruikt; een gewijzigde oplossing wordt dan geweigerd.
+
 ## Vóór het samenvoegen
 
 De GitHub-controle `Temporary dev work documents` vereist bij een pull request naar `main` dat er geen bestanden uit `dev-workdocs/` in de Git-index staan.

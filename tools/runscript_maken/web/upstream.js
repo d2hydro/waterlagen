@@ -11,9 +11,8 @@ const canvas = get("map");
 const ctx = canvas.getContext("2d");
 const editor = get("editor");
 let map, active, task, proposal, classDraft, editorLocation, highlight = [], drag;
-let analysisArea, runningAnalysis, resultGoal;
+let runningAnalysis;
 let scenario, scenarioDialogState, scenarioPreviewRequest = 0;
-const resultColors = ["#005ba9", "#a95c00", "#6e2bb8", "#00724e", "#b21874", "#4b5c00"];
 const taskControls = analysisApp.querySelectorAll(".task-toggle");
 const classOptions = get("class-options");
 let scene = { goals: [], classes: [], lines: [], route: [] };
@@ -776,52 +775,6 @@ function drawPolygons(polygons, fill, stroke, lineWidth = 1, casing = false) {
   ctx.stroke();
 }
 
-function drawResultAreas(bounds) {
-  // Draw the selected goal last so a larger overlapping area cannot obscure it.
-  const groups = [...analysisArea.groups.values()];
-  if (resultGoal) groups.sort((a, b) => Number(a === resultGoal) - Number(b === resultGoal));
-  ctx.save();
-  for (const group of groups) {
-    ctx.globalAlpha = resultGoal && group !== resultGoal ? .27 : 1;
-    for (const area of group.areas) {
-      if (!intersects(area.bounds, bounds)) continue;
-      const { type, coordinates } = area.geometry;
-      drawPolygons(
-        type === "Polygon" ? [coordinates] : coordinates, group.fill, group.color,
-        group === resultGoal ? 3.25 : 2.25, true,
-      );
-    }
-  }
-  ctx.restore();
-}
-
-function isAppliedInlet({ properties }) {
-  return properties.classificatie === "Inlaat" && properties.koppelstatus === "gekoppeld";
-}
-
-function drawResultPoints() {
-  for (const point of analysisArea.appliedInlets) {
-    const location = point.geometry.coordinates;
-    structureMarker(location, point.properties, 5);
-    ring(location, "#fff", 10, 4);
-    ring(location, inletColor, 10, 2.4);
-  }
-  ctx.save();
-  const drawGroup = group => {
-    ctx.globalAlpha = resultGoal && group !== resultGoal ? .28 : 1;
-    for (const point of group.points) {
-      const location = point.geometry.coordinates;
-      if (group === resultGoal) ring(location, "#fff", 12, 3);
-      marker(location, group.color, "diamond", group === resultGoal ? 10 : 8, "#fff", 2);
-    }
-  };
-  for (const group of analysisArea.groups.values()) {
-    if (group !== resultGoal) drawGroup(group);
-  }
-  if (resultGoal) drawGroup(resultGoal);
-  ctx.restore();
-}
-
 function draw() {
   if (!map) return;
   ctx.clearRect(0, 0, width, height);
@@ -830,18 +783,10 @@ function draw() {
   const bounds = [left, bottom, right, top];
   drawBackground();
   drawUnits(bounds);
-  const viewingResult = hasResultArea(analysisArea);
-  if (viewingResult) drawResultAreas(bounds);
   const aerial = aerialBackgroundVisible();
   const waterBlue = aerial ? "#62ceff" : "#0067bf";
   const waterCasing = aerial ? "#103955" : "#fff";
   drawWaterLines(bounds, aerial, waterBlue, waterCasing);
-  if (viewingResult) {
-    drawFlowDirections(bounds, waterBlue, waterCasing);
-    drawStructures();
-    drawResultPoints();
-    return;
-  }
   const route = scene.route || [];
   lines(scene.lines, "#17384b", 4, bounds);
   lines(scene.lines, route.length ? "#bda84d" : "#ffd600", 2.5, bounds);
@@ -997,11 +942,6 @@ function closestLine(x, y, precise = false, features = map.lines) {
 }
 
 async function mapClick(px, py) {
-  if (hasResultArea(analysisArea)) {
-    const point = closestMarker(analysisArea.goals, px, py);
-    if (point) selectResultGoal(analysisArea.groups.get(String(point.properties.doel_id)));
-    return;
-  }
   const classification = closestMarker(scene.classes, px, py);
   const [x, y] = classification?.geometry.coordinates ?? realPosition(px, py);
   const structure = get("show-objects").checked
@@ -1343,7 +1283,6 @@ function openRun(useRecent = false) {
     get("class-import").hidden = true;
     active = undefined;
     setScenario(undefined);
-    setAnalysisArea(undefined);
     setTask();
     showRunPath(result.path);
     get("open-run").textContent = "Ander bestand kiezen…";
@@ -1404,167 +1343,11 @@ backgroundToggle.onclick = () => {
 };
 showBackground.onchange = updateBackground;
 
-function selectResultGoal(group) {
-  resultGoal = group;
-  for (const row of get("result-goals").querySelectorAll("button")) {
-    row.setAttribute("aria-pressed", String(row.dataset.goal === group?.id));
-  }
-  fitBounds(group?.bounds ?? analysisArea.bounds);
-}
-
-const resultWeirPicker = get("result-weir");
-
-function hasResultArea(result) {
-  return Boolean(result?.allWeirs || result?.areas.length);
-}
-
-resultWeirPicker.onchange = () => execute(async () => {
-  const id = resultWeirPicker.value;
-  const result = analysisArea;
-  const { areas, bounds } = await api("analysis-goal", { path: result.path, doel_id: id });
-  if (analysisArea !== result) return;
-  result.groups.clear();
-  if (!areas.length) {
-    selectResultGoal(undefined);
-    return "Voor deze stuw is geen afvoergebied gevonden.";
-  }
-  const points = result.goals.filter(point => String(point.properties.doel_id) === id).slice(0, 1);
-  const group = { id, areas, bounds, points, color: resultColors[0], fill: resultColors[0] + "3d" };
-  result.groups.set(id, group);
-  selectResultGoal(group);
-});
-
-function renderReviewPoints(id, title, rows) {
-  const section = get(id);
-  const list = section.querySelector("div");
-  section.open = false;
-  list.replaceChildren();
-  section.querySelector("summary").textContent = rows == null ? title : title + " (" + rows.length + ")";
-  if (rows == null) {
-    create("small", "De beoordeling ontbreekt bij dit resultaat. Open de volledige scenariomap.", list);
-    return;
-  }
-  for (const point of rows) {
-    const row = create("div", "", list);
-    row.className = "review-point";
-    create("strong", point.code, row);
-    create("small", point.reason, row);
-  }
-  if (!rows.length) create("small", "Geen inlaten ter controle.", list);
-}
-
-function renderResultPanel() {
-  const { groups, allWeirs } = analysisArea;
-  get("result-title").textContent = analysisArea.title || "Resultaat voor";
-  get("result-edit").hidden = !analysisArea.canEdit || !analysisArea.scenario;
-  resultWeirPicker.hidden = !allWeirs;
-  resultWeirPicker.replaceChildren();
-  if (allWeirs) {
-    const placeholder = create("option", "Kies een stuw…", resultWeirPicker);
-    placeholder.value = "";
-    placeholder.disabled = placeholder.selected = true;
-    const weirs = new Map(analysisArea.goals.map(
-      ({ properties }) => [String(properties.doel_id), properties.naam || properties.doel_id],
-    ));
-    for (const [id, name] of weirs) create("option", name, resultWeirPicker).value = id;
-  }
-  const goals = get("result-goals");
-  goals.replaceChildren();
-  if (groups.size > 1) {
-    const all = button("Alle doelen", goals, () => selectResultGoal(undefined));
-    all.className = "quiet-action result-row";
-    all.setAttribute("aria-pressed", "true");
-  }
-  let number = 0;
-  for (const group of groups.values()) {
-    number++;
-    const row = button("", goals, () => selectResultGoal(group));
-    row.className = "quiet-action result-row";
-    row.dataset.goal = group.id;
-    row.setAttribute("aria-pressed", "false");
-    const dot = create("span", "", row);
-    dot.className = "result-dot";
-    dot.style.backgroundColor = group.color;
-    row.append(group.name || "Doel " + number);
-    row.title = group.id;
-  }
-  get("result-class-details").open = false;
-  const review = analysisArea.reviewPoints;
-  renderReviewPoints("result-inlet-review", "Niet toegepaste inlaten",
-    review?.filter(point => point.kind === "Inlaat"));
-  const other = review?.filter(point => point.kind !== "Inlaat") ?? [];
-  get("result-other-review").hidden = !other.length;
-  if (other.length) renderReviewPoints("result-other-review", "Door- en uitlaten ter controle", other);
-  const applied = analysisArea.appliedInlets;
-  get("result-class-summary").textContent = analysisArea.inputsKnown
-    ? (applied.length === 1 ? "1 inlaat" : applied.length + " inlaten") + " toegepast in deze analyse"
-    : "Gebruikte inlaten onbekend";
-  const list = get("result-classes");
-  list.replaceChildren();
-  if (!applied.length) {
-    create("small", analysisArea.inputsKnown ? "Geen inlaten toegepast." : "Dit bestand bevat alleen de gebieden.", list);
-  }
-  for (const { properties: p } of applied) {
-    const name = [structureSymbol(p).label, p.kunstwerkcode || p.naam].filter(Boolean).join(" ");
-    const row = create("div", "", list);
-    row.className = "result-row";
-    const dot = create("span", "", row);
-    dot.className = "result-dot result-inlet";
-    const label = create("span", name, row);
-    label.title = p.beoordelingsreden || p.bronmelding || name;
-  }
-}
-
-get("close-result").onclick = () => {
-  setAnalysisArea(undefined);
-  canvas.focus();
-};
-
-function setAnalysisArea(result) {
-  analysisArea = result;
-  const visible = hasResultArea(result);
-  resultGoal = undefined;
-  if (visible) {
-    result.groups = new Map();
-    for (const [index, area] of result.areas.entries()) {
-      const id = String(area.properties.doel_id ?? ("gebied-" + index));
-      if (!result.groups.has(id)) {
-        const i = result.groups.size;
-        const hue = Math.round(i * 137.508) % 360;
-        const color = resultColors[i] ?? `hsl(${hue} 55% 38%)`;
-        const fill = i < resultColors.length ? color + "3d" : `hsl(${hue} 55% 38% / .24)`;
-        result.groups.set(id, { id, color, fill, areas: [], points: [], bounds: [...area.bounds] });
-      }
-      const group = result.groups.get(id);
-      group.areas.push(area);
-      group.bounds = group.bounds.map((v, j) => (j < 2 ? Math.min : Math.max)(v, area.bounds[j]));
-    }
-    for (const point of result.goals) {
-      const group = result.groups.get(String(point.properties.doel_id));
-      if (!group) continue;
-      group.points.push(point);
-      group.name ||= point.properties.naam;
-    }
-    result.appliedInlets = result.classes.filter(isAppliedInlet);
-    renderResultPanel();
-    get("map-options").open = false;
-    setTask();
-    fitBounds(result.bounds);
-  }
-  analysisApp.classList.toggle("viewing-result", visible);
-  get("result-panel").hidden = !visible;
-  scheduleDraw();
-}
-
 get("open-scenario").onclick = () => execute(async () => {
-  const { result, scenario: opened } = await api("scenario-open");
-  if (result) {
-    setAnalysisArea(result);
-    return hasResultArea(result) ? "Scenario geopend." : "Dit resultaat bevat geen afvoergebied.";
-  }
+  const { scenario: opened } = await api("scenario-open");
   if (opened) {
     await showScenarioInputs(opened);
-    return "Scenario geopend. Deze uitvoering is nog niet berekend.";
+    return scene.goals.length + " opgeslagen doelen geladen. Bekijk berekende resultaten in QGIS.";
   }
 });
 
@@ -1702,7 +1485,6 @@ function showAnalysisProgress(progress, preparationTime) {
 }
 
 function watchAnalysis(id) {
-  const startedOn = map;
   runningAnalysis = id;
   updateMainAction();
   const startedAt = performance.now();
@@ -1720,18 +1502,12 @@ function watchAnalysis(id) {
         return;
       }
       if (result.state === "failed") {
-        status("Analyse mislukt. " + result.error, true);
-      } else if (map === startedOn) {
-        setAnalysisArea(result);
-        const message = result.allWeirs
-          ? "Analyse klaar. Kies een stuw om het afvoergebied te zien."
-          : "Analyse klaar. Het afvoergebied staat op de kaart.";
+        status("Analyse mislukt. " + result.error + " Log: " + result.log, true);
+      } else {
         const projectStatus = result.qgisCreated === true
           ? " QGIS-project opgeslagen in de scenariomap."
-          : result.qgisCreated === false ? " QGIS-project overgeslagen. Zie analyse.log." : "";
-        status((hasResultArea(result) ? message : "Analyse klaar. Er is geen afvoergebied gevonden.") + projectStatus);
-      } else {
-        status("Analyse klaar. Resultaat opgeslagen in " + result.path);
+          : result.qgisCreated === false ? " QGIS-project overgeslagen." : "";
+        status("Analyse klaar. Open het resultaat in QGIS: " + result.path + projectStatus + " Log: " + result.log);
       }
     } catch (error) {
       status(error.message, true);
@@ -1851,10 +1627,6 @@ get("calculate-weirs").onclick = () => execute(async () => {
   const weirs = await api("weir-goals");
   await openScenarioDialog(true, weirs);
 });
-get("result-edit").onclick = () => execute(async () => {
-  const result = await api("scenario-edit", { path: analysisArea.path });
-  if (result.loaded) await showScenarioInputs(analysisArea.scenario);
-});
 
 function setScenario(value) {
   scenario = value;
@@ -1865,7 +1637,6 @@ function setScenario(value) {
 
 async function showScenarioInputs(nextScenario) {
   setScenario(nextScenario);
-  setAnalysisArea(undefined);
   active = undefined;
   showClassFile();
   classOpenStatus();

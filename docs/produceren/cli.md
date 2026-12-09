@@ -16,6 +16,15 @@ pixi run --locked autos --area alkmaar_centrum
 
 Voeg `--help` toe voor de opties van een kaartlaag. Werkt u vanuit een Git-checkout? Gebruik voor afwateringseenheden `pixi run --locked --environment afwateringseenheden afwateringseenheden`. De Runmaker kiest de omgeving op basis van de projectmap.
 
+In de zelfstandige productiezips kiest u de productomgeving expliciet. De Runmaker schrijft dezelfde opdrachten in `run.bat`, inclusief het gekozen datastoreprofiel en de resultatenmap:
+
+```console
+pixi run --locked --environment wswo dem --area alkmaar_centrum --run-id proef --datastore profiel.datastore --output-root resultaten --ahn-version latest --workers 1
+pixi run --locked --environment afwateringseenheden afwateringseenheden --area alkmaar_centrum --run-id proef --datastore profiel.datastore --output-root resultaten --workers 1
+```
+
+De uitvoer staat onder `resultaten/<laag>/alkmaar_centrum/proef/`, met `productie.log` en `run.json`. Voeg bij een bestaande run expliciet `--resume` of `--overwrite` toe. Open de resulterende rasters en GeoPackages in QGIS.
+
 ### Eigen HyDAMO gebruiken
 
 Geef bij Afwateringseenheden een eigen GeoPackage op met `--eigen-hydamo` en kies één waterschap met `--waterbeheercode`. Waterlagen kan dan een korte `nen3610id` die gelijk is aan `code` aanvullen met de waterbeheercode en laagnaam. Bij herhaalde codes onderscheidt Waterlagen de objecten met hun bron-FID. De uitlevering zelf blijft intact.

@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tomllib
 from dataclasses import dataclass, replace
+from importlib.util import find_spec
 from pathlib import Path
 
 from waterlagen import areas
@@ -28,6 +29,19 @@ LAYERS = {
     "afwateringseenheden": "Afwateringseenheden",
 }
 WORKER_LAYERS = {"functioneel_landgebruik", "dem", "afwateringseenheden"}
+
+
+def available_layers() -> dict[str, str]:
+    """Geef de producties waarvoor het productpackage is geïnstalleerd."""
+    wswo = find_spec("wswo_lagen") is not None
+    drainage = find_spec("afwateringseenheden") is not None
+    return {
+        layer: label
+        for layer, label in LAYERS.items()
+        if (drainage if layer == "afwateringseenheden" else wswo)
+    }
+
+
 # Waterbeheercodes uit de HWH-waterschapsgrenzen.
 AUTHORITIES = {
     "Aa en Maas": "38",
@@ -135,6 +149,8 @@ def _scope(arguments: tuple[str, ...]) -> str:
 def _validate(options: RunSettings) -> None:
     if not options.layers or any(layer not in LAYERS for layer in options.layers):
         raise ValueError("Kies minstens één basislaag.")
+    if any(layer not in available_layers() for layer in options.layers):
+        raise ValueError("Dit product is niet geïnstalleerd in deze productieomgeving.")
     _scope(options.area_arguments)
     validate_run_options(
         options.run_id, resume=options.resume, overwrite=options.overwrite
@@ -400,6 +416,18 @@ def _drainage_environment(project: Path) -> list[str]:
     return []
 
 
+def _product_environment(project: Path, layer: str) -> list[str]:
+    """Kies de productomgeving uit dezelfde Pixi-workspace als de Runmaker."""
+    if layer == "afwateringseenheden":
+        return _drainage_environment(project)
+    manifest = project / "pixi.toml"
+    if manifest.is_file():
+        with manifest.open("rb") as stream:
+            if "wswo" in tomllib.load(stream).get("environments", {}):
+                return ["--environment", "wswo"]
+    return []
+
+
 def _commands(options: RunSettings, project: Path | None = None) -> list[str]:
     """Maak één direct aanpasbaar Pixi-commando per laag."""
     _validate(options)
@@ -414,9 +442,7 @@ def _commands(options: RunSettings, project: Path | None = None) -> list[str]:
     project = project if project is not None else Path(__file__).resolve().parents[2]
     commands = []
     for layer in options.layers:
-        environment = (
-            _drainage_environment(project) if layer == "afwateringseenheden" else []
-        )
+        environment = _product_environment(project, layer)
         arguments = [
             "pixi",
             "run",
@@ -448,14 +474,8 @@ def _start(options: RunSettings, project: Path) -> int:
             resume=resume,
             overwrite=options.overwrite,
         )
-        environment = (
-            _drainage_environment(project) if layer == "afwateringseenheden" else []
-        )
-        executable = (
-            ["pixi", "run", "--locked", *environment, layer]
-            if environment
-            else [sys.executable, str(project / "scripts" / f"{layer}.py")]
-        )
+        environment = _product_environment(project, layer)
+        executable = ["pixi", "run", "--locked", *environment, layer]
         command = [
             *executable,
             *options.area_arguments,
