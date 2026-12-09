@@ -745,6 +745,71 @@ def test_landuse_run_validation_checks_real_companions(
 
 
 @pytest.mark.parametrize("landuse_inputs", [0.5], indirect=True)
+@pytest.mark.parametrize("changed_source", ["mask", "raster"])
+def test_dem_rejects_changed_original_ahn_with_existing_mosaics(
+    tmp_path, landuse_inputs, monkeypatch, changed_source
+):
+    from test_ahn_tegelkeuze import publish_kilometers, write_kilometer
+
+    from waterlagen._production import _file_identity
+    from waterlagen.ahn import dekking
+    from waterlagen.areas import area_from_bounds
+    from waterlagen.datastore import DataStore
+    from waterlagen.dem import workflow
+
+    store = DataStore(_env_file=(), data_dir=tmp_path)
+    dependency = _completed_landuse_run(tmp_path, landuse_inputs, nested=True)
+    boundary = store.administratieve_gebieden_dir / "BestuurlijkeGebieden_2026.gpkg"
+    gpd.GeoDataFrame(geometry=[box(0, 0, 64, 64)], crs=28992).to_file(
+        boundary, layer="landgebied"
+    )
+    name = "AHN6_2026_M_0_0"
+    publish_kilometers(
+        monkeypatch, locations=("0_0",), names={dekking.Product.AHN6_KM: (name,)}
+    )
+    original = write_kilometer(store, 6, name, 600)
+    with (
+        rasterio.Env(GDAL_TIFF_INTERNAL_MASK=False),
+        rasterio.open(original, "r+") as dataset,
+    ):
+        dataset.write_mask(np.full(dataset.shape, 255, dtype="uint8"))
+    sidecar = original.with_suffix(".tif.msk")
+    assert sidecar.is_file()
+    options = dict(
+        data_store=store,
+        area=area_from_bounds((1, 1, 63, 63)),
+        landuse_run=dependency,
+        ahn_version=6,
+        run_id="vast",
+        offline=True,
+    )
+    result = workflow.main(**options)
+    input_vrt = result.parent / "input" / "ahn.vrt"
+    version_vrt = input_vrt.with_name("ahn_versie.vrt")
+    assert input_vrt.is_file() and version_vrt.is_file()
+    unchanged_mosaics = [_file_identity(path) for path in (input_vrt, version_vrt)]
+    original_identity = _file_identity(original)
+
+    changed = sidecar if changed_source == "mask" else original
+    before = _file_identity(changed)
+    with rasterio.open(changed, "r+") as dataset:
+        dataset.write(
+            np.zeros((1, 1), dtype=dataset.dtypes[0]),
+            1,
+            window=rasterio.windows.Window(4, dataset.height - 4, 1, 1),
+        )
+    assert _file_identity(changed) != before
+    if changed_source == "mask":
+        assert _file_identity(original) == original_identity
+    assert [
+        _file_identity(path) for path in (input_vrt, version_vrt)
+    ] == unchanged_mosaics
+
+    with pytest.raises(ValueError, match="AHN-bronbestand gewijzigd"):
+        workflow.main(**options, resume=True)
+
+
+@pytest.mark.parametrize("landuse_inputs", [0.5], indirect=True)
 def test_runmaker_relocated_datastore_preserves_dem(
     tmp_path, landuse_inputs, monkeypatch
 ):
