@@ -1,12 +1,14 @@
 """Test Runmaker with each independently installed product."""
 
-import os
+import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
 from test_runscript_maken import REPOSITORY
+from check_runmaker_bundles import _probe_environment
 
 
 @pytest.mark.parametrize(
@@ -77,27 +79,13 @@ for layer in expected:
     assert calls == [expected_command]
 assert sys.argv[3] not in sys.modules
 """
-    clean_env = {
-        key: value
-        for key, value in os.environ.items()
-        if not key.startswith(("CONDA_", "PIXI_"))
-        and key
-        not in {
-            "GDAL_DATA",
-            "GDAL_DRIVER_PATH",
-            "PROJ_DATA",
-            "SSL_CERT_FILE",
-            "SSL_CERT_DIR",
-        }
-    }
-    clean_env["PATH"] = os.pathsep.join(
-        part
-        for part in clean_env["PATH"].split(os.pathsep)
-        if ".pixi" not in part.lower()
-    )
+    pixi = shutil.which("pixi")
+    assert pixi is not None
+    pixi_executable = Path(pixi).resolve()
+    clean_env = _probe_environment(pixi_executable)
     result = subprocess.run(
         [
-            "pixi",
+            str(pixi_executable),
             "run",
             "--manifest-path",
             str(REPOSITORY / "pixi.toml"),

@@ -2,6 +2,7 @@
 
 import argparse
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -9,6 +10,54 @@ from zipfile import ZipFile
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPOSITORY))
+
+
+def _probe_environment(pixi_executable: Path) -> dict[str, str]:
+    """Keep the standalone Pixi CLI while removing inherited Python environments."""
+    prefixes = [
+        Path(value).resolve()
+        for key, value in os.environ.items()
+        if key == "CONDA_PREFIX" or key.startswith("CONDA_PREFIX_")
+    ]
+    clean_env = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith(
+            ("CONDA_", "PIXI_ENVIRONMENT", "PIXI_PROJECT", "PIXI_IN_SHELL")
+        )
+        and key
+        not in {
+            "GDAL_DATA",
+            "GDAL_DRIVER_PATH",
+            "PROJ_DATA",
+            "SSL_CERT_FILE",
+            "SSL_CERT_DIR",
+            "PYTHONPATH",
+            "PYTHONHOME",
+        }
+    }
+    paths = [str(pixi_executable.parent)]
+    for entry in os.environ["PATH"].split(os.pathsep):
+        if not entry:
+            continue
+        path = Path(entry.strip('"'))
+        location = path.resolve()
+        # A detached Pixi environment may resolve outside its .pixi/envs path.
+        parts = [part.casefold() for part in path.parts]
+        in_pixi_environment = any(
+            parts[index : index + 2] == [".pixi", "envs"]
+            for index in range(len(parts) - 1)
+        )
+        in_conda_environment = any(
+            location == prefix or prefix in location.parents for prefix in prefixes
+        )
+        if in_pixi_environment or in_conda_environment:
+            continue
+        if location != pixi_executable.parent:
+            paths.append(entry)
+    clean_env["PATH"] = os.pathsep.join(paths)
+    clean_env["PYTHONNOUSERSITE"] = "1"
+    return clean_env
 
 
 def main() -> None:
@@ -24,6 +73,10 @@ def main() -> None:
         help="Skip only the native Tk probe when the host cannot open a display or the unpacked filesystem",
     )
     args = parser.parse_args()
+    pixi = shutil.which("pixi")
+    if pixi is None:
+        raise FileNotFoundError("Install Pixi before probing the product archives")
+    pixi_executable = Path(pixi).resolve()
 
     def version(name: str) -> str:
         wheels = list(args.wheel_dir.glob(f"{name}-*.whl"))
@@ -45,27 +98,7 @@ def main() -> None:
                     == second.read(name)
                     == (REPOSITORY / name).read_bytes()
                 )
-    # Do not let the calling development environment supply DLLs to a product.
-    clean_env = {
-        key: value
-        for key, value in os.environ.items()
-        if not key.startswith(
-            ("CONDA_", "PIXI_ENVIRONMENT", "PIXI_PROJECT", "PIXI_IN_SHELL")
-        )
-        and key
-        not in {
-            "GDAL_DATA",
-            "GDAL_DRIVER_PATH",
-            "PROJ_DATA",
-            "SSL_CERT_FILE",
-            "SSL_CERT_DIR",
-        }
-    }
-    clean_env["PATH"] = os.pathsep.join(
-        part
-        for part in clean_env["PATH"].split(os.pathsep)
-        if ".pixi" not in part.lower()
-    )
+    clean_env = _probe_environment(pixi_executable)
     for archive in archives:
         product = archive.name.removesuffix("-productie.zip")
         project = (args.output_dir / "unpacked" / product).resolve()
@@ -73,7 +106,7 @@ def main() -> None:
             source.extractall(project)
         subprocess.run(
             [
-                "pixi",
+                str(pixi_executable),
                 "install",
                 "--locked",
                 "--manifest-path",
@@ -87,7 +120,7 @@ def main() -> None:
         )
         subprocess.run(
             [
-                "pixi",
+                str(pixi_executable),
                 "run",
                 "--locked",
                 "--manifest-path",
