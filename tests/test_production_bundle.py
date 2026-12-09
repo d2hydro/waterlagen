@@ -125,6 +125,7 @@ def test_bundle_is_standalone_and_contains_only_public_inputs(
         }
         # The installed Runmaker needs the analysis view and its imports.
         assert {
+            "tools/runscript_maken/waterlagen_run_script.py",
             "tools/runscript_maken/analysis_console.py",
             "tools/runscript_maken/upstream_cli.py",
             "tools/runscript_maken/upstream_map.py",

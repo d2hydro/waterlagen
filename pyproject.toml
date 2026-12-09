@@ -58,7 +58,6 @@ only-include = [
   "src/waterlagen/_overpass.py",
   "src/waterlagen/_production.py",
   "src/waterlagen/_run_lock.py",
-  "src/waterlagen/_run_script.py",
   "src/waterlagen/_run_logging.py",
   "src/waterlagen/_sources.py",
   "src/waterlagen/_styles.py",
@@ -84,19 +83,24 @@ only-include = [
   "src/waterlagen/top10nl",
   "src/waterlagen/waterketen_damo",
   "src/waterlagen_paths.py",
+  "tools/runscript_maken/waterlagen_run_script.py",
 ]
 
 [tool.hatch.build.targets.wheel]
-sources = ["src"]
+sources = ["src", "tools/runscript_maken"]
 # Development still runs the product code from the checkout during migration.
-dev-mode-dirs = ["src"]
+dev-mode-dirs = ["src", "tools/runscript_maken"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = ["online: integration test that downloads from a live external service"]
 
 [tool.coverage.run]
-source = ["src/waterlagen", "packages/afwateringseenheden/src/afwateringseenheden"]
+source = [
+  "src/waterlagen",
+  "packages/afwateringseenheden/src/afwateringseenheden",
+  "waterlagen_run_script",
+]
 concurrency = ["multiprocessing", "thread"]
 parallel = true
 relative_files = true
@@ -106,7 +110,7 @@ fail_under = 90
 
 
 [tool.mypy]
-files = ["src/waterlagen", "src/waterlagen_paths.py", "packages/afwateringseenheden/src"]
+files = ["src/waterlagen", "src/waterlagen_paths.py", "packages/afwateringseenheden/src", "tools/runscript_maken/waterlagen_run_script.py"]
 python_version = "3.11"
 ignore_missing_imports = true
 

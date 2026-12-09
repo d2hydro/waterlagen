@@ -263,6 +263,9 @@ def test_runmaker_passes_selected_paths_to_each_workflow(
 ):
     import runpy
 
+    if product == "afwateringseenheden":
+        from afwateringseenheden import productie
+
     project = Path(__file__).parents[1]
     monkeypatch.syspath_prepend(str(project))
     monkeypatch.syspath_prepend(str(project / "scripts"))
@@ -291,8 +294,10 @@ def test_runmaker_passes_selected_paths_to_each_workflow(
     path = project / "scripts" / f"{product}.py"
     module = "workflow" if product == "dem" else "productie"
     workflow = Mock(return_value=output)
-    package = product if product == "afwateringseenheden" else f"waterlagen.{product}"
-    monkeypatch.setattr(f"{package}.{module}.main", workflow)
+    if product == "afwateringseenheden":
+        monkeypatch.setattr(productie, "main", workflow)
+    else:
+        monkeypatch.setattr(f"waterlagen.{product}.{module}.main", workflow)
     monkeypatch.setenv("WATERLAGEN_DATASTORE", "onjuist.datastore")
     monkeypatch.setattr("sys.argv", [str(path), *command[len(executable) :]])
     runpy.run_path(str(path), run_name="__main__")

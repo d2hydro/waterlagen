@@ -317,7 +317,7 @@ def test_bovenstroomse_analyse_toont_een_schatting(
     clock = count(step=5)
     monkeypatch.setattr(upstream, "monotonic", lambda: next(clock))
 
-    with caplog.at_level(logging.INFO, logger="waterlagen"):
+    with caplog.at_level(logging.INFO, logger=upstream.logger.name):
         upstream.analyze(completed_run, goals)
 
     assert (
@@ -350,7 +350,7 @@ def test_gebiedsberekening_hergebruikt_alleen_hele_bovenstroomse_gebieden(
     )
     full = upstream.analyze(completed_run, goals, output=tmp_path / "volledig.gpkg")
     monkeypatch.setattr(upstream, "_MIN_REUSABLE_SEGMENTS", 1)
-    with caplog.at_level(logging.DEBUG, logger="waterlagen"):
+    with caplog.at_level(logging.DEBUG, logger=upstream.logger.name):
         bulk = upstream.analyze(
             completed_run, goals, output=tmp_path / "gebieden.gpkg", areas_only=True
         )

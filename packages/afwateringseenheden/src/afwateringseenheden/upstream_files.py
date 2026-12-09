@@ -5,6 +5,7 @@ from shutil import copy2, rmtree
 from tempfile import mkdtemp
 
 import geopandas as gpd
+from waterlagen_run_script import build_batch_script
 
 from afwateringseenheden.classificatiebron import BASIS_BESTAND, CLASS_LAYER
 from afwateringseenheden.upstream_scenario import (
@@ -13,7 +14,6 @@ from afwateringseenheden.upstream_scenario import (
     SCRIPT_FILE,
     write_control,
 )
-from waterlagen._run_script import build_batch_script
 
 
 def analysis_arguments(

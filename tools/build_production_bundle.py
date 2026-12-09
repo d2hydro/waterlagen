@@ -59,6 +59,7 @@ RUNSCRIPT_FILES = (
     "tools/runscript_maken/web/index.html",
     "tools/runscript_maken/web/style.css",
     "tools/runscript_maken.py",
+    "tools/runscript_maken/waterlagen_run_script.py",
     "run-maken.bat",
     "tools/runscript_maken/__init__.py",
     "tools/runscript_maken/script.py",

@@ -6,10 +6,9 @@ from dataclasses import replace
 
 import geopandas as gpd
 import pytest
-from shapely.geometry import box
 from runscript_test_inputs import make_input
+from shapely.geometry import box
 from test_runscript_maken import REPOSITORY, generator
-
 
 options = importlib.import_module("runscript_tool_tests.waterlagen_options")
 
@@ -73,11 +72,14 @@ def test_landuse_run_requires_tiles(tmp_path):
 def test_all_layer_cli_options_are_available_and_commands_parse(
     layer, tmp_path, monkeypatch
 ):
-    spec = importlib.util.spec_from_file_location(
-        f"option_cli_{layer}", REPOSITORY / "scripts" / f"{layer}.py"
-    )
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    if layer == "afwateringseenheden":
+        from afwateringseenheden import cli as module
+    else:
+        spec = importlib.util.spec_from_file_location(
+            f"option_cli_{layer}", REPOSITORY / "scripts" / f"{layer}.py"
+        )
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
     parsers = []
     monkeypatch.setattr(
         module, "run_cli", lambda parser, *args, **kwargs: parsers.append(parser)

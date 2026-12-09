@@ -10,16 +10,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from waterlagen._run_script import (
+from .waterlagen_run_script import (
     build_batch_script as build_batch_script,
 )
-from waterlagen._run_script import (
+from .waterlagen_run_script import (
     format_command as format_command,
 )
-from waterlagen._run_script import (
+from .waterlagen_run_script import (
     quote as quote,
 )
-from waterlagen._run_script import (
+from .waterlagen_run_script import (
     read_commands as read_commands,
 )
 

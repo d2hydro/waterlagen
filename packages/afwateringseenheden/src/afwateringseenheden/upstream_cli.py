@@ -7,6 +7,8 @@ from contextlib import ExitStack
 from pathlib import Path
 from time import monotonic
 
+from waterlagen_run_script import format_command
+
 from afwateringseenheden.classificatiebron import BASIS_BESTAND
 from afwateringseenheden.upstream import (
     calculate_areas,
@@ -33,7 +35,6 @@ from afwateringseenheden.upstream_scenario import (
 from waterlagen._geopandas import read_file
 from waterlagen._run_lock import production_lock
 from waterlagen._run_logging import log_context, production_logging, run_log
-from waterlagen._run_script import format_command
 
 from .qgis_project import create_qgis_project
 from .upstream_files import analysis_arguments, save_scenario_files, scenario_script
