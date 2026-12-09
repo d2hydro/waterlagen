@@ -15,6 +15,12 @@ Besloten op 9 december 2026 voor [Waterlagen #126](https://github.com/d2hydro/wa
 
 De productpackages zijn zelfstandig bruikbaar via CLI en Python. Hun enige onderlinge koppeling is het gebruik van dezelfde brondata-package. Productregels, productspecifieke uitvoerpaden en publicatieregels horen bij hun eigenaar. Een gedeelde broncache en bestaande datastoreprofielen blijven bruikbaar.
 
+## Repository-indeling
+
+Elke distributie krijgt een eigen map onder `packages/`: `waterlagen/`, `wswo-lagen/` en `afwateringseenheden/`. Elke map bevat de eigen `pyproject.toml`, broncode onder `src/`, benodigde packagebestanden en licentie. Daardoor is bij bouwen en latere overdracht per package zichtbaar welke bestanden erbij horen. De Pixi-workspace, Runmaker en gezamenlijke controles blijven op repositoryniveau.
+
+Na de Runmaker-stap verhuist de brondata-package naar `packages/waterlagen/`. De distributienaam, `import waterlagen` en bestaande CLI-ingangen blijven gelijk. De verhuizing krijgt een eigen commit en onafhankelijke review op dezelfde featurebranch, vóór de releaseproeven. [Runmaker (#138)](https://github.com/d2hydro/waterlagen/issues/138) · [Verhuizing (#142)](https://github.com/d2hydro/waterlagen/issues/142) · [Releaseproeven (#139)](https://github.com/d2hydro/waterlagen/issues/139)
+
 ## Waarom deze grenzen?
 
 Eén distributie met optionele dependencies zou PCRaster kunnen isoleren, maar koppelt de drie releasecycli. Direct werken in drie repositories maakt iedere grenswijziging tijdens de verhuizing afhankelijk van afstemming tussen repositories. Eén repository maakt een afzonderlijk getoetste en beoordeelde commit per stap mogelijk op dezelfde featurebranch. Eigen packages en releases maken een latere overdracht per onderdeel mogelijk.
@@ -56,6 +62,6 @@ De pytest-regressie roept de vijf productie-ingangen aan met de normale algoritm
 
 Meet deze testgroep op dezelfde ingerichte CI-runner met Pixi en pytest, zowel serieel als parallel met pytest-xdist en afzonderlijke tijdelijke mappen. Kies de snelste stabiele uitvoering binnen het beschikbare geheugen, begrens zo nodig het aantal workers en leg de werkelijke CI-duur vast bij de regressietest.
 
-De volgorde op de featurebranch is vastgelegd in de [acht sub-issues van #126](https://github.com/d2hydro/waterlagen/issues/126). Na het vastleggen van referentie-uitvoer en bronselectie kunnen #125 en #130 op dat contract voortbouwen. Hun publicatie- en prestatieonderzoek hoeft de packageverhuizing niet op te houden. #117 kan parallel doorwerken op de grens tussen bron en product. De definitieve Docker-image gebruikt de geteste combinatie van packages en CLI’s. [Docker-distributie (#124)](https://github.com/d2hydro/waterlagen/issues/124)
+De uitvoeringsvolgorde staat in de [sub-issues van #126](https://github.com/d2hydro/waterlagen/issues/126). Na het vastleggen van referentie-uitvoer en bronselectie kunnen #125 en #130 op dat contract voortbouwen. Hun publicatie- en prestatieonderzoek hoeft de packageverhuizing niet op te houden. #117 kan parallel doorwerken op de grens tussen bron en product. De definitieve Docker-image gebruikt de geteste combinatie van packages en CLI’s. [Docker-distributie (#124)](https://github.com/d2hydro/waterlagen/issues/124)
 
 De drie softwarepackages behouden de MIT-licentie en bestaande rechtenvermeldingen. De betrokken partijen stellen rechthebbenden, credits en beheer per package vast. Het beoogde beheer door LVO en de beheersafspraken voor Afwateringseenheden worden bij de overdracht bevestigd. Datasetlicenties worden per product bepaald. [Auteurschap en beheer (#131)](https://github.com/d2hydro/waterlagen/issues/131)
