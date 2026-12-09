@@ -130,6 +130,7 @@ class LanduseDiagnostics:
         raster_path: Path,
         top10nl_gpkg: Path | None = None,
         bgt_gpkg: Path | None = None,
+        landgebied_path: Path | None = None,
     ) -> Path:
         """Vervang de controle atomair door één laag met NoData en reden."""
         target_path = Path(target_path)
@@ -139,7 +140,7 @@ class LanduseDiagnostics:
         ) as work:
             temporary = Path(work) / target_path.name
             with rio.open(raster_path) as raster:
-                landgebied = read_landsgrens()
+                landgebied = read_landsgrens(path=landgebied_path)
                 if landgebied.crs is None:
                     raise ValueError("Landgebied heeft geen CRS.")
                 if not same_crs(landgebied.crs, raster.crs):

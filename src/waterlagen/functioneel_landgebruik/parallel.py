@@ -79,6 +79,7 @@ class FunctioneelLandgebruikTileJob:
     gap_fill_distance_m: float = 1.0
     building_index_path: Path | None = None
     building_context_m: float = 5.0
+    landgebied_path: Path | None = None
 
 
 def _build_tile_worker(job: FunctioneelLandgebruikTileJob) -> Path:
@@ -123,6 +124,7 @@ def _run_tile_job(job: FunctioneelLandgebruikTileJob, started: float) -> Path:
             download_missing_sources=False,
             mapping_csv=job.mapping_csv,
             diagnostics_path=job.diagnostics_path,
+            landgebied_path=job.landgebied_path,
             **building_options,
         )
         logger.info(
@@ -206,6 +208,7 @@ def _job_from_row(
     gap_fill_distance_m: float = 1.0,
     building_index_path: Path | None = None,
     building_context_m: float = 5.0,
+    landgebied_path: Path | None = None,
 ) -> FunctioneelLandgebruikTileJob:
     """Convert one tile-index row to the job object submitted to a worker."""
     tile = _tile_from_row(row)
@@ -213,6 +216,7 @@ def _job_from_row(
         tile_id=tile.tile_id,
         building_index_path=building_index_path,
         building_context_m=building_context_m,
+        landgebied_path=landgebied_path,
         gap_fill_distance_m=gap_fill_distance_m,
         bounds=tile.bounds,
         target_path=target_dir / tile.tile_id / "functioneel_landgebruik.tif",
@@ -266,6 +270,7 @@ def bouw_functioneel_landgebruik_tiles(
     diagnostics_path: Path | None = None,
     write_building_ids: bool = False,
     building_context_m: float = 5.0,
+    landgebied_path: Path | None = None,
 ) -> list[Path]:
     """Build functional land-use GeoTIFF tiles from a tile index.
 
@@ -335,6 +340,9 @@ def bouw_functioneel_landgebruik_tiles(
     building_context_m : float, optional
         Neighbour context around complete footprints, default 5 m. Must cover
         the maximum building search distance used in subsequent DEM production.
+    landgebied_path : Path, optional
+        Landsgrens voor het opvullen en verklaren van NoData in de tegels.
+        Standaard wordt de landsgrens uit de standaarddatastore gelezen.
 
     Returns
     -------
@@ -375,6 +383,7 @@ def bouw_functioneel_landgebruik_tiles(
             row,
             gap_fill_distance_m=gap_fill_distance_m,
             building_context_m=building_context_m,
+            landgebied_path=landgebied_path,
             target_dir=target_dir,
             overwrite=overwrite,
             resolution_m=resolution_m,

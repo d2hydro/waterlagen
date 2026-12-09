@@ -33,20 +33,18 @@ jobs:
             -p no:cacheprovider --disable-warnings -q -m 'not online'
             tests/test_productiereferenties.py --durations=0)
 
+          printf '### Offline productiereferenties\n\n' >> "$GITHUB_STEP_SUMMARY"
           set +e
           export TMPDIR="$RUNNER_TEMP/reference-serial"
           /usr/bin/time -f %e -o "$TMPDIR/seconds" timeout 300s "${tests[@]}"
           serial_status=$?
           serial_seconds=$(tail -1 "$TMPDIR/seconds")
+          printf 'Serieel %s s (status %s)\n\n' "$serial_seconds" "$serial_status" | tee -a "$GITHUB_STEP_SUMMARY"
+
           export TMPDIR="$RUNNER_TEMP/reference-parallel"
           /usr/bin/time -f %e -o "$TMPDIR/seconds" timeout 300s "${tests[@]}" -p xdist.plugin -n auto
           parallel_status=$?
           parallel_seconds=$(tail -1 "$TMPDIR/seconds")
+          printf 'Parallel %s s (status %s, maximaal 3 workers)\n' "$parallel_seconds" "$parallel_status" | tee -a "$GITHUB_STEP_SUMMARY"
           set -e
-
-          {
-            printf '### Offline productiereferenties\n\n'
-            printf 'Serieel %s s (status %s)\n\n' "$serial_seconds" "$serial_status"
-            printf 'Parallel %s s (status %s, maximaal 3 workers)\n' "$parallel_seconds" "$parallel_status"
-          } >> "$GITHUB_STEP_SUMMARY"
           test "$serial_status" -eq 0 && test "$parallel_status" -eq 0

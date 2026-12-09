@@ -223,6 +223,7 @@ def test_landgebruik_script_builds_tiles_vrt_and_cog_in_order(
     assert events[1][1]["target_dir"] == tiles_dir
     assert events[1][1]["tiles_path"] == tiles_path
     assert events[1][1]["workers"] == 2
+    assert events[1][1]["landgebied_path"] == tmp_path / "boundary.gpkg"
     assert events[1][1]["sources"].bgt_gpkg == (
         bgt_path or tmp_path / "source/bgt" / landgebruik.BGT_BESTAND
     )

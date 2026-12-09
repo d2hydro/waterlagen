@@ -236,7 +236,7 @@ def test_parallel_reuses_merged_control_without_permanent_tile_controls(
     landgebied = gpd.GeoDataFrame(geometry=[box(*tiles.total_bounds)], crs=tiles.crs)
     monkeypatch.setattr(
         "waterlagen.functioneel_landgebruik.nodata_verklaren.read_landsgrens",
-        lambda: landgebied,
+        lambda *, path=None: landgebied,
     )
 
     def build(**kwargs):

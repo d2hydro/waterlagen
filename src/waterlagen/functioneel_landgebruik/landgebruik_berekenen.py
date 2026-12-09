@@ -651,9 +651,9 @@ def bouw_functioneel_landgebruik(
         Extra prepared neighbours around complete footprints for DEM donor
         exclusion. Must cover the DEM's maximum building search distance.
     landgebied_path : Path, optional
-        Bestuurlijke gebieden GeoPackage with the landgebied boundary used
-        when filling gaps. If omitted, use the default boundary location.
-        Only read when gap_fill_distance_m is greater than zero.
+        Landsgrens voor het opvullen en verklaren van NoData. Wordt gebruikt
+        bij een positieve opvulafstand of wanneer controle-uitvoer is gevraagd.
+        Standaard wordt de landsgrens uit de standaarddatastore gelezen.
 
     Returns
     -------
@@ -809,5 +809,6 @@ def bouw_functioneel_landgebruik(
             raster_path=target_path,
             top10nl_gpkg=sources.top10nl_gpkg,
             bgt_gpkg=sources.bgt_gpkg,
+            landgebied_path=landgebied_path,
         )
     return target_path

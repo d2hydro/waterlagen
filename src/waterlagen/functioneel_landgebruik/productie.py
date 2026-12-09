@@ -246,9 +246,10 @@ def _produce(
         }
         run.record_inputs(vars(sources))
         stage("Landelijk tegelrooster maken")
+        landgebied_path = ensure_land_boundary(store, preparation)
         tiles = build_tiles(
             target_path=output / "grid.gpkg",
-            boundary_path=ensure_land_boundary(store, preparation),
+            boundary_path=landgebied_path,
             tile_size_m=TEGELGROOTTE_M,
             overwrite=overwrite,
         )
@@ -276,6 +277,7 @@ def _produce(
             overwrite=overwrite,
             mapping_csv=csv_path,
             diagnostics_path=output / "nodata.gpkg" if CONTROLE_OPSLAAN else None,
+            landgebied_path=landgebied_path,
         )
         status["completed_tiles"] = len(result)
         stage("VRT samenstellen")

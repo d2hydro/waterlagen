@@ -29,7 +29,7 @@ def landgebied(monkeypatch):
     boundary = gpd.GeoDataFrame(geometry=[box(-10000, -10000, 10000, 10000)], crs=28992)
     monkeypatch.setattr(
         "waterlagen.functioneel_landgebruik.nodata_verklaren.read_landsgrens",
-        lambda: boundary,
+        lambda *, path=None: boundary,
     )
     return boundary
 

@@ -7,7 +7,7 @@ pixi run --locked --environment afwateringseenheden pytest tests/test_productier
 pixi run --locked --environment afwateringseenheden pytest tests/test_productiereferenties.py --durations=0 -n 3
 ```
 
-`brondata.zip` bevat de bronselecties. `referentie.zip` bevat de tussen- en eindproducten van de implementatie op `bb1f4ef`. De test controleert beide archieven met [SHA256](sha256.json), pakt ze uit in tijdelijke mappen en draait offline. GitHub Actions meet dezelfde testgroep serieel en parallel op één Ubuntu-runner, met maximaal drie workers en vijf minuten per uitvoering. De tijden staan in de samenvatting van de run.
+`brondata.zip` bevat de bronselecties. `referentie.zip` bevat de tussen- en eindproducten van de implementatie op `bb1f4ef`. De test controleert beide archieven met [SHA256](sha256.json), pakt ze uit in tijdelijke mappen en draait offline. Het standaardprofiel wijst ook in subprocessen naar een lege bronmap. GitHub Actions meet dezelfde testgroep serieel en parallel op één Ubuntu-runner, met maximaal drie workers en vijf minuten per uitvoering. De tijden staan in het joblog en de samenvatting van de run.
 
 ## Selecties
 
