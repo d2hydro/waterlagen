@@ -1,0 +1,51 @@
+---
+status: accepted
+editorial_status: ai
+---
+
+# Drie zelfstandig uit te geven packages in één repository
+
+Besloten op 9 december 2026 voor [Waterlagen #126](https://github.com/d2hydro/waterlagen/issues/126), op basis van revisie `e9893ee`. De WSWO-basislagen en Afwateringseenheden krijgen elk een productpackage. Beide gebruiken dezelfde brondata-package. Elk van de drie krijgt een eigen versie, GitHub Release en PyPI-publicatie en kan later afzonderlijk worden overgedragen. Dit besluit beschrijft de beoogde inrichting.
+
+| Package | Verantwoordelijkheid |
+| --- | --- |
+| `waterlagen` | Bronnen downloaden, opslaan, standaardiseren en generiek bewerken. Beheert DataStore, gedeelde bronmetadata en gemeenschappelijke GIS-hulpmiddelen. Kan zelfstandig worden geïnstalleerd en gebruikt. |
+| `wswo-lagen` | Functioneel landgebruik, HydroDEM, inwoners en personenauto’s produceren en publiceren. HydroDEM kan landgebruik zelf aanmaken of een geschikte run hergebruiken. Inwoners en personenauto’s delen de VBO-buurtvoorbereiding. |
+| `afwateringseenheden` | Afwateringseenheden produceren en analyses op een basisrun uitvoeren. Gebruikt de generieke AHN-voorbereiding rechtstreeks. PCRaster hoort bij de runtime van dit product. |
+
+De productpackages zijn zelfstandig bruikbaar via CLI en Python. Hun enige onderlinge koppeling is het gebruik van dezelfde brondata-package. Productregels, productspecifieke uitvoerpaden en publicatieregels horen bij hun eigenaar. Een gedeelde broncache en bestaande datastoreprofielen blijven bruikbaar.
+
+## Waarom deze grenzen?
+
+Eén distributie met optionele dependencies zou PCRaster kunnen isoleren, maar koppelt de drie releasecycli. Direct werken in drie repositories maakt iedere grenswijziging tijdens de verhuizing afhankelijk van afstemming tussen repositories. Eén repository maakt een afzonderlijk getoetste en beoordeelde commit per stap mogelijk op dezelfde featurebranch. Eigen packages en releases maken een latere overdracht per onderdeel mogelijk.
+
+De grens volgt het gebruik van gegevens. De keuze van de AHN-generatie per kilometerblad is bruikbaar voor meerdere producten. De uitsnede voor HydroDEM en de bijbehorende publicatie zijn WSWO-specifiek. Voor de stationaire afvoerkaart hoort herbruikbare ontsluiting van LHM-verdeelpunten bij de brondata. Het koppelen aan netwerkpassages, het toepassen van scenario-instellingen en de debietberekening horen bij Afwateringseenheden. [Stationaire afvoerkaart (#117)](https://github.com/d2hydro/waterlagen/issues/117)
+
+## Producties en herkomst
+
+Een nieuwe run legt de geïnstalleerde versies van producent en brondata-package vast. De brondata-package levert bronhouder, bronversie of peildatum, downloadlocatie, bronlicentie en bronvermelding voor zover bekend. De run bewaart de werkelijk gebruikte selectie één keer. Bij AHN kan die bijvoorbeeld bestaan uit een blad uit AHN6 en een aangrenzend blad uit AHN5. Ook na een nieuwe bronpublicatie blijft de oorspronkelijke selectie herleidbaar. Bij externe, lokaal aangeleverde bestanden blijft ontbrekende herkomst herkenbaar.
+
+HydroDEM verwijst tevens naar de gebruikte landgebruikrun. WSWO leidt daarvan en van de bronselectie de publicatiemetadata af, inclusief makers, uitgever, distributies en rechten op het product. Het broncontract ondersteunt zowel VRT als GTI. De keuze van het mozaïek volgt uit het AHN-onderzoek. [Laagmetadata (#62)](https://github.com/d2hydro/waterlagen/issues/62) · [WSWO-publicatie (#125)](https://github.com/d2hydro/waterlagen/issues/125) · [AHN-ontsluiting (#130)](https://github.com/d2hydro/waterlagen/issues/130)
+
+## Bediening en overstap
+
+| Bevestigde keuze | Voorbeeld of toets |
+| --- | --- |
+| Eén gezamenlijke Runmaker beheert datastoreprofielen en maakt runscripts voor Pixi-taken. | De gebruiker kiest profiel, product, gebied en invoer. Op de kaart een afvoerdoel aanwijzen is invoerselectie. Een opgeslagen script kan worden heropend en aangepast. |
+| Runmaker kan de taak starten en toont voortgang, fouten en logs. Het product rekent. Resultaten worden in QGIS geïnspecteerd. | Direct starten en het opgeslagen `run.bat` uitvoeren geven met dezelfde invoer hetzelfde resultaat. Een DEM-run schrijft onder `processed_data/dem/<gebied>/<run-id>/` onder meer `dem.tif`, `run.json` en `productie.log`. |
+| Imports en CLI’s mogen bij de ontvlechting wijzigen. De gezamenlijke productieomgeving legt een geteste combinatie van packageversies vast. | De korte overstapinstructie beschrijft installatie, nieuwe aanroepen en hergebruik van `.datastore`, broncache en bestaande resultaten. |
+| Hervatten van runs van vóór de overstap is optioneel voor alle vijf producties. | Voor #117 wordt openen van een voltooide oude basisrun als analyse-invoer getoetst. Als dat niet lukt, vermelden de bekende beperkingen dat een nieuwe basisrun nodig is. Een conversiescript is optioneel. |
+
+Een bestaand voorbeeld van de opdracht in `run.bat` is hieronder weergegeven. De gebruiker kiest in Runmaker voor HydroDEM, Alkmaar Centrum, de nieuwste AHN-generatie per blad en één worker. Bij wijziging van de CLI worden het opgeslagen commando en de directe uitvoering samen getoetst.
+
+```bat
+pixi run --locked dem --area alkmaar_centrum --run-id proef --ahn-version latest --workers 1
+```
+
+## Uitvoering en overdracht
+
+De eerste stap legt een blijvende, versiebeheerde set kleine uitsneden van echte brondata vast. De vijf producties draaien daarmee samen binnen vijf minuten in de ingerichte CI-omgeving, offline. De referentie omvat zowel bewerkte basisdata als productielagen. Zo is bij iedere verhuizing controleerbaar welke rasterwaarden, geometrieën of attributen afwijken.
+
+De volgorde op de featurebranch is vastgelegd in de [acht sub-issues van #126](https://github.com/d2hydro/waterlagen/issues/126). Na het vastleggen van referentie-uitvoer en bronselectie kunnen #125 en #130 op dat contract voortbouwen. Hun publicatie- en prestatieonderzoek hoeft de packageverhuizing niet op te houden. #117 kan parallel doorwerken op de grens tussen bron en product. De definitieve Docker-image gebruikt de geteste combinatie van packages en CLI’s. [Docker-distributie (#124)](https://github.com/d2hydro/waterlagen/issues/124)
+
+De drie softwarepackages behouden de MIT-licentie en bestaande rechtenvermeldingen. De betrokken partijen stellen rechthebbenden, credits en beheer per package vast. Het beoogde beheer door LVO en de beheersafspraken voor Afwateringseenheden worden bij de overdracht bevestigd. Datasetlicenties worden per product bepaald. [Auteurschap en beheer (#131)](https://github.com/d2hydro/waterlagen/issues/131)
