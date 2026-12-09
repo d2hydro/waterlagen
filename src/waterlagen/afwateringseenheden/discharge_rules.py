@@ -588,6 +588,10 @@ def _intake_reason(link: IntakeLink, placement: Placement) -> str:
         source = f"Afwatering gaat {where} naar de andere tak."
     else:
         source = f"Bronregel {link.rule.value:g} {unit} {where} toegepast."
+    return _with_external_supply(link, source)
+
+
+def _with_external_supply(link: IntakeLink, source: str) -> str:
     if not link.from_rijkswater:
         return source
     if link.rule.value == 0:
@@ -1028,13 +1032,31 @@ def prepare_rules(
                 (split, link.demand) for split in link.splits if split not in free
             )
             result.intake_remainders.add(link.intake[0])
-            if free and (record := records.get(link.point_id)):
+            if free:
+                record = records[link.point_id]
                 sources = ", ".join(str(source) for source, _ in free)
-                record["reden"] = (
-                    f"{record.get('reden') or ''} Splitsing bij segment {sources} "
-                    "blijft vrij: de regels van meerdere inlaten zijn daar samen niet "
-                    "uitvoerbaar."
-                ).strip()
+                subject = (
+                    f"Splitsing bij segment {sources} blijft vrij"
+                    if len(free) == 1
+                    else f"Splitsingen bij segmenten {sources} blijven vrij"
+                )
+                reason = f"{subject}: de inlaatregels zijn daar samen niet uitvoerbaar."
+                if len(free) == len(link.splits):
+                    reason = _with_external_supply(link, reason)
+                    record.update(
+                        koppelstatus="te beoordelen", melding=reason, reden=reason
+                    )
+                    result.warnings.append(
+                        f"{record['kunstwerkcode']} ({season}). {reason}"
+                    )
+                else:
+                    active_sources = ", ".join(
+                        str(source) for source, _ in link.splits if source not in shared
+                    )
+                    record["reden"] = _with_external_supply(
+                        link,
+                        f"{reason} De inlaatregel geldt bij segment {active_sources}.",
+                    )
         if link.from_rijkswater:
             # De inlaat voert rijkswater aan. Voor afwatering blijft hij dicht.
             result.external_supply[link.intake] = link.rule.value

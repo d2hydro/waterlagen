@@ -230,13 +230,20 @@ def test_lus_boekt_haar_nettobijdrage_exact_een_keer(targets, unknown):
         assert row["q_bekend_m3s"] == pytest.approx(2.3)
     elif len(targets) > 1:
         assert result.flows[4] == result.flows[5] == Flow(1.15, unknown, assumed=True)
-        assert not any(b["bestemming"] == "lusverdeling_onzeker" for b in result.balance_rows)
+        assert not any(
+            b["bestemming"] == "lusverdeling_onzeker" for b in result.balance_rows
+        )
 
 
 def test_samenvloeiing_behoudt_bijdrage_van_de_bekende_tak():
     graph = {1: {2, 3}, 2: {1, 4}, 3: {6}, 4: set(), 5: {6}, 6: {7}, 7: set()}
     result = route_discharge(
-        graph, {1: Flow(0, unknown=True), 5: Flow(4), 7: Flow(0.1)}, set(), {}, set(), set()
+        graph,
+        {1: Flow(0, unknown=True), 5: Flow(4), 7: Flow(0.1)},
+        set(),
+        {},
+        set(),
+        set(),
     )
     assert result.flows[3].map_value is None
     assert result.flows[6].map_value == 4
@@ -343,7 +350,12 @@ def test_108tde_behoudt_koppeling_en_verdeelt_90_10_bij_hernummering(offset):
     points.loc[0, "WINTER"] = "0"
     rules = prepare_rules(run, points, None, "winter", graph, blocked)
     allocation = route_discharge(
-        graph, {1 + offset: Flow(10)}, blocked, rules.rules, rules.uncertain, rules.outlets
+        graph,
+        {1 + offset: Flow(10)},
+        blocked,
+        rules.rules,
+        rules.uncertain,
+        rules.outlets,
     )
     assert allocation.flows[2 + offset].value == 0
     assert allocation.flows[3 + offset].value == 10
@@ -355,8 +367,17 @@ def test_108tde_behoudt_koppeling_en_verdeelt_90_10_bij_hernummering(offset):
     local = {1 + offset: Flow(1), 2 + offset: Flow(0.02)}
     graph[1 + offset].add(6 + offset)
     graph[6 + offset] = set()
-    rules = prepare_rules(run, points, None, "winter", graph, blocked, local_flows=local)
-    result = route_discharge(graph, local, blocked - rules.open_intakes, rules.rules, rules.uncertain, rules.outlets)
+    rules = prepare_rules(
+        run, points, None, "winter", graph, blocked, local_flows=local
+    )
+    result = route_discharge(
+        graph,
+        local,
+        blocked - rules.open_intakes,
+        rules.rules,
+        rules.uncertain,
+        rules.outlets,
+    )
     assert result.passages[4 + offset, 5 + offset].value == pytest.approx(0.15)
     assert result.flows[3 + offset].value == pytest.approx(0.435)
     assert result.flows[6 + offset].value == pytest.approx(0.435)
@@ -366,14 +387,17 @@ def test_108tde_behoudt_koppeling_en_verdeelt_90_10_bij_hernummering(offset):
     points.loc[0, "WINTER"] = "90%"
     rules = prepare_rules(run, points, None, "winter", graph, blocked)
     result = route_discharge(
-        graph, {1 + offset: Flow(10)}, blocked - rules.open_intakes,
-        rules.rules, rules.uncertain, rules.outlets,
+        graph,
+        {1 + offset: Flow(10)},
+        blocked - rules.open_intakes,
+        rules.rules,
+        rules.uncertain,
+        rules.outlets,
     )
     assert result.passages[4 + offset, 5 + offset].value == 9
     assert result.flows[3 + offset].value == 0.5
     assert result.flows[6 + offset].value == 0.5
     assert rules.points[0]["koppelstatus"] == "toegepast"
-
 
 
 @pytest.mark.parametrize(
@@ -446,8 +470,12 @@ def test_echte_winterinlaat_en_expliciete_uitlaat(raw, expected, origin):
     assert not rules.outlets
     assert rules.open_intakes == ({(4, 5)} if expected > 0 else set())
     result = route_discharge(
-        graph, {4: Flow(1)}, {(4, 5)} - rules.open_intakes,
-        rules.rules, rules.uncertain, rules.outlets,
+        graph,
+        {4: Flow(1)},
+        {(4, 5)} - rules.open_intakes,
+        rules.rules,
+        rules.uncertain,
+        rules.outlets,
     )
     assert result.flows[5].value == pytest.approx(expected)
     points.loc[0, "classificatie"] = "Uitlaat"
@@ -461,33 +489,61 @@ def test_echte_winterinlaat_en_expliciete_uitlaat(raw, expected, origin):
     ) == pytest.approx(0.05)
 
 
-@pytest.mark.parametrize("supply, through, remaining", [(14.085, 0.5, 13.585), (0.25, 0.25, 0)])
+@pytest.mark.parametrize(
+    "supply, through, remaining", [(14.085, 0.5, 13.585), (0.25, 0.25, 0)]
+)
 def test_201k_seizoensdebiet_op_enige_doorgang(supply, through, remaining):
     run = _seasons_run()
     graph = downstream(run.network)
     edge = (4, 5)
-    points = _class_points([{
-        "punt_id": "201K", "kunstwerkcode": "201K", "classificatie": "Inlaat",
-        "koppelstatus": "gekoppeld", "FUNCTIE": "Inlaten", "ZOMER": "0,5",
-        "passages": "[[4,5]]",
-    }])
+    points = _class_points(
+        [
+            {
+                "punt_id": "201K",
+                "kunstwerkcode": "201K",
+                "classificatie": "Inlaat",
+                "koppelstatus": "gekoppeld",
+                "FUNCTIE": "Inlaten",
+                "ZOMER": "0,5",
+                "passages": "[[4,5]]",
+            }
+        ]
+    )
     rules = prepare_rules(run, points, None, "zomer", graph, {edge})
-    result = route_discharge(graph, {4: Flow(supply)}, {edge} - rules.open_intakes,
-                             rules.rules, rules.uncertain, rules.outlets)
+    result = route_discharge(
+        graph,
+        {4: Flow(supply)},
+        {edge} - rules.open_intakes,
+        rules.rules,
+        rules.uncertain,
+        rules.outlets,
+    )
     assert rules.intake_passages == {"201K": edge}
     assert result.passages[edge].value == through
-    residual = sum(row["q_bekend_m3s"] for row in result.balance_rows
-                   if row["segment_id"] == 4 and row["bestemming"] == "onverdeeld")
+    residual = sum(
+        row["q_bekend_m3s"]
+        for row in result.balance_rows
+        if row["segment_id"] == 4 and row["bestemming"] == "onverdeeld"
+    )
     assert residual == pytest.approx(remaining)
 
 
 def _intake(value, **fields):
     """Inlaat 114MAS op passage 4 → 5; segment 1 splitst naar 2 (aanloop) en 3."""
-    return _class_points([{
-        "punt_id": "114MAS", "kunstwerkcode": "114MAS", "classificatie": "Inlaat",
-        "koppelstatus": "gekoppeld", "FUNCTIE": "Inlaten", "ZOMER": value,
-        "passages": "[[4,5]]", **fields,
-    }])
+    return _class_points(
+        [
+            {
+                "punt_id": "114MAS",
+                "kunstwerkcode": "114MAS",
+                "classificatie": "Inlaat",
+                "koppelstatus": "gekoppeld",
+                "FUNCTIE": "Inlaten",
+                "ZOMER": value,
+                "passages": "[[4,5]]",
+                **fields,
+            }
+        ]
+    )
 
 
 def _route_intake(graph, local, rules, edge=(4, 5)):
@@ -495,14 +551,21 @@ def _route_intake(graph, local, rules, edge=(4, 5)):
     for (_, target), value in rules.external_supply.items():
         flows[target] = flows.get(target, Flow()) + Flow(value)
     return route_discharge(
-        graph, flows, {edge} - rules.open_intakes, rules.rules, rules.uncertain,
-        rules.outlets, intake_remainders=rules.intake_remainders,
+        graph,
+        flows,
+        {edge} - rules.open_intakes,
+        rules.rules,
+        rules.uncertain,
+        rules.outlets,
+        intake_remainders=rules.intake_remainders,
     )
 
 
 def _balance(result, category):
     return fsum(
-        row["q_bekend_m3s"] for row in result.balance_rows if row["bestemming"] == category
+        row["q_bekend_m3s"]
+        for row in result.balance_rows
+        if row["bestemming"] == category
     )
 
 
@@ -528,7 +591,9 @@ def test_begrensde_inlaat_telt_aanloop_mee(aanloop, naar_inlaat, andere_tak, res
     run = _seasons_run()
     graph = downstream(run.network)
     local = {1: Flow(1.0), 2: Flow(aanloop)}
-    rules = prepare_rules(run, _intake("0,2"), None, "zomer", graph, {(4, 5)}, local_flows=local)
+    rules = prepare_rules(
+        run, _intake("0,2"), None, "zomer", graph, {(4, 5)}, local_flows=local
+    )
     result = _route_intake(graph, local, rules)
     assert result.passages[1, 2].value == pytest.approx(naar_inlaat)
     assert result.passages[1, 3].value == pytest.approx(andere_tak)
@@ -540,8 +605,15 @@ def test_debietregel_volgt_zijtak_zonder_splitsing():
     run = _seasons_run()
     graph = downstream(run.network)
     graph[10] = {4}
-    rules = prepare_rules(run, _intake("0,5"), None, "zomer", graph, {(4, 5)},
-                          local_flows={1: Flow(2.0), 10: Flow(0.3)})
+    rules = prepare_rules(
+        run,
+        _intake("0,5"),
+        None,
+        "zomer",
+        graph,
+        {(4, 5)},
+        local_flows={1: Flow(2.0), 10: Flow(0.3)},
+    )
     assert rules.points[0]["puntlocatie"] == "splitsing"
     result = _route_intake(graph, {1: Flow(2.0), 10: Flow(0.3)}, rules)
     # De zijtak levert 0,3; de splitsing vult aan tot 0,5.
@@ -555,15 +627,21 @@ def _run_met_zijsplitsing():
     base = _seasons_run().network
     extra = gpd.GeoDataFrame(
         {"segment_id": [20, 10, 21], "bron_id": ["zijbron", "zijtak-in", "zijtak-uit"]},
-        geometry=[LineString([(2, 2), (2, 1)]), LineString([(2, 1), (2, 0)]),
-                  LineString([(2, 1), (1, 2)])],
+        geometry=[
+            LineString([(2, 2), (2, 1)]),
+            LineString([(2, 1), (2, 0)]),
+            LineString([(2, 1), (1, 2)]),
+        ],
         crs=CRS,
     )
     links = gpd.GeoDataFrame(
         {"van_segment": [20, 20, 10], "naar_segment": [10, 21, 4]},
-        geometry=[Point(2, 1), Point(2, 1), Point(2, 0)], crs=CRS,
+        geometry=[Point(2, 1), Point(2, 1), Point(2, 0)],
+        crs=CRS,
     )
-    segments = base.segments.reset_index(drop=True)[["segment_id", "bron_id", "geometry"]]
+    segments = base.segments.reset_index(drop=True)[
+        ["segment_id", "bron_id", "geometry"]
+    ]
     return SimpleNamespace(
         network=DrainageNetwork(
             pd.concat([segments, extra], ignore_index=True),
@@ -577,7 +655,9 @@ def test_dichte_inlaat_sluit_elke_splitsing_op_de_zijtakken():
     run = _run_met_zijsplitsing()
     graph = downstream(run.network)
     local = {1: Flow(1.0), 20: Flow(0.5), 2: Flow(0.01)}
-    rules = prepare_rules(run, _intake("0"), None, "zomer", graph, {(4, 5)}, local_flows=local)
+    rules = prepare_rules(
+        run, _intake("0"), None, "zomer", graph, {(4, 5)}, local_flows=local
+    )
     assert rules.points[0]["puntlocatie"] == "splitsing"
     assert {(1, 2), (20, 10)} <= set(rules.rules)
     result = _route_intake(graph, local, rules)
@@ -592,7 +672,9 @@ def test_splitsing_waarvan_alle_takken_samenkomen_is_aanvoer():
     graph = downstream(run.network)
     graph[21] = {4}  # beide takken van 20 komen weer samen bij 4
     local = {1: Flow(1.0), 20: Flow(0.5), 2: Flow(0.01)}
-    rules = prepare_rules(run, _intake("0"), None, "zomer", graph, {(4, 5)}, local_flows=local)
+    rules = prepare_rules(
+        run, _intake("0"), None, "zomer", graph, {(4, 5)}, local_flows=local
+    )
     assert rules.points[0]["puntlocatie"] == "splitsing"
     assert set(rules.rules) == {(1, 2)}
     result = _route_intake(graph, local, rules)
@@ -605,16 +687,24 @@ def test_splitsing_blijft_vrij_als_inlaten_alle_takken_zouden_sluiten():
     run = _seasons_run()
     graph = downstream(run.network)
     graph[3], graph[6] = {6}, set()  # tweede dichte inlaat op de zijtak
-    points = pd.concat([
-        _intake("0"),
-        _intake("0", punt_id="114ZIJ", kunstwerkcode="114ZIJ", passages="[[3,6]]"),
-    ], ignore_index=True)
+    points = pd.concat(
+        [
+            _intake("0"),
+            _intake("0", punt_id="114ZIJ", kunstwerkcode="114ZIJ", passages="[[3,6]]"),
+        ],
+        ignore_index=True,
+    )
     rules = prepare_rules(run, points, None, "zomer", graph, {(4, 5), (3, 6)})
     assert not {(1, 2), (1, 3)} & set(rules.rules)
     assert all("blijft vrij" in point["reden"] for point in rules.points)
     result = route_discharge(
-        graph, {1: Flow(1.0)}, {(4, 5), (3, 6)}, rules.rules, rules.uncertain,
-        rules.outlets, intake_remainders=rules.intake_remainders,
+        graph,
+        {1: Flow(1.0)},
+        {(4, 5), (3, 6)},
+        rules.rules,
+        rules.uncertain,
+        rules.outlets,
+        intake_remainders=rules.intake_remainders,
     )
     assert result.flows[5].value == result.flows[6].value == 0
     # Het water blijft als restant voor beide inlaten zichtbaar.
@@ -625,16 +715,69 @@ def test_splitsing_blijft_vrij_bij_percentages_boven_100():
     run = _seasons_run()
     graph = downstream(run.network)
     graph[3], graph[6] = {6}, set()
-    points = pd.concat([
-        _intake("80%", FUNCTIE="Verdelen"),
-        _intake("50%", FUNCTIE="Verdelen", punt_id="114ZIJ", kunstwerkcode="114ZIJ",
-                passages="[[3,6]]"),
-    ], ignore_index=True)
+    points = pd.concat(
+        [
+            _intake("80%", FUNCTIE="Verdelen"),
+            _intake(
+                "50%",
+                FUNCTIE="Verdelen",
+                punt_id="114ZIJ",
+                kunstwerkcode="114ZIJ",
+                passages="[[3,6]]",
+            ),
+        ],
+        ignore_index=True,
+    )
     rules = prepare_rules(run, points, None, "zomer", graph, {(4, 5), (3, 6)})
     assert not {(1, 2), (1, 3)} & set(rules.rules)
     result = _route_intake(graph, {1: Flow(1.0)}, rules)
     assert not result.flows[5].unknown
     assert result.flows[5].value + result.flows[6].value == pytest.approx(1.0)
+
+
+@pytest.mark.parametrize(
+    ("percentage_zijtak", "status"), [("100%", "te beoordelen"), ("10%", "toegepast")]
+)
+def test_inlaatstatus_bij_vrijgegeven_splitsingen(percentage_zijtak, status):
+    run = _run_met_zijsplitsing()
+    graph = downstream(run.network)
+    graph.update({3: {6}, 6: set(), 21: {22}, 22: set()})
+    points = pd.concat(
+        [
+            _intake(
+                "",
+                punt_id=code,
+                kunstwerkcode=code,
+                FUNCTIE="Verdelen",
+                WINTER=percentage,
+                passages=passages,
+            )
+            for code, percentage, passages in [
+                ("211MI", "80%", "[[4,5]]"),
+                ("211MP", "50%", "[[3,6]]"),
+                ("211LQ", percentage_zijtak, "[[21,22]]"),
+            ]
+        ],
+        ignore_index=True,
+    )
+    rules = prepare_rules(
+        run, points, None, "winter", graph, {(4, 5), (3, 6), (21, 22)}
+    )
+    point = next(row for row in rules.points if row["punt_id"] == "211MI")
+    warnings = [message for message in rules.warnings if "211MI" in message]
+
+    assert point["koppelstatus"] == status
+    assert (1, 2) not in rules.rules
+    if status == "te beoordelen":
+        assert (20, 10) not in rules.rules
+        assert "1, 20" in point["reden"]
+        assert "toegepast" not in point["reden"]
+        assert point["melding"] == point["reden"]
+        assert len(warnings) == 1
+        assert point["reden"] in warnings[0]
+    else:
+        assert rules.rules[20, 10] == Rule("percentage", 80)
+        assert not warnings
 
 
 @pytest.mark.parametrize("functie", ["RWZI", "Overige"])
@@ -652,13 +795,23 @@ def test_rwzi_of_pomp_voegt_debiet_toe_en_laat_waterloop_open(functie):
 
 
 @pytest.mark.parametrize(("afstand", "aan_rijkswater"), [(40, True), (400, False)])
-def test_inlaat_aan_rijkswater_buiten_netwerk_krijgt_gevraagd_debiet(afstand, aan_rijkswater):
+def test_inlaat_aan_rijkswater_buiten_netwerk_krijgt_gevraagd_debiet(
+    afstand, aan_rijkswater
+):
     run = _seasons_run()
     graph = downstream(run.network)
     rijkswater = LineString([(3, afstand), (10, afstand)])
     local = {1: Flow(0.01), 2: Flow(0.02)}
-    rules = prepare_rules(run, _intake("0,5"), None, "zomer", graph, {(4, 5)},
-                          local_flows=local, rijkswateren=rijkswater)
+    rules = prepare_rules(
+        run,
+        _intake("0,5"),
+        None,
+        "zomer",
+        graph,
+        {(4, 5)},
+        local_flows=local,
+        rijkswateren=rijkswater,
+    )
     result = _route_intake(graph, local, rules)
     if aan_rijkswater:
         # Geen controle op aanvoer: het rijkswater levert de volle 0,5 m³/s.
@@ -672,15 +825,25 @@ def test_inlaat_aan_rijkswater_buiten_netwerk_krijgt_gevraagd_debiet(afstand, aa
         assert result.flows[5].value == pytest.approx(0.03)
 
 
-@pytest.mark.parametrize("source_value, expected", [("0,7", 0.6), ("0", 0.0), ("70%", None)])
+@pytest.mark.parametrize(
+    "source_value, expected", [("0,7", 0.6), ("0", 0.0), ("70%", None)]
+)
 def test_verdeelkunstwerk_na_samenkomst(source_value, expected):
     run = _seasons_run()
     graph = downstream(run.network)
     graph[3].add(4)
-    point = _class_points([{
-        "punt_id": "211VEL", "classificatie": "Inlaat", "koppelstatus": "gekoppeld",
-        "FUNCTIE": "Verdelen", "ZOMER": source_value, "passages": "[[4,5]]",
-    }])
+    point = _class_points(
+        [
+            {
+                "punt_id": "211VEL",
+                "classificatie": "Inlaat",
+                "koppelstatus": "gekoppeld",
+                "FUNCTIE": "Verdelen",
+                "ZOMER": source_value,
+                "passages": "[[4,5]]",
+            }
+        ]
+    )
     edge = (4, 5)
     rules = prepare_rules(run, point, None, "zomer", graph, {edge})
     if expected is None:
@@ -688,8 +851,12 @@ def test_verdeelkunstwerk_na_samenkomst(source_value, expected):
         assert not rules.open_intakes
         return
     result = route_discharge(
-        graph, {2: Flow(0.4), 3: Flow(0.2)}, {edge} - rules.open_intakes,
-        rules.rules, rules.uncertain, rules.outlets,
+        graph,
+        {2: Flow(0.4), 3: Flow(0.2)},
+        {edge} - rules.open_intakes,
+        rules.rules,
+        rules.uncertain,
+        rules.outlets,
     )
     assert rules.points[0]["puntlocatie"] == "kunstwerk"
     assert result.flows[5].value == pytest.approx(expected)
@@ -746,13 +913,19 @@ def test_kaart_toont_ondergrens_en_noemt_onzekere_zijtak(completed_run, tmp_path
     options = DischargeOptions(completed_run, raster=raster, root=tmp_path / "kaarten")
     analysis = analyse_discharge(options)
     target = write_discharge_scenario(analysis, tmp_path, confirmed=True)
-    lines = pyogrio.read_dataframe(target / "afvoerkaart.gpkg", layer="debieten").set_index("segment_id")
+    lines = pyogrio.read_dataframe(
+        target / "afvoerkaart.gpkg", layer="debieten"
+    ).set_index("segment_id")
     notices = pyogrio.read_dataframe(target / "controle.gpkg", layer="meldingen")
     for segment in (40, 50):
         assert lines.at[segment, "status"] == "ondergrens"
         assert lines.at[segment, "q_m3s"] > 0
         assert lines.at[segment, "q_m3s"] == analysis.result.flows[segment].known
-        assert notices.loc[notices.segment_id.eq(segment), "melding"].str.contains("via 20").any()
+        assert (
+            notices.loc[notices.segment_id.eq(segment), "melding"]
+            .str.contains("via 20")
+            .any()
+        )
 
 
 def test_scenario_annuleren_en_herhalen_zonder_overschrijven(completed_run, tmp_path):
@@ -945,8 +1118,12 @@ def test_percentage_met_zijtakken(aantal):
     assert rules.points[0]["koppelstatus"] == "toegepast"
     assert rules.rules[1, 2] == rules.rules[feeders[-1], 4] == Rule("percentage", 30)
     result = route_discharge(
-        graph, local, {(4, 5)} - rules.open_intakes,
-        rules.rules, rules.uncertain, rules.outlets,
+        graph,
+        local,
+        {(4, 5)} - rules.open_intakes,
+        rules.rules,
+        rules.uncertain,
+        rules.outlets,
     )
     # 30% van 10 en van 2, plus 1 uit de zijtak zonder splitsing.
     assert result.passages[4, 5].value == pytest.approx(3 + 0.6 + 1)
