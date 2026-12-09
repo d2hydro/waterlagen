@@ -515,13 +515,28 @@ def test_named_polygon_is_independent_of_tile_size(name, size, count):
     assert area_name("38") == "waterschap_38"
 
 
+def _start_logging_with_cached_worker_levels(initialize, *args):
+    namespaces = ("waterlagen", "test_provider")
+    for namespace in namespaces:
+        get_logger(namespace).setLevel(logging.WARNING)
+    for namespace in namespaces:
+        assert not get_logger(f"{namespace}.worker").isEnabledFor(logging.INFO)
+    initialize(*args)
+
+
 def _worker_log(path):
     with tile_logging(path):
-        get_logger("waterlagen.test.worker").info("worker-message")
+        get_logger("waterlagen.worker").info("worker-message")
         get_logger("test_provider.worker").info("producer-worker-record")
 
 
-def test_logging_collects_spawned_and_nested_records_and_restores_caller(tmp_path):
+def test_logging_collects_spawned_and_nested_records_and_restores_caller(
+    tmp_path, caplog
+):
+    for namespace in ("waterlagen", "test_provider"):
+        caplog.set_level(logging.WARNING, logger=namespace)
+    monitored = (get_logger("waterlagen.test"), get_logger("test_provider.test"))
+    assert not any(logger.isEnabledFor(logging.INFO) for logger in monitored)
     root = logging.getLogger()
     package = logging.getLogger("waterlagen")
     root_state = root.handlers[:], root.level
@@ -529,15 +544,24 @@ def test_logging_collects_spawned_and_nested_records_and_restores_caller(tmp_pat
     producer = logging.getLogger("test_provider")
     producer_state = producer.handlers[:], producer.level, producer.propagate
     with production_logging(namespaces=("test_provider",)):
-        get_logger("waterlagen.test").info("preparation-message")
+        assert all(logger.isEnabledFor(logging.INFO) for logger in monitored)
+        monitored[0].info("preparation-message")
         with run_log(tmp_path / "parent"):
             get_logger("waterlagen.test").info("parent-message")
             with production_logging(), run_log(tmp_path / "nested"):
                 get_logger("waterlagen.test").info("nested-message")
+                worker_logging = executor_logging()
                 with ProcessPoolExecutor(
-                    max_workers=1, mp_context=get_context("spawn"), **executor_logging()
+                    max_workers=1,
+                    mp_context=get_context("spawn"),
+                    initializer=_start_logging_with_cached_worker_levels,
+                    initargs=(
+                        worker_logging["initializer"],
+                        *worker_logging["initargs"],
+                    ),
                 ) as pool:
                     pool.submit(_worker_log, tmp_path / "tile.log").result(timeout=30)
+    assert not any(logger.isEnabledFor(logging.INFO) for logger in monitored)
     content = (tmp_path / "parent" / "productie.log").read_text()
     for message in (
         "preparation-message",

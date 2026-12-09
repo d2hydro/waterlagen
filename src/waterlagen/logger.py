@@ -42,12 +42,18 @@ def tile_logging(path: Path, *, namespaces: tuple[str, ...] = ()) -> Iterator[No
         logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s")
     )
     for logger in loggers:
-        logger.handlers, logger.level, logger.propagate = [handler], logging.INFO, False
+        logger.handlers = [handler]
+        logger.setLevel(logging.INFO)
+        logger.propagate = False
     try:
         yield
     finally:
-        for logger, state in zip(loggers, previous, strict=True):
-            logger.handlers, logger.level, logger.propagate = state
+        for logger, (handlers, previous_level, propagate) in zip(
+            loggers, previous, strict=True
+        ):
+            logger.handlers = handlers
+            logger.setLevel(previous_level)
+            logger.propagate = propagate
         handler.close()
 
 

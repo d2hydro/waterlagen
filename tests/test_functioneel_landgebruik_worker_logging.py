@@ -17,9 +17,10 @@ from waterlagen.raster.config import RasterOutputConfig
 
 @pytest.mark.parametrize("fails", [False, True])
 def test_worker_logs_details_to_file_and_restores_logger(
-    tmp_path, monkeypatch, capsys, fails
+    tmp_path, monkeypatch, capsys, caplog, fails
 ):
     def build(**kwargs):
+        assert parallel.logger.isEnabledFor(logging.INFO)
         data = gpd.GeoDataFrame(
             {"type": ["bouwland", "bouwland", "fruitteelt"]},
             geometry=[Point(0, 0)] * 3,
@@ -44,7 +45,9 @@ def test_worker_logs_details_to_file_and_restores_logger(
         layers=FunctioneelLandgebruikLayers(),
         output_config=RasterOutputConfig(),
     )
+    caplog.set_level(logging.WARNING, logger="waterlagen")
     logger = logging.getLogger("waterlagen")
+    assert not parallel.logger.isEnabledFor(logging.INFO)
     original = (logger.handlers[:], logger.level, logger.propagate)
     if fails:
         with pytest.raises(ValueError, match="testfout"):
@@ -52,6 +55,7 @@ def test_worker_logs_details_to_file_and_restores_logger(
     else:
         assert parallel._build_tile_worker(job) == job.target_path
     assert (logger.handlers, logger.level, logger.propagate) == original
+    assert not parallel.logger.isEnabledFor(logging.INFO)
     console = capsys.readouterr()
     assert "CSV-indeling" not in console.err + console.out
     log = (tmp_path / "workflow.log").read_text(encoding="utf-8")

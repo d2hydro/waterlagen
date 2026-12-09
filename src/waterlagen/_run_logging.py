@@ -148,14 +148,20 @@ def production_logging(
     _queue, _writer = queue, writer
     handler = _queue_handler(queue, level)
     for logger in loggers:
-        logger.handlers, logger.level, logger.propagate = [handler], level, False
+        logger.handlers = [handler]
+        logger.setLevel(level)
+        logger.propagate = False
     listener.start()
     try:
         yield
     finally:
         listener.stop()
-        for logger, state in zip(loggers, previous, strict=True):
-            logger.handlers, logger.level, logger.propagate = state
+        for logger, (handlers, previous_level, propagate) in zip(
+            loggers, previous, strict=True
+        ):
+            logger.handlers = handlers
+            logger.setLevel(previous_level)
+            logger.propagate = propagate
         handler.close()
         writer.close()
         queue.close()
@@ -193,7 +199,9 @@ def initialize_worker(
     handler = _queue_handler(queue, level)
     for name in namespaces:
         logger = logging.getLogger(name)
-        logger.handlers, logger.level, logger.propagate = [handler], level, False
+        logger.handlers = [handler]
+        logger.setLevel(level)
+        logger.propagate = False
 
 
 def executor_logging() -> dict:
