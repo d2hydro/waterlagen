@@ -188,7 +188,7 @@ def analyse_discharge(options: DischargeOptions) -> DischargeAnalysis:
 def _with_external_supply(
     local: dict[int, Flow], supply: dict[Passage, float]
 ) -> dict[int, Flow]:
-    """Voeg inname uit rijkswater toe benedenstrooms van de inlaat."""
+    """Voeg water van buiten het netwerk toe benedenstrooms van het kunstwerk."""
     flows = dict(local)
     for (_, target), value in supply.items():
         flows[target] = flows.get(target, Flow()) + Flow(value)
@@ -289,8 +289,11 @@ def _write_layers(target: Path, analysis: DischargeAnalysis, metadata: dict) -> 
         if intake is None:
             continue
         passage_flow = result.passages.get(intake)
-        if intake in analysis.blocked:
-            point["q_kunstwerk_m3s"] = analysis.rules.external_supply.get(intake, 0.0)
+        if intake in analysis.rules.external_supply:
+            # Een bron van buiten het netwerk toont de eigen aanvoer.
+            point["q_kunstwerk_m3s"] = analysis.rules.external_supply[intake]
+        elif intake in analysis.blocked:
+            point["q_kunstwerk_m3s"] = 0.0
         else:
             point["q_kunstwerk_m3s"] = passage_flow.value if passage_flow else None
     point_columns = [
@@ -468,7 +471,7 @@ def _write_balance(control: Path, analysis: DischargeAnalysis) -> None:
     local = fsum(flow.known for flow in analysis.local.flows.values())
     external = fsum(analysis.rules.external_supply.values())
     unknown_area = fsum(analysis.local.missing_area.values())
-    totals = {"q_lokaal_bekend_m3s": local, "q_aanvoer_rijkswater_m3s": external}
+    totals = {"q_lokaal_bekend_m3s": local, "q_aanvoer_extern_m3s": external}
     for category in (
         "uitlaat",
         "bestemming_onbekend",

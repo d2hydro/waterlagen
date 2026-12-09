@@ -550,8 +550,8 @@ def test_debietregel_volgt_zijtak_zonder_splitsing():
     assert _balance(result, "restant_inlaat") == 0
 
 
-def test_dichte_inlaat_sluit_elke_splitsing_op_de_zijtakken():
-    # Een zijtak met een eigen splitsing (20 → 10 of 21) komt bij 4 samen.
+def _run_met_zijsplitsing():
+    """Netwerk van _seasons_run plus een zijtak met splitsing 20 → 10 (naar 4) of 21."""
     base = _seasons_run().network
     extra = gpd.GeoDataFrame(
         {"segment_id": [20, 10, 21], "bron_id": ["zijbron", "zijtak-in", "zijtak-uit"]},
@@ -563,13 +563,18 @@ def test_dichte_inlaat_sluit_elke_splitsing_op_de_zijtakken():
         {"van_segment": [20, 20, 10], "naar_segment": [10, 21, 4]},
         geometry=[Point(2, 1), Point(2, 1), Point(2, 0)], crs=CRS,
     )
-    run = SimpleNamespace(
+    segments = base.segments.reset_index(drop=True)[["segment_id", "bron_id", "geometry"]]
+    return SimpleNamespace(
         network=DrainageNetwork(
-            pd.concat([base.segments.reset_index(drop=True)[["segment_id", "bron_id", "geometry"]], extra], ignore_index=True),
+            pd.concat([segments, extra], ignore_index=True),
             pd.concat([base.connections, links], ignore_index=True),
         ),
         tolerance=0.1,
     )
+
+
+def test_dichte_inlaat_sluit_elke_splitsing_op_de_zijtakken():
+    run = _run_met_zijsplitsing()
     graph = downstream(run.network)
     local = {1: Flow(1.0), 20: Flow(0.5), 2: Flow(0.01)}
     rules = prepare_rules(run, _intake("0"), None, "zomer", graph, {(4, 5)}, local_flows=local)
@@ -579,6 +584,70 @@ def test_dichte_inlaat_sluit_elke_splitsing_op_de_zijtakken():
     assert result.passages[1, 3].value == pytest.approx(1.0)
     assert result.passages[20, 21].value == pytest.approx(0.5)
     assert _balance(result, "restant_inlaat") == pytest.approx(0.01)
+    assert _balance(result, "onverdeeld") == 0
+
+
+def test_splitsing_waarvan_alle_takken_samenkomen_is_aanvoer():
+    run = _run_met_zijsplitsing()
+    graph = downstream(run.network)
+    graph[21] = {4}  # beide takken van 20 komen weer samen bij 4
+    local = {1: Flow(1.0), 20: Flow(0.5), 2: Flow(0.01)}
+    rules = prepare_rules(run, _intake("0"), None, "zomer", graph, {(4, 5)}, local_flows=local)
+    assert rules.points[0]["puntlocatie"] == "splitsing"
+    assert set(rules.rules) == {(1, 2)}
+    result = _route_intake(graph, local, rules)
+    assert result.passages[1, 3].value == pytest.approx(1.0)
+    # Water van 20 kan niet om en blijft als restant zichtbaar.
+    assert _balance(result, "restant_inlaat") == pytest.approx(0.51)
+
+
+def test_splitsing_blijft_vrij_als_inlaten_alle_takken_zouden_sluiten():
+    run = _seasons_run()
+    graph = downstream(run.network)
+    graph[3], graph[6] = {6}, set()  # tweede dichte inlaat op de zijtak
+    points = pd.concat([
+        _intake("0"),
+        _intake("0", punt_id="114ZIJ", kunstwerkcode="114ZIJ", passages="[[3,6]]"),
+    ], ignore_index=True)
+    rules = prepare_rules(run, points, None, "zomer", graph, {(4, 5), (3, 6)})
+    assert not {(1, 2), (1, 3)} & set(rules.rules)
+    assert all("blijft vrij" in point["reden"] for point in rules.points)
+    result = route_discharge(
+        graph, {1: Flow(1.0)}, {(4, 5), (3, 6)}, rules.rules, rules.uncertain,
+        rules.outlets, intake_remainders=rules.intake_remainders,
+    )
+    assert result.flows[5].value == result.flows[6].value == 0
+    # Het water blijft als restant voor beide inlaten zichtbaar.
+    assert _balance(result, "restant_inlaat") == pytest.approx(1.0)
+
+
+def test_splitsing_blijft_vrij_bij_percentages_boven_100():
+    run = _seasons_run()
+    graph = downstream(run.network)
+    graph[3], graph[6] = {6}, set()
+    points = pd.concat([
+        _intake("80%", FUNCTIE="Verdelen"),
+        _intake("50%", FUNCTIE="Verdelen", punt_id="114ZIJ", kunstwerkcode="114ZIJ",
+                passages="[[3,6]]"),
+    ], ignore_index=True)
+    rules = prepare_rules(run, points, None, "zomer", graph, {(4, 5), (3, 6)})
+    assert not {(1, 2), (1, 3)} & set(rules.rules)
+    result = _route_intake(graph, {1: Flow(1.0)}, rules)
+    assert not result.flows[5].unknown
+    assert result.flows[5].value + result.flows[6].value == pytest.approx(1.0)
+
+
+@pytest.mark.parametrize("functie", ["RWZI", "Overige"])
+def test_rwzi_of_pomp_voegt_debiet_toe_en_laat_waterloop_open(functie):
+    run = _seasons_run()
+    graph = downstream(run.network)
+    point = _intake("0,11", FUNCTIE=functie)
+    rules = prepare_rules(run, point, None, "zomer", graph, {(4, 5)})
+    assert rules.external_supply == {(4, 5): 0.11}
+    assert rules.points[0]["koppelstatus"] == "toegepast"
+    result = _route_intake(graph, {1: Flow(1.0), 2: Flow(0.2)}, rules)
+    # De waterloop blijft open: afwatering en effluent gaan samen verder.
+    assert result.flows[5].value == pytest.approx(0.5 + 0.2 + 0.11)
     assert _balance(result, "onverdeeld") == 0
 
 
@@ -869,9 +938,16 @@ def test_percentage_met_zijtakken(aantal):
     )
     assert result.passages[4, 5].value == pytest.approx(6)
     assert result.passages[1, 3].value == pytest.approx(7)
-    # Een tweede onafhankelijke splitsing levert een tweede kandidaat op.
+    # Een tweede onafhankelijke splitsing krijgt hetzelfde percentage.
     graph[feeders[-1]].add(2000)
     graph[2000] = set()
     rules = prepare_rules(run, point, None, "winter", graph, {(4, 5)})
-    assert rules.points[0]["koppelstatus"] == "te beoordelen"
-    assert not rules.open_intakes
+    assert rules.points[0]["koppelstatus"] == "toegepast"
+    assert rules.rules[1, 2] == rules.rules[feeders[-1], 4] == Rule("percentage", 30)
+    result = route_discharge(
+        graph, local, {(4, 5)} - rules.open_intakes,
+        rules.rules, rules.uncertain, rules.outlets,
+    )
+    # 30% van 10 en van 2, plus 1 uit de zijtak zonder splitsing.
+    assert result.passages[4, 5].value == pytest.approx(3 + 0.6 + 1)
+    assert result.passages[feeders[-1], 2000].value == pytest.approx(1.4)
