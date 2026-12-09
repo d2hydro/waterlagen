@@ -14,7 +14,11 @@ from shapely.ops import substring
 
 from waterlagen._geopandas import read_file
 
-from .lines import StructurePassages, connect_near_endpoints, restore_exact_structure_nodes
+from .lines import (
+    StructurePassages,
+    connect_near_endpoints,
+    restore_exact_structure_nodes,
+)
 from .raster import DEM_FILENAME, has_target_cells
 
 
@@ -30,7 +34,10 @@ class DrainageNetwork:
         self.raster_ids = dict(zip(segments.segment_id, segments.index, strict=True))
         self.old_structure_passages: StructurePassages = {}
         connections = restore_exact_structure_nodes(
-            segments, connections, numbered=True, old_passages=self.old_structure_passages
+            segments,
+            connections,
+            numbered=True,
+            old_passages=self.old_structure_passages,
         )
         connections = connect_near_endpoints(segments, connections, numbered=True)
         self.connections = connections
@@ -179,7 +186,18 @@ class CompletedRun:
                 gpkg,
                 layer="hydroobject_segment",
                 fid_as_index=True,
-                columns=["segment_id", "bron_id", "afwateringsdoel", "duiker_knip_start", "duiker_knip_eind"],
+                columns=[
+                    "segment_id",
+                    "bron_id",
+                    "afwateringsdoel",
+                    "duiker_knip_start",
+                    "duiker_knip_eind",
+                    "duiker_ids",
+                    "aansluit_duiker_ids",
+                    "brandcategorie",
+                    "categorieoppwaterlichaam",
+                    "code",
+                ],
             )
             connections = read_file(gpkg, layer="hydroobject_verbinding")
         except (OSError, RuntimeError) as error:

@@ -276,6 +276,14 @@
               <select id="discharge-mode" name="mode">
                 <option value="constant">Constante</option>
                 <option value="raster">GeoTIFF</option>
+                <option value="distribution">Beheerscenario</option>
+              </select>
+            </div>
+            <div id="discharge-supply-row" class="discharge-row" hidden>
+              <label for="discharge-supply">Belasting voor de run</label>
+              <select id="discharge-supply" name="supply">
+                <option value="raster">GeoTIFF</option>
+                <option value="constant">Constante</option>
               </select>
             </div>
             <div id="discharge-constant-row" class="discharge-row">
@@ -291,7 +299,19 @@
               <label for="discharge-percentage">Percentage van rasterafvoer (%)</label>
               <input id="discharge-percentage" name="percentage" type="number" min="0" step="any" value="100" required disabled />
             </div>
-            <div class="discharge-row">
+            <div id="discharge-management" hidden>
+              <div class="discharge-file">
+                <label for="discharge-distribution">Beheerbestand</label>
+                <input id="discharge-distribution" name="distribution" type="text" readonly />
+                <button type="button" data-discharge-choose="distribution">Kiezen…</button>
+              </div>
+              <div class="discharge-row">
+                <label for="discharge-selection">Beheerscenario</label>
+                <select id="discharge-selection" name="selected"></select>
+              </div>
+            </div>
+            <button type="button" id="discharge-new-distribution">Leeg beheerbestand maken…</button>
+            <div id="discharge-legacy-season" class="discharge-row">
               <label for="discharge-season">Seizoen</label>
               <select id="discharge-season" name="season">
                 <option value="">Geen seizoensregels</option>
@@ -300,12 +320,12 @@
                 <option value="winter">Winter</option>
               </select>
             </div>
-            <div class="discharge-file">
+            <div id="discharge-legacy-rules" class="discharge-file">
               <label for="discharge-rules">Eigen verdeelpunten</label>
               <input id="discharge-rules" name="rules" type="text" placeholder="Regels uit de basisrun" />
               <button type="button" data-discharge-choose="rules">Kiezen…</button>
             </div>
-            <div class="discharge-file">
+            <div id="discharge-legacy-classes" class="discharge-file">
               <label for="discharge-classes">Eigen inlaten en doorlaten</label>
               <input id="discharge-classes" name="classes" type="text" placeholder="Classificaties uit de basisrun" />
               <button type="button" data-discharge-choose="classes">Kiezen…</button>

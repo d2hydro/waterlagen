@@ -1,5 +1,6 @@
 """Maak een QGIS-project met de PyQGIS-installatie op de werkplek."""
 
+import json
 import os
 import re
 import shutil
@@ -8,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 import zlib
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from xml.etree import ElementTree
 from zipfile import BadZipFile, ZipFile
@@ -146,14 +147,125 @@ def create_qgis_project(area: Path) -> Path:
 
 
 def create_discharge_project(area: Path) -> Path:
-    """Schrijf de stationaire afvoerkaart en haar controlelagen als QGIS-project."""
-    return _create_project(area, "_discharge_project_writer.py")
+    """Schrijf naast de berekening het project voor één afvoerscenario."""
+    metadata = area.with_name("scenario.json")
+    origin = None
+    if metadata.is_file():
+        source = json.loads(metadata.read_text(encoding="utf-8-sig")).get(
+            "waterverdeling_bron"
+        )
+        if source and Path(source).is_file():
+            origin = Path(source)
+    return create_discharge_overview(
+        [area], area.with_suffix(".qgz"), distribution=origin
+    )
+
+
+def create_discharge_overview(
+    scenario_areas: Sequence[Path],
+    project: Path,
+    *,
+    distribution: Path | None = None,
+    closed_areas: Path | None = None,
+    open_areas: Path | None = None,
+    attribution: str | None = None,
+    map_base: Path | None = None,
+) -> Path:
+    """Schrijf een QGIS-project met één of meer opgeslagen afvoerscenario’s."""
+    from tools.runscript_maken.discharge_project_data import (
+        comparison_data,
+        native_selection,
+        overview_data,
+    )
+    from waterlagen.afwateringseenheden.management_input import FUNCTIONS
+
+    project = project.resolve()
+    data = (
+        overview_data(scenario_areas)
+        if map_base is None
+        else comparison_data(scenario_areas, map_base)
+    )
+    data["title"] = project.stem
+    data["native_selection"] = native_selection(data, closed_areas)
+    data.pop("goals", None)
+    for scenario in data["scenarios"]:
+        scenario.pop("parents", None)
+        scenario.pop("hectares", None)
+    data["functions"] = sorted(FUNCTIONS)
+    for scenario in data["scenarios"]:
+        scenario["attribution"] = attribution
+    for name, path in (
+        ("distribution", distribution),
+        ("closed", closed_areas),
+        ("opened", open_areas),
+    ):
+        data[name] = str(path.resolve(strict=True)) if path is not None else None
+    # Reserve one source directory per project edition. Its name is independent
+    # of the QGZ name, so Save As or a rename keeps the same relative source.
+    source_dir = Path(tempfile.mkdtemp(prefix="kaartlagen-", dir=project.parent))
+    layer_source = source_dir / "kaartlagen.gpkg"
+
+    def verify_layer_source(candidate: Path, _area: Path) -> None:
+        if layer_source.is_file() and not _uses_layer_source(candidate, layer_source):
+            raise ValueError(
+                "De verwijzing naar het GeoPackage met kaartlagen ontbreekt."
+            )
+
+    try:
+        with tempfile.TemporaryDirectory(prefix="waterlagen-qgis-") as directory:
+            config = Path(directory) / "overzicht.json"
+            config.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+            env = {
+                "WATERLAGEN_QGIS_OVERVIEW": str(config),
+                "WATERLAGEN_QGIS_WRITER_DIR": str(Path(__file__).resolve().parent),
+                "WATERLAGEN_QGIS_LAYERS": str(layer_source),
+                "PYTHONDONTWRITEBYTECODE": "1",
+            }
+            return _create_project(
+                scenario_areas[0].resolve(),
+                "_discharge_project_writer.py",
+                verify_layer_source,
+                project=project,
+                extra_env=env,
+            )
+    finally:
+        # If publication was interrupted, only keep a source actually used by
+        # the published project. Another generation reserves a different path.
+        if not layer_source.is_file() or not _uses_layer_source(project, layer_source):
+            for suffix in ("", "-wal", "-shm", "-journal"):
+                layer_source.with_name(layer_source.name + suffix).unlink(
+                    missing_ok=True
+                )
+            source_dir.rmdir()
+
+
+def _uses_layer_source(project: Path, layer_source: Path) -> bool:
+    if not project.is_file():
+        return False
+    try:
+        with ZipFile(project) as archive:
+            definition = next(
+                name for name in archive.namelist() if name.endswith(".qgs")
+            )
+            root = ElementTree.fromstring(archive.read(definition))
+    except (OSError, BadZipFile, StopIteration, ElementTree.ParseError):
+        return False
+    expected = layer_source.relative_to(project.parent).as_posix()
+    return any(
+        (source.text or "").partition("|")[0].removeprefix("./") == expected
+        for source in root.findall("./projectlayers/maplayer/datasource")
+    )
 
 
 def _create_project(
-    area: Path, writer: str, verify: Callable[[Path, Path], None] | None = None
+    area: Path,
+    writer: str,
+    verify: Callable[[Path, Path], None] | None = None,
+    *,
+    project: Path | None = None,
+    extra_env: dict[str, str] | None = None,
 ) -> Path:
-    project = area.with_suffix(".qgz")
+    project = project or area.with_suffix(".qgz")
     if project.exists() or project.is_symlink():
         raise FileExistsError(f"Het QGIS-project bestaat al: {project.name}")
 
@@ -170,11 +282,13 @@ def _create_project(
     ):
         env.pop(variable, None)
     env.update(QT_QPA_PLATFORM="offscreen", PYTHONUTF8="1")
+    if extra_env:
+        env.update(extra_env)
     command = _qgis_command(env)
     script = Path(__file__).with_name(writer).read_bytes()
     # The temporary file must sit beside the result for QGIS relative paths.
     fd, filename = tempfile.mkstemp(
-        suffix=".qgz", prefix=".waterlagen-", dir=area.parent
+        suffix=".qgz", prefix=".waterlagen-", dir=project.parent
     )
     os.close(fd)
     temporary = Path(filename)
@@ -182,7 +296,7 @@ def _create_project(
         temporary.unlink()
         env["WATERLAGEN_QGIS_AREA"] = str(area)
         env["WATERLAGEN_QGIS_PROJECT"] = str(temporary)
-        _run_qgis(command, env, area.parent, script)
+        _run_qgis(command, env, project.parent, script)
         if not temporary.is_file():
             raise RuntimeError("PyQGIS leverde geen projectbestand op.")
         try:

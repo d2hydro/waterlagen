@@ -1,0 +1,1582 @@
+"""Read and prepare map details from completed discharge output."""
+
+import json
+import re
+import sqlite3
+from collections import defaultdict
+from contextlib import closing
+from decimal import Decimal
+from pathlib import Path
+
+from qgis.PyQt.QtCore import QMetaType
+from qgis.core import (
+    Qgis,
+    QgsExpression,
+    QgsFeature,
+    QgsField,
+    QgsFields,
+    QgsGeometry,
+    QgsLineSymbol,
+    QgsMarkerSymbol,
+    QgsProperty,
+    QgsRuleBasedRenderer,
+    QgsSingleSymbolRenderer,
+    QgsSymbolLayer,
+    QgsVariantUtils,
+    QgsVectorFileWriter,
+    QgsVectorLayer,
+)
+
+from _discharge_project_findings import (
+    audit_for_scenario,
+    same_location,
+    source_check,
+    source_message,
+    unresolved_reason,
+)
+from _discharge_project_styles import (
+    style_feature_details,
+    style_issue_points,
+    style_point,
+)
+
+
+def load(path, table, title=None):
+    """Read an optional GeoPackage layer, including attribute tables."""
+    if path is None or not path.is_file():
+        return None
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        exists = db.execute(
+            "SELECT 1 FROM gpkg_contents WHERE table_name = ?", (table,)
+        ).fetchone()
+    if exists is None:
+        return None
+    layer = QgsVectorLayer(
+        f"{path.resolve().as_posix()}|layername={table}", title or table, "ogr"
+    )
+    if not layer.isValid():
+        raise ValueError(f"Kan laag {table} niet openen in {path.name}.")
+    return layer
+
+
+def values(feature):
+    return {
+        field.name(): None if QgsVariantUtils.isNull(value) else value
+        for field, value in zip(feature.fields(), feature.attributes(), strict=True)
+    }
+
+
+def records(layer):
+    if layer is not None:
+        for feature in layer.getFeatures():
+            yield values(feature), feature.geometry()
+
+
+def _to_point(geometry):
+    if geometry.isEmpty():
+        return geometry
+    if geometry.type() == Qgis.GeometryType.Point:
+        return QgsGeometry.fromPointXY(geometry.asPoint())
+    return geometry.pointOnSurface()
+
+
+def write_layer(project, path, table, title, crs, features, shape, fields):
+    """Store generated map features in the given GeoPackage."""
+    columns = QgsFields()
+    for name in fields:
+        datatype = fields[name] if isinstance(fields, dict) else QMetaType.Type.QString
+        columns.append(QgsField(name, datatype))
+    opts = QgsVectorFileWriter.SaveVectorOptions()
+    opts.driverName = "GPKG"
+    opts.layerName = table
+    if path.is_file() and path.stat().st_size:
+        opts.actionOnExistingFile = QgsVectorFileWriter.CreateOrOverwriteLayer
+    writer = QgsVectorFileWriter.create(
+        str(path), columns, shape, crs, project.transformContext(), opts
+    )
+    try:
+        if writer.hasError() != QgsVectorFileWriter.NoError:
+            raise OSError(writer.errorMessage())
+        for data, geometry in features:
+            feature = QgsFeature(columns)
+            if shape == Qgis.WkbType.Point:
+                geometry = _to_point(geometry)
+            feature.setGeometry(geometry)
+            feature.setAttributes([data.get(name) for name in fields])
+            if not writer.addFeature(feature):
+                raise OSError(writer.lastError())
+    finally:
+        del writer
+    layer = load(path, table, title)
+    layer.setReadOnly(True)
+    return layer
+
+
+def _source_value(text):
+    text = "" if text is None else str(text).strip()
+    match = re.fullmatch(r"(?i)(max\.?\s*)?([-+]?\d+(?:[,.]\d+)?)\s*(%|m[³3]/s)?", text)
+    if not match:
+        return None, None, "ontbreekt" if not text else "onbekend"
+    maximum, number, unit = match.groups()
+    return (
+        float(number.replace(",", ".")),
+        "%" if unit == "%" else "m³/s",
+        ("maximum" if maximum else "opgegeven"),
+    )
+
+
+def _latest_snapshot(scenario):
+    source = scenario.get("snapshot")
+    return (
+        Path(source)
+        if source
+        else Path(scenario["area"]).with_name("waterverdeling.gpkg")
+    )
+
+
+def _management_metadata(path):
+    if not path.is_file():
+        return {}
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        if not db.execute(
+            "SELECT 1 FROM sqlite_master WHERE name = 'gpkg_metadata'"
+        ).fetchone():
+            return {}
+        record = db.execute(
+            "SELECT metadata FROM gpkg_metadata WHERE md_standard_uri = ?",
+            ("https://waterlagen.nl/geopackage/beheer-metadata",),
+        ).fetchone()
+    return json.loads(record[0]) if record else {}
+
+
+def _legacy_rules(scenario):
+    codes = {scenario["code"], scenario["input_code"], scenario["name"]}
+    package = _latest_snapshot(scenario)
+    ids = {
+        row["scenarioid"]
+        for row, _ in records(load(package, "scenario"))
+        if row.get("code") in codes and row.get("scenarioid")
+    }
+    by_point = {}
+    for row, _ in records(load(package, "verdeelregel")):
+        point = row.get("verdeelpuntid")
+        if point and row.get("scenarioid") in ids:
+            by_point[point] = row
+    return by_point
+
+
+def _external_codes(scenario):
+    package = _latest_snapshot(scenario)
+    rules = _legacy_rules(scenario)
+    disabled = {
+        str(row.get("code"))
+        for row, _ in records(load(package, "verdeelpunt"))
+        if row.get("bronrol") == "externe bron"
+        and rules.get(row.get("verdeelpuntid"), {}).get("toestand") == "dicht"
+    }
+    bit = scenario["input_code"]
+    metadata = _management_metadata(package)
+    for row, _ in records(load(package, "inlaten_doorlaten")):
+        details = metadata.get("punten", {}).get(row.get("code"), {})
+        override = details.get("overrides", {}).get(bit, {})
+        role = str(
+            override.get("functie")
+            or row.get(f"{bit}_functie")
+            or row.get("functie")
+            or ""
+        ).casefold()
+        state = str(override.get("status") or row.get(f"{bit}_status") or "").casefold()
+        if role in {"externe aanvoer", "externe bron"} and state in {
+            "dicht",
+            "uitgeschakeld",
+        }:
+            disabled.add(str(row["code"]))
+    return disabled
+
+
+def disabled_codes(scenarios):
+    """Omit external sources explicitly disabled in every displayed scenario."""
+    return set.intersection(*(_external_codes(scenario) for scenario in scenarios))
+
+
+def _source_rows(scenario):
+    archive = _latest_snapshot(scenario)
+    simple = load(archive, "inlaten_doorlaten")
+    key = scenario["input_code"]
+    if simple is not None:
+        metadata = _management_metadata(archive)
+        used_by_group = {
+            detail.get("code")
+            for group in metadata.get("aansluitingen", {}).values()
+            for detail in group.values()
+            if detail.get("code")
+        }
+        for row, geometry in records(simple):
+            if key not in row:
+                continue
+            code = row.get("code")
+            if code in used_by_group and row[key] is None:
+                continue
+            details = metadata.get("punten", {}).get(code, {})
+            override = details.get("overrides", {}).get(key, {})
+            if override.get("waarde") != row[key]:
+                override = {}
+            unit = (
+                override.get("eenheid")
+                or row.get(f"{key}_eenheid")
+                or row.get("eenheid")
+            )
+            role = (
+                override.get("functie")
+                or row.get(f"{key}_functie")
+                or row.get("functie")
+            )
+            unit = "m³/s" if unit in {"m3/s", "m³/s"} else unit
+            state = (
+                row.get(f"{key}_status")
+                or override.get("status")
+                or ("ontbreekt" if row[key] is None else "opgegeven")
+            )
+            detail = row.get("opmerkingen")
+            yield (
+                {
+                    "code": row.get("code"),
+                    "waterloop": row.get("waterloop"),
+                    "functie": role,
+                    "waarde": row[key],
+                    "eenheid": unit,
+                    "bronstatus": state,
+                    "stand": state,
+                    "toelichting": detail,
+                    "controleopmerking": details.get("controleopmerking"),
+                    "bronkolom": key,
+                },
+                geometry,
+                None,
+                None,  # Source notes are not calculation warnings.
+            )
+        return
+
+    rules = _legacy_rules(scenario)
+    code_set = {scenario["name"], key, scenario["code"]}
+    agreement = {
+        (row.get("bronpuntid"), row.get("code")): row
+        for row, _ in records(load(archive, "afsprakencontrole"))
+        if row.get("scenario") in code_set
+    }
+    point_meta = {
+        row["verdeelpuntid"]: row
+        for row, _ in records(load(archive, "verdeelpunt"))
+        if row.get("verdeelpuntid")
+    }
+    for source, _ in records(load(archive, "broncontrole_chris")):
+        if source.get("scenario") not in code_set:
+            continue
+        attributes = json.loads(source.get("bronattributen") or "{}")
+        value, unit, state = _source_value(source.get("bronwaarde"))
+        if source.get("status") == "leeg":
+            continue
+        point = source.get("verdeelpuntid")
+        meta = point_meta.get(point, {})
+        rule = rules.get(point, {})
+        linked = agreement.get((point, source.get("code")), {})
+        if linked.get("status") == "gekoppeld":
+            # Use the season column as provenance even when the effective rule differs.
+            changed = rule.get("percentage") if unit == "%" else rule.get("debiet")
+        else:
+            changed = None
+        if changed != value and changed is not None:
+            effective = f"Rekeninvoer wijkt af: {changed:g} {unit}".replace(".", ",")
+        else:
+            effective = None
+        notes = [
+            attributes.get("OPMERKING"),
+            meta.get("toelichting"),
+            effective,
+            linked.get("reden") or source.get("reden"),
+        ]
+        role = meta.get("bronrol") or attributes.get("FUNCTIE")
+        if rule.get("toestand") == "dicht":
+            state = "dicht"
+        elif linked.get("status") == "vervangen":
+            state = "niet gebruikt"
+        yield (
+            {
+                "code": source.get("code"),
+                "waterloop": attributes.get("WATERLOOP"),
+                "functie": role,
+                "waarde": value,
+                "eenheid": unit,
+                "bronstatus": linked.get("status") or source.get("status"),
+                "stand": state,
+                "passages": linked.get("passages"),
+                "bronkolom": linked.get("bronkolom") or attributes.get("bronkolom"),
+                "toelichting": " · ".join(
+                    dict.fromkeys(str(note) for note in notes if note)
+                ),
+            },
+            QgsGeometry.fromWkt(source.get("brongeometrie_wkt") or ""),
+            point,
+            (
+                linked.get("reden")
+                if linked.get("status") == "te beoordelen"
+                else source.get("reden")
+            ),
+        )
+
+
+def _merge_issues(features):
+    """Remove identical findings while preserving separate issues at a shared location."""
+    groups = defaultdict(list)
+    for feature, geometry in features:
+        if not geometry.isEmpty():
+            point = _to_point(geometry)
+            groups[bytes(point.asWkb()), feature["soort"], feature["reden"]].append(
+                (feature, point)
+            )
+    merged = []
+    for records_at_point in groups.values():
+        first, geometry = records_at_point[0]
+        rows = [
+            dict(values)
+            for values in dict.fromkeys(
+                tuple(sorted(record.items())) for record, _ in records_at_point
+            )
+        ]
+        if len(rows) == 1:
+            merged.append((first, geometry))
+            continue
+        row = dict(first)
+        for field in ("code", "hoeveelheid", "passages", "bronkolom", "controlevraag"):
+            row[field] = (
+                " / ".join(dict.fromkeys(str(r[field]) for r in rows if r.get(field)))
+                or None
+            )
+        row["bronmelding"] = " | ".join(
+            " · ".join(
+                str(v)
+                for v in (
+                    r.get("code"),
+                    r.get("hoeveelheid"),
+                    r.get("bronmelding") or r["reden"],
+                )
+                if v
+            )
+            for r in rows
+        )
+        merged.append((row, geometry))
+    return merged
+
+
+def _row_links(control):
+    points = defaultdict(list)
+    codes = defaultdict(list)
+    for row, point in records(load(control, "koppelingen_waterverdeling")):
+        row["_location"] = point
+        points[row.get("verdeelpuntid")].append(row)
+        codes[row.get("code")].append(row)
+    return points, codes
+
+
+def _number(value, digits=3):
+    return format(value, f",.{digits}f").translate(str.maketrans(",.", ".,"))
+
+
+_SUPPLY_TIP = """
+<b>[% "code" %]</b> · [% "scenario" %]
+<br>Waterloop [% coalesce(nullif("waterloop", ''), 'onbekend') %]
+<br>Opgave [% CASE WHEN "waarde" IS NULL THEN 'niet opgegeven'
+    ELSE concat(format_number("waarde", 3, 'nl'), ' ', "eenheid") END %]
+    [% if("stand" IN ('ontbreekt', 'opgegeven'), '', ' · ' || "stand") %]
+[% if("q_doorvoer_m3s" IS NULL, '',
+    '<br>Doorvoer ' || format_number("q_doorvoer_m3s", 3, 'nl') || ' m³/s') %]
+[% if("q_uitwisseling_m3s" IS NULL, '',
+    '<br>Externe aanvoer ' || format_number("q_uitwisseling_m3s", 3, 'nl') || ' m³/s') %]
+[% if("q_berekend_m3s" IS NULL,
+    concat('<br>Berekend debiet · ', lower("debietstatus"), ' · ', "debietreden"),
+    '<br>Herkomst ' || "debietbron") %]
+<br>Koppeling [% "koppelstatus" %][% ' · ' || "passages" %]
+[% '<br>' || nullif("toelichting", '') %]
+"""
+
+
+def supply_layers(project, attached, prefix, scenario, crs, excluded, report=None):
+    """Prepare a shared point layer for the scenario input and results."""
+    area = Path(scenario["area"])
+    control = area.with_name("controle.gpkg")
+    linked, by_code = _row_links(control)
+    loops = {
+        row["segment_id"]: row["lusgroep"]
+        for row, _ in records(load(control, "lussen"))
+    }
+    group_points = {
+        relation.get(field)
+        for relation, _ in records(load(control, "verdeelrelaties"))
+        if relation.get("verdeelgroepid")
+        for field in ("vanverdeelpuntid", "naarverdeelpuntid")
+        if relation.get(field)
+    }
+    fields = dict.fromkeys(
+        (
+            "code",
+            "waterloop",
+            "scenario",
+            "functie",
+            "eenheid",
+            "stand",
+            "koppelstatus",
+            "passages",
+            "bronkolom",
+            "toelichting",
+            "soort_debiet",
+            "debietstatus",
+            "debietreden",
+            "debietbron",
+        ),
+        QMetaType.Type.QString,
+    )
+    fields.update(
+        dict.fromkeys(
+            ("waarde", "q_berekend_m3s", "q_doorvoer_m3s", "q_uitwisseling_m3s"),
+            QMetaType.Type.Double,
+        )
+    )
+    saved = defaultdict(list)
+    for result, _ in records(load(control, "verdeelpunten")):
+        saved[result.get("kunstwerkcode")].append(result)
+    branches = defaultdict(list)
+    for result, _ in records(load(control, "verdeeltakken")):
+        branches[result.get("kunstwerkcode")].append(result)
+
+    archived = audit_for_scenario(report or {}, scenario)
+    classifications = defaultdict(list)
+    for record, point_geom in records(load(control, "kunstwerkclassificaties")):
+        classifications[record.get("kunstwerkcode")].append((record, point_geom))
+    source_rows = list(_source_rows(scenario))
+    counts = defaultdict(int)
+    for source, geometry, _, _ in source_rows:
+        if not geometry.isEmpty():
+            counts[source["code"]] += 1
+    sources, issues = [], []
+    for source, geometry, point, finding in source_rows:
+        code = source["code"]
+        if geometry.isEmpty() or code in excluded:
+            continue
+        candidates = linked.get(point, ()) if point else by_code.get(code, ())
+        if not point and counts[code] > 1:
+            candidates = [
+                link
+                for link in candidates
+                if same_location(geometry, link["_location"])
+            ]
+        if (
+            source["waarde"] is None
+            and candidates
+            and all(link.get("verdeelpuntid") in group_points for link in candidates)
+        ):
+            continue
+        row = dict(source)
+        row["scenario"] = scenario["name"]
+        if candidates:
+            reasons = [link["reden"] for link in candidates if link.get("reden")]
+            if reasons:
+                finding = " · ".join(dict.fromkeys(reasons))
+            matched = [
+                f"{link['segment_id']} → {link['naar_segment']}"
+                for link in candidates
+                if link.get("segment_id") is not None
+                and link.get("naar_segment") is not None
+            ]
+            if not matched:
+                matched = [
+                    f"Begin van segment {link['segment_id']}"
+                    for link in candidates
+                    if link.get("aansluiting") == "begin"
+                    and link.get("segment_id") is not None
+                ]
+            if matched:
+                row["passages"] = " · ".join(dict.fromkeys(matched))
+            row["koppelstatus"] = next(
+                (
+                    link["koppelstatus"]
+                    for link in candidates
+                    if link.get("koppelstatus")
+                ),
+                "gekoppeld" if matched else "te beoordelen",
+            )
+        else:
+            row["koppelstatus"] = (
+                row["bronstatus"]
+                if row["bronstatus"] in {"gekoppeld", "te beoordelen"}
+                else "geen regel"
+                if row["stand"] == "ontbreekt"
+                else "niet gekoppeld"
+            )
+        unique_code = bool(code) and counts[code] == 1
+        through, external, origin = (
+            _point_delivery(
+                candidates,
+                saved.get(code, ()) if unique_code else (),
+                branches.get(code, ()) if unique_code else (),
+            )
+            if point or unique_code
+            else (None, None, None)
+        )
+        _set_point_delivery(row, through, external, origin, candidates, loops)
+
+        needs_check = (
+            row["koppelstatus"] in {"te beoordelen", "onbekend"}
+            or row["bronstatus"] in {"te beoordelen", "onbekend"}
+            or (row["koppelstatus"] == "niet gekoppeld" and row["waarde"] is not None)
+        )
+        advisory = source.get("controleopmerking")
+        if needs_check or advisory:
+            finding = (
+                unresolved_reason(
+                    row,
+                    geometry,
+                    finding,
+                    classifications[code],
+                    archived.get(code, ()),
+                )
+                if needs_check
+                else advisory
+            )
+            kind, question = source_check(finding, row)
+            reason = source_message(finding, kind)
+            if (
+                not any(link.get("segment_id") is not None for link in candidates)
+                and row["debietstatus"] == "Onbekend"
+            ):
+                row["debietreden"] = reason
+            amount = None
+            if row["waarde"] is not None and row["eenheid"]:
+                amount = f"{_number(row['waarde'])} {row['eenheid']}"
+            issues.append(
+                (
+                    {
+                        "code": row["code"],
+                        "soort": kind,
+                        "reden": reason,
+                        "bronmelding": finding,
+                        "controlevraag": question,
+                        "hoeveelheid": amount,
+                        "passages": row.get("passages"),
+                        "bronkolom": row.get("bronkolom"),
+                    },
+                    geometry,
+                )
+            )
+        sources.append((row, geometry))
+
+    if not sources:
+        return [], _merge_issues(issues)
+    table = f"{prefix}_kunstwerkdebieten"
+    discharge_layer = write_layer(
+        project,
+        attached,
+        table,
+        "Aanvoer en doorvoer bij opgegeven punten (m³/s)",
+        crs,
+        sources,
+        Qgis.WkbType.Point,
+        fields,
+    )
+    source_layer = discharge_layer.clone()
+    source_layer.setName("Opgegeven debieten en percentages")
+    _style_supply_points(discharge_layer, source_layer)
+    return [
+        ("kunstwerkdebieten", discharge_layer),
+        ("opgaven", source_layer),
+    ], _merge_issues(issues)
+
+
+def _set_point_delivery(row, through, external, origin, links, loops):
+    if row["stand"] == "niet gebruikt":
+        row["debietstatus"] = "Niet van toepassing"
+        row["debietreden"] = "De opgave is in dit scenario niet gebruikt."
+        return
+    if through is not None or external is not None:
+        row["q_doorvoer_m3s"] = through
+        row["q_uitwisseling_m3s"] = external
+        row["q_berekend_m3s"] = through if through is not None else external
+        row["soort_debiet"] = "Doorvoer" if through is not None else "Externe aanvoer"
+        row["debietstatus"] = "Berekend"
+        row["debietbron"] = origin
+        return
+    if row["waarde"] is None and row["stand"] == "ontbreekt" and not links:
+        row["debietstatus"] = "Geen opgave"
+        row["debietreden"] = "Voor dit scenario is geen debiet of percentage opgegeven."
+        return
+    row["debietstatus"] = "Onbekend"
+    if len(links) > 1:
+        row["debietreden"] = (
+            f"Dit punt heeft {len(links)} koppelingen. Er is geen totaal debiet voor het punt opgeslagen."
+        )
+    elif row["koppelstatus"] in {"gekoppeld", "gelijke verdeling aangenomen"}:
+        if len(links) == 1:
+            source, target = links[0].get("segment_id"), links[0].get("naar_segment")
+            group = loops.get(source)
+            if group is not None and group == loops.get(target):
+                row["debietreden"] = (
+                    f"De verbinding {source} → {target} ligt binnen lus {group}. "
+                    "De berekening geeft geen eenduidige doorvoer voor deze tak."
+                )
+                return
+        location = row.get("passages") or "het waternetwerk"
+        row["debietreden"] = (
+            f"{row['code']} is gekoppeld aan {location}. "
+            "In deze run ontbreekt een afzonderlijke debietwaarde voor dit punt."
+        )
+    else:
+        row["debietreden"] = "De berekening bevat geen resultaat bij deze koppeling."
+
+
+def _point_delivery(links, saved, branches):
+    """Return stored throughflow, external supply and their source."""
+    if len(links) > 1:
+        return None, None, None
+    if links:
+        link = links[0]
+        through = link.get("q_kunstwerk_m3s")
+        external = link.get("q_aanvoer_extern_m3s")
+        if through is not None or external is not None:
+            return through, external, "Koppelingen waterverdeling"
+        passage = link.get("segment_id"), link.get("naar_segment")
+        if link.get("aansluiting") == "passage" and None not in passage:
+            matched = [
+                branch.get("q_berekend_m3s")
+                for branch in branches
+                if (branch.get("van_segment"), branch.get("naar_segment")) == passage
+            ]
+            if len(matched) == 1 and matched[0] is not None:
+                return matched[0], None, "Berekende verdeeltak"
+            saved = [
+                row
+                for row in saved
+                if (row.get("van_segment"), row.get("naar_segment")) == passage
+            ]
+        elif saved:
+            saved = [
+                row for row in saved if row.get("punt_id") == link.get("verdeelpuntid")
+            ]
+    if len(saved) == 1 and saved[0].get("q_kunstwerk_m3s") is not None:
+        result = saved[0]
+        flow = result["q_kunstwerk_m3s"]
+        reason = str(result.get("reden") or "").casefold()
+        if reason.startswith(
+            (
+                "bron van buiten het netwerk",
+                "inname uit rijkswater",
+                "inlaat uit rijkswater",
+            )
+        ):
+            return None, flow, "Berekend verdeelpunt"
+        return flow, None, "Berekend verdeelpunt"
+    return None, None, None
+
+
+def _style_supply_points(discharge, source):
+    circle = QgsMarkerSymbol.createSimple(
+        {
+            "name": "circle",
+            "color": "0,0,0,0",
+            "outline_color": "#007769",
+            "outline_width": "0.55",
+            "size": "6.4",
+        }
+    )
+    circle.symbolLayer(0).setDataDefinedProperty(
+        QgsSymbolLayer.PropertyStrokeColor,
+        QgsProperty.fromExpression(
+            """if("q_berekend_m3s" IS NULL, '0,0,0,0', '0,119,105,255')"""
+        ),
+    )
+    circle.setDataDefinedSize(
+        QgsProperty.fromExpression("scale_linear(@map_scale, 26000, 250000, 6.4, 3.2)")
+    )
+    circle.symbolLayer(0).setDataDefinedProperty(
+        QgsSymbolLayer.PropertyStrokeWidth,
+        QgsProperty.fromExpression(
+            "scale_linear(@map_scale, 26000, 250000, 0.55, 0.28)"
+        ),
+    )
+    discharge.setRenderer(QgsSingleSymbolRenderer(circle))
+    style_feature_details(
+        discharge,
+        """if("q_berekend_m3s" IS NOT NULL,
+            concat("code" || ' · ', format_number("q_berekend_m3s", 3, 'nl'), ' m³/s'),
+            NULL)""",
+        _SUPPLY_TIP,
+    )
+    diamond = QgsMarkerSymbol.createSimple(
+        {
+            "name": "diamond",
+            "color": "#703388",
+            "outline_color": "white",
+            "outline_width": "0.55",
+            "size": "3.8",
+        }
+    )
+    # When source points are shown on their own, include every supplied location.
+    show_source = f""""q_berekend_m3s" IS NULL OR NOT coalesce(is_layer_visible('{discharge.id()}'), false)"""
+    for prop, color in (
+        (QgsSymbolLayer.PropertyFillColor, "112,51,136,255"),
+        (QgsSymbolLayer.PropertyStrokeColor, "255,255,255,255"),
+    ):
+        diamond.symbolLayer(0).setDataDefinedProperty(
+            prop,
+            QgsProperty.fromExpression(
+                f"""if(({show_source}), '{color}', '0,0,0,0')"""
+            ),
+        )
+    source.setRenderer(QgsSingleSymbolRenderer(diamond))
+    style_feature_details(
+        source,
+        f"""if(({show_source}) AND "waarde" IS NOT NULL,
+            concat("code" || ' · ', format_number("waarde", 3, 'nl'), ' ', "eenheid"),
+            NULL)""",
+        _SUPPLY_TIP,
+    )
+    for layer in (discharge, source):
+        layer.setDisplayExpression('"code"')
+        for field, alias in (
+            ("waarde", "Opgegeven debiet of percentage"),
+            ("koppelstatus", "Koppelstatus"),
+            ("q_doorvoer_m3s", "Doorvoer (m³/s)"),
+            ("q_uitwisseling_m3s", "Externe aanvoer (m³/s)"),
+            ("q_berekend_m3s", "Berekend debiet (m³/s)"),
+            ("debietstatus", "Resultaatstatus"),
+            ("debietreden", "Toelichting op resultaatstatus"),
+            ("debietbron", "Herkomst berekend debiet"),
+        ):
+            layer.setFieldAlias(layer.fields().indexFromName(field), alias)
+
+
+_ISSUE_FIELDS = (
+    "code",
+    "soort",
+    "reden",
+    "controlevraag",
+    "hoeveelheid",
+    "passages",
+    "bronkolom",
+    "bronmelding",
+)
+
+
+def _control_amount(value, *, uncertain=False):
+    if value is None or (value == 0 and uncertain):
+        return "debiet onbekend"
+    if 0 < abs(value) < 0.001:
+        # Keep small positive flows visible, including the dry-summer results.
+        number = format(Decimal(format(value, ".3g")), "f").replace(".", ",")
+    else:
+        number = _number(value)
+    return f"{'minstens ' if uncertain else ''}{number} m³/s"
+
+
+def _notice_targets(notice):
+    match = re.match(
+        r"Segment -?\d+ → ([-\d, ]+), aanvoer ", str(notice.get("melding") or "")
+    )
+    return match.group(1) if match else None
+
+
+def _managed_outlet_passages(relations, point_links, classifications):
+    """Koppel de geregelde groepsuitgangen aan hun fysieke passages in dit scenario."""
+    outlets = {
+        row["naarverdeelpuntid"]
+        for row, _ in relations
+        if row.get("verdeelgroepid")
+        and row.get("naarverdeelpuntid")
+        and row.get("verdeelregelid")
+        and row.get("toestand") in {"open", "begrensd", "dicht"}
+    }
+    receiving_segments = defaultdict(set)
+    for link, _ in point_links:
+        if (
+            link.get("verdeelpuntid") in outlets
+            and link.get("aansluiting") == "begin"
+            and link.get("code")
+            and link.get("segment_id") is not None
+        ):
+            receiving_segments[link["code"]].add(link["segment_id"])
+
+    managed = defaultdict(set)
+    for row, _ in classifications:
+        code = row.get("kunstwerkcode")
+        if code in receiving_segments and row.get("koppelstatus") == "gekoppeld":
+            for start, end in json.loads(row.get("passages") or "[]"):
+                if end in receiving_segments[code]:
+                    managed[code, start].add(end)
+    return managed
+
+
+def _inlets_without_setting(rows, scenario, blocked, base_blocked):
+    """Vind gekoppelde inlaten zonder opgave waarvan alle passages nog dicht zijn."""
+    if not rows or "input_code" not in scenario:
+        return {}
+    settings = defaultdict(list)
+    for source, _, _, _ in _source_rows(scenario):
+        settings[source["code"]].append(source)
+    inlets = {}
+    for row, _ in rows:
+        code = row.get("kunstwerkcode")
+        sources = settings.get(code, [])
+        if (
+            row.get("classificatie") != "Inlaat"
+            or row.get("koppelstatus") != "gekoppeld"
+            or len(sources) != 1
+            or sources[0]["stand"] != "ontbreekt"
+        ):
+            continue
+        passages = json.loads(row.get("passages") or "[]")
+        if passages and all(
+            end in blocked.get(start, ()) and end in base_blocked.get(start, ())
+            for start, end in passages
+        ):
+            structure = str(row.get("kunstwerktype") or "").casefold()
+            label = "dit gemaal" if structure.startswith("gemaal") else "dit kunstwerk"
+            for start, _ in passages:
+                inlets[code, start] = label
+    return inlets
+
+
+def _result_issue(
+    row, status, *, blocked=(), base_blocked=(), inlet=None, link=None, notice=None
+):
+    reason = str(row.get("reden") or "")
+    lower = reason.casefold()
+    segment = row.get("segment_id")
+    if status == "bestemming_onbekend":
+        return (
+            "Bestemming onbekend",
+            f"Bij eindsegment {segment} ontbreekt een uitlaat.",
+            "Controleer op de kaart welke waterloop het water ontvangt. "
+            "Leg de ontbrekende aansluiting of de bevestigde uitlaat vast.",
+        )
+    if status == "lusverdeling_onzeker":
+        notice = notice or {}
+        targets = _notice_targets(notice)
+        if "enige uitgang" in str(notice.get("reden") or ""):
+            outlet = f" naar segment {targets}" if targets else ""
+            return (
+                "Afvoer uit lus onzeker",
+                f"De doorvoer van lus {segment} via de enige open uitgang{outlet} is onzeker.",
+                "Controleer de verdeelregel in de lus en hoeveel water de uitgang kan bereiken.",
+            )
+        exits = f" naar segmenten {targets}" if targets else ""
+        return (
+            "Afvoer uit lus onzeker",
+            f"De verdeling van de afvoer uit lus {segment}{exits} is onbekend.",
+            "Controleer welke uitgang water afvoert en hoeveel van de nettoaanvoer daarheen gaat.",
+        )
+    if "rijkswater" in lower:
+        return (
+            "Bij rijkswater",
+            reason,
+            "Controleer de verbinding met het rijkswater en leg de bestemming vast als de aansluiting is bevestigd.",
+        )
+    if "alle uitgaande passages gesloten" in lower or "alle uitgangen" in lower:
+        if inlet and blocked and set(blocked) == set(base_blocked):
+            exits = (
+                "beide uitgaande waterlopen"
+                if len(blocked) == 2
+                else "alle uitgaande verbindingen"
+            )
+            explanation = (
+                f"De basisrun sluit {exits} bij {inlet} omdat het als inlaat is ingesteld "
+                "en voor dit scenario geen debiet is opgegeven."
+            )
+        elif len(blocked) == 1:
+            (target,) = blocked
+            explanation = f"Op segment {segment} blijft afvoer achter omdat de verbinding naar segment {target} dicht is."
+        elif blocked:
+            targets = ", ".join(map(str, sorted(blocked)))
+            explanation = f"Op segment {segment} blijft afvoer achter omdat de verbindingen naar segmenten {targets} dicht zijn."
+        else:
+            explanation = f"Voor de resterende afvoer op segment {segment} is geen open verbinding vastgelegd."
+        return (
+            "Onverdeelde afvoer op segment",
+            explanation,
+            f"Controleer langs welke route de resterende afvoer van segment {segment} kan wegstromen.",
+        )
+    if "lus zonder open uitgang" in lower:
+        return (
+            "Lus zonder open uitgang",
+            f"Het water kan lus {segment} via geen enkele uitgang verlaten.",
+            "Controleer de stroomrichtingen en de stand van de kunstwerken aan de rand van de lus.",
+        )
+    if lower.startswith("lokale afvoer tussen splitsing en inlaat"):
+        return (
+            "Lokale afvoer vóór inlaat",
+            f"Op segment {segment} blijft lokale afvoer van na de splitsing over.",
+            "Volg de waterloop tussen de splitsing en de inlaat. Controleer waar het lokale overschot heen kan.",
+        )
+    if "vaste inlaatvraag" in lower or "inlaatvraag bereikt" in lower:
+        return (
+            "Onverdeelde afvoer na begrensde inlaat",
+            f"De aanvoer bij segment {segment} is groter dan de opgegeven doorvoer.",
+            "Controleer de inlaatvraag voor dit scenario en volg de route van het overschot bij de inlaat.",
+        )
+    if "inlaat dicht of begrensd" in lower:
+        return (
+            "Inlaat dicht of begrensd",
+            f"Er is bij segment {segment} geen open zijtak gevonden voor het water dat de inlaat niet doorlaat.",
+            "Controleer de opgegeven doorvoer en waar het overschot kan afwateren.",
+        )
+    if "restant na toepassing" in lower:
+        return (
+            "Niet alles verdeeld",
+            f"De ingestelde debietregels wijzen een deel van de aanvoer bij segment {segment} "
+            "aan geen enkele uitgang toe.",
+            "Controleer het ingestelde debiet of maximum van elke uitgang en bepaal welke waterloop het restant hoort te ontvangen.",
+        )
+    return (
+        "Niet alles verdeeld",
+        reason.split(". ", 1)[0].rstrip(".") + "."
+        if reason
+        else f"Bij segment {segment} blijft een deel van de aanvoer onverdeeld.",
+        "Volg de uitgaande passages en controleer de verdeelregels voor dit scenario.",
+    )
+
+
+def _upstream_loops(area, control, loop_notices, uncertain_parents):
+    """Trace recorded uncertain loop exits through downstream lower-bound results."""
+    origins = defaultdict(set)
+    if not loop_notices or not uncertain_parents:
+        return origins
+    debieten = load(area, "debieten")
+    active = load(control, "actieve_passages")
+    if debieten is None or active is None or "status" not in debieten.fields().names():
+        return origins
+    debieten.setSubsetString("\"status\" = 'ondergrens'")
+    partial = {feature["segment_id"] for feature in debieten.getFeatures()}
+    downstream = defaultdict(list)
+    for edge in active.getFeatures():
+        source, target = edge["van_segment"], edge["naar_segment"]
+        if source in partial and target in partial:
+            if target not in uncertain_parents or source in uncertain_parents[target]:
+                downstream[source].append(target)
+    for loop, notice in loop_notices.items():
+        targets = _notice_targets(notice)
+        if not targets:
+            continue
+        for outlet in map(int, targets.split(",")):
+            pending = [outlet] if outlet in partial else []
+            origin = (loop, outlet)
+            while pending:
+                segment = pending.pop()
+                if origin not in origins[segment]:
+                    origins[segment].add(origin)
+                    pending.extend(downstream[segment])
+    return origins
+
+
+def control_layers(project, attached, prefix, scenario, crs, source_issues):
+    """Use spatial findings and budget destinations saved by the calculation."""
+    area = Path(scenario["area"])
+    control = area.with_name("controle.gpkg")
+    items = []
+    notices = list(records(load(control, "meldingen")))
+    unallocated = list(records(load(control, "onverdeelde_afvoer")))
+    destinations = list(records(load(control, "balansposten")))
+    missing_ids = {
+        row["segment_id"]
+        for row, _ in destinations
+        if row.get("segment_id")
+        and row.get("bestemming") in {"bestemming_onbekend", "lusverdeling_onzeker"}
+    }
+    endpoints = {}
+    if missing_ids:
+        debieten = load(area, "debieten")
+        identifiers = ",".join(str(int(segment)) for segment in sorted(missing_ids))
+        debieten.setSubsetString(f'"segment_id" IN ({identifiers})')
+        endpoints = {
+            row["segment_id"]: QgsGeometry.fromPointXY(geometry.asPolyline()[-1])
+            for row, geometry in records(debieten)
+            if geometry.asPolyline()
+        }
+
+    blocked = defaultdict(set)
+    base_blocked = defaultdict(set)
+    for passage, _ in records(load(control, "geblokkeerde_passages")):
+        blocked[passage.get("van_segment")].add(passage["naar_segment"])
+        if passage.get("in_basis"):
+            base_blocked[passage["van_segment"]].add(passage["naar_segment"])
+    classifications = list(records(load(control, "kunstwerkclassificaties")))
+    point_links = list(records(load(control, "koppelingen_waterverdeling")))
+    inlets = _inlets_without_setting(classifications, scenario, blocked, base_blocked)
+    managed_outlets = _managed_outlet_passages(
+        records(load(control, "verdeelrelaties")), point_links, classifications
+    )
+    links = defaultdict(list)
+    for link, _ in point_links:
+        links[link.get("segment_id"), link.get("code")].append(link)
+    loop_notices = {
+        row["segment_id"]: row
+        for row, _ in notices
+        if row.get("reden")
+        in {
+            "Lus met meerdere open uitgangen.",
+            "Interne regel of beschikbare afvoer maakt de doorvoer naar de enige uitgang onzeker.",
+        }
+    }
+    uncertain_remainders = {
+        (row["segment_id"], row.get("q_bekend_m3s"))
+        for row, _ in destinations
+        if row.get("bestemming") in {"onverdeeld", "restant_inlaat"}
+        and row.get("q_onzeker")
+    }
+    issue_points = []
+    for row, geometry in unallocated + destinations:
+        state = row.get("bestemming")
+        if state is not None:
+            geometry = endpoints.get(row.get("segment_id"))
+            if geometry is None or state not in {
+                "bestemming_onbekend",
+                "lusverdeling_onzeker",
+            }:
+                continue
+        if not row.get("reden") and state is None:
+            continue
+        segment = row.get("segment_id")
+        candidates = links.get((segment, row.get("kunstwerkcode")), ())
+        category, reason, question = _result_issue(
+            row,
+            state,
+            blocked=blocked[segment],
+            base_blocked=base_blocked[segment],
+            inlet=inlets.get((row.get("kunstwerkcode"), segment)),
+            link=candidates[0] if len(candidates) == 1 else None,
+            notice=loop_notices.get(segment),
+        )
+        # Een sluiting in het basisnet is geen kaartwaarschuwing over een geregelde groepsuitgang.
+        if (
+            state is None
+            and category == "Onverdeelde afvoer op segment"
+            and blocked[segment]
+            and blocked[segment]
+            <= managed_outlets.get((row.get("kunstwerkcode"), segment), set())
+        ):
+            continue
+        quantity = row.get("q_onverdeeld_m3s", row.get("q_bekend_m3s"))
+        if category == "Onverdeelde afvoer na begrensde inlaat" and not (
+            quantity is not None and quantity > 0
+        ):
+            continue
+        uncertain = bool(row.get("q_onzeker")) or (
+            state is None and (segment, quantity) in uncertain_remainders
+        )
+        amount = _control_amount(quantity, uncertain=uncertain)
+        issue_points.append(
+            (
+                {
+                    "code": row.get("kunstwerkcode") or str(row.get("segment_id", "")),
+                    "soort": category,
+                    "reden": reason,
+                    "hoeveelheid": amount,
+                    "passages": row.get("kandidaattakken")
+                    or (
+                        ", ".join(
+                            f"{segment} → {target}"
+                            for target in sorted(blocked[segment])
+                        )
+                        if category == "Onverdeelde afvoer op segment"
+                        else None
+                    ),
+                    "controlevraag": question,
+                },
+                geometry,
+            )
+        )
+
+    for role, name, features in (
+        (
+            "controle-bron",
+            "Inlaten en lozingen controleren",
+            source_issues,
+        ),
+        (
+            "controle-afvoer",
+            "Onverdeelde afvoer en onbekende bestemming",
+            _merge_issues(issue_points),
+        ),
+    ):
+        if features:
+            layer = write_layer(
+                project,
+                attached,
+                f"{prefix}_{role.replace('-', '_')}",
+                name,
+                crs,
+                features,
+                Qgis.WkbType.Point,
+                _ISSUE_FIELDS,
+            )
+            style_issue_points(layer)
+            items.append((role, layer))
+
+    loops = load(control, "lusafvoer", "Lussen met onzekere stroomroute")
+    if loops is not None:
+        loops.setSubsetString("koppelstatus = 'te beoordelen'")
+        if loops.featureCount():
+            style_point(
+                loops,
+                "hexagon",
+                "#5242ae",
+                6.5,
+                """concat('Lus ', "lusgroep", if("kunstwerkcode" IS NOT NULL AND to_string("kunstwerkcode") <> to_string("lusgroep"), ' · ' || "kunstwerkcode", ''))""",
+                """<b>Lus [% "lusgroep" %]</b><br>[% "reden" %]""",
+            )
+            items.append(("controle-lus", loops))
+
+    uncertain_parents = {}
+    for row, _ in notices:
+        if str(row.get("reden") or "").startswith(
+            "Gedeeltelijk bekende aanvoer bij samenkomst"
+        ):
+            match = re.search(
+                r"Onzekere aanvoer via ([-\d, ]+)\.", str(row.get("melding") or "")
+            )
+            if match:
+                uncertain_parents[row["segment_id"]] = tuple(
+                    int(s) for s in match[1].split(",")
+                )
+    upstream_loops = _upstream_loops(area, control, loop_notices, uncertain_parents)
+    junctions = []
+    for row, geometry in notices:
+        if not str(row.get("reden")).startswith(
+            "Gedeeltelijk bekende aanvoer bij samenkomst"
+        ):
+            continue
+        known = row.get("q_in_m3s")
+        parents = uncertain_parents.get(row["segment_id"], ())
+        if parents:
+            routes = ", ".join(map(str, parents))
+            segments = "segment" if len(parents) == 1 else "segmenten"
+            reason = f"De aanvoer via {segments} {routes} is onzeker"
+            sources = sorted(
+                {
+                    origin
+                    for parent in parents
+                    for origin in upstream_loops.get(parent, ())
+                }
+            )
+            details = ", ".join(
+                f"lus {loop} (uitgang {outlet})" for loop, outlet in sources
+            )
+            if details:
+                reason += f" door {details}"
+            reason += "."
+            action = f"Volg de aanvoer via {routes} bovenstrooms en controleer hoeveel water de samenkomst bereikt."
+        else:
+            reason = row.get("melding") or row["reden"]
+            action = "Volg de inkomende waterlopen bovenstrooms en controleer waar de aanvoer onzeker wordt."
+        junctions.append(
+            (
+                {
+                    "code": str(row["segment_id"]),
+                    "soort": "Aanvoer deels onbekend",
+                    "reden": reason,
+                    "hoeveelheid": _control_amount(known, uncertain=True),
+                    "controlevraag": action,
+                },
+                geometry,
+            )
+        )
+    if junctions:
+        layer = write_layer(
+            project,
+            attached,
+            f"{prefix}_controle_samenkomst",
+            "Samenkomende waterlopen met onbekende aanvoer",
+            crs,
+            _merge_issues(junctions),
+            Qgis.WkbType.Point,
+            _ISSUE_FIELDS,
+        )
+        style_point(
+            layer,
+            "triangle",
+            "#ad460d",
+            5.3,
+            '"hoeveelheid"',
+            '<b>[% "code" %]</b><br>[% "reden" %]',
+        )
+        items.append(("controle-samenkomst", layer))
+    return items, notices
+
+
+def equal_assumption_layer(project, attached, prefix, scenario, crs, notices):
+    """Show the actual per-branch assumption from the archived calculation."""
+    equal = []
+    by_junction = {}
+    for row, geometry in notices:
+        reason = str(row.get("reden") or "")
+        is_loop = reason.startswith("Lus zonder verdeelregel")
+        if is_loop:
+            ratio = re.search(
+                r"1/(\d+) per uitgaande waterloop", str(row.get("verdeling") or "")
+            )
+        elif "Gelijke verdeling aangenomen" in reason:
+            ratio = re.search(r"1/(\d+) per tak", reason)
+        else:
+            continue
+        if ratio:
+            count = int(ratio.group(1))
+        elif "(50/50)" in reason:
+            count = 2
+        else:
+            continue
+        if count <= 1:
+            continue
+        kind = "per lusuitgang" if is_loop else "per tak"
+        share = "⅓" if count == 3 else f"{100 / count:g}%".replace(".", ",")
+        targets = _notice_targets(row)
+        segment = str(row.get("segment_id", ""))
+        amount = row.get("q_in_m3s")
+        member = f"{'Lus' if is_loop else 'Segment'} {segment}"
+        contribution = (
+            f"{member} levert {_control_amount(amount)}."
+            if amount is not None
+            else f"De totale aanvoer uit {member.lower()} is onbekend."
+        )
+        if amount is None and row.get("verdeling"):
+            contribution += " " + row["verdeling"]
+        # Several incoming segments can share the same physical split and rule.
+        # Each loop is a separate flow balance, even at a coincident point.
+        key = None
+        if targets and not is_loop and not geometry.isEmpty():
+            key = (
+                bytes(geometry.asWkb()),
+                tuple(sorted(map(int, targets.split(",")))),
+                count,
+            )
+            if key in by_junction:
+                prior = by_junction[key]
+                prior["code"] += ", " + segment
+                prior["aanvoer"] += " " + contribution
+                prior["bronmelding"] += "\n" + str(row.get("melding") or reason)
+                continue
+        explanation = (
+            f"De nettoaanvoer uit de lus is gelijk verdeeld over {count} open uitgangen."
+            if is_loop
+            else f"Zonder verdeelregel krijgt elke uitgaande tak {share} van de aanvoer."
+        )
+        feature = {
+            "code": segment,
+            "soort": kind,
+            "aandeel_pct": 100 / count,
+            "label": f"{share} {kind}",
+            "reden": explanation,
+            "aanvoer": contribution,
+            "bronmelding": row.get("melding") or reason,
+            "controlevraag": "Vergelijk de verdeling over deze uitgangen met de werkelijke afvoer. "
+            "Leg een verdeelregel vast als de aandelen verschillen.",
+        }
+        equal.append((feature, geometry))
+        if key is not None:
+            by_junction[key] = feature
+    control = Path(scenario["area"]).with_name("controle.gpkg")
+    for row, geometry in records(load(control, "verdeeltakken")):
+        share = row.get("aandeel_pct")
+        if row.get("herkomst") != "gelijke inlaatvraag" or share is None:
+            continue
+        label = f"{share:.4g}% van de inlaatvraag per aanvoerarm".replace(".", ",")
+        arm = (
+            f"{row.get('van_segment')} → {row.get('naar_segment')}"
+            if (
+                row.get("van_segment") is not None
+                and row.get("naar_segment") is not None
+            )
+            else None
+        )
+        detail = " ".join(
+            f"{name} {_control_amount(row[field])}."
+            for field, name in (
+                ("q_doel_arm_m3s", "Doel bij de inlaat"),
+                ("q_lokaal_aanloop_m3s", "Lokale afvoer onderweg"),
+                ("q_deelvraag_m3s", "Gevraagd bij de splitsing"),
+                ("q_ingelaten_m3s", "Via deze arm ingelaten"),
+            )
+            if row.get(field) is not None
+        )
+        equal.append(
+            (
+                {
+                    "code": row.get("kunstwerkcode"),
+                    "soort": "Aanvoerarm",
+                    "aandeel_pct": share,
+                    "label": label,
+                    "reden": f"De inlaatvraag bij {row.get('kunstwerkcode') or 'dit kunstwerk'} "
+                    "is gelijk verdeeld over de aanvoerarmen. De lokale afvoer onderweg telt mee."
+                    + (f" Deze arm begint bij passage {arm}." if arm else ""),
+                    "aanvoer": detail,
+                    "controlevraag": "Controleer welk deel van de inlaatvraag via deze aanvoerarm moet worden geleverd.",
+                },
+                geometry,
+            )
+        )
+    if not equal:
+        return None
+    fields = dict.fromkeys(
+        ("code", "soort", "label", "reden", "aanvoer", "controlevraag", "bronmelding"),
+        QMetaType.Type.QString,
+    )
+    fields["aandeel_pct"] = QMetaType.Type.Double
+    layer = write_layer(
+        project,
+        attached,
+        f"{prefix}_gelijke_verdeling",
+        "Automatisch gelijk verdeelde afvoer",
+        crs,
+        equal,
+        Qgis.WkbType.Point,
+        fields,
+    )
+    style_point(
+        layer,
+        "diamond",
+        "#686d72",
+        3.8,
+        '"label"',
+        """<b>[% "label" %]</b><br>[% "reden" %]""",
+        through_scale=10000,
+    )
+    return layer
+
+
+def group_layers(project, attached, prefix, scenario, crs):
+    """Return one group with observed inlets and outlets for each computed division."""
+    archive = _latest_snapshot(scenario)
+    control = Path(scenario["area"]).with_name("controle.gpkg")
+    definitions = {
+        row["verdeelgroepid"]: row
+        for row, _ in records(load(archive, "verdeelgroep"))
+        if row.get("verdeelgroepid")
+    }
+    points = {
+        row["verdeelpuntid"]: (row, geometry)
+        for row, geometry in records(load(archive, "verdeelpunt"))
+        if row.get("verdeelpuntid")
+    }
+    for row, geometry in records(load(control, "koppelingen_waterverdeling")):
+        if row.get("verdeelpuntid"):
+            points.setdefault(row["verdeelpuntid"], (row, geometry))
+
+    source_groups = {
+        row["groep"].casefold().replace(" ", "_"): row["groep"]
+        for row, _ in records(load(archive, "verdeelgroepen"))
+        if row.get("groep")
+    }
+    metadata = _management_metadata(archive)
+    friendly_names = {
+        code: name
+        for group in metadata.get("aansluitingen", {}).values()
+        for name, details in group.items()
+        if (code := details.get("code"))
+    }
+    relations = defaultdict(list)
+    for row, geometry in records(load(control, "verdeelrelaties")):
+        relations[row.get("verdeelgroepid")].append((row, geometry))
+    layers = []
+    for index, (group, location) in enumerate(records(load(control, "verdeelgroepen"))):
+        identifier = group["verdeelgroepid"]
+        code = group.get("code") or identifier
+        name = definitions.get(identifier, {}).get("naam") or source_groups.get(
+            str(code).casefold()
+        )
+        if not name:
+            name = str(code).replace("_", " ")
+            if name.isupper():
+                name = name.capitalize()
+        members = {"In": [], "Uit": []}
+        diagram = []
+        point_legend = {"In": [], "Uit": []}
+        scheme_legend = {"In": [], "Uit": []}
+        for key, (relation, line) in enumerate(relations[identifier]):
+            source = relation.get("vanverdeelpuntid")
+            destination = relation.get("naarverdeelpuntid")
+            boundary = relation.get("grensbestemming")
+            direction, point = (
+                ("In", source) if source is not None else ("Uit", destination)
+            )
+            value = relation.get("q_m3s")
+            known = relation.get("q_bekend_m3s")
+            amount = _discharge_text(value, known)
+            if boundary:
+                label = f"{relation.get('code') or str(boundary).upper()} · {amount}"
+                point_legend[direction].append((label, None))
+                scheme_legend[direction].append((label, None))
+                continue
+            details, geometry = points.get(point, ({}, QgsGeometry()))
+            label = (
+                friendly_names.get(details.get("code"))
+                or details.get("naam")
+                or relation.get("code")
+                or details.get("code")
+                or direction
+            )
+            summary = f"{label} · {amount}"
+            row = {
+                "code": details.get("code"),
+                "aansluiting": label,
+                "richting": direction,
+                "relatie": key,
+                "toestand": relation.get("toestand"),
+                "label": summary,
+                "q_m3s": value,
+                "q_bekend_m3s": known,
+                "q_onzeker": relation.get("q_onzeker"),
+                "vraag_m3s": relation.get("vraag_m3s"),
+                "maximum_m3s": relation.get("maximum_m3s"),
+                "reden": relation.get("reden"),
+            }
+            point_key = None
+            if not geometry.isEmpty():
+                members[direction].append((row, geometry))
+                point_key = key
+            point_legend[direction].append((summary, point_key))
+
+            line_key = None
+            if not line.isEmpty() and line.length() > 0:
+                diagram.append((row, line))
+                line_key = key
+            scheme_legend[direction].append((summary, line_key))
+
+        slug = f"{prefix}_verdeelgroep_{index}"
+        fields = dict.fromkeys(
+            ("code", "aansluiting", "richting", "toestand", "label", "reden"),
+            QMetaType.Type.QString,
+        )
+        fields.update(
+            q_m3s=QMetaType.Type.Double,
+            q_bekend_m3s=QMetaType.Type.Double,
+            q_onzeker=QMetaType.Type.Bool,
+            vraag_m3s=QMetaType.Type.Double,
+            maximum_m3s=QMetaType.Type.Double,
+            relatie=QMetaType.Type.Int,
+        )
+        incoming = _discharge_text(group.get("q_in_m3s"), group.get("q_in_bekend_m3s"))
+        known_delivered = group.get("q_uit_bekend_m3s")
+        uncertain = any(row.get("q_m3s") is None for row, _ in relations[identifier])
+        delivered = _discharge_text(
+            None if uncertain else known_delivered, known_delivered
+        )
+        totals = {"In": f"Aanvoer · {incoming}", "Uit": f"Afvoer · {delivered}"}
+        layers_by_direction = []
+        tip = """<b>[% "aansluiting" %]</b> · [% "richting" %]<br>[% "label" %] · [% "toestand" %]<br>[% "reden" %]"""
+        for direction, title, symbol, color in (
+            ("In", f"Aanvoer naar {name}", "triangle", "#03646e"),
+            ("Uit", f"Afvoer vanuit {name}", "circle", "#8f467c"),
+        ):
+            layer = write_layer(
+                project,
+                attached,
+                f"{slug}_{direction.lower()}",
+                title,
+                crs,
+                members[direction],
+                Qgis.WkbType.Point,
+                fields,
+            )
+            style_point(
+                layer,
+                symbol,
+                color,
+                4.3,
+                '"label"',
+                tip,
+                through_scale=65000,
+                important=True,
+                separate_directions=True,
+            )
+            root = QgsRuleBasedRenderer.Rule(None)
+            _add_direction_legend(
+                root,
+                totals[direction],
+                point_legend[direction],
+                layer.renderer().symbol(),
+            )
+            layer.setRenderer(QgsRuleBasedRenderer(root))
+            layers_by_direction.append(layer)
+        scheme = write_layer(
+            project,
+            attached,
+            f"{slug}_schema",
+            "Waterverdeling (m³/s)",
+            crs,
+            diagram,
+            Qgis.WkbType.LineString,
+            fields,
+        )
+        root = QgsRuleBasedRenderer.Rule(None)
+        for direction, color in (("In", "#03646e"), ("Uit", "#8f467c")):
+            symbol = QgsLineSymbol.createSimple(
+                {"line_color": color, "line_width": "0.68", "line_style": "dash"}
+            )
+            _add_direction_legend(
+                root, totals[direction], scheme_legend[direction], symbol
+            )
+        unallocated = group.get("q_onverdeeld_m3s")
+        if unallocated is not None and unallocated > 1e-12:
+            remainder = QgsRuleBasedRenderer.Rule(None)
+            remainder.setLabel(f"Onverdeeld · {_discharge_text(unallocated)}")
+            remainder.setFilterExpression("FALSE")
+            root.appendChild(remainder)
+        scheme.setRenderer(QgsRuleBasedRenderer(root))
+        style_feature_details(scheme, '"label"', tip, through_scale=65000)
+        center = None
+        if not location.isEmpty():
+            center = write_layer(
+                project,
+                attached,
+                f"{slug}_locatie",
+                f"Locatie {name}",
+                crs,
+                [({"naam": name}, location)],
+                Qgis.WkbType.Point,
+                ["naam"],
+            )
+            style_point(
+                center,
+                "diamond",
+                "#004b84",
+                5.2,
+                '"naam"',
+                '[% "naam" %]',
+                through_scale=None,
+                important=True,
+            )
+        layers.append((identifier, name, center, *layers_by_direction, scheme))
+    return layers
+
+
+def _add_direction_legend(root, total, entries, symbol):
+    heading = QgsRuleBasedRenderer.Rule(None)
+    heading.setLabel(total)
+    for label, relation_key in entries:
+        item = QgsRuleBasedRenderer.Rule(
+            symbol.clone() if relation_key is not None else None
+        )
+        item.setLabel(label)
+        if relation_key is None:
+            # Keep connections without geometry visible in the legend only.
+            item.setFilterExpression("FALSE")
+        else:
+            expression = QgsExpression.createFieldEqualityExpression(
+                "relatie", relation_key
+            )
+            item.setFilterExpression(expression)
+        heading.appendChild(item)
+    root.appendChild(heading)
+
+
+def _discharge_text(value, known=None):
+    if value is not None:
+        return f"{_number(value, 2)} m³/s"
+    if known is not None and known > 0:
+        return f"minstens {_number(known, 2)} m³/s"
+    return "debiet onbekend"

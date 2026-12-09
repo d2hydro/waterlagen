@@ -588,7 +588,7 @@ def connect_near_endpoints(
     for key, (start, end) in endpoints.items():
         outgoing[start].append(key)
         incoming[end].append(key)
-    protected = set()
+    protected: set[tuple[float, float]] = set()
     for flag, locations in (("duiker_knip_start", starts), ("duiker_knip_eind", ends)):
         if flag in segments:
             protected.update(
@@ -846,7 +846,9 @@ def create_hydroobject_verbindingen(
     else:
         verbindingen = _empty_verbindingen()
     if not for_complex_detection:
-        verbindingen = restore_exact_structure_nodes(segmenten, verbindingen, numbered=False)
+        verbindingen = restore_exact_structure_nodes(
+            segmenten, verbindingen, numbered=False
+        )
         verbindingen = connect_near_endpoints(segmenten, verbindingen, numbered=False)
     logger.info(
         "Created %s unique connections between %s hydroobject segments",

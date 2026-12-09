@@ -99,6 +99,10 @@ def test_bundle_is_standalone_and_contains_only_public_inputs(
             "inwoners",
             "afwateringseenheden",
             "bovenstrooms",
+            "afvoerkaart",
+            "waterverdeling",
+            "import-wateraanvoersysteem",
+            "afvoerkaart-leveren",
             "functioneel_landgebruik",
             "dem",
         }
@@ -184,6 +188,22 @@ def test_bundle_is_standalone_and_contains_only_public_inputs(
     )
     assert result.returncode == 0, result.stderr
     assert "--area-file" in result.stdout
+    for task_name in (
+        "afvoerkaart",
+        "waterverdeling",
+        "import-wateraanvoersysteem",
+        "afvoerkaart-leveren",
+    ):
+        task = shlex.split(manifest["tasks"][task_name])
+        result = real_run(
+            [sys.executable, *task[1:], "--help"],
+            cwd=unpacked,
+            env={**os.environ, "PYTHONPATH": str(REPOSITORY / "src")},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert result.returncode == 0, (task_name, result.stderr)
     task = shlex.split(manifest["tasks"]["bovenstrooms"])
     result = real_run(
         [sys.executable, *task[1:], "--help"],

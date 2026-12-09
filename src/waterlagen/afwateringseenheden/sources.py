@@ -121,7 +121,9 @@ def _validate_own_source(path: Path, code: str) -> None:
         raise ValueError(
             f"{path}: missing required layers: {', '.join(sorted(missing))}"
         )
-    for layer in sorted({"hydroobject", "gemaal", "stuw", "duikersifonhevel"} | (available & {"sluis"})):
+    for layer in sorted(
+        {"hydroobject", "gemaal", "stuw", "duikersifonhevel"} | (available & {"sluis"})
+    ):
         features = wgpd.read_file(path, layer=layer, fid_as_index=True)
         if features.crs is None:
             raise ValueError(f"{path} / {layer}: missing CRS")
@@ -238,7 +240,9 @@ def read_watersysteem_sources(
     ValueError
         Invalid identifiers, categories, missing CRS or own-source layers.
     """
-    validate_authority_options(waterbeheercode, overige_waterschappen, eigen_hydamo, met_rijkswateren)
+    validate_authority_options(
+        waterbeheercode, overige_waterschappen, eigen_hydamo, met_rijkswateren
+    )
     codes = (
         parse_authority_codes(waterbeheercode) if waterbeheercode is not None else ()
     )

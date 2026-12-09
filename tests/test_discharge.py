@@ -495,6 +495,7 @@ def test_echte_winterinlaat_en_expliciete_uitlaat(raw, expected, origin):
 def test_201k_seizoensdebiet_op_enige_doorgang(supply, through, remaining):
     run = _seasons_run()
     graph = downstream(run.network)
+    graph[1].remove(3)
     edge = (4, 5)
     points = _class_points(
         [
@@ -517,15 +518,13 @@ def test_201k_seizoensdebiet_op_enige_doorgang(supply, through, remaining):
         rules.rules,
         rules.uncertain,
         rules.outlets,
+        intake_remainders=rules.intake_remainders,
     )
     assert rules.intake_passages == {"201K": edge}
+    assert rules.intake_without_split == {4}
     assert result.passages[edge].value == through
-    residual = sum(
-        row["q_bekend_m3s"]
-        for row in result.balance_rows
-        if row["segment_id"] == 4 and row["bestemming"] == "onverdeeld"
-    )
-    assert residual == pytest.approx(remaining)
+    assert _balance(result, "restant_inlaat") == pytest.approx(remaining)
+    assert _balance(result, "onverdeeld") == 0
 
 
 def _intake(value, **fields):
@@ -651,13 +650,17 @@ def _run_met_zijsplitsing():
     )
 
 
-def test_dichte_inlaat_sluit_elke_splitsing_op_de_zijtakken():
+@pytest.mark.parametrize(
+    ("category", "role"), [("Inlaat", "Inlaten"), ("Doorlaat", "Verdelen")]
+)
+def test_dichte_passage_sluit_elke_splitsing_op_de_zijtakken(category, role):
     run = _run_met_zijsplitsing()
     graph = downstream(run.network)
     local = {1: Flow(1.0), 20: Flow(0.5), 2: Flow(0.01)}
-    rules = prepare_rules(
-        run, _intake("0"), None, "zomer", graph, {(4, 5)}, local_flows=local
-    )
+    points = _intake("0", classificatie=category, FUNCTIE=role)
+    rules = prepare_rules(run, points, None, "zomer", graph, set(), local_flows=local)
+    if category == "Doorlaat":
+        assert rules.closed_distributors == {(4, 5)}
     assert rules.points[0]["puntlocatie"] == "splitsing"
     assert {(1, 2), (20, 10)} <= set(rules.rules)
     result = _route_intake(graph, local, rules)

@@ -376,7 +376,9 @@ def main(
     """
     _validate_dem_resampling(dem_resampling)
     code = ",".join(area_authority_codes(area)) or None
-    validate_authority_options(code, overige_waterschappen, eigen_hydamo, met_rijkswateren)
+    validate_authority_options(
+        code, overige_waterschappen, eigen_hydamo, met_rijkswateren
+    )
     validate_complex_length(max_complex_routelengte)
     _validate_culvert_options(duiker_tolerance, max_aansluitlengte)
     points, classification_source = _classification_source(

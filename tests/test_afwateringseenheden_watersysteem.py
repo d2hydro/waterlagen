@@ -1135,9 +1135,13 @@ def test_near_endpoint_preserves_protected_passages(reason):
 
 def test_optional_hydamo_sluis_connects_both_channel_segments(hydamo_path):
     gates = gpd.GeoDataFrame(
-        {"code": ["20301"], "naam": ["Sluis 9"],
-         "nen3610id": ["NL.WBHCODE.38.Sluis.681"]},
-        geometry=[Point(50, 0)], crs=CRS,
+        {
+            "code": ["20301"],
+            "naam": ["Sluis 9"],
+            "nen3610id": ["NL.WBHCODE.38.Sluis.681"],
+        },
+        geometry=[Point(50, 0)],
+        crs=CRS,
     )
     gates.to_file(hydamo_path, layer="sluis", driver="GPKG")
     works = read_puntobjecten(hydamo_path, waterbeheercodes=["38"])

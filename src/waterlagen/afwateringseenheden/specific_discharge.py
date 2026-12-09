@@ -2,13 +2,13 @@
 
 from collections import defaultdict
 from dataclasses import dataclass, field
-from math import fsum
+from math import fsum, inf
 from typing import Literal
 
 from .upstream_network import DrainageNetwork
 
 Passage = tuple[int, int]
-RuleKind = Literal["percentage", "debiet", "maximum"]
+RuleKind = Literal["percentage", "debiet", "maximum", "rest"]
 
 
 @dataclass(frozen=True)
@@ -38,6 +38,8 @@ class Flow:
 class Rule:
     kind: RuleKind
     value: float
+    maximum: float | None = None
+    priority: int = 0
 
 
 @dataclass(frozen=True)
@@ -62,7 +64,9 @@ class DischargeResult:
     flows: dict[int, Flow] = field(default_factory=dict)
     passages: dict[Passage, Flow] = field(default_factory=dict)
     loops: list[list[int]] = field(default_factory=list)
-    loop_outflows: dict[Passage, Flow] = field(default_factory=dict)  # (lusgroep, uitgaande tak)
+    loop_outflows: dict[Passage, Flow] = field(
+        default_factory=dict
+    )  # (lusgroep, uitgaande tak)
     notices: list[RoutingNotice] = field(default_factory=list)
     balance_rows: list[dict] = field(default_factory=list)
 
@@ -191,7 +195,7 @@ def _allocate(
         notice.append(
             "Beschikbare afvoer naar verhouding verdeeld over opgegeven debieten of maxima."
         )
-    assumed_targets = frozenset()
+    assumed_targets: frozenset[int] = frozenset()
     if free:
         if len(free) > 1 and percentage_sum < 1:
             notice.append(
@@ -213,6 +217,103 @@ def _allocate(
     )
 
 
+def _managed_allocation(
+    amount: float,
+    targets: tuple[int, ...],
+    rules: dict[int, Rule],
+    *,
+    explicit_group: bool = False,
+) -> Allocation:
+    assigned: dict[int, float] = {}
+    remaining = amount
+    requests: dict[int, dict[int, float]] = defaultdict(dict)
+    rest: dict[int, float] = {}
+    percentages = {
+        target: rule for target, rule in rules.items() if rule.kind == "percentage"
+    }
+    for target, percentage_rule in percentages.items():
+        share = amount * percentage_rule.value / 100 if percentage_rule.value else 0.0
+        assigned[target] = min(
+            share,
+            percentage_rule.maximum if percentage_rule.maximum is not None else inf,
+        )
+    if amount == inf:
+        uncapped_fraction = fsum(
+            rule.value for rule in percentages.values() if rule.maximum is None
+        )
+        remaining = inf if uncapped_fraction < 100 else 0.0
+    else:
+        remaining = max(0.0, amount - fsum(assigned.values()))
+
+    for target in targets:
+        rule = rules.get(target)
+        if rule is None:
+            if explicit_group:
+                assigned[target] = 0.0
+            else:
+                rest[target] = inf
+            continue
+        maximum = rule.maximum if rule.maximum is not None else inf
+        if rule.kind in {"debiet", "maximum"}:
+            requests[rule.priority][target] = min(rule.value, maximum)
+        elif rule.kind == "rest":
+            rest[target] = maximum
+    for priority in sorted(requests):
+        demands = requests[priority]
+        total = fsum(demands.values())
+        factor = min(1.0, remaining / total) if total else 1.0
+        provided = {target: value * factor for target, value in demands.items()}
+        assigned.update(provided)
+        remaining = max(0.0, remaining - fsum(provided.values()))
+
+    # Verdeel het restant gelijk. Geef water dat een begrensde tak niet
+    # verwerkt aan de overige resttakken.
+    has_rest = bool(rest)
+    assumed = frozenset(rest) if len(rest) > 1 else frozenset()
+    for target in sorted(rest, key=rest.__getitem__):
+        share = remaining / len(rest)
+        capacity = rest.pop(target)
+        assigned[target] = min(share, capacity)
+        if remaining != inf:
+            remaining = max(0.0, remaining - assigned[target])
+    notice = ""
+    if not explicit_group and not has_rest and len(requests) == 1 and remaining > 1e-12:
+        adjustable = {
+            target: (
+                rule.maximum - assigned[target] if rule.maximum is not None else inf,
+                rule.value,
+            )
+            for target, rule in percentages.items()
+            if rule.value > 0
+            and (rule.maximum is None or rule.maximum > assigned[target])
+        }
+        total_weight = fsum(weight for _, weight in adjustable.values())
+        for target in sorted(
+            adjustable, key=lambda target: adjustable[target][0] / adjustable[target][1]
+        ):
+            capacity, weight = adjustable[target]
+            extra = min(capacity, remaining * weight / total_weight)
+            assigned[target] += extra
+            if extra > 1e-12:
+                notice = "Restant herverdeeld over de percentagetakken."
+            if remaining != inf:
+                remaining = max(0.0, remaining - extra)
+            total_weight -= weight
+        if remaining == inf and any(
+            rule.value > 0 and rule.maximum is None for rule in percentages.values()
+        ):
+            remaining = 0.0
+    residual_can_grow = remaining == inf and not any(
+        value == inf for target, value in assigned.items() if target not in percentages
+    )
+    return Allocation(
+        assigned,
+        notice=notice,
+        assumed_targets=assumed,
+        residual_can_grow=residual_can_grow,
+    )
+
+
 def _route_segment(
     result: DischargeResult,
     segment: int,
@@ -221,6 +322,9 @@ def _route_segment(
     explicit_uncertainty: bool,
     flow: Flow,
     incoming: dict[int, Flow],
+    *,
+    managed: bool,
+    explicit_group: bool,
 ) -> None:
     if explicit_uncertainty:
         allocation = Allocation(
@@ -228,15 +332,22 @@ def _route_segment(
             set(targets),
             "De aangeleverde verdeelregel kan niet eenduidig worden toegepast.",
         )
+    elif managed:
+        allocation = _managed_allocation(
+            flow.known, targets, rules, explicit_group=explicit_group
+        )
     else:
         allocation = _allocate(flow.known, targets, rules)
 
     extra = max(1.0, flow.known)
-    larger = (
-        _allocate(flow.known + extra, targets, rules)
-        if flow.unknown and not explicit_uncertainty
-        else allocation
-    )
+    larger = allocation
+    if flow.unknown and not explicit_uncertainty:
+        if managed:
+            larger = _managed_allocation(
+                inf, targets, rules, explicit_group=explicit_group
+            )
+        else:
+            larger = _allocate(flow.known + extra, targets, rules)
     residual = max(0.0, flow.known - fsum(allocation.assigned.values()))
     sensitive = larger.residual_can_grow or (
         allocation.unresolved
@@ -285,18 +396,87 @@ def route_discharge(
     outlets: set[Passage],
     terminal_outlets: set[int] | None = None,
     intake_remainders: set[int] | None = None,
+    *,
+    managed: set[int] | None = None,
+    explicit_groups: set[int] | None = None,
+    boundaries: dict[Passage, str] | None = None,
+    virtual_passages: set[Passage] | None = None,
 ) -> DischargeResult:
     """Bereken de segmentdebieten en boek alleen bestemmingen in de gebiedsbalans.
 
-    Onverdeelde afvoer op een segment uit ``intake_remainders`` is water van
-    de aanloop tussen splitsing en inlaat. Het kan in een netwerk met één
-    stroomrichting niet terug en staat als ``restant_inlaat`` in de balans.
+    Boek water dat bij een geregelde inlaat achterblijft als ``restant_inlaat``.
+    Een restpost voor een hele lus blijft bij de lus.
     """
-    result = _route(graph, local, blocked, rules, uncertain, outlets, terminal_outlets)
+    explicit_groups = explicit_groups or set()
+    result = _route(
+        graph,
+        local,
+        blocked,
+        rules,
+        uncertain,
+        outlets,
+        terminal_outlets,
+        (managed or set()) | explicit_groups,
+        explicit_groups,
+        boundaries or {},
+        virtual_passages or set(),
+    )
+    intake_segments = (intake_remainders or set()).difference(
+        group[0] for group in result.loops
+    )
     for row in result.balance_rows:
-        if row["bestemming"] == "onverdeeld" and row["segment_id"] in (intake_remainders or ()):
+        if row["bestemming"] == "onverdeeld" and row["segment_id"] in intake_segments:
             row["bestemming"] = "restant_inlaat"
     return result
+
+
+def _bounded_loop_can_drain(
+    group: list[int],
+    internal_graph: dict[int, set[int]],
+    open_graph: dict[int, set[int]],
+    rules: dict[Passage, Rule],
+    uncertain: set[int],
+    incoming: dict[int, Flow],
+    local: dict[int, Flow],
+    target: int,
+) -> bool:
+    """Toets of één fysieke kring haar nettoaanvoer bij de uitgang kan afvoeren."""
+    members = set(group)
+    exit_sources = [source for source in group if target in open_graph[source]]
+    if len(exit_sources) != 1 or members & uncertain:
+        return False
+
+    ring = {segment: internal_graph[segment] & members for segment in group}
+    if any(len(next_segments) != 1 for next_segments in ring.values()):
+        return False
+
+    outlet = exit_sources[0]
+    start = next(iter(ring[outlet]))
+    if (outlet, start) in rules or (outlet, target) in rules:
+        return False
+    # Bij nul rondgaande afvoer is dit de minimaal benodigde doorvoer
+    # vóór elk intern kunstwerk. Water dat bij de uitgang binnenkomt, kan
+    # meteen weg en hoeft niet terug de kring in.
+    required = Flow()
+    current = start
+    while current != outlet:
+        required += local.get(current, Flow()) + incoming[current]
+        next_segment = next(iter(ring[current]))
+        rule = rules.get((current, next_segment))
+        if rule is not None:
+            if rule.kind == "percentage" and rule.value < 100:
+                return False
+            capacity = rule.maximum if rule.maximum is not None else inf
+            if rule.kind in {"debiet", "maximum"}:
+                capacity = min(capacity, rule.value)
+            if (
+                required.known > capacity + 1e-12
+                or required.unknown
+                and capacity != inf
+            ):
+                return False
+        current = next_segment
+    return True
 
 
 def _route(
@@ -307,7 +487,12 @@ def _route(
     uncertain: set[int],
     outlets: set[Passage],
     terminal_outlets: set[int] | None,
+    managed: set[int],
+    explicit_groups: set[int],
+    boundaries: dict[Passage, str],
+    virtual_passages: set[Passage],
 ) -> DischargeResult:
+    outlets = outlets | boundaries.keys()
     open_graph = {
         source: {target for target in targets if (source, target) not in blocked}
         for source, targets in graph.items()
@@ -327,6 +512,13 @@ def _route(
     for group in _groups(internal_graph):
         if len(group) > 1 or group[0] in internal_graph[group[0]]:
             members = set(group)
+            if any(
+                start in members and end in members and end in internal_graph[start]
+                for start, end in virtual_passages
+            ):
+                raise ValueError(
+                    f"De scenarioafspraken vormen een lus bij segmenten of groepen {', '.join(map(str, group))}."
+                )
             exits = sorted(
                 {
                     (target, (source, target) in outlets)
@@ -343,7 +535,20 @@ def _route(
                 Flow(),
             )
             result.flows.update(dict.fromkeys(group, Flow(unknown=True)))
-            if len(exits) == 1:
+            regulated_loop = not members.isdisjoint(regulated)
+            can_drain = len(exits) == 1
+            if can_drain and regulated_loop and members & managed:
+                can_drain = _bounded_loop_can_drain(
+                    group,
+                    internal_graph,
+                    open_graph,
+                    rules,
+                    uncertain,
+                    incoming,
+                    local,
+                    exits[0][0],
+                )
+            if can_drain:
                 target, outlet = exits[0]
                 if outlet:
                     result.account("uitlaat", group[0], net)
@@ -352,9 +557,15 @@ def _route(
                     result.loop_outflows[group[0], target] = net
             elif not exits:
                 result.account("onverdeeld", group[0], net)
-            elif members.isdisjoint(regulated) and len({target for target, _ in exits}) == len(exits):
+            elif members.isdisjoint(regulated) and len(
+                {target for target, _ in exits}
+            ) == len(exits):
                 # Een benedenstroomse waterloop kan vanaf meerdere lussegmenten bereikbaar zijn.
-                share = Flow(net.known / len(exits), net.unknown, assumed=net.known > 0 or net.unknown)
+                share = Flow(
+                    net.known / len(exits),
+                    net.unknown,
+                    assumed=net.known > 0 or net.unknown,
+                )
                 for target, outlet in exits:
                     if outlet:
                         result.account("uitlaat", group[0], share)
@@ -381,7 +592,9 @@ def _route(
                     RoutingNotice(
                         group[0],
                         tuple(target for target, _ in exits),
-                        "Lus met meerdere open uitgangen.",
+                        "Interne regel of beschikbare afvoer maakt de doorvoer naar de enige uitgang onzeker."
+                        if len(exits) == 1
+                        else "Lus met meerdere open uitgangen.",
                         net.value,
                         "De regels of uitlaatfunctie geven geen eenduidige verdeling voor de hele lus.",
                     )
@@ -395,11 +608,12 @@ def _route(
         if not targets:
             if segment in terminal_outlets:
                 category = "uitlaat"
-            elif graph[segment]:
+            elif graph[segment] or segment in managed:
                 category = "onverdeeld"
             else:
                 category = "bestemming_onbekend"
-            result.account(category, segment, flow)
+            if segment not in explicit_groups or flow.known > 1e-12 or flow.unknown:
+                result.account(category, segment, flow)
             continue
 
         branch_incoming: dict[int, Flow] = defaultdict(Flow)
@@ -408,7 +622,7 @@ def _route(
             for target in targets
             if (segment, target) in rules
         }
-        if len(targets) == 1 and len(graph[segment]) > 1:
+        if segment not in managed and len(targets) == 1 and len(graph[segment]) > 1:
             branch_rules = {
                 target: rule
                 for target, rule in branch_rules.items()
@@ -422,11 +636,15 @@ def _route(
             segment in uncertain,
             flow,
             branch_incoming,
+            managed=segment in managed,
+            explicit_group=segment in explicit_groups,
         )
         for target, branch_flow in branch_incoming.items():
             result.passages[segment, target] = branch_flow
             if (segment, target) in outlets:
-                result.account("uitlaat", segment, branch_flow)
+                result.account(
+                    boundaries.get((segment, target), "uitlaat"), segment, branch_flow
+                )
             else:
                 incoming[target] += branch_flow
     return result

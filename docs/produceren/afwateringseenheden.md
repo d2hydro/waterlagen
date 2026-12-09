@@ -92,7 +92,7 @@ De basisrun bewaart de beoordeelde koppelingen en eventuele conflicten. Een anal
 
 Vink in de Runmaker onder **Uitvoer** de optie **QGIS-project maken** aan, of voeg `--qgis-project` toe aan `pixi run bovenstrooms`. Met een bruikbare QGIS-installatie verschijnt `afvoergebied.qgz` naast de GeoPackages. Als QGIS het project niet kan maken, staat de reden in `analyse.log` en blijven de GeoPackages beschikbaar.
 
-Open in QGIS de groep **Bovenstrooms afvoergebied**. Selecteer **Afwateringsdoelen**, activeer **Toon afvoergebied** via **Feature Action** en klik op een doel. Het bijbehorende vlak verschijnt in dezelfde groep met de doelcode in de laagnaam. Vink **Afwateringseenheden (hele gebied)** aan om de basiskaart uit `afwateringseenheden.gpkg` achter het resultaat te zien. Houd bij overdracht de mappenstructuur van de basisrun en het scenario aan. De kaart verwijst naar `afwateringseenheden.gpkg` in de basisrun en naar `afvoergebied.gpkg` en `modelwaterlopen.gpkg` naast het project. De modelwaterlopen bevatten de bron, code en segment-ID. Bij inzoomen tonen pijlen de richting die het model gebruikt, van het begin naar het eind van elk segment. Een zachtoranje achtergrondcirkel rond het vaste kunstwerksymbool markeert een afwateringsdoel. Een blauwe ring geeft een toegepaste inlaat aan. Een kunstwerk met beide rollen krijgt de zachtoranje achtergrond en de blauwe ring. Zet **Kunstwerken in het model** aan om stuwen, gemalen en duikers met een netwerkkoppeling te zien. De laag staat in `modelwaterlopen.gpkg` met type, code, bron-ID en bron. Bij uitzoomen worden de symbolen kleiner. Toegepaste inlaten staan boven de andere punten en blijven herkenbaar aan hun blauwe ring. Gemalen en stuwen staan boven de kleinere, lichtere duikers. Zet onder **Achtergrondkaarten** OpenStreetMap of de PDOK-luchtfoto aan. Beide achtergronden hebben 65% dekking. De rasterpunten zijn apart te openen uit `controle.gpkg`.
+Open in QGIS de groep **Bovenstrooms afvoergebied**. Selecteer **Afwateringsdoelen**, activeer **Toon afvoergebied** via **Feature Action** en klik op een doel. Het bijbehorende vlak verschijnt in dezelfde groep met de doelcode in de laagnaam. Vink **Afwateringseenheden (hele gebied)** aan om de basiskaart uit `afwateringseenheden.gpkg` achter het resultaat te zien. Houd bij overdracht de mappenstructuur van de basisrun en het scenario aan. De kaart verwijst naar `afwateringseenheden.gpkg` in de basisrun en naar `afvoergebied.gpkg` en `modelwaterlopen.gpkg` naast het project. De modelwaterlopen bevatten de bron, code en segment-ID. Bij inzoomen tonen pijlen de richting die het model gebruikt, van het begin naar het eind van elk segment. Een gele cirkel met een stuwsymbool of een gele ruit met een gemaalsymbool markeert een inlaat. Een afsluitmiddel heeft een geel vierkant met een pijl. Deze symbolen blijven bij uitzoomen herkenbaar. **Kunstwerken in het model** toont de gekoppelde kunstwerken uit de basisrun. De laag staat in `modelwaterlopen.gpkg` met type, code, bron-ID en bron. Bij uitzoomen worden de symbolen kleiner. Toegepaste inlaten staan boven de andere kunstwerken. Gemalen en stuwen staan boven de kleinere, lichtere duikers. Zet onder **Achtergrondkaarten** OpenStreetMap of de PDOK-luchtfoto aan. Beide achtergronden hebben 65% dekking. De rasterpunten zijn apart te openen uit `controle.gpkg`.
 
 Zet **Inlaten ter controle** onder **Toegepaste inlaten** aan om opgegeven inlaten te zien die geen passage hebben afgesloten. Bekijk bij een punt de reden via **Kaarttips** of in de attributentabel. De kolom **Beoordelingsreden** staat vooraan en toont zo nodig de melding uit de broncontrole. De punten en redenen komen uit `inlaten-en-doorlaten.gpkg` van het scenario. Zet **Oorspronkelijke levering inlaten en doorlaten** aan om de punten en attributen uit de gekozen bronlaag te vergelijken. Het project verwijst naar die laag in een kopie van het bronbestand onder `bronleveringen/` in de scenariomap. Bij een ouder scenario zonder vastgelegde laagnaam verschijnt de bronlaag als het bronbestand één puntlaag heeft.
 
@@ -139,9 +139,88 @@ pixi run afvoerkaart --bestaande-run . --afvoerraster spafvoer1_gevuld_mm_dag.ti
 pixi run afvoerkaart --bestaande-run . --afvoerraster afvoer.tif --seizoen winter --verdeelpunten verdeelpunten.gpkg --inlaten inlaten-en-doorlaten.gpkg
 ```
 
-Beoordeel de meldingen en bevestig het scenario. Voeg bij een onbemande terminal alleen `--accepteer-waarschuwingen` toe als je akkoord bent met de gemelde aannames. Het resultaat staat onder `afvoerkaart` in de basisrun. Open `afvoerkaart.gpkg` en `controle.gpkg` in hetzelfde QGIS-project of vink **QGIS-project maken** aan voor `afvoerkaart.qgz` (`--qgis-project` in de terminal). De [laagbeschrijving](../bewerkte-lagen/stationaire-afvoerkaart.md) licht de velden en de waterbalans toe.
+Beoordeel de meldingen en bevestig het scenario. Voeg bij een onbemande terminal alleen `--accepteer-waarschuwingen` toe als je akkoord bent met de gemelde aannames. Het resultaat staat onder `afvoerkaart` in de basisrun. Vink **QGIS-project maken** aan voor `afvoerkaart.qgz` of voeg `--qgis-project` toe in de terminal. De [laagbeschrijving](../bewerkte-lagen/stationaire-afvoerkaart.md) licht de velden en de waterbalans toe.
 
-Open een bewaard scenario via **Afvoerkaartscenario openen** of start het bijbehorende `run.bat`. Een herhaling gebruikt de opgeslagen invoer en maakt een nieuwe scenariomap.
+Bij een doorlaat met de functie **verdelen** stuurt de bovenstroomse splitsing alleen het benodigde water naar het kunstwerk. De overige aanvoer volgt de open takken. Een lege seizoenswaarde geeft geen verdeelregel.
+
+### Stationaire afvoerkaart in QGIS
+
+- Kies onder **01 Scenario’s** een scenario. **Totale afvoer (m³/s)** toont de debietklassen. Een stippelpatroon over een blauwe lijn betekent dat het bekende debiet een ondergrens is. **Stroomrichting** tekent pijlen bij positief debiet. Op overzichtsschaal toont de kaart een selectie van de pijlen.
+- Zet **Afvoergebied per stuw** aan. Klik op **Selecteer één stuw op de kaart**. Kies in de QGIS-werkbalk hetzelfde selectie-icoon en klik op een witte stuw of een gele inlaatstuw. De gekozen stuw krijgt een blauwe ring. Het vlak, de waterlopen en de oppervlakte horen bij het actieve scenario. Vink **Bovenstroomse afwateringseenheden** aan voor de grenzen binnen het gebied. Afsluitmiddelen en stuwen zonder gebied staan onder **Watersysteem → Kunstwerken**.
+- Open **Aanvoer en doorvoer bij opgegeven punten (m³/s)** en bekijk de kaarttip of objectinformatie. Een groene ring markeert een opgegeven punt met berekende doorvoer of externe aanvoer, ook bij 0 m³/s. De ring wordt kleiner bij uitzoomen. Bij aanklikken zie je de opgave, de koppeling en het beschikbare resultaat. In **Opgegeven debieten en percentages** zie je de bronwaarde in % of m³/s en de berekende doorvoer in m³/s. Een nul is een berekende of gesloten doorvoer. Een leeg resultaat heeft een reden in de objectinformatie.
+- Klap een verdeelgroep open voor de aanvoer en afvoer per aansluiting. De legenda vermeldt ook afgifte buiten het netwerk, zoals aan RWS. De schematische lijnen staan standaard aan. Vink **Waterverdeling (m³/s)** uit om ze te verbergen.
+- Vink onder **Controles en onzekerheden** de controle aan die je wilt bekijken. Klik op een controlepunt voor de oorzaak, de betrokken waterlopen en wat je moet nakijken. Een lege opgave of losse bronopmerking vind je bij **Opgegeven debieten en percentages**. Onder **Aangenomen waterverdeling** vind je de automatisch verdeelde afvoer. Zoom in voor de percentages per tak.
+- Bewerk een volgende berekening onder **05 Invoer voor volgende berekening** wanneer het project een beheerbestand bevat. De opgaven in de resultaatkaart komen uit het opgeslagen scenario. Verplaats het QGIS-project samen met de bijbehorende map `kaartlagen-...`. Daarin staan de stuwselectie en de afgeleide kaartlagen. Houd ook de relatieve paden naar de basisrun en de scenario’s aan.
+
+### Afvoerkaart met een beheerscenario
+
+Kies **Leeg beheerbestand maken…** in Runmaker of maak `waterverdeling.gpkg` met de terminal. Open de drie beheerlagen in QGIS en zet de laag die je wilt aanpassen in bewerkmodus.
+
+| Laag | Wat je invult |
+| --- | --- |
+| `scenario` | Geef elk scenario een unieke naam. De standaardnamen en factoren zijn `zomer_droog` (5%), `zomer` (100%) en `winter` (100%). `afvoerfactor_pct` schaalt de specifieke afvoer voor de hele run. |
+| `inlaten_doorlaten` | Gebruik één punt per fysieke locatie. Vul de kunstwerkcode, functie, eenheid (`%` of `m³/s`) en de numerieke waarde per scenario in. Beschrijf het punt zo nodig met kunstwerktype, classificatie, waterloop en opmerkingen. Een leeg scenarioveld levert geen afspraak op. Een waarde `0` is een expliciete opgave. |
+| `verdeelgroepen` | Maak voor elke aansluiting en elk scenario één rij. Vul `groep`, `scenario`, `aansluiting` en `richting` in. Laat `regel` en `waarde` leeg bij `In`. Kies bij `Uit` `%` of `m³/s` met een getal, of `Restant` met een leeg waardeveld. |
+
+Plaats ieder punt op de bedoelde aansluiting. Voor een nieuw scenario voeg je een rij toe in `scenario` en een numerieke kolom met dezelfde naam in `inlaten_doorlaten`. Voeg zo nodig ook de bijbehorende groepsrijen toe. Gebruik in een groepsaansluiting de kunstwerkcode, eventueel achter een naam zoals `Schabbert 257IA`. Voor een afgifte buiten het netwerk gebruik je `RWS` of een naam die begint met `extern: `.
+
+Vul bij een positieve debietvraag eventueel `prioriteit` in. Een lager getal krijgt eerst water. Leeg telt als 0. Bij gelijke prioriteit delen de uitgangen een tekort naar verhouding. Laat de prioriteit bij `In`, `%`, `Restant` en een gesloten tak leeg.
+
+Gebruik bij een groepsuitgang `0` om de tak te sluiten. Een vaste vraag wordt beperkt door het beschikbare water. Zonder `Restant`-tak wordt alleen het werkelijke overschot als onverdeeld geboekt. De melding vermeldt de groep, het scenario en de aanvoer, verdeling en rest. Laat het puntveld leeg als de groep de regeling van het kunstwerk bepaalt. Ook een puntwaarde `0` botst met een groepsafspraak in hetzelfde scenario.
+
+Sla de bewerkingen op. Kies in Runmaker bij **Specifieke afvoer** de optie **Beheerscenario**, selecteer het beheerbestand en het scenario, en kies bij **Belasting voor de run** één afvoerraster of constante specifieke afvoer in mm/dag. Bij een vergelijking tussen seizoenen gebruik je dezelfde belasting. Bekijk meldingen over onduidelijke aansluitingen en de werkelijke levering in `koppelingen_waterverdeling`, `verdeelrelaties` en `waterbalans` in `controle.gpkg`.
+
+```powershell
+pixi run --locked waterverdeling leeg waterverdeling.gpkg
+pixi run --locked waterverdeling controleer waterverdeling.gpkg
+pixi run --locked afvoerkaart --bestaande-run .\basisrun --waterverdeling waterverdeling.gpkg --kies-scenario zomer_droog --afvoerraster afvoer.tif --scenario controle-droog
+```
+
+Gebruik `--mm-per-dag 8.64` voor een constante in plaats van `--afvoerraster afvoer.tif`. Met `pixi run --locked waterverdeling voorbeeld waterverdeling-voorbeeld.gpkg` maak je een oefenbestand met de drie scenario’s. Verplaats het voorbeeldpunt naar een passende locatie in je basisrun voordat je ermee rekent.
+
+### Twee scenario’s leveren als QGIS-kaart
+
+Gebruik voor de Aa en Maas-klanteditie hetzelfde afvoerraster voor beide runs. Kies voor **maatgevend** de basis zonder inlaatblokkades, 100% rasterafvoer en alleen de groepsregels. Kies voor **zomer** de basis met inlaten, 5% rasterafvoer en de zomeropgaven. Stel bij Grote Pand in beide scenario’s kanaalaflaat 201K in op maximaal 0,5 m³/s met prioriteit 1. Schabbert heeft prioriteit 2 en krijgt maximaal 16 m³/s bij maatgevend en 12 m³/s in de zomer. Kies RWS als restbestemming.
+
+Bereken beide afvoerkaarten met de twee basisruns en het ingevulde beheerbestand. Gebruik je eigen paden. Beoordeel de meldingen en bevestig ze in de terminal.
+
+```powershell
+pixi run --locked afvoerkaart --bestaande-run "basis-zonder-inlaten" --waterverdeling waterverdeling.gpkg --kies-scenario maatgevend --afvoerraster afvoer.tif --scenariomap . --scenario maatgevend
+pixi run --locked afvoerkaart --bestaande-run "basis-met-inlaten" --waterverdeling waterverdeling.gpkg --kies-scenario zomer --afvoerraster afvoer.tif --scenariomap . --scenario zomer
+```
+
+Maak de kaart uit de twee opgeslagen afvoerkaarten. Geef de basismap van het zomerscenario op voor de gedeelde kaartlagen. De vergelijking controleert of beide bases dezelfde geometrie en doelsegmenten hebben. Elk scenario gebruikt zijn eigen opgeslagen routes.
+
+```powershell
+pixi run --locked afvoerkaart-leveren "Aa en Maas.qgz" maatgevend/afvoerkaart.gpkg zomer/afvoerkaart.gpkg --kaartbasis "basis-met-inlaten" --invoer waterverdeling.gpkg --inlaten-open referentie/open/afvoergebied.gpkg --inlaten-dicht referentie/dicht/afvoergebied.gpkg --zip "Aa en Maas.zip"
+```
+
+Pak de ZIP uit en open de QGZ. Bij **Grote Pand** zie je de blauwe ruit op de Zuid-Willemsvaart. De ZIP bevat de kaartbronnen. Voor herberekening heb je ook de oorspronkelijke basisruns en de opgeslagen scenario-invoer nodig.
+
+### Historische beheerbestanden en uitvoeringen
+
+Open een bewaarde uitvoering via **Afvoerkaartscenario openen…**, het bijbehorende `run.bat` of `pixi run --locked afvoerkaart --opnieuw .\basisrun\afvoerkaart\controle-droog`. Een herhaling gebruikt de vastgelegde invoer en maakt een nieuwe uitvoermap. De herhaling controleert de inhoud van de oorspronkelijke basisbestanden en de vastgelegde rekenversie. Bij een afwijking vermeldt de melding het betreffende bestand.
+
+Historische beheerbestanden met vijf tabellen blijven leesbaar met hun eigen scenarionamen en belasting. Maak voor verder beheer een nieuw bestand en kies welke scenario’s je wilt meenemen. Dit voorbeeld zet de oude hoogwaternamen om naar de oorspronkelijke seizoensnamen.
+
+```powershell
+pixi run --locked waterverdeling migreer waterverdeling.gpkg --bron historisch.gpkg --scenario zomer_droog --scenario zomer_hoogwater=zomer --scenario winter_hoogwater=winter
+```
+
+Voeg bij een bevestigde vervanging `--vervang-puntregel 'CODE=REDEN'` toe. De migratie bewaart de oude waarde en de reden. Het puntveld blijft leeg zodat de groepsregeling geldt.
+
+Bekijk `waterverdeling.migratie.json` voor de oude scenario-instellingen en de belasting die je bij herberekening per scenario moet kiezen. Als dezelfde historische belasting voor alle gekozen scenario’s geldt, geeft de migratie ook het gedeelde afvoerraster of de gedeelde constante op.
+
+### Levering met seizoenswaarden omzetten
+
+Importeer een FileGDB of ZIP met de laag `Wateraanvoersysteem` eerst naar het historische importformaat. Zet de geïmporteerde seizoenen daarna om naar het beheerbestand met drie lagen.
+
+```powershell
+pixi run --locked import-wateraanvoersysteem levering.zip levering-historisch.gpkg
+pixi run --locked waterverdeling migreer waterverdeling.gpkg --bron levering-historisch.gpkg --scenario zomer_droog --scenario zomer --scenario winter
+```
+
+Bekijk `levering-historisch.importcontrole.csv` voor oorspronkelijke waarden en punten die ter beoordeling staan. Controleer vóór gebruik de aansluiting en herkomst van aanvoer waarvan de bron nog onzeker is.
 
 ### Eigen seizoensregels
 

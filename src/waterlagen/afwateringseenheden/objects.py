@@ -486,7 +486,9 @@ def read_puntobjecten(
     """
     if layers is None:
         available = set(pyogrio.list_layers(hydamo_path)[:, 0])
-        layers = ("gemaal", "stuw", "sluis") if "sluis" in available else ("gemaal", "stuw")
+        layers = (
+            ("gemaal", "stuw", "sluis") if "sluis" in available else ("gemaal", "stuw")
+        )
     layer_names = tuple(layers)
     if not layer_names:
         raise ValueError("layers must contain at least one HyDAMO point layer")
