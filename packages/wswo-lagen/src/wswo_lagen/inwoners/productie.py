@@ -1,8 +1,8 @@
-"""Produceer autos met volledige CBS-buurtcontext."""
+"""Produceer inwoners met volledige CBS-buurtcontext."""
 
 from pathlib import Path
 
-from waterlagen._cbs_production import produce
+from wswo_lagen._cbs_production import produce
 from waterlagen._sources import SourcePreparation
 from waterlagen.areas import Area, ProductionArea
 from waterlagen.datastore import DataStore
@@ -47,7 +47,7 @@ def main(
         Produced GeoPackage; complete selected buurten are retained.
     """
     return produce(
-        "autos",
+        "inwoners",
         data_store,
         area=area,
         write_geoparquet=write_geoparquet,

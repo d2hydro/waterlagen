@@ -7,7 +7,7 @@ import pandas as pd
 import pytest
 from shapely.geometry import Point, box
 
-from waterlagen.vbo_buurt import (
+from wswo_lagen.vbo_buurt import (
     BAG_VBO_LAYER,
     CBS_BUURT_OUTPUT_LAYER,
     HILBERT_COLUMN,
@@ -162,7 +162,7 @@ def test_koppel_features_aan_buurten_reports_unmatched_features(caplog):
         geometry=[Point(30, 30)],
         crs="EPSG:28992",
     )
-    caplog.set_level(logging.WARNING, logger="waterlagen.vbo_buurt.build")
+    caplog.set_level(logging.WARNING, logger="wswo_lagen.vbo_buurt.build")
 
     with pytest.raises(BuurtKoppelingError, match="1 unmatched"):
         koppel_features_aan_buurten(
@@ -180,7 +180,7 @@ def test_koppel_features_aan_buurten_reports_multiple_matches(caplog):
         geometry=[Point(100_001, 400_001)],
         crs="EPSG:28992",
     )
-    caplog.set_level(logging.WARNING, logger="waterlagen.vbo_buurt.build")
+    caplog.set_level(logging.WARNING, logger="wswo_lagen.vbo_buurt.build")
 
     with pytest.raises(BuurtKoppelingError, match="1 multiple matches"):
         koppel_features_aan_buurten(

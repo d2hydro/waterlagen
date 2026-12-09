@@ -1,6 +1,7 @@
 """Toets geinstalleerde WSWO-wheels offline buiten het checkout-importpad."""
 
 import importlib.util
+import hashlib
 import json
 import os
 import runpy
@@ -14,6 +15,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from wswo_lagen.dem import inputs, workflow
+from wswo_lagen.autos.productie import main as produce_autos
+from wswo_lagen.inwoners.productie import main as produce_inwoners
 from wswo_lagen.functioneel_landgebruik import productie as landuse
 from wswo_lagen.functioneel_landgebruik.landgebruikstabel import (
     DEFAULT_MAPPING_CSV,
@@ -21,6 +24,7 @@ from wswo_lagen.functioneel_landgebruik.landgebruikstabel import (
 )
 
 from waterlagen.areas import area_from_bounds
+from waterlagen._geopandas import read_file
 from waterlagen.datastore import DataStore
 
 REPOSITORY = Path(__file__).resolve().parents[1]
@@ -39,7 +43,14 @@ def check_installation() -> None:
             assert path.is_relative_to(Path(sys.prefix).resolve()), entry
     for name in ("pcraster", "afwateringseenheden"):
         assert importlib.util.find_spec(name) is None
-    for name in ("dem", "functioneel_landgebruik", "inwoners", "autos"):
+    for name in (
+        "dem",
+        "functioneel_landgebruik",
+        "inwoners",
+        "autos",
+        "vbo_buurt",
+        "_cbs_production",
+    ):
         assert importlib.util.find_spec(f"waterlagen.{name}") is None
     for name in ("waterlagen", "wswo-lagen"):
         installed = distribution(name)
@@ -190,6 +201,102 @@ def check_production(work: Path) -> None:
             cwd=work,
         )
 
+    check_cbs_production(work, source, expected)
+
+
+def fingerprints(paths: list[Path]) -> dict[Path, tuple[int, str]]:
+    """Detecteer herschrijven en inhoudelijke wijzigingen van cachebestanden."""
+    return {
+        path: (path.stat().st_mtime_ns, hashlib.sha256(path.read_bytes()).hexdigest())
+        for path in paths
+    }
+
+
+def check_cbs_production(work: Path, source: Path, expected: Path) -> None:
+    profile = work / "cbs.datastore"
+    profile.write_text(
+        "SOURCE_DATA_DIR=brondata\nBAG_FILE=brondata/bag/bag-oud-rochdale.gpkg\n",
+        encoding="utf-8",
+    )
+    store = DataStore(_env_file=profile, processed_data_dir=work / "cbs-python")
+    area = area_from_bounds(AREA)
+    source_state = fingerprints([path for path in source.rglob("*") if path.is_file()])
+    for interface in ("python", "cli"):
+        output = work / f"cbs-{interface}"
+        prepared_state = None
+        for product, produce in (
+            ("inwoners", produce_inwoners),
+            ("autos", produce_autos),
+        ):
+            if interface == "python":
+                with patch(
+                    "requests.sessions.Session.request",
+                    side_effect=AssertionError("Netwerk"),
+                ):
+                    result = produce(
+                        store, area=area, run_id="referentie", offline=True
+                    )
+            else:
+                suffix = ".exe" if os.name == "nt" else ""
+                executable = Path(sysconfig.get_path("scripts")) / f"{product}{suffix}"
+                subprocess.run(
+                    [
+                        executable,
+                        "--datastore",
+                        str(profile),
+                        "--output-root",
+                        str(output),
+                        "--bounds",
+                        *map(str, AREA),
+                        "--run-id",
+                        "referentie",
+                        "--offline",
+                    ],
+                    check=True,
+                    cwd=work,
+                    env=os.environ | {"WATERLAGEN_DATASTORE": "ontbreekt.datastore"},
+                )
+                result = (
+                    output / product / area.value / "referentie" / f"{product}.gpkg"
+                )
+            check_run(result.parent)
+            REFERENCES["assert_layer"](
+                result, expected / "cbs" / result.name, product, ["identificatie"]
+            )
+            preparation = output / "vbo_buurt"
+            prepared = [preparation / "bag_vbo.gpkg", preparation / "cbs_buurt.gpkg"]
+            if prepared_state is None:
+                prepared_state = fingerprints(prepared)
+            else:
+                assert fingerprints(prepared) == prepared_state
+            for path, layer, key in (
+                (prepared[0], "bag_vbo", "identificatie"),
+                (prepared[1], "cbs_buurt", "buurtcode"),
+            ):
+                REFERENCES["assert_layer"](
+                    path, expected / "cbs" / path.name, layer, [key]
+                )
+            values = read_file(result, layer=product)
+            assert len(values) == 526
+            if product == "inwoners":
+                assert abs(values.inwoners_obv_woonvbo.sum() - 760) < 1e-8
+                assert (
+                    abs(values.inwoners_obv_huishoudens.sum() - 526 * 760 / 480) < 1e-8
+                )
+            else:
+                assert abs(values.personenautos.sum() - 322) < 1e-8
+            assert result.with_suffix(".parquet").is_file()
+            if interface == "cli":
+                log = (result.parent / "productie.log").read_text(encoding="utf-8")
+                assert "Productie voltooid:" in log
+                assert "Productie-uitvoermap:" in log
+                assert (
+                    "CBS inwoners totaal:" in log
+                    if product == "inwoners"
+                    else "CBS personenautos totaal:" in log
+                )
+        assert fingerprints(list(source_state)) == source_state
+
 
 def main() -> None:
     with tempfile.TemporaryDirectory() as temporary:
@@ -197,7 +304,9 @@ def main() -> None:
         with chdir(work):
             check_installation()
             check_production(work)
-    print("WSWO wheel: CLI, Python, referenties, hergebruik en hervatten geslaagd")
+    print(
+        "WSWO wheel: vier producten via CLI/Python, referenties, gedeelde cache en hervatten geslaagd"
+    )
 
 
 if __name__ == "__main__":

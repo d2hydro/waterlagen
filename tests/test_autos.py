@@ -8,8 +8,8 @@ import pandas as pd
 import pyarrow.parquet as pq
 from shapely.geometry import Point, box
 
-from waterlagen.autos import AUTOS_LAYER, bereken_personenautos_per_vbo, bouw_autos
-from waterlagen.vbo_buurt import BAG_VBO_LAYER, CBS_BUURT_OUTPUT_LAYER
+from wswo_lagen.autos import AUTOS_LAYER, bereken_personenautos_per_vbo, bouw_autos
+from wswo_lagen.vbo_buurt import BAG_VBO_LAYER, CBS_BUURT_OUTPUT_LAYER
 
 
 def _bag_vbo() -> gpd.GeoDataFrame:
@@ -63,7 +63,7 @@ def _write_sources(tmp_path: Path) -> tuple[Path, Path, Path]:
 
 
 def test_bereken_personenautos_per_vbo_distributes_values_vectorized(caplog):
-    caplog.set_level(logging.WARNING, logger="waterlagen.autos.build")
+    caplog.set_level(logging.WARNING, logger="wswo_lagen.autos.build")
 
     result, missing_count, unchecked_buurt_count = bereken_personenautos_per_vbo(
         _bag_vbo(),
@@ -99,7 +99,7 @@ def test_bereken_personenautos_per_vbo_distributes_values_vectorized(caplog):
 def test_bereken_personenautos_per_vbo_keeps_zero_woonvbo_as_missing(caplog):
     cbs_autos = _cbs_autos()
     cbs_autos.loc[1, "aantal_woonvbo"] = 0
-    caplog.set_level(logging.WARNING, logger="waterlagen.autos.build")
+    caplog.set_level(logging.WARNING, logger="wswo_lagen.autos.build")
 
     result, missing_count, _ = bereken_personenautos_per_vbo(_bag_vbo(), cbs_autos)
 

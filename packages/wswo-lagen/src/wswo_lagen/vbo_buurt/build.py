@@ -19,7 +19,7 @@ from waterlagen.administratieve_gebieden import (
 )
 from waterlagen.cbs import buurtgegevens_2025_path, read_buurtgegevens
 from waterlagen.logger import get_logger
-from waterlagen.vbo_buurt.hilbert import (
+from wswo_lagen.vbo_buurt.hilbert import (
     HILBERT_COLUMN,
     sorteer_op_hilbert,
     valideer_hilbert_volgorde,

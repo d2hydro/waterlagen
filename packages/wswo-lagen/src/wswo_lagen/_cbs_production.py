@@ -15,8 +15,8 @@ from waterlagen.bag import download_bag_light
 from waterlagen.cbs import buurtgegevens_2025_path, download_buurtgegevens_2025
 from waterlagen.datastore import DataStore
 from waterlagen.settings import settings
-from waterlagen.vbo_buurt import bouw_vbo_buurt
-from waterlagen.vbo_buurt.build import BAG_VBO_LAYER, CBS_BUURT_OUTPUT_LAYER
+from wswo_lagen.vbo_buurt import bouw_vbo_buurt
+from wswo_lagen.vbo_buurt.build import BAG_VBO_LAYER, CBS_BUURT_OUTPUT_LAYER
 
 
 def select_buurt_context(
@@ -65,8 +65,8 @@ def produce(
     preparation: SourcePreparation | None = None,
 ) -> Path:
     """Produce a CBS distribution using complete buurt context and explicit caching."""
-    from waterlagen.autos import bouw_autos
-    from waterlagen.inwoners import bouw_inwoners
+    from wswo_lagen.autos import bouw_autos
+    from wswo_lagen.inwoners import bouw_inwoners
 
     store = data_store or DataStore()
     validate_run_target(
@@ -93,6 +93,7 @@ def produce(
             run_id=run_id,
             resume=resume,
             overwrite=overwrite,
+            producer="wswo-lagen",
             parameters={
                 "area": selected_area.identity,
                 "cbs_year": 2025,

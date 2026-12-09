@@ -8,8 +8,8 @@ import pyogrio
 
 from waterlagen._geopandas import read_file
 from waterlagen.administratieve_gebieden import CBS_BUURTCODE_COLUMN
-from waterlagen.vbo_buurt.build import PAND_ID_COLUMN, VBO_ID_COLUMN
-from waterlagen.vbo_buurt.hilbert import HILBERT_COLUMN
+from wswo_lagen.vbo_buurt.build import PAND_ID_COLUMN, VBO_ID_COLUMN
+from wswo_lagen.vbo_buurt.hilbert import HILBERT_COLUMN
 
 
 def require_columns(data: pd.DataFrame, columns: tuple[str, ...]) -> None:

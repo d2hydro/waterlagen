@@ -10,9 +10,9 @@ from waterlagen.areas import NAMED_AREAS, NAMED_AREAS_CRS
 from waterlagen.bag import download_bag_light
 from waterlagen.cbs import download_buurtgegevens_2025
 from waterlagen.datastore import DataStore
-from waterlagen.inwoners import bereken_inwoners_per_vbo
+from wswo_lagen.inwoners import bereken_inwoners_per_vbo
 from waterlagen.logger import production_logging
-from waterlagen.vbo_buurt import bouw_vbo_buurt, sorteer_op_hilbert
+from wswo_lagen.vbo_buurt import bouw_vbo_buurt, sorteer_op_hilbert
 
 # Instellingen: kies eigen bronpaden in de downloadstappen of hergebruik deze cache.
 DATA_DIR = Path("data")
@@ -31,7 +31,7 @@ if __name__ == "__main__":
     if target.exists():
         raise FileExistsError(f"Kies een nieuwe experimentnaam: {target} bestaat al")
 
-    with production_logging():
+    with production_logging(namespaces=("wswo_lagen",)):
         # 1. Bronnen ophalen; deze downloads en de koppeling zijn landelijk.
         bag = download_bag_light(download_dir=store.bag_dir, overwrite=False)
         kaart = download_wijk_buurtkaart_2025(

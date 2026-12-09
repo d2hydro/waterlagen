@@ -29,6 +29,8 @@ Documentation = "https://d2hydro.github.io/waterlagen/"
 [project.scripts]
 functioneel_landgebruik = "wswo_lagen_entry:functioneel_landgebruik"
 dem = "wswo_lagen_entry:dem"
+inwoners = "wswo_lagen_entry:inwoners"
+autos = "wswo_lagen_entry:autos"
 
 [tool.hatch.build.targets.wheel]
 sources = ["src"]

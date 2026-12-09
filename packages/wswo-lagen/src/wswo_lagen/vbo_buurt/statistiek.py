@@ -6,15 +6,15 @@ from pathlib import Path
 import pandas as pd
 
 from waterlagen._geopandas import read_file
-from waterlagen.autos import AUTOS_LAYER, PERSONENAUTOS_COLUMN
+from wswo_lagen.autos import AUTOS_LAYER, PERSONENAUTOS_COLUMN
 from waterlagen.datastore import DataStore
-from waterlagen.inwoners import (
+from wswo_lagen.inwoners import (
     INWONERS_LAYER,
     INWONERS_OBV_HUISHOUDENS_COLUMN,
     INWONERS_OBV_WOONVBO_COLUMN,
 )
 from waterlagen.logger import get_logger
-from waterlagen.vbo_buurt import CBS_BUURT_OUTPUT_LAYER
+from wswo_lagen.vbo_buurt import CBS_BUURT_OUTPUT_LAYER
 
 logger = get_logger(__name__)
 

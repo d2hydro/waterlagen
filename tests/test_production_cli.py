@@ -142,7 +142,7 @@ def _load_cli(product):
         from afwateringseenheden import cli
 
         return product, cli, cli.productie
-    if product in ("dem", "functioneel_landgebruik"):
+    if product in ("dem", "functioneel_landgebruik", "inwoners", "autos"):
         from importlib import import_module
 
         cli = import_module(f"wswo_lagen.{product}.cli")
@@ -304,7 +304,7 @@ def test_runmaker_passes_selected_paths_to_each_workflow(
     else:
         package = (
             "wswo_lagen"
-            if product in ("dem", "functioneel_landgebruik")
+            if product in ("dem", "functioneel_landgebruik", "inwoners", "autos")
             else "waterlagen"
         )
         monkeypatch.setattr(f"{package}.{product}.{module}.main", workflow)

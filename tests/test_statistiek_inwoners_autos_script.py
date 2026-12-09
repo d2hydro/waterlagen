@@ -7,7 +7,7 @@ from shapely.geometry import Point, box
 
 
 def _load_script():
-    from waterlagen.vbo_buurt import statistiek
+    from wswo_lagen.vbo_buurt import statistiek
 
     return statistiek
 
@@ -45,7 +45,7 @@ def test_script_logs_cbs_and_derived_totals(tmp_path, caplog, explicit_paths):
         inwoners_path=inwoners_path,
         autos_path=autos_path,
     )
-    caplog.set_level(logging.INFO, logger="waterlagen.vbo_buurt.statistiek")
+    caplog.set_level(logging.INFO, logger="wswo_lagen.vbo_buurt.statistiek")
 
     if explicit_paths:
         data_store.inwoners_path = tmp_path / "missing_inwoners.gpkg"

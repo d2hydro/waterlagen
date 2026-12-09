@@ -80,10 +80,10 @@ DOWNLOADS = {
 }
 PRODUCTS = {
     "afwateringseenheden": "afwateringseenheden.productie",
-    "autos": "waterlagen.autos.productie",
+    "autos": "wswo_lagen.autos.productie",
     "dem": "wswo_lagen.dem.workflow",
     "functioneel_landgebruik": "wswo_lagen.functioneel_landgebruik.productie",
-    "inwoners": "waterlagen.inwoners.productie",
+    "inwoners": "wswo_lagen.inwoners.productie",
 }
 
 
@@ -209,7 +209,7 @@ def _run_product(name, tmp_path, replacements=()):
 
 @pytest.mark.parametrize("name", ["autos", "inwoners"])
 def test_vbo_examples_keep_complete_buurten_and_calculate(name, tmp_path, monkeypatch):
-    from waterlagen.vbo_buurt import VboBuurtBuild, sorteer_op_hilbert
+    from wswo_lagen.vbo_buurt import VboBuurtBuild, sorteer_op_hilbert
 
     downloads = _mock_downloads(monkeypatch, tmp_path)
     # The first buurt crosses the area boundary; the second only touches it.
@@ -246,7 +246,7 @@ def test_vbo_examples_keep_complete_buurten_and_calculate(name, tmp_path, monkey
     buurten.to_file(buurt_path, layer="cbs_buurt", driver="GPKG")
     preparation = _mock_api(
         monkeypatch,
-        "waterlagen.vbo_buurt",
+        "wswo_lagen.vbo_buurt",
         "bouw_vbo_buurt",
         VboBuurtBuild(bag_path, buurt_path, 3, 3, 2, False),
     )

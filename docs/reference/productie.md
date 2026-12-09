@@ -12,13 +12,13 @@ Kies een kaartlaag voor de aanroep, de standaardinstellingen en de uitvoer.
 
 ??? info "Personenauto’s berekenen · `main`"
 
-    ::: waterlagen.autos.productie.main
+    ::: wswo_lagen.autos.productie.main
 
 <span id="inwoners"></span>
 
 ??? info "Inwoners berekenen · `main`"
 
-    ::: waterlagen.inwoners.productie.main
+    ::: wswo_lagen.inwoners.productie.main
 
 <span id="afwateringseenheden"></span>
 
