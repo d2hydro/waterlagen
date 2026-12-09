@@ -372,6 +372,18 @@ def style_model_waterways(layer: QgsVectorLayer) -> None:
     layer.setRenderer(renderer)
 
 
+def _show_polygon_area(layer: QgsVectorLayer, name: str, label: str) -> None:
+    index = layer.fields().indexFromName(name)
+    if index < 0:
+        index = layer.addExpressionField(
+            "area($geometry) / 10000", QgsField(name, QMetaType.Type.Double)
+        )
+    layer.setFieldAlias(index, label)
+    table = layer.attributeTableConfig()
+    table.update(layer.fields())
+    layer.setAttributeTableConfig(table)
+
+
 def organize_analysis_layers(
     project: QgsProject, base: Path, goals: QgsVectorLayer, areas: QgsVectorLayer
 ) -> None:
@@ -380,6 +392,7 @@ def organize_analysis_layers(
     order = root.layerOrder()
     group = root.insertGroup(0, "Bovenstrooms afvoergebied")
     group.setExpanded(True)
+    _show_polygon_area(areas, "oppervlak_bovenstrooms_ha", "Oppervlak bovenstrooms (ha)")
     for result in (goals, areas):
         node = root.findLayer(result.id())
         group.addChildNode(node.clone())
@@ -390,6 +403,7 @@ def organize_analysis_layers(
     )
     if units is not None:
         units.setName("Afwateringseenheden (hele gebied)")
+        _show_polygon_area(units, "oppervlak_ha", "Oppervlak lokaal (ha)")
         units.renderer().setSymbol(
             QgsFillSymbol.createSimple(
                 {

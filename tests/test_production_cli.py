@@ -67,6 +67,7 @@ PRODUCTS = [
                 "--waterbeheercode",
                 "30",
                 "--overige-waterschappen",
+                "--met-rijkswateren",
                 "--eigen-hydamo",
                 "own.gpkg",
                 "--duiker-tolerance",
@@ -77,6 +78,7 @@ PRODUCTS = [
             True,
         ),
         (["--area", "alkmaar", "--overige-waterschappen"], False),
+        (["--area", "alkmaar", "--met-rijkswateren"], False),
         (["--eigen-hydamo", "own.gpkg"], False),
     ],
 )
@@ -92,6 +94,7 @@ def test_authority_cli_options(tmp_path, monkeypatch, options, valid):
         module.cli()
         assert main.call_args.kwargs["area"] == "waterschap_30"
         assert main.call_args.kwargs["overige_waterschappen"] is True
+        assert main.call_args.kwargs["met_rijkswateren"] is True
         assert main.call_args.kwargs["eigen_hydamo"] == Path("own.gpkg")
         assert main.call_args.kwargs["duiker_tolerance"] == 0.3
         assert main.call_args.kwargs["max_aansluitlengte"] == 25.0

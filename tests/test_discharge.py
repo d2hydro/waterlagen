@@ -1,0 +1,754 @@
+"""Toets waterbalans, netwerkpassages en herhaalbare stationaire afvoerkaarten."""
+
+import importlib
+import json
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import geopandas as gpd
+import numpy as np
+import pandas as pd
+import pyogrio
+import pytest
+import rasterio
+from rasterio.transform import from_origin
+from shapely.geometry import LineString, Point, box
+
+import test_afwateringseenheden_upstream
+
+from test_runscript_maken import generator
+
+from waterlagen.afwateringseenheden.discharge_rules import (
+    prepare_rules,
+    read_rule_source,
+    read_season_value,
+)
+from waterlagen.afwateringseenheden.discharge_supply import measure_supply
+from waterlagen.afwateringseenheden.specific_discharge import (
+    Flow,
+    Rule,
+    downstream,
+    route_discharge,
+)
+from waterlagen.afwateringseenheden.upstream_network import DrainageNetwork
+
+
+completed_run = test_afwateringseenheden_upstream.completed_run
+CRS = test_afwateringseenheden_upstream.CRS
+discharge_cli = importlib.import_module(f"{generator.__package__}.discharge_cli")
+workspace_module = importlib.import_module(
+    f"{generator.__package__}.discharge_workspace"
+)
+DischargeOptions = discharge_cli.DischargeOptions
+analyse_discharge = discharge_cli.analyse_discharge
+read_discharge_scenario = discharge_cli.read_discharge_scenario
+write_discharge_scenario = discharge_cli.write_discharge_scenario
+DischargeWorkspace = workspace_module.DischargeWorkspace
+
+
+def _raster(path, values):
+    with rasterio.open(
+        path,
+        "w",
+        driver="GTiff",
+        width=2,
+        height=2,
+        count=1,
+        dtype="float64",
+        crs=CRS,
+        transform=from_origin(0, 1000, 500, 500),
+        nodata=-9999,
+    ) as dataset:
+        dataset.write(np.asarray(values, dtype="float64"), 1)
+    return path
+
+
+def test_constante_uniform_raster_en_lokale_overlap(tmp_path):
+    units = gpd.GeoDataFrame(
+        {"segment_id": [10, 10]},
+        geometry=[box(0, 0, 600, 1000), box(400, 0, 1000, 1000)],
+        crs=CRS,
+    )
+    constant = measure_supply(units, 8.64, None)
+    uniform = measure_supply(
+        units, None, _raster(tmp_path / "uniform.tif", [[8.64] * 2] * 2)
+    )
+    assert constant.flows[10].value == pytest.approx(0.1)
+    assert uniform.flows == constant.flows
+    summer = measure_supply(units, None, tmp_path / "uniform.tif", raster_percentage=5)
+    assert summer.flows[10].value == pytest.approx(0.005)
+    assert summer.area == uniform.area
+    with pytest.raises(ValueError, match="rasterpercentage"):
+        measure_supply(units, None, tmp_path / "uniform.tif", raster_percentage=-5)
+    uneven = measure_supply(
+        units, None, _raster(tmp_path / "verschil.tif", [[2, 4], [6, 8]])
+    )
+    assert uneven.flows[10].value == pytest.approx(5e6 / 86_400_000)
+    gap = measure_supply(
+        units, None, _raster(tmp_path / "gat.tif", [[8.64, -9999], [8.64, 8.64]])
+    )
+    assert gap.flows[10].value is None
+    assert gap.flows[10].known == pytest.approx(0.075)
+    assert gap.missing_area[10] == pytest.approx(250_000)
+    # Een segment buiten de footprint telt volledig als ontbrekende bronterm.
+    partial = units.iloc[:1].set_geometry([box(-500, 0, 500, 1000)], crs=CRS)
+    assert (
+        measure_supply(partial, None, tmp_path / "uniform.tif").missing_area[10]
+        == 500_000
+    )
+
+
+def test_verdeling_per_inkomende_tak():
+    result = route_discharge(
+        {1: {3, 4}, 2: {4}, 3: set(), 4: set()},
+        {1: Flow(10), 2: Flow(5)},
+        set(),
+        {(1, 3): Rule("percentage", 80), (1, 4): Rule("percentage", 20)},
+        set(),
+        set(),
+    )
+    assert result.flows[3].value == 8
+    assert result.flows[4].value == 7
+
+
+@pytest.mark.parametrize(
+    ("rules", "blocked", "expected", "unallocated"),
+    [
+        ({}, set(), (5, 5), 0),
+        (
+            {(1, 2): Rule("percentage", 0), (1, 3): Rule("percentage", 0)},
+            set(),
+            (5, 5),
+            0,
+        ),
+        ({(1, 2): Rule("debiet", 0), (1, 3): Rule("debiet", 0)}, set(), (0, 0), 10),
+        ({}, {(1, 2)}, (0, 10), 0),
+        ({}, {(1, 2), (1, 3)}, (0, 0), 10),
+        (
+            {(1, 2): Rule("maximum", 5), (1, 3): Rule("percentage", 50)},
+            set(),
+            (5, 5),
+            0,
+        ),
+        (
+            {(1, 2): Rule("maximum", 2), (1, 3): Rule("percentage", 50)},
+            set(),
+            (2, 8),
+            0,
+        ),
+        ({(1, 2): Rule("debiet", 12), (1, 3): Rule("debiet", 8)}, set(), (6, 4), 0),
+        ({(1, 2): Rule("maximum", 12), (1, 3): Rule("maximum", 8)}, set(), (6, 4), 0),
+        (
+            {(1, 2): Rule("percentage", 95), (1, 3): Rule("maximum", 2)},
+            set(),
+            (9.5, 0.5),
+            0,
+        ),
+    ],
+)
+def test_open_dicht_maxima_en_tekort(rules, blocked, expected, unallocated):
+    result = route_discharge(
+        {1: {2, 3}, 2: set(), 3: set()}, {1: Flow(10)}, blocked, rules, set(), set()
+    )
+    assert [result.flows[target].value for target in (2, 3)] == list(expected)
+    assert (
+        sum(
+            row["q_bekend_m3s"]
+            for row in result.balance_rows
+            if row["bestemming"] == "onverdeeld"
+        )
+        == unallocated
+    )
+
+
+@pytest.mark.parametrize("open_count", [3, 4, 5, 9])
+def test_gelijke_verdeling_over_alle_open_takken(open_count):
+    targets = set(range(1, open_count + 2))
+    closed = max(targets)
+    result = route_discharge(
+        {0: targets, **{i: set() for i in targets}},
+        {0: Flow(7)},
+        {(0, closed)},
+        {},
+        set(),
+        set(),
+    )
+    for target in targets - {closed}:
+        assert result.flows[target].value == pytest.approx(7 / open_count)
+        assert result.flows[target].assumed
+    assert result.flows[closed] == Flow()
+    assert f"1/{open_count}" in result.notices[0].reason
+    assert sum(row["q_bekend_m3s"] for row in result.balance_rows) == pytest.approx(7)
+
+
+def test_restverdeling_behoudt_het_expliciete_aandeel():
+    graph = {1: {2, 3, 4}, 2: set(), 3: set(), 4: set(), 5: set()}
+    result = route_discharge(
+        graph,
+        {1: Flow(10), 5: Flow(2)},
+        set(),
+        {(1, 2): Rule("percentage", 90)},
+        set(),
+        set(),
+    )
+    assert [result.flows[i].value for i in [2, 3, 4, 5]] == [9, 0.5, 0.5, 2]
+    assert not result.flows[2].assumed
+    assert result.flows[3].assumed and result.flows[4].assumed
+    assert sum(b["q_bekend_m3s"] for b in result.balance_rows) == pytest.approx(12)
+    conflict = route_discharge(
+        graph,
+        {1: Flow(10)},
+        set(),
+        {(1, 2): Rule("percentage", 90), (1, 3): Rule("percentage", 30)},
+        set(),
+        set(),
+    )
+    assert all(conflict.flows[i].value is None for i in (2, 3, 4))
+    assert "meer dan 100%" in conflict.notices[0].reason
+    with pytest.raises(ValueError, match="Ongeldige bronwaarde"):
+        read_season_value("-1")
+
+
+@pytest.mark.parametrize("targets", [set(), {4}, {4, 5}])
+@pytest.mark.parametrize("unknown", [False, True])
+def test_lus_boekt_haar_nettobijdrage_exact_een_keer(targets, unknown):
+    graph = {1: {2}, 2: {3}, 3: {2} | targets, 4: set(), 5: set(), 6: {7}, 7: set()}
+    result = route_discharge(
+        graph, {1: Flow(2, unknown), 3: Flow(0.3), 6: Flow(1)}, set(), {}, set(), set()
+    )
+    assert result.loops == [[2, 3]]
+    assert result.flows[2].value is None
+    assert result.flows[3].value is None
+    assert result.flows[7].value == 1
+    assert sum(b["q_bekend_m3s"] for b in result.balance_rows) == pytest.approx(3.3)
+    if targets == {4}:
+        assert result.flows[4].value == (None if unknown else 2.3)
+        row = next(b for b in result.balance_rows if b["segment_id"] == 4)
+        assert row["bestemming"] == "bestemming_onbekend"
+        assert row["q_bekend_m3s"] == pytest.approx(2.3)
+    elif len(targets) > 1:
+        assert result.flows[4] == result.flows[5] == Flow(1.15, unknown, assumed=True)
+        assert not any(b["bestemming"] == "lusverdeling_onzeker" for b in result.balance_rows)
+
+
+def test_samenvloeiing_behoudt_bijdrage_van_de_bekende_tak():
+    graph = {1: {2, 3}, 2: {1, 4}, 3: {6}, 4: set(), 5: {6}, 6: {7}, 7: set()}
+    result = route_discharge(
+        graph, {1: Flow(0, unknown=True), 5: Flow(4), 7: Flow(0.1)}, set(), {}, set(), set()
+    )
+    assert result.flows[3].map_value is None
+    assert result.flows[6].map_value == 4
+    assert result.flows[7].map_value == pytest.approx(4.1)
+    assert result.flows[6].unknown and result.flows[7].unknown
+    assert Flow().map_value == 0
+    assert sum(row["q_bekend_m3s"] for row in result.balance_rows) == pytest.approx(4.1)
+
+
+def test_lus_verdeelt_per_open_uitgaande_waterloop():
+    graph = {1: {2, 3}, 2: {1, 3, 4, 5}, 3: {6}, 4: {6}, 5: set(), 6: set()}
+    result = route_discharge(graph, {1: Flow(6)}, {(2, 5)}, {}, set(), set())
+
+    assert result.flows[3] == result.flows[4] == Flow(3, assumed=True)
+    assert result.flows[5] == Flow()
+    assert result.flows[6] == Flow(6, assumed=True)
+    assert sum(row["q_bekend_m3s"] for row in result.balance_rows) == 6
+    assert result.notices[0].targets == (3, 4)
+
+
+def test_lus_met_interne_debietregel_verzint_geen_verdeling():
+    graph = {1: {2, 3}, 2: {1, 4}, 3: set(), 4: set()}
+    result = route_discharge(
+        graph, {1: Flow(6)}, set(), {(1, 2): Rule("debiet", 0.5)}, set(), set()
+    )
+    assert result.flows[3].value is None and result.flows[4].value is None
+    assert sum(row["q_bekend_m3s"] for row in result.balance_rows) == 6
+
+
+def _seasons_run(offset=0):
+    ids = list(range(1 + offset, 6 + offset))
+    geometries = [
+        [(0, 0), (1, 0)],
+        [(1, 0), (2, 0)],
+        [(1, 0), (1, 1)],
+        [(2, 0), (3, 0)],
+        [(3, 0), (4, 0)],
+    ]
+    segments = gpd.GeoDataFrame(
+        {
+            "segment_id": ids,
+            "bron_id": ["stroomop", "hoofd", "zijtak", "aanloop", "na-stuw"],
+        },
+        geometry=[LineString(line) for line in geometries],
+        crs=CRS,
+    )
+    connections = gpd.GeoDataFrame(
+        {
+            "van_segment": [ids[0], ids[0], ids[1], ids[3]],
+            "naar_segment": [ids[1], ids[2], ids[3], ids[4]],
+        },
+        geometry=[Point(1, 0), Point(1, 0), Point(2, 0), Point(3, 0)],
+        crs=CRS,
+    )
+    return SimpleNamespace(
+        network=DrainageNetwork(segments, connections), tolerance=0.1
+    )
+
+
+def _class_points(rows):
+    return gpd.GeoDataFrame(rows, geometry=[Point(3, 0)] * len(rows), crs=CRS)
+
+
+@pytest.mark.parametrize("offset", [0, 100])
+def test_108tde_behoudt_koppeling_en_verdeelt_90_10_bij_hernummering(offset):
+    run = _seasons_run(offset)
+    points = _class_points(
+        [
+            {
+                "punt_id": "108TDE",
+                "kunstwerkcode": "108TDE",
+                "kunstwerktype": "stuw",
+                "classificatie": "Inlaat",
+                "koppelstatus": "gekoppeld",
+                "FUNCTIE": "Verdelen",
+                "WINTER": "90%",
+                "passages": json.dumps([[4 + offset, 5 + offset]]),
+            }
+        ]
+    )
+    graph = downstream(run.network)
+    blocked = {(4 + offset, 5 + offset)}
+    rules = prepare_rules(run, points, None, "winter", graph, blocked)
+    result = route_discharge(
+        graph,
+        {1 + offset: Flow(10)},
+        blocked - rules.open_intakes,
+        rules.rules,
+        rules.uncertain,
+        rules.outlets,
+    )
+    assert result.flows[2 + offset].value == 9
+    assert result.flows[3 + offset].value == pytest.approx(1)
+    assert result.flows[5 + offset].value == 9
+    assert [branch["herkomst"] for branch in rules.branches] == [
+        "bronpercentage",
+        "berekend restant",
+    ]
+    assert rules.points[0]["bronwaarde"] == "90%"
+    assert rules.points[0]["afstand_m"] == 2
+    assert rules.points[0]["koppelstatus"] == "toegepast"
+    assert not rules.warnings
+
+    points.loc[0, "WINTER"] = "0"
+    rules = prepare_rules(run, points, None, "winter", graph, blocked)
+    allocation = route_discharge(
+        graph, {1 + offset: Flow(10)}, blocked, rules.rules, rules.uncertain, rules.outlets
+    )
+    assert allocation.flows[2 + offset].value == 0
+    assert allocation.flows[3 + offset].value == 10
+    assert rules.points[0]["koppelstatus"] == "toegepast"
+    assert not rules.points[0]["melding"]
+    assert rules.points[0]["bronwaarde"] == "0"
+    assert rules.points[0]["winterinname_m3s"] is None
+    points.loc[0, "WINTER"] = "0,15"
+    local = {1 + offset: Flow(1), 2 + offset: Flow(0.02)}
+    graph[1 + offset].add(6 + offset)
+    graph[6 + offset] = set()
+    rules = prepare_rules(run, points, None, "winter", graph, blocked, local_flows=local)
+    result = route_discharge(graph, local, blocked - rules.open_intakes, rules.rules, rules.uncertain, rules.outlets)
+    assert result.passages[4 + offset, 5 + offset].value == pytest.approx(0.15)
+    assert result.flows[3 + offset].value == pytest.approx(0.435)
+    assert result.flows[6 + offset].value == pytest.approx(0.435)
+    assert rules.points[0]["koppelstatus"] == "toegepast"
+    assert not rules.warnings
+
+    points.loc[0, "WINTER"] = "90%"
+    rules = prepare_rules(run, points, None, "winter", graph, blocked)
+    result = route_discharge(
+        graph, {1 + offset: Flow(10)}, blocked - rules.open_intakes,
+        rules.rules, rules.uncertain, rules.outlets,
+    )
+    assert result.passages[4 + offset, 5 + offset].value == 9
+    assert result.flows[3 + offset].value == 0.5
+    assert result.flows[6 + offset].value == 0.5
+    assert rules.points[0]["koppelstatus"] == "toegepast"
+
+
+
+@pytest.mark.parametrize(
+    ("season", "winter", "value", "remainder"),
+    [
+        ("zomer", None, 0.2, 1.8),
+        ("droge-zomer", None, 0.1, 1.9),
+        ("winter", None, 2, 0),
+        ("winter", "0", 0, 2),
+    ],
+)
+def test_doorlaat_met_seizoensdebiet_en_lege_of_nul_winterwaarde(
+    season, winter, value, remainder
+):
+    run = _seasons_run()
+    points = _class_points(
+        [
+            {
+                "punt_id": "114P18",
+                "kunstwerkcode": "114P18",
+                "classificatie": "Doorlaat",
+                "koppelstatus": "gekoppeld",
+                "FUNCTIE": "Overige",
+                "passages": "[[4,5]]",
+                "ZOMER": "0,2",
+                "ZOMER_DROOG": "0,1",
+                "WINTER": winter,
+            }
+        ]
+    )
+    graph = downstream(run.network)
+    with pytest.raises(ValueError, match="Kies --seizoen"):
+        prepare_rules(run, points, None, None, graph, set())
+    rules = prepare_rules(run, points, None, season, graph, set())
+    result = route_discharge(
+        graph, {4: Flow(2)}, set(), rules.rules, rules.uncertain, rules.outlets
+    )
+    assert result.flows[5].value == pytest.approx(value)
+    assert sum(
+        b["q_bekend_m3s"]
+        for b in result.balance_rows
+        if b["bestemming"] == "onverdeeld"
+    ) == pytest.approx(remainder)
+
+
+@pytest.mark.parametrize(
+    "raw, expected, origin",
+    [("0,34", 0.34, "bron"), ("0", 0, "bron"), (None, 0, "standaard")],
+)
+def test_echte_winterinlaat_en_expliciete_uitlaat(raw, expected, origin):
+    run = _seasons_run()
+    points = _class_points(
+        [
+            {
+                "punt_id": "108JCD",
+                "kunstwerkcode": "108JCD",
+                "classificatie": "Inlaat",
+                "koppelstatus": "gekoppeld",
+                "FUNCTIE": "Inlaten",
+                "passages": "[[4,5]]",
+                "WINTER": raw,
+            }
+        ]
+    )
+    graph = downstream(run.network)
+    rules = prepare_rules(run, points, None, "winter", graph, {(4, 5)})
+    assert rules.points[0]["winterinname_m3s"] == expected
+    assert rules.points[0]["inname_herkomst"] == origin
+    assert rules.points[0]["bronwaarde"] == raw
+    assert not rules.outlets
+    assert rules.open_intakes == ({(4, 5)} if expected > 0 else set())
+    result = route_discharge(
+        graph, {4: Flow(1)}, {(4, 5)} - rules.open_intakes,
+        rules.rules, rules.uncertain, rules.outlets,
+    )
+    assert result.flows[5].value == pytest.approx(expected)
+    points.loc[0, "classificatie"] = "Uitlaat"
+    rules = prepare_rules(run, points, None, "droge-zomer", graph, set())
+    result = route_discharge(
+        graph, {4: Flow(0.05)}, set(), rules.rules, rules.uncertain, rules.outlets
+    )
+    assert result.flows[5].value == 0
+    assert sum(
+        b["q_bekend_m3s"] for b in result.balance_rows if b["bestemming"] == "uitlaat"
+    ) == pytest.approx(0.05)
+
+
+@pytest.mark.parametrize("supply, through, remaining", [(14.085, 0.5, 13.585), (0.25, 0.25, 0)])
+def test_201k_seizoensdebiet_op_enige_doorgang(supply, through, remaining):
+    run = _seasons_run()
+    graph = downstream(run.network)
+    edge = (4, 5)
+    points = _class_points([{
+        "punt_id": "201K", "kunstwerkcode": "201K", "classificatie": "Inlaat",
+        "koppelstatus": "gekoppeld", "FUNCTIE": "Inlaten", "ZOMER": "0,5",
+        "passages": "[[4,5]]",
+    }])
+    rules = prepare_rules(run, points, None, "zomer", graph, {edge})
+    result = route_discharge(graph, {4: Flow(supply)}, {edge} - rules.open_intakes,
+                             rules.rules, rules.uncertain, rules.outlets)
+    assert rules.intake_passages == {"201K": edge}
+    assert result.passages[edge].value == through
+    residual = sum(row["q_bekend_m3s"] for row in result.balance_rows
+                   if row["segment_id"] == 4 and row["bestemming"] == "onverdeeld")
+    assert residual == pytest.approx(remaining)
+
+
+@pytest.mark.parametrize("source_value, expected", [("0,7", 0.6), ("0", 0.0), ("70%", None)])
+def test_verdeelkunstwerk_na_samenkomst(source_value, expected):
+    run = _seasons_run()
+    graph = downstream(run.network)
+    graph[3].add(4)
+    point = _class_points([{
+        "punt_id": "211VEL", "classificatie": "Inlaat", "koppelstatus": "gekoppeld",
+        "FUNCTIE": "Verdelen", "ZOMER": source_value, "passages": "[[4,5]]",
+    }])
+    edge = (4, 5)
+    rules = prepare_rules(run, point, None, "zomer", graph, {edge})
+    if expected is None:
+        assert rules.points[0]["koppelstatus"] == "te beoordelen"
+        assert not rules.open_intakes
+        return
+    result = route_discharge(
+        graph, {2: Flow(0.4), 3: Flow(0.2)}, {edge} - rules.open_intakes,
+        rules.rules, rules.uncertain, rules.outlets,
+    )
+    assert rules.points[0]["puntlocatie"] == "kunstwerk"
+    assert result.flows[5].value == pytest.approx(expected)
+
+
+def test_handmatige_takregels_koppelen_op_stabiele_bronwaterlopen(tmp_path):
+    template = tmp_path / "invoer.gpkg"
+    points = gpd.GeoDataFrame(
+        {
+            "punt_id": ["splitsing"],
+            "Code": [""],
+            "Type kunstwerk": [""],
+            "Functie": ["Doorlaat"],
+        },
+        geometry=[Point(1, 0)],
+        crs=CRS,
+    )
+    points.to_file(template, layer="verdeelpunten", index=False)
+    branches = pd.DataFrame(
+        {
+            "punt_id": ["splitsing", "splitsing"],
+            "in_waterloop": ["stroomop", "stroomop"],
+            "uit_waterloop": ["hoofd", "zijtak"],
+            "soort_waarde": ["Percentage van de aanvoer (%)", "Maximumdebiet (m³/s)"],
+            "winter": ["90", "2"],
+        }
+    )
+    pyogrio.write_dataframe(branches, template, layer="verdeelregels", driver="GPKG")
+    overrides = read_rule_source(template)
+    # Test de koppeling los van het vinden van een eerder geclassificeerd object.
+    base = _class_points(
+        [{"punt_id": "basis", "kunstwerkcode": "Code", "passages": "[]"}]
+    )
+    for offset in (0, 100):
+        run = _seasons_run(offset)
+        run.identity = "basis"
+        run.coverage = box(-1, -1, 10, 10)
+        run.metadata = {"parameters": {}}
+        run.structure_references = {}, []
+        graph = downstream(run.network)
+        prepared = prepare_rules(run, base, overrides, "winter", graph, set())
+        assert prepared.rules == {
+            (1 + offset, 2 + offset): Rule("percentage", 90),
+            (1 + offset, 3 + offset): Rule("maximum", 2),
+        }
+        assert [branch["eenheid"] for branch in prepared.branches] == ["%", "m³/s"]
+
+
+def test_kaart_toont_ondergrens_en_noemt_onzekere_zijtak(completed_run, tmp_path):
+    raster = tmp_path / "met-gat.tif"
+    raster_data = np.full((5, 11), 8.64)
+    raster_data[1, 4] = -9999  # Een van de drie cellen van zijtak 20.
+    test_afwateringseenheden_upstream._raster(raster, raster_data, 0, -9999)
+    options = DischargeOptions(completed_run, raster=raster, root=tmp_path / "kaarten")
+    analysis = analyse_discharge(options)
+    target = write_discharge_scenario(analysis, tmp_path, confirmed=True)
+    lines = pyogrio.read_dataframe(target / "afvoerkaart.gpkg", layer="debieten").set_index("segment_id")
+    notices = pyogrio.read_dataframe(target / "controle.gpkg", layer="meldingen")
+    for segment in (40, 50):
+        assert lines.at[segment, "status"] == "ondergrens"
+        assert lines.at[segment, "q_m3s"] > 0
+        assert lines.at[segment, "q_m3s"] == analysis.result.flows[segment].known
+        assert notices.loc[notices.segment_id.eq(segment), "melding"].str.contains("via 20").any()
+
+
+def test_scenario_annuleren_en_herhalen_zonder_overschrijven(completed_run, tmp_path):
+    options = DischargeOptions(
+        completed_run, constant=8.64, root=tmp_path / "scenario", name="Winter"
+    )
+    analysis = analyse_discharge(options)
+    assert any("50/50" in warning for warning in analysis.warnings)
+    with pytest.raises(ValueError, match="Bevestig de meldingen"):
+        write_discharge_scenario(analysis, tmp_path, confirmed=False)
+    assert not options.root.exists()
+    first = write_discharge_scenario(analysis, tmp_path, confirmed=True)
+    reopened = read_discharge_scenario(first)
+    second = write_discharge_scenario(
+        analyse_discharge(reopened), tmp_path, confirmed=True
+    )
+    assert (first.name, second.name) == ("winter", "winter-2")
+    a = pyogrio.read_dataframe(first / "afvoerkaart.gpkg", layer="debieten")
+    b = pyogrio.read_dataframe(second / "afvoerkaart.gpkg", layer="debieten")
+    pd.testing.assert_frame_equal(a, b)
+    control = first / "controle.gpkg"
+    stops = pyogrio.read_dataframe(control, layer="onverdeelde_afvoer")
+    ledger = pyogrio.read_dataframe(control, layer="balansposten")
+    remainder = ledger.loc[ledger.bestemming.eq("onverdeeld"), "q_bekend_m3s"].sum()
+    assert stops.q_onverdeeld_m3s.sum() == pytest.approx(remainder)
+    log = (first / "analyse.log").read_text(encoding="utf-8")
+    assert "Bereken stationaire afvoerkaart" in log
+    assert "50/50" in log
+    assert "Meldingen bevestigd: ja" in log
+    run = pyogrio.read_dataframe(control, layer="scenario")
+    assert run.iloc[0].meldingen_bevestigd
+    assert (
+        pyogrio.read_dataframe(control, layer="meldingen")
+        .melding.str.contains("50/50")
+        .any()
+    )
+    assert pyogrio.read_dataframe(control, layer="waterbalans").iloc[
+        0
+    ].balansverschil_m3s == pytest.approx(0)
+    assert {
+        "afvoerkaart.gpkg",
+        "controle.gpkg",
+        "scenario.json",
+        "run.bat",
+        "analyse.log",
+    } <= {p.name for p in first.iterdir()}
+
+
+def test_onbemande_terminal_vraagt_explicitiete_bevestiging(
+    completed_run, tmp_path, monkeypatch, capsys
+):
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "afvoerkaart",
+            "--bestaande-run",
+            str(completed_run),
+            "--mm-per-dag",
+            "8.64",
+            "--scenariomap",
+            str(tmp_path / "resultaten"),
+        ],
+    )
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: False))
+    with pytest.raises(SystemExit) as stopped:
+        discharge_cli.main()
+    assert stopped.value.code == 2
+    assert "Waarschuwing:" in capsys.readouterr().err
+    assert not (tmp_path / "resultaten").exists()
+
+
+def test_runmaker_gebruikt_eenzelfde_bevestigde_berekening(completed_run, tmp_path):
+    workspace = DischargeWorkspace(tmp_path, None)
+    values = {"basis": str(completed_run), "constant": "8,64", "name": "Runmaker"}
+    preview = workspace.dispatch("prepare", values)
+    assert preview["warnings"]
+    workspace.dispatch("cancel", {"token": preview["token"]})
+    assert not (completed_run / "afvoerkaart").exists()
+    preview = workspace.dispatch("prepare", values)
+    result = workspace.dispatch("save", {"token": preview["token"], "confirmed": True})
+    assert Path(result["output"]).is_file()
+
+
+def test_afvoerkaart_gebruikt_positief_onderbouwde_inlaatomweg(completed_run, tmp_path):
+    from test_inlaatomwegen import DIRECT, ENTRANCE, intake
+
+    from waterlagen.afwateringseenheden.omwegen import write_omwegen
+    from waterlagen.afwateringseenheden.upstream_network import CompletedRun
+
+    run = CompletedRun(completed_run)
+    bgt = tmp_path / "bgt_kunstwerkdeel.gpkg"
+    gpd.GeoDataFrame(
+        {"plus-type": ["vispassage"], "lokaalID": ["vis1"]},
+        geometry=[Point(4.5, 1.5).buffer(0.1)],
+        crs=run.network.crs,
+    ).to_file(bgt, layer="bgt_kunstwerkdeel")
+    run.metadata["omweg_bronnen"] = {"bgt_kunstwerkdeel": {"path": str(bgt)}}
+    (run.path / "run.json").write_text(json.dumps(run.metadata), encoding="utf-8")
+    classes = tmp_path / "inlaten.gpkg"
+    intake(run).assign(bronrun=run.identity).to_file(
+        classes, layer="kunstwerkclassificaties"
+    )
+    opts = {
+        "basisrun": completed_run,
+        "constant": 8.64,
+        "classifications": classes,
+        "root": tmp_path / "afvoerkaart",
+    }
+    baseline = analyse_discharge(DischargeOptions(**opts, apply_bypasses=False))
+    assessed = analyse_discharge(DischargeOptions(**opts))
+    assert baseline.blocked == DIRECT
+    assert assessed.blocked == DIRECT | {ENTRANCE}
+    assert assessed.bypasses.status.tolist() == ["dicht"]
+    assert assessed.bypasses.bron.tolist() == ["BGT"]
+    assert assessed.result.flows[30].known == assessed.local.flows[30].known
+    assert baseline.result.flows[30].known > assessed.result.flows[30].known
+    directory = write_discharge_scenario(assessed, tmp_path, confirmed=True)
+    control = directory / "controle.gpkg"
+    assert pyogrio.read_dataframe(control, layer="omwegen").status.tolist() == ["dicht"]
+    extra = pyogrio.read_dataframe(control, layer="geblokkeerde_passages")
+    assert set(
+        zip(
+            extra.loc[~extra.in_basis, "van_segment"],
+            extra.loc[~extra.in_basis, "naar_segment"],
+            strict=True,
+        )
+    ) == {ENTRANCE}
+
+    write_omwegen(classes, assessed.bypasses.assign(omweg_dicht=False))
+    reopened = analyse_discharge(DischargeOptions(**opts))
+    assert reopened.blocked == DIRECT
+    assert reopened.bypasses.status.tolist() == ["open"]
+    assert reopened.result.flows[30] == baseline.result.flows[30]
+
+
+@pytest.mark.parametrize("aantal", [1, 4, 1100])
+def test_percentage_met_zijtakken(aantal):
+    run = _seasons_run()
+    graph = downstream(run.network)
+    # Elke extra bron mondt uit in dezelfde aanloop naar het kunstwerk.
+    feeders = list(range(10, 10 + aantal))
+    graph.update({i: {4} for i in feeders})
+    point = _class_points(
+        [
+            {
+                "punt_id": "248J",
+                "classificatie": "Inlaat",
+                "koppelstatus": "gekoppeld",
+                "FUNCTIE": "Verdelen",
+                "WINTER": "30%",
+                "passages": "[[4,5]]",
+            }
+        ]
+    )
+    rules = prepare_rules(run, point, None, "winter", graph, {(4, 5)})
+    assert rules.points[0]["koppelstatus"] == "toegepast"
+    assert rules.points[0]["afstand_m"] == 2
+    assert (1, 2) in rules.rules
+    local = {1: Flow(10), feeders[-1]: Flow(2)}
+    result = route_discharge(
+        graph,
+        local,
+        {(4, 5)} - rules.open_intakes,
+        rules.rules,
+        rules.uncertain,
+        rules.outlets,
+    )
+    assert result.passages[1, 2].value == pytest.approx(3)
+    assert result.passages[1, 3].value == pytest.approx(7)
+    assert result.passages[4, 5].value == pytest.approx(5)
+    # Ook een tweede samenkomst op de hoofdroute houdt zijn eigen zijtoevoer.
+    graph[3000] = {2}
+    local[3000] = Flow(1)
+    rules = prepare_rules(run, point, None, "winter", graph, {(4, 5)})
+    result = route_discharge(
+        graph,
+        local,
+        {(4, 5)} - rules.open_intakes,
+        rules.rules,
+        rules.uncertain,
+        rules.outlets,
+    )
+    assert result.passages[4, 5].value == pytest.approx(6)
+    assert result.passages[1, 3].value == pytest.approx(7)
+    # Een tweede onafhankelijke splitsing levert een tweede kandidaat op.
+    graph[feeders[-1]].add(2000)
+    graph[2000] = set()
+    rules = prepare_rules(run, point, None, "winter", graph, {(4, 5)})
+    assert rules.points[0]["koppelstatus"] == "te beoordelen"
+    assert not rules.open_intakes

@@ -715,6 +715,24 @@ def test_category_overrides_authority_and_optional_priority(tmp_path):
     assert values[1, 1] == 12
 
 
+@pytest.mark.parametrize(
+    "others,expected", [(False, {"38", "80"}), (True, {"30", "38", "80"})]
+)
+def test_rws_targets_use_the_rws_source(sources, others, expected):
+    result = read_watersysteem_sources(
+        *sources,
+        spatial_selection=box(-5, -5, 100, 100),
+        waterbeheercode="38",
+        overige_waterschappen=others,
+        met_rijkswateren=True,
+    )
+    assert set(result.targets.waterbeheercode) == expected
+    rws = result.targets.loc[result.targets.waterbeheercode.eq("80")]
+    assert rws.bronbestand.tolist() == [str(sources[1])]
+    network = prepare_watersysteem(result.targets, result.points)
+    assert set(network.hydroobject_segmenten.waterbeheercode) == expected
+
+
 def test_multiple_authorities_keep_both_targets_and_rws_as_context(sources):
     result = read_watersysteem_sources(
         *sources, spatial_selection=box(-5, -5, 100, 100), waterbeheercode="38,30,30"

@@ -3,11 +3,12 @@
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
+from typing import TypeVar
 import math
 
 import geopandas as gpd
 import pandas as pd
-from shapely import force_2d
+from shapely import force_2d, get_coordinates, get_point
 from shapely.geometry import LineString, MultiLineString, MultiPoint, Point
 from shapely.ops import split, substring
 
@@ -18,6 +19,7 @@ from waterlagen.settings import settings
 logger = get_logger(__name__)
 
 POSITION_TOLERANCE = 1e-9
+ENDPOINT_GAP_M = 0.001
 
 
 @dataclass(frozen=True)
@@ -433,11 +435,220 @@ def _directed_connection_pairs(
     return []
 
 
+StructurePassages = dict[tuple[str, frozenset[tuple[int, int]]], set[tuple[int, int]]]
+
+
+_SegmentKey = TypeVar("_SegmentKey", int, str)
+_XY = tuple[float, float]
+
+
+def _exact_connector_pairs(
+    lines: dict[_SegmentKey, LineString], anchor: _XY
+) -> list[tuple[_SegmentKey, _SegmentKey, _XY]]:
+    """Find two exact junctions joined by a segment at a structure."""
+    ends = {key: (line.coords[0], line.coords[-1]) for key, line in lines.items()}
+    sites = {min(pair, key=lambda xy: math.dist(xy, anchor)) for pair in ends.values()}
+    if len(sites) != 2 or anchor not in sites:
+        return []
+    if sum(set(pair) == sites for pair in ends.values()) != 1:
+        return []
+
+    pairs: list[tuple[_SegmentKey, _SegmentKey, _XY]] = []
+    for xy in sorted(sites):
+        incoming = [key for key, (_, end) in ends.items() if end == xy]
+        outgoing = [key for key, (start, _) in ends.items() if start == xy]
+        if min(len(incoming), len(outgoing)) != 1 or set(incoming) & set(outgoing):
+            return []
+        pairs.extend((a, b, xy) for a in incoming for b in outgoing)
+    return pairs
+
+
+def restore_exact_structure_nodes(
+    segments: gpd.GeoDataFrame,
+    connections: gpd.GeoDataFrame,
+    *,
+    numbered: bool,
+    old_passages: StructurePassages | None = None,
+) -> gpd.GeoDataFrame:
+    """Keep both ends of a connector when a structure point combines two exact junctions."""
+    if connections.empty or "objecttype" not in connections:
+        return connections
+    works = connections.loc[connections.objecttype.isin(("gemaal", "stuw"))]
+    if works.empty:
+        return connections
+    segment = "segment_id" if numbered else "segment_key"
+    source, target = (
+        ("van_segment", "naar_segment")
+        if numbered
+        else ("van_segment_key", "naar_segment_key")
+    )
+    id_field = "kunstwerk_bron_id" if numbered else "punt_bron_id"
+    if id_field not in works:
+        return connections
+    segments = segments.set_index(segment, drop=False)
+    removed = []
+    restored = []
+    # Only inspect rows of the same structure written at the same point.
+    for _, rows in works.groupby([id_field, works.geometry.to_wkb()], sort=False):
+        if len(rows) < 2:
+            continue
+        ids = set(rows[source]) | set(rows[target])
+        if len(ids) != len(rows) + 1:
+            continue
+        anchor = rows.geometry.iloc[0].coords[0]
+        lines = {i: segments.at[i, "geometry"] for i in sorted(ids)}
+        pairs = _exact_connector_pairs(lines, anchor)
+        if not pairs:
+            continue
+        removed.extend(rows.index)
+        template = rows.iloc[0].to_dict()
+        if old_passages is not None and pd.notna(template.get("kunstwerk_code")):
+            # Previously this entire cluster was interpreted at the structure XY.
+            incoming, outgoing = [], []
+            for key, line in lines.items():
+                start = math.dist(line.coords[0], anchor)
+                end = math.dist(line.coords[-1], anchor)
+                if end <= start:
+                    incoming.append(key)
+                if start <= end:
+                    outgoing.append(key)
+            old = frozenset((a, b) for a in incoming for b in outgoing if a != b)
+            code = str(template["kunstwerk_code"])
+            corrected = {(a, b) for a, b, xy in pairs if xy == anchor}
+            old_passages[code, old] = corrected
+            # A saved choice can cover every feeder of one specific receiving branch.
+            for target_id in {b for _, b in corrected}:
+                previous = frozenset(edge for edge in old if edge[1] == target_id)
+                if previous and previous != old:
+                    old_passages[code, previous] = {
+                        edge for edge in corrected if edge[1] == target_id
+                    }
+        for a, b, xy in pairs:
+            record = template.copy()
+            if xy != anchor:
+                for column in record:
+                    if column.startswith(("kunstwerk_", "punt_")) or column in (
+                        "objecttype",
+                        "waterbeheercode",
+                    ):
+                        record[column] = None
+            record.update({source: a, target: b, "geometry": Point(xy)})
+            if not numbered:
+                record.update(
+                    van_bron_id=segments.at[a, "bron_id"],
+                    naar_bron_id=segments.at[b, "bron_id"],
+                )
+            restored.append(record)
+    if not restored:
+        return connections
+    exact = gpd.GeoDataFrame(restored, geometry="geometry", crs=connections.crs)
+    combined = pd.concat([connections.drop(index=removed), exact], ignore_index=True)
+    # Adjacent structures can both restore the same physical junction. Keep its tagged row.
+    keys = [source, target, "geometry"]
+    tagged = combined[id_field].notna()
+    ordered = combined.loc[tagged].index.append(combined.loc[~tagged].index)
+    duplicates = combined.loc[ordered].duplicated(keys)
+    redundant = duplicates.index[duplicates & ~tagged.loc[ordered]]
+    return combined.drop(index=redundant).reset_index(drop=True)
+
+
+def connect_near_endpoints(
+    segments: gpd.GeoDataFrame, connections: gpd.GeoDataFrame, *, numbered: bool
+) -> gpd.GeoDataFrame:
+    """Connect unambiguous end-to-start gaps of at most 1 mm in a metric network."""
+    if (
+        segments.empty
+        or not segments.crs
+        or segments.crs.axis_info[0].unit_conversion_factor != 1
+    ):
+        return connections
+    segment = "segment_id" if numbered else "segment_key"
+    source, target = (
+        ("van_segment", "naar_segment")
+        if numbered
+        else ("van_segment_key", "naar_segment_key")
+    )
+    starts = list(map(tuple, get_coordinates(get_point(segments.geometry, 0))))
+    ends = list(map(tuple, get_coordinates(get_point(segments.geometry, -1))))
+    ids = list(segments[segment])
+    endpoints = dict(zip(ids, zip(starts, ends, strict=True), strict=True))
+    sites = sorted(set(starts) | set(ends))
+    points = gpd.GeoSeries.from_xy(*zip(*sites, strict=True), crs=segments.crs)
+    left, right = points.sindex.query(
+        points, predicate="dwithin", distance=ENDPOINT_GAP_M
+    )
+    neighbours = defaultdict(set)
+    distinct = left != right
+    for i, j in zip(left[distinct], right[distinct], strict=True):
+        neighbours[sites[i]].add(sites[j])
+    if not neighbours:
+        return connections
+
+    incoming, outgoing = defaultdict(list), defaultdict(list)
+    for key, (start, end) in endpoints.items():
+        outgoing[start].append(key)
+        incoming[end].append(key)
+    protected = set()
+    for flag, locations in (("duiker_knip_start", starts), ("duiker_knip_eind", ends)):
+        if flag in segments:
+            protected.update(
+                xy
+                for xy, cut in zip(locations, segments[flag].fillna(False), strict=True)
+                if cut
+            )
+
+    # Keep registered structures and connections at displaced structure points intact.
+    attached = set()
+    for row in connections.itertuples(index=False):
+        anchor = (row.geometry.x, row.geometry.y)
+        for key in (getattr(row, source), getattr(row, target)):
+            start, end = endpoints[key]
+            if start not in neighbours and end not in neighbours:
+                continue
+            xy = min((start, end), key=lambda point: math.dist(point, anchor))
+            attached.add(xy)
+            if xy != anchor or pd.notna(getattr(row, "objecttype", None)):
+                protected.add(xy)
+
+    origins = segments.set_index(segment)["bron_id"] if not numbered else None
+    additions = []
+    for xy, adjacent in neighbours.items():
+        if len(adjacent) != 1:
+            continue
+        other = next(iter(adjacent))
+        if xy >= other or len(neighbours[other]) != 1 or {xy, other} & protected:
+            continue
+        if xy in attached and other in attached:
+            continue
+        # A loose endpoint may join one existing node. Do not bridge two networks
+        # through a tiny connector or combine several unconnected groups.
+        members = {pos: set(incoming[pos] + outgoing[pos]) for pos in (xy, other)}
+        if members[xy] & members[other] or any(
+            len(keys) != 1 for pos, keys in members.items() if pos not in attached
+        ):
+            continue
+        for upstream, downstream in ((xy, other), (other, xy)):
+            if not incoming[upstream] or not outgoing[downstream]:
+                continue
+            a, b = min(incoming[upstream]), min(outgoing[downstream])
+            anchor = upstream if upstream in attached else downstream
+            record = {source: a, target: b, "geometry": Point(anchor)}
+            if origins is not None:
+                record.update(van_bron_id=origins.at[a], naar_bron_id=origins.at[b])
+            additions.append(record)
+    if not additions:
+        return connections
+    logger.info("Added %s connections across gaps of at most 1 mm", len(additions))
+    extra = gpd.GeoDataFrame(additions, geometry="geometry", crs=connections.crs)
+    return pd.concat([connections, extra], ignore_index=True)
+
+
 def create_hydroobject_verbindingen(
     hydroobject_segmenten: gpd.GeoDataFrame,
     puntobjecten: gpd.GeoDataFrame,
     *,
     tolerance: float,
+    for_complex_detection: bool = False,
 ) -> gpd.GeoDataFrame:
     """Create directed Point connections between final hydroobject segments.
 
@@ -458,6 +669,9 @@ def create_hydroobject_verbindingen(
     connection. Geometric crossings without shared endpoints or a supporting
     pointobject do not create a connection. Internal line cuts and max-length
     cuts are therefore represented without creating all pairwise combinations.
+    Complex detection uses the original grouping to select drainage targets.
+    Flow routing also connects unambiguous end-to-start gaps of at most 1 mm.
+    It keeps exact junctions on either end of a connector distinct.
     """
     _validate_tolerance(tolerance)
     segmenten = _prepare_hydroobjecten(hydroobject_segmenten)
@@ -627,9 +841,13 @@ def create_hydroobject_verbindingen(
     for positions, puntobject in point_nodes:
         add_node_connections(positions, puntobject.geometry, puntobject)
 
-    if not records:
-        return _empty_verbindingen()
-    verbindingen = gpd.GeoDataFrame(records, geometry="geometry", crs=settings.crs)
+    if records:
+        verbindingen = gpd.GeoDataFrame(records, geometry="geometry", crs=settings.crs)
+    else:
+        verbindingen = _empty_verbindingen()
+    if not for_complex_detection:
+        verbindingen = restore_exact_structure_nodes(segmenten, verbindingen, numbered=False)
+        verbindingen = connect_near_endpoints(segmenten, verbindingen, numbered=False)
     logger.info(
         "Created %s unique connections between %s hydroobject segments",
         len(verbindingen),

@@ -2019,3 +2019,35 @@ body {
     min-width: 44px;
   }
 }
+
+#run-map-preview .discharge-panel {
+  margin: 20px auto;
+  width: min(94%, 760px);
+  overflow: auto;
+}
+#run-map-preview .discharge-panel fieldset {
+  display: grid;
+  gap: 12px;
+}
+#run-map-preview .discharge-panel legend { font-weight: 600; }
+#run-map-preview .discharge-panel input[type="text"],
+#run-map-preview .discharge-panel select { min-width: 0; width: 100%; }
+#run-map-preview .discharge-row,
+#run-map-preview .discharge-file {
+  display: grid;
+  align-items: center;
+  gap: 8px;
+  grid-template-columns: minmax(150px, 30%) minmax(0, 1fr);
+}
+#run-map-preview .discharge-file { grid-template-columns: minmax(150px, 30%) minmax(0, 1fr) auto; }
+#run-map-preview .discharge-panel [hidden] { display: none; }
+#discharge-status[data-error] { color: #a43130; }
+#discharge-output { display: block; overflow-wrap: anywhere; margin-bottom: 8px; }
+#discharge-confirmation { width: min(90vw, 710px); }
+#discharge-warning-list { max-height: 48vh; overflow-y: auto; }
+#discharge-warning-list li + li { margin-top: 8px; }
+@media (max-width: 540px) {
+  #run-map-preview .discharge-row { grid-template-columns: minmax(0, 1fr); }
+  #run-map-preview .discharge-file { grid-template-columns: minmax(0, 1fr) auto; }
+  #run-map-preview .discharge-file label { grid-column: 1 / -1; }
+}

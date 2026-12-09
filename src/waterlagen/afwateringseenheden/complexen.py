@@ -141,7 +141,9 @@ def excluded_complex_sources(
         primary, points, tolerance=tolerance
     ).hydroobject_segmenten.reset_index(drop=True)
     pieces["segment_key"] = [str(i) for i in range(len(pieces))]
-    connections = create_hydroobject_verbindingen(pieces, points, tolerance=tolerance)
+    connections = create_hydroobject_verbindingen(
+        pieces, points, tolerance=tolerance, for_complex_detection=True
+    )
     parents = list(range(2 * len(pieces)))
 
     def root(node):

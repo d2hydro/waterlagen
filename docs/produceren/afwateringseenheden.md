@@ -129,6 +129,36 @@ Filter de laag `afvoergebied` in QGIS op `"kunstwerkcode" = '108TDE'` om het vla
 <span id="optionele-brandlagen"></span>
 <span id="test-met-eigen-gebied-en-brandlagen"></span>
 
+## Stationaire afvoerkaart berekenen
+
+Kies in Runmaker bij **Afwateringseenheden** de optie **Stationaire afvoerkaart**. Open een voltooide run en kies een constante in mm/dag of een enkelbands GeoTIFF in mm/dag. Vul bij een GeoTIFF **Percentage van rasterafvoer (%)** in. Standaard telt 100% mee. Met 5 reken je met 5% van de lokale rasterbijdrage. Bij seizoensregels kies je **Zomer**, **Droge zomer** of **Winter**. Laat de velden voor eigen verdeelpunten en inlaten leeg om de gegevens uit de basisrun te gebruiken.
+
+```powershell
+pixi run afvoerkaart --bestaande-run . --mm-per-dag 8.64 --seizoen winter
+pixi run afvoerkaart --bestaande-run . --afvoerraster spafvoer1_gevuld_mm_dag.tif --rasterpercentage 5 --seizoen zomer
+pixi run afvoerkaart --bestaande-run . --afvoerraster afvoer.tif --seizoen winter --verdeelpunten verdeelpunten.gpkg --inlaten inlaten-en-doorlaten.gpkg
+```
+
+Beoordeel de meldingen en bevestig het scenario. Voeg bij een onbemande terminal alleen `--accepteer-waarschuwingen` toe als je akkoord bent met de gemelde aannames. Het resultaat staat onder `afvoerkaart` in de basisrun. Open `afvoerkaart.gpkg` en `controle.gpkg` in hetzelfde QGIS-project of vink **QGIS-project maken** aan voor `afvoerkaart.qgz` (`--qgis-project` in de terminal). De [laagbeschrijving](../bewerkte-lagen/stationaire-afvoerkaart.md) licht de velden en de waterbalans toe.
+
+Open een bewaard scenario via **Afvoerkaartscenario openen** of start het bijbehorende `run.bat`. Een herhaling gebruikt de opgeslagen invoer en maakt een nieuwe scenariomap.
+
+### Eigen seizoensregels
+
+Maak in een GeoPackage een puntenlaag `verdeelpunten` met de volgende attributen. Gebruik de beheerderscode uit [HyDAMO](../bronlagen/hydamo.md) en geef waar beschikbaar de `waterbeheercode` op.
+
+| Veld | Waarde |
+| --- | --- |
+| `code` | Beheerderscode van het kunstwerk. |
+| `objecttype` | Laag van het kunstwerk in HyDAMO, bijvoorbeeld stuw of gemaal. |
+| `functie` | Inlaat, Doorlaat of Uitlaat. |
+| `soort_waarde` | Debiet (m³/s), Maximumdebiet (m³/s) of Percentage van de aanvoer (%). |
+| `zomer`, `zomer_droog`, `winter` | Waarden voor de drie seizoenen. Laat een veld leeg als er geen waarde is opgegeven. |
+
+Koppel een regel aan specifieke waterlooptakken via de optionele tabel `verdeelregels`. Gebruik `punt_id` uit de puntenlaag, de velden `in_waterloop` en `uit_waterloop` met de waarden uit `bron_id` van de betreffende waterlopen, en dezelfde waarde- en seizoensvelden. Plaats het punt op de betrokken netwerkknoop. Segment-ID’s horen bij één basisrun en worden bij de koppeling opnieuw bepaald.
+
+Kies voor `--verdeelpunten` desgewenst ook de lokale FileGDB met laag `Wateraanvoersysteem` of het ZIP-archief waarin deze laag staat. Een eigen `--inlaten`-bestand bevat de volledige classificatieset voor het scenario. Opgeslagen omwegkeuzes komen uit dat bestand of uit de basisrun. Zie [Inlaten en doorlaten instellen](#inlaten-en-doorlaten-instellen).
+
 ## Extra brandlagen kiezen
 
 Ga bij de extra opties naar **Brandlagen instellen**. Maak een nieuwe TOML of kies een bestaand bestand. Voor een openbare bron volstaat de bronnaam. Kies bij een eigen GeoPackage het bestand en de laag. Elke geselecteerde laag wordt ingebrand, ook een duiker zonder aansluiting op een waterloop.
@@ -148,14 +178,15 @@ Ga bij de extra opties naar **Brandlagen instellen**. Maak een nieuwe TOML of ki
 
 ## Aanvullende instellingen
 
-Open **HyDAMO en Rijkswateren** voor een eigen bron. Onder **Afstroming en duikers** staan de rekeninstellingen.
+Open **HyDAMO en Rijkswateren** en vink **Rijkswateren meenemen in het rekennetwerk** aan om afvoer over rivieren en kanalen van RWS te volgen. Hier kunt u ook een eigen bron kiezen. Onder **Afstroming en duikers** staan de rekeninstellingen.
 
 ??? info "Opties voor afwateringseenheden"
 
     | Optie | Gebruik |
     | --- | --- |
     | `--eigen-hydamo PAD` | Vervang de GKW-gegevens van het gekozen waterschap door een eigen HYDAMO-GeoPackage. Vereist een waterschapselectie. |
-    | `--overige-waterschappen` | Neem ook afwateringsdoelen van andere waterschappen mee. Vereist een waterschapselectie; RWS blijft uitgesloten als doel. |
+    | `--overige-waterschappen` | Neem ook afwateringsdoelen van andere waterschappen mee. Vereist een waterschapselectie. |
+    | `--met-rijkswateren` | Neem ook Rijkswateren mee als afwateringsdoel. Gebruik bijvoorbeeld `--waterbeheercode 38 --met-rijkswateren` bij een nieuwe basisrun. Bovenstroomse afvoergebieden en de afvoerkaart gebruiken vervolgens hetzelfde netwerk. |
     | `--rijkswateren-url URL` | Gebruik een ander downloadadres voor de [Rijkswaterenbron](../bronlagen/rijkswateren.md). |
     | `--duiker-tolerance METERS` | Koppelafstand per duikeruiteinde tot primaire waterlopen; standaard 0,5 m. |
     | `--max-aansluitlengte METERS` | Sluit ook directe aansluitstukken tot deze lengte uit als afwateringsdoel. Standaard worden deze niet extra uitgesloten. |
@@ -171,6 +202,7 @@ Open **HyDAMO en Rijkswateren** voor een eigen bron. Onder **Afstroming en duike
 
 ??? info "Eisen aan een eigen HYDAMO-levering"
 
+    - De laag `sluis` is optioneel. Waterlagen knipt aangesloten waterlopen ook bij deze sluispunten.
     - De lagen `hydroobject`, `gemaal`, `stuw` en `duikersifonhevel` zijn aanwezig,
       elk met een bekend coördinatenstelsel. Kunstwerklagen mogen leeg zijn.
     - Elk object heeft een geldig `nen3610id` van het gekozen waterschap. Bij één gekozen waterschap kunnen ook [korte HyDAMO-ID’s](cli.md#eigen-hydamo-gebruiken) worden gebruikt.
@@ -187,6 +219,8 @@ Open **HyDAMO en Rijkswateren** voor een eigen bron. Onder **Afstroming en duike
     Met `--max-complex-routelengte` worden parallelle routes met elk een kunstwerk uitgesloten als afwateringsdoel, mits iedere volledige route maximaal 100 m lang is (instelbaar, 0 schakelt de regel uit).
 
     In de laag `watersysteem.gpkg:hydroobject_segment` zijn afwateringsdoelen blauw en uitgesloten segmenten oranje. Bij complexen met duikers, sifons of hevels worden de interne hydroobjecten ook niet ingebrand. Bij uitsluitend stuwen of gemalen blijft de inbranding behouden. Aansluitende waterlopen buiten de lus blijven ongemoeid.
+
+Voor een nieuwe afvoerkaart kun je dezelfde basisrun openen. Waterlagen verbindt losse lijnuiteinden tot 1 mm afstand als de stroomrichting en de aansluiting eenduidig zijn.
 
 ## Hervatten
 

@@ -525,9 +525,23 @@ def lees_opgeslagen_classificaties(
         except (TypeError, ValueError) as cause:
             raise ValueError(error) from cause
         if not isinstance(values, list) or any(
-            type(source) is not int
-            or type(target) is not int
-            or source not in run.network.parents.get(target, ())
+            type(source) is not int or type(target) is not int
+            for source, target in passages
+        ):
+            raise ValueError(error)
+        if passages:
+            restored = run.network.old_structure_passages.get(
+                (str(getattr(row, "kunstwerkcode", "")), frozenset(passages))
+            )
+            if restored is not None:
+                encoded = json.dumps(sorted(restored))
+                candidates = getattr(row, "kandidaten", None)
+                if isinstance(candidates, str) and candidates == row.passages:
+                    points.at[row.Index, "kandidaten"] = encoded
+                passages = restored
+                points.at[row.Index, "passages"] = encoded
+        if any(
+            source not in run.network.parents.get(target, ())
             for source, target in passages
         ):
             raise ValueError(error)

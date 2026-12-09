@@ -29,7 +29,10 @@ def _config(arguments: dict) -> dict:
     area = arguments["area"]
     code = ",".join(area_authority_codes(area)) or None
     validate_authority_options(
-        code, arguments["overige_waterschappen"], arguments["eigen_hydamo"]
+        code,
+        arguments["overige_waterschappen"],
+        arguments["eigen_hydamo"],
+        arguments["met_rijkswateren"],
     )
     classification_options = (
         "inlaten_doorlaten",
@@ -59,6 +62,11 @@ def cli() -> None:
         "--overige-waterschappen",
         action="store_true",
         help="Ook overige waterschappen als doelen; vereist een waterschapscode",
+    )
+    parser.add_argument(
+        "--met-rijkswateren",
+        action="store_true",
+        help="Neem Rijkswateren mee als afwateringsdoel bij een waterschapselectie",
     )
     parser.add_argument(
         "--eigen-hydamo",

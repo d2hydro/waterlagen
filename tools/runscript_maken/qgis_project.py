@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import zlib
+from collections.abc import Callable
 from pathlib import Path
 from xml.etree import ElementTree
 from zipfile import BadZipFile, ZipFile
@@ -141,6 +142,17 @@ def _verify_inlet_review_source(project: Path, area: Path) -> None:
 
 def create_qgis_project(area: Path) -> Path:
     """Schrijf naast het afvoergebied een zelfstandig te openen kaartproject."""
+    return _create_project(area, "_qgis_project_writer.py", _verify_inlet_review_source)
+
+
+def create_discharge_project(area: Path) -> Path:
+    """Schrijf de stationaire afvoerkaart en haar controlelagen als QGIS-project."""
+    return _create_project(area, "_discharge_project_writer.py")
+
+
+def _create_project(
+    area: Path, writer: str, verify: Callable[[Path, Path], None] | None = None
+) -> Path:
     project = area.with_suffix(".qgz")
     if project.exists() or project.is_symlink():
         raise FileExistsError(f"Het QGIS-project bestaat al: {project.name}")
@@ -159,7 +171,7 @@ def create_qgis_project(area: Path) -> Path:
         env.pop(variable, None)
     env.update(QT_QPA_PLATFORM="offscreen", PYTHONUTF8="1")
     command = _qgis_command(env)
-    script = Path(__file__).with_name("_qgis_project_writer.py").read_bytes()
+    script = Path(__file__).with_name(writer).read_bytes()
     # The temporary file must sit beside the result for QGIS relative paths.
     fd, filename = tempfile.mkstemp(
         suffix=".qgz", prefix=".waterlagen-", dir=area.parent
@@ -174,7 +186,8 @@ def create_qgis_project(area: Path) -> Path:
         if not temporary.is_file():
             raise RuntimeError("PyQGIS leverde geen projectbestand op.")
         try:
-            _verify_inlet_review_source(temporary, area)
+            if verify is not None:
+                verify(temporary, area)
         except (BadZipFile, ElementTree.ParseError, ValueError, zlib.error) as error:
             raise RuntimeError(
                 f"Het geschreven QGIS-project is onleesbaar ({error})."

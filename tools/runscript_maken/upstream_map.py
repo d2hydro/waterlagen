@@ -37,7 +37,10 @@ from waterlagen.afwateringseenheden.upstream_classes import (
     lees_opgeslagen_classificaties,
     structures,
 )
-from waterlagen.afwateringseenheden.upstream_network import CompletedRun
+from waterlagen.afwateringseenheden.upstream_network import (
+    CompletedRun,
+    network_selection,
+)
 from waterlagen.afwateringseenheden.upstream_scenario import (
     APPLIED_INLETS_LAYER,
     ALL_WEIRS,
@@ -309,6 +312,7 @@ class UpstreamMap:
                 network = run.network
                 return {
                     "path": str(path),
+                    "networkSelection": network_selection(run.metadata),
                     "basisclassificaties": str(run.path / BASIS_BESTAND)
                     if points is not None
                     else None,

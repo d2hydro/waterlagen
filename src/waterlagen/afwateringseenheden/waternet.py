@@ -25,7 +25,7 @@ from .duikers import _frame_identity
 from .sources import WatersysteemSources
 
 logger = get_logger(__name__)
-WATERNET_POLICY = "hydamo_rws_connectivity_without_optional_roles_v6"
+WATERNET_POLICY = "hydamo_rws_exact_structure_nodes_v7"
 NEIGHBOURS = np.ones((3, 3), dtype=bool)
 
 

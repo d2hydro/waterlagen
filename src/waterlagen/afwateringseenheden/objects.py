@@ -448,7 +448,7 @@ def read_duikersifonhevel(
 def read_puntobjecten(
     hydamo_path: Path,
     *,
-    layers: Iterable[str] = ("gemaal", "stuw"),
+    layers: Iterable[str] | None = None,
     spatial_selection: BaseGeometry | None = None,
     waterbeheercodes: Iterable[str | int | float | None] | None = None,
     attribute_filters: Mapping[str, Collection[object]] | None = None,
@@ -467,7 +467,7 @@ def read_puntobjecten(
     hydamo_path : Path
         Local HyDAMO GeoPackage containing the requested point layers.
     layers : Iterable[str], optional
-        Source layer names. Defaults to ``gemaal`` and ``stuw``.
+        Read ``gemaal`` and ``stuw`` by default, plus ``sluis`` when available.
     spatial_selection : BaseGeometry, optional
         Selection geometry in ``spatial_selection_crs``. ``None`` reads each
         complete source layer.
@@ -484,6 +484,9 @@ def read_puntobjecten(
         Combined point features with ``objecttype``, ``bron_id``, relevant
         source fields, and normalized ``waterbeheercode``.
     """
+    if layers is None:
+        available = set(pyogrio.list_layers(hydamo_path)[:, 0])
+        layers = ("gemaal", "stuw", "sluis") if "sluis" in available else ("gemaal", "stuw")
     layer_names = tuple(layers)
     if not layer_names:
         raise ValueError("layers must contain at least one HyDAMO point layer")

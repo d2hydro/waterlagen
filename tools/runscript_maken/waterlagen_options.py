@@ -362,6 +362,18 @@ EXTRA_OPTIONS = {
             RIJKSWATEREN_URL,
         ),
         ExtraOption(
+            "met-rijkswateren",
+            "Rijkswateren meenemen in het rekennetwerk",
+            HelpText(
+                "Gebruik de RWS-waterlopen ook voor bovenstroomse afvoergebieden en de afvoerkaart.",
+                "afwateringseenheden",
+                "aanvullende-instellingen",
+            ),
+            "boolean",
+            False,
+            authority_only=True,
+        ),
+        ExtraOption(
             "overige-waterschappen",
             "Ook afwateren naar waterlopen van andere waterschappen",
             HelpText(

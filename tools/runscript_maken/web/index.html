@@ -243,6 +243,7 @@
         <div class="toast" id="rm-message" aria-live="polite" hidden></div>
         <template id="rm-drainage-analysis-control">
           <a id="rm-open-upstream" href="upstream.html" aria-controls="upstream-panel">Bovenstrooms afvoergebied berekenen</a>
+          <button type="button" id="rm-open-discharge" aria-controls="discharge-panel">Stationaire afvoerkaart</button>
         </template>
         <template id="rm-ahn-result-controls">
           <div class="option-wide">
@@ -255,6 +256,80 @@
         </template>
       </div>
       <section id="upstream-panel" aria-labelledby="rm-workspace-title" hidden></section>
+<section id="discharge-panel" class="discharge-panel" aria-labelledby="rm-workspace-title" hidden>
+        <form id="discharge-form">
+          <fieldset id="discharge-fields" class="settings-group">
+            <legend>Scenario-invoer</legend>
+            <button type="button" data-discharge-choose="scenario">Afvoerkaartscenario openen…</button>
+            <div class="discharge-file">
+              <label for="discharge-basis">Voltooide afwateringseenhedenrun</label>
+              <input id="discharge-basis" name="basis" type="text" required />
+              <button type="button" data-discharge-choose="basis">Kiezen…</button>
+            </div>
+            <p id="discharge-network" hidden></p>
+            <div class="discharge-row">
+              <label for="discharge-name">Scenarionaam</label>
+              <input id="discharge-name" name="name" type="text" />
+            </div>
+            <div class="discharge-row">
+              <label for="discharge-mode">Specifieke afvoer</label>
+              <select id="discharge-mode" name="mode">
+                <option value="constant">Constante</option>
+                <option value="raster">GeoTIFF</option>
+              </select>
+            </div>
+            <div id="discharge-constant-row" class="discharge-row">
+              <label for="discharge-constant">Afvoer in mm/dag</label>
+              <input id="discharge-constant" name="constant" type="text" inputmode="decimal" />
+            </div>
+            <div id="discharge-raster-row" class="discharge-file" hidden>
+              <label for="discharge-raster">Afvoerraster in mm/dag</label>
+              <input id="discharge-raster" name="raster" type="text" />
+              <button type="button" data-discharge-choose="raster">Kiezen…</button>
+            </div>
+            <div id="discharge-percentage-row" class="discharge-row" hidden>
+              <label for="discharge-percentage">Percentage van rasterafvoer (%)</label>
+              <input id="discharge-percentage" name="percentage" type="number" min="0" step="any" value="100" required disabled />
+            </div>
+            <div class="discharge-row">
+              <label for="discharge-season">Seizoen</label>
+              <select id="discharge-season" name="season">
+                <option value="">Geen seizoensregels</option>
+                <option value="zomer">Zomer</option>
+                <option value="droge-zomer">Droge zomer</option>
+                <option value="winter">Winter</option>
+              </select>
+            </div>
+            <div class="discharge-file">
+              <label for="discharge-rules">Eigen verdeelpunten</label>
+              <input id="discharge-rules" name="rules" type="text" placeholder="Regels uit de basisrun" />
+              <button type="button" data-discharge-choose="rules">Kiezen…</button>
+            </div>
+            <div class="discharge-file">
+              <label for="discharge-classes">Eigen inlaten en doorlaten</label>
+              <input id="discharge-classes" name="classes" type="text" placeholder="Classificaties uit de basisrun" />
+              <button type="button" data-discharge-choose="classes">Kiezen…</button>
+            </div>
+            <label><input name="qgis" type="checkbox" /> QGIS-project maken</label>
+            <div><button class="primary" type="submit">Afvoerkaart berekenen</button></div>
+          </fieldset>
+        </form>
+        <p id="discharge-status" role="status"></p>
+        <div id="discharge-result" hidden>
+          <output id="discharge-output" aria-label="Bestand met segmentdebieten"></output>
+          <button type="button" id="discharge-open-result">Scenariomap openen</button>
+        </div>
+        <dialog id="discharge-confirmation" aria-labelledby="discharge-warning-title">
+          <form method="dialog">
+            <h2 id="discharge-warning-title">Meldingen bij de afvoerkaart</h2>
+            <ul id="discharge-warning-list" tabindex="0"></ul>
+            <div>
+              <button value="cancel" autofocus>Annuleren</button>
+              <button class="primary" value="confirm">Bevestigen en opslaan</button>
+            </div>
+          </form>
+        </dialog>
+      </section>
       <dialog id="rm-script-preview" aria-labelledby="rm-script-title">
         <section>
           <header>
@@ -268,5 +343,6 @@
     <script src="d3.min.js"></script>
     <script type="module" src="app.js"></script>
     <script type="module" src="workspace_tabs.js"></script>
+    <script type="module" src="discharge.js"></script>
   </body>
 </html>
