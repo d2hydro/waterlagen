@@ -54,4 +54,7 @@ De volgende bewerkingen zijn beschikbaar:
 Lees verder in de [documentatie](https://d2hydro.github.io/waterlagen/bewerkte-lagen/)
 
 ## Ontwikkelaars
-Waterlagen wordt ontwikkeld door [D2Hydro](https://d2hydro.nl/) en het [Hoogheemraadschap Hollands Noorderkwartier](https://www.hhnk.nl/) en [Waterschap Aa en Maas](https://www.aaenmaas.nl/) met als doel het gestandaardiseerd downloaden en bewerkingen van features en rasters via Python voor toepassingen in het waterbeheer.
+Ontwikkeld door D2Hydro.
+Ontwikkeld voor de Landelijke Voorziening Overstromingsinformatie (LVO), Hoogheemraadschap Hollands Noorderkwartier, Waterschap Aa en Maas en Waterschap Brabantse Delta.
+
+De software wordt aangeboden onder de MIT-licentie. Rechten, credits en beheer worden vastgelegd in [#131](https://github.com/d2hydro/waterlagen/issues/131).

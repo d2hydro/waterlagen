@@ -1,0 +1,7 @@
+# Increase revision whenever the package combination, lock or Runmaker changes.
+revision = "2026.12.2"
+
+[packages]
+waterlagen = "2026.12.2"
+wswo-lagen = "0.1.0"
+afwateringseenheden = "0.1.0"

@@ -37,10 +37,29 @@ BASE_FILES = (
     "scripts/functioneel_landgebruik.py",
     "scripts/inwoners.py",
 )
+PRODUCT_BASE_FILES = (
+    "pixi.toml",
+    "pixi.lock",
+    "README.md",
+    "LICENSE",
+    "run-maken.bat",
+    "run-maken.sh",
+    "tools/runscript_maken.py",
+    "tools/controleer_productie.py",
+    *UPDATER_FILES,
+)
+PRODUCTION_ASSETS = {
+    "afwateringseenheden-productie.zip",
+    "wswo-productie.zip",
+    "pixi.lock",
+    "production-manifest.json",
+    "code_bijwerken.py",
+}
 # Vaste softwarepaden; nieuwe Run Maker-bestanden komen uit het releasemanifest.
 MANAGED_FILES = (
     "scripts/_datastore_select.py",
     *BASE_FILES,
+    *PRODUCT_BASE_FILES,
     *UPDATER_FILES,
     *LEGACY_UPDATER_FILES,
     *ROOT_UPDATER_FILES,
@@ -127,6 +146,8 @@ def _manifest_version(content: bytes) -> str:
             "Dit oudere project is geen versiegebonden productiepakket; automatisch bijwerken is niet beschikbaar"
         )
     version = _version(workspace["version"])
+    if {"wswo", "afwateringseenheden"}.issubset(manifest.get("environments", {})):
+        return version
     if manifest["pypi-dependencies"]["waterlagen"] != f"=={version}":
         raise ValueError("Het productiepakket heeft geen vaste Waterlagen-versie")
     return version
@@ -191,7 +212,12 @@ def _metadata_files(content: bytes | str, version: str) -> dict[str, str]:
     if not isinstance(files, dict):
         raise ValueError("Ongeldige bestandslijst in de releasegegevens")
     names = _validated_names(files)
-    if not set(BASE_FILES).issubset(names) or METADATA in names:
+    required = (
+        PRODUCT_BASE_FILES
+        if metadata.get("product") in {"wswo", "afwateringseenheden"}
+        else BASE_FILES
+    )
+    if not set(required).issubset(names) or METADATA in names:
         raise ValueError("Onvolledige bestandslijst in de releasegegevens")
     if any(
         not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value)
@@ -208,24 +234,91 @@ def _has_updater(names: Collection[str]) -> bool:
     )
 
 
-def _bundle(tag: str) -> dict[str, bytes]:
-    url = f"https://github.com/{REPOSITORY}/releases/download/{tag}/waterlagen-productie.zip"
-    with ZipFile(BytesIO(_get(url))) as archive:
+def _product_release(tag: str | None, product: str) -> tuple[str, dict]:
+    """Find complete stable deliveries across independently versioned releases."""
+    base = f"https://api.github.com/repos/{REPOSITORY}/releases"
+    if tag is not None:
+        if not re.fullmatch(
+            r"(?:waterlagen|wswo-lagen|afwateringseenheden)-v\d+\.\d+\.\d+(?:(?:a|b|rc)\d+)?(?:\.post\d+)?",
+            tag,
+        ):
+            raise ValueError("Gebruik de volledige package-releasetag")
+        releases = [json.loads(_get(f"{base}/tags/{tag}"))]
+    else:
+        releases = []
+        for page in range(1, 101):
+            batch = json.loads(_get(f"{base}?per_page=100&page={page}"))
+            releases.extend(batch)
+            if len(batch) < 100:
+                break
+    candidates = []
+    for release in releases:
+        names = {asset["name"] for asset in release.get("assets", [])}
+        if (
+            release.get("draft")
+            or release.get("prerelease")
+            or not PRODUCTION_ASSETS.issubset(names)
+        ):
+            continue
+        release_tag = release["tag_name"]
+        if not re.fullmatch(
+            r"(?:waterlagen|wswo-lagen|afwateringseenheden)-v\d+\.\d+\.\d+(?:\.post\d+)?",
+            release_tag,
+        ):
+            continue
+        url = f"https://github.com/{REPOSITORY}/releases/download/{release_tag}/production-manifest.json"
+        manifest = json.loads(_get(url))
+        _version(manifest["revision"])
+        if manifest["release_tag"] != release_tag or not {
+            "wswo-productie.zip",
+            "afwateringseenheden-productie.zip",
+        }.issubset(manifest["assets"]):
+            raise ValueError("Ongeldig productieleveringsmanifest")
+        candidates.append((release_tag, manifest))
+    if not candidates:
+        raise ValueError(f"Geen complete stabiele productielevering voor {product}")
+    return max(candidates, key=lambda item: _release_order(item[1]["revision"]))
+
+
+def _bundle(
+    tag: str, *, product: str | None = None, manifest: dict | None = None
+) -> dict[str, bytes]:
+    asset = (
+        "waterlagen-productie.zip" if product is None else f"{product}-productie.zip"
+    )
+    url = f"https://github.com/{REPOSITORY}/releases/download/{tag}/{asset}"
+    payload = _get(url)
+    if (
+        manifest is not None
+        and hashlib.sha256(payload).hexdigest() != manifest["assets"][asset]
+    ):
+        raise ValueError("De bestandscontrole van de productzip klopt niet")
+    required = BASE_FILES if product is None else PRODUCT_BASE_FILES
+    with ZipFile(BytesIO(payload)) as archive:
         entries = archive.infolist()
         names = [entry.filename for entry in entries]
         _validated_names([name for name in names if name != ".datastore"])
         if len(names) != len(set(names)) or any(entry.is_dir() for entry in entries):
             raise ValueError("Dubbele bestanden of mappen in het productiepakket")
         if (
-            not set(BASE_FILES).issubset(names)
+            not set(required).issubset(names)
             or sum(entry.file_size for entry in entries) > MAX_DOWNLOAD
         ):
             raise ValueError("Onvolledig of te groot productiepakket")
         files = {name: archive.read(name) for name in names if name != ".datastore"}
-    version = _version(tag)
+    version = _version(tag) if manifest is None else manifest["revision"]
     if _manifest_version(files["pixi.toml"]) != version:
         raise ValueError("De pakketversie wijkt af van de release")
     if METADATA in files:
+        metadata = json.loads(files[METADATA])
+        if product is not None and (
+            metadata.get("product") != product
+            or metadata.get("release_tag") != tag
+            or metadata.get("versions") != manifest["versions"]
+            or metadata.get("lock_sha256") != manifest["lock_sha256"]
+            or hashlib.sha256(files["pixi.lock"]).hexdigest() != manifest["lock_sha256"]
+        ):
+            raise ValueError("Product of lock wijkt af van de productielevering")
         expected = _metadata_files(files[METADATA], version)
         if expected != _hashes(files):
             raise ValueError("De bestandscontrole van de release klopt niet")
@@ -314,12 +407,19 @@ def _pixi(
     executable = shutil.which("pixi")
     if executable is None:
         raise RuntimeError("Pixi is niet gevonden. Installeer Pixi en probeer opnieuw.")
+    metadata = root / METADATA
+    environment = []
+    if metadata.exists():
+        product = json.loads(metadata.read_bytes()).get("product")
+        if product in {"wswo", "afwateringseenheden"}:
+            environment = ["--environment", product]
     return subprocess.run(
         [
             executable,
             arguments[0],
             "--manifest-path",
             str(root / "pixi.toml"),
+            *environment,
             *arguments[1:],
         ],
         cwd=root,
@@ -478,8 +578,18 @@ def update(root: Path, *, version: str | None = None, yes: bool = False) -> None
             return
         current = _manifest_version((root / "pixi.toml").read_bytes())
         print(f"Huidige versie: {current}. Release controleren...", flush=True)
-        tag = _release(version)
-        latest = _version(tag)
+        metadata_path = root / METADATA
+        metadata = (
+            json.loads(metadata_path.read_bytes()) if metadata_path.exists() else {}
+        )
+        product = metadata.get("product")
+        manifest = None
+        if product in {"wswo", "afwateringseenheden"}:
+            tag, manifest = _product_release(version, product)
+            latest = manifest["revision"]
+        else:
+            tag = _release(version)
+            latest = _version(tag)
         if latest == current:
             print("Deze versie is al geïnstalleerd.")
             return
@@ -492,8 +602,13 @@ def update(root: Path, *, version: str | None = None, yes: bool = False) -> None
             return
         _check_idle(root)
         print("Productiepakket downloaden...", flush=True)
-        files = _bundle(tag)
-        if not {*BASE_FILES, METADATA}.issubset(files) or not _has_updater(files):
+        files = (
+            _bundle(tag)
+            if manifest is None
+            else _bundle(tag, product=product, manifest=manifest)
+        )
+        required = BASE_FILES if manifest is None else PRODUCT_BASE_FILES
+        if not {*required, METADATA}.issubset(files) or not _has_updater(files):
             raise ValueError("Deze release ondersteunt automatisch bijwerken nog niet")
         previous_files = _check_local_files(root, current, files)
         _check_idle(root)

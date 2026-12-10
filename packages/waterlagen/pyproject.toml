@@ -9,7 +9,7 @@ readme = "README.md"
 keywords = ["hydrologie", "waterbeheer", "PDOK", "BAG", "BGT", "AHN"]
 authors = [
     { name = "Daniel Tollenaar", email = "daniel@d2hydro.nl" },
-    { name = "Wouter van Esse", email = "w.vanesse@hhnk.nl" }
+    { name = "Neeltje Goorden" }
 ]
 license = { text = "MIT" }
 
@@ -39,11 +39,12 @@ tests = ["pytest"]
 
 [tool.hatch.version]
 source = "vcs"
-tag-pattern = '^v?(?P<version>\d{4}\.\d{1,2}\.\d+(?:(?:a|b|rc)\d+)?(?:\.post\d+)?(?:\.dev\d+)?)$'
+tag-pattern = '^(?:waterlagen-v|v)?(?P<version>\d{4}\.\d{1,2}\.\d+(?:(?:a|b|rc)\d+)?(?:\.post\d+)?(?:\.dev\d+)?)$'
 
 [tool.hatch.version.raw-options]
 version_scheme = "no-guess-dev"
 root = "../.."
+git_describe_command = "git describe --dirty --tags --long --match [0-9]* --match v[0-9]* --match waterlagen-v[0-9]*"
 
 [tool.hatch.build]
 only-include = [

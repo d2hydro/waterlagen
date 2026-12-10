@@ -6,6 +6,12 @@ build-backend = "hatchling.build"
 name = "wswo-lagen"
 version = "0.1.0"
 description = "WSWO-basislagen produceren met gedeelde brondata"
+readme = "README.md"
+authors = [
+  { name = "Daniel Tollenaar" },
+  { name = "Neeltje Goorden" },
+  { name = "Olivier Hoes" },
+]
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"

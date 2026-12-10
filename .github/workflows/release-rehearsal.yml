@@ -1,0 +1,52 @@
+name: Release rehearsal
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  releases:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: prefix-dev/setup-pixi@v0.9.6
+        with:
+          pixi-version: v0.70.1
+          environments: wswo-wheel
+          cache: true
+      - name: Install build tools in the rehearsal environment
+        run: pixi run --locked -e wswo-wheel python -m pip install build
+      - name: Compile the release-source Windows host
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          & tools/runscript_maken/desktop/build.cmd
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Rehearse three selected releases and both product revisions
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run -a pixi run --locked -e wswo-wheel python tests/release_rehearsal.py --output-dir "$RUNNER_TEMP/release-rehearsal"
+          else
+            pixi run --locked -e wswo-wheel python tests/release_rehearsal.py --output-dir "$RUNNER_TEMP/release-rehearsal"
+          fi
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: release-rehearsal-${{ matrix.os }}
+          path: |
+            ${{ runner.temp }}/release-rehearsal/rehearsal.json
+            ${{ runner.temp }}/release-rehearsal/baseline/production-manifest.json
+            ${{ runner.temp }}/release-rehearsal/changed/production-manifest.json
+            ${{ runner.temp }}/release-rehearsal/*/*.whl
+            ${{ runner.temp }}/release-rehearsal/*/*.tar.gz

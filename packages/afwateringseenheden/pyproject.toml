@@ -6,6 +6,11 @@ build-backend = "hatchling.build"
 name = "afwateringseenheden"
 version = "0.1.0"
 description = "Afwateringseenheden produceren en bovenstrooms afvoergebied berekenen"
+readme = "README.md"
+authors = [
+  { name = "Daniel Tollenaar" },
+  { name = "Neeltje Goorden" },
+]
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"

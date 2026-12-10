@@ -30,6 +30,7 @@ nav:
   - Zelf produceren:
       - Aan de slag: produceren/index.md
       - Installatie: produceren/installatie.md
+      - Overstappen: produceren/overstappen.md
       - Per kaartlaag:
           - Afwateringseenheden: produceren/afwateringseenheden.md
           - Functioneel landgebruik: produceren/landgebruik.md
@@ -68,6 +69,7 @@ nav:
       - Overzicht: bijdragen/index.md
       - Ontwikkelomgeving: bijdragen/ontwikkelomgeving.md
       - Afspraken: bijdragen/conventions.md
+      - Releases en overdracht: bijdragen/releases.md
       - Architectuurbesluit over de packages: adr/0001-ontvlechting-waterlagen.md
 
 plugins:
