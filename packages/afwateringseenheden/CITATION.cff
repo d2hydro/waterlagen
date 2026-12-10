@@ -1,0 +1,22 @@
+cff-version: 1.2.0
+message: Citeer de daadwerkelijk gebruikte release met de gegevens onder preferred-citation. Het jaar
+  is het releasejaar van het voorbeeld, geen publicatiedatum.
+title: afwateringseenheden
+type: software
+authors:
+- name: D2Hydro
+- name: Waterschap Aa en Maas
+- name: Waterschap Brabantse Delta
+repository-code: https://github.com/d2hydro/waterlagen
+version: 0.1.0
+url: https://github.com/d2hydro/waterlagen/releases/tag/afwateringseenheden-v0.1.0
+preferred-citation:
+  type: software
+  title: afwateringseenheden
+  authors:
+  - name: D2Hydro
+  - name: Waterschap Aa en Maas
+  - name: Waterschap Brabantse Delta
+  version: 0.1.0
+  year: 2026
+  url: https://github.com/d2hydro/waterlagen/releases/tag/afwateringseenheden-v0.1.0

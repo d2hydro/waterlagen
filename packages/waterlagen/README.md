@@ -58,3 +58,15 @@ Ontwikkeld door D2Hydro.
 Ontwikkeld voor de Landelijke Voorziening Overstromingsinformatie (LVO), Hoogheemraadschap Hollands Noorderkwartier, Waterschap Aa en Maas en Waterschap Brabantse Delta.
 
 De software wordt aangeboden onder de MIT-licentie. Rechten, credits en beheer worden vastgelegd in [#131](https://github.com/d2hydro/waterlagen/issues/131).
+
+<!-- citation:start -->
+## Citeren
+
+Citeer de gebruikte release. Het jaar is het releasejaar; de voorbeelden hieronder gebruiken 2026 en leggen geen publicatiedatum vast.
+
+Kort: (LVO et al., 2026).
+
+Volledig: Landelijke Voorziening Overstromingsinformatie, Hoogheemraadschap Hollands Noorderkwartier, Waterschap Aa en Maas en Waterschap Brabantse Delta (2026). *waterlagen* (versie 2026.12.2) [Software]. [Release 2026.12.2](https://github.com/d2hydro/waterlagen/releases/tag/waterlagen-v2026.12.2).
+
+De machineleesbare gegevens staan in `CITATION.cff` bij deze package. Neem voor een andere gebruikte release de bijbehorende versie en het releasejaar over.
+<!-- citation:end -->

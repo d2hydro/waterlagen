@@ -17,6 +17,10 @@ Deze module is bedoeld om alle GIS basislagen (rasters en features) te `download
 ## Zelf produceren
 Voor het zelf produceren van waterlagen zie de [documentatie](https://d2hydro.github.io/waterlagen/produceren). Hierin wordt deze module automatisch geinstalleerd.
 
+## Citeren
+
+Kies de citatie bij de gebruikte package en release: [Waterlagen](packages/waterlagen/README.md#citeren), [WSWO-basislagen](packages/wswo-lagen/README.md#citeren) of [Afwateringseenheden](packages/afwateringseenheden/README.md#citeren). Elke package bevat een eigen `CITATION.cff` en voorbeelden met de releaseversie en het releasejaar.
+
 ## Zelf installeren
 Zorg voor een conda (of pixi) met de juiste ondersteunende packages zie [dependencies] in de [pyproject.toml](https://github.com/d2hydro/waterlagen/blob/main/packages/waterlagen/pyproject.toml). Voeg hier waterlagen toe met
 

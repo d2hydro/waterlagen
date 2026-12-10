@@ -8,6 +8,14 @@ editorial_status: ai
 
 Kies een tag `waterlagen-v2026.12.2`, `wswo-lagen-v0.1.0` of `afwateringseenheden-v0.1.0`. Werk alleen de versie van het gekozen package bij; WSWO en Afwateringseenheden gebruiken hun eigen `pyproject.toml`, Waterlagen leidt zijn versie af uit eigen tags. Leg de drie exacte pins en een hogere gedeelde productierevisie vast in `production/versions.toml`. Gebruik een unieke revisie per release. Verhoog die revisie ook wanneer alleen de lock of Runmaker wijzigt.
 
+Werk vóór de releasetag de citatie van het gekozen package bij. De opdracht gebruikt de packageversie uit `production/versions.toml` en werkt `CITATION.cff` en beide README-voorbeelden samen bij:
+
+```console
+pixi run --locked --environment docs python -m tools.update_citations --package wswo-lagen --year 2026
+```
+
+Vul het werkelijke releasejaar in, ook als dat afwijkt van het jaar in de versienaam. De opdracht raadt geen publicatiedatum. De organisaties in de citatie staan los van de persoonlijke `project.authors`; deze blijven behouden. Controleer met `pixi run --locked --environment docs pytest tests/test_citations.py` de versies, het jaar, de releaselinks en README tegen de CFF. Voorbeelden met 2026 zijn releasevoorbeelden, geen verklaring dat een nog niet gepubliceerde release al is verschenen.
+
 De vastgestelde packageheaders staan in [#126](https://github.com/d2hydro/waterlagen/issues/126). Controleer vóór de eerste PyPI-publicatie van ieder afgesplitst package met de betrokkenen de rechten en vereiste bestaande vermeldingen in [#131](https://github.com/d2hydro/waterlagen/issues/131). De publicatiecontrole weigert een eventuele placeholder en vergelijkt de wheel en sdist byte voor byte met de package-`LICENSE`. De controle stelt geen rechthebbenden vast en bewijst geen juridische overdracht.
 
 Voer een proef uit zonder tag, release of PyPI-publicatie:

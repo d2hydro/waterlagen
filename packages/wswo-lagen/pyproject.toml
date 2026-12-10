@@ -41,3 +41,9 @@ autos = "wswo_lagen_entry:autos"
 [tool.hatch.build.targets.wheel]
 sources = ["src"]
 only-include = ["src/wswo_lagen", "src/wswo_lagen_entry.py"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"CITATION.cff" = "wswo_lagen/CITATION.cff"
+
+[tool.hatch.build.targets.sdist.force-include]
+"CITATION.cff" = "CITATION.cff"
