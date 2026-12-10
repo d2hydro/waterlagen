@@ -16,7 +16,7 @@ license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = [
-  "waterlagen",
+  "waterlagen>=2026.12.2,<=2026.12.2",
   "affine",
   "geopandas",
   "numpy",

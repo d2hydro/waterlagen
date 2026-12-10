@@ -1,61 +1,29 @@
 # Waterlagen
-Deze module is bedoeld om alle GIS basislagen (rasters en features) te `downloaden` en te `bewerken` voor typische water-toepassingen.
 
-[![Tests](https://github.com/d2hydro/waterlagen/actions/workflows/test-cov.yml/badge.svg)](https://github.com/d2hydro/waterlagen/actions/workflows/test-cov.yml)
-[![Coverage](https://img.shields.io/codecov/c/github/d2hydro/waterlagen)](https://app.codecov.io/github/d2hydro/waterlagen)
-[![Ruff Styling/Linting](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
-[![Release: latest](https://img.shields.io/github/v/release/d2hydro/waterlagen?include_prereleases)](https://pypi.org/project/waterlagen)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+[![PyPI-versie van waterlagen](https://img.shields.io/pypi/v/waterlagen)](https://pypi.org/project/waterlagen/)
 
----
+Download GIS-bronlagen voor waterbeheer en maak ze geschikt voor verder gebruik. Ondersteunde bronnen zijn onder meer AHN, BAG, BGT, BRP, Top10NL, CBS-buurtgegevens, GKW HYDAMO, bestuurlijke grenzen en dijkringen.
 
-**Documentatie**: [https://d2hydro.github.io/waterlagen](https://d2hydro.github.io/waterlagen)
+Beschikbare bewerkingen zijn onder meer het opvullen van ontbrekende waarden in AHN-tegels, het rasteriseren van BAG-panden op basis van een hoogteraster en het maken van VRT’s en Cloud Optimized GeoTIFFs (COG).
 
-**Broncode**: [https://github.com/d2hydro/waterlagen](https://github.com/d2hydro/waterlagen)
+## Gebruik
 
+Installeer in een GIS-omgeving met Python 3.11 of hoger en GDAL.
 
-## Zelf produceren
-Voor het zelf produceren van waterlagen zie de [documentatie](https://d2hydro.github.io/waterlagen/produceren). Hierin wordt deze module automatisch geinstalleerd.
-
-## Zelf installeren
-Zorg voor een conda (of pixi) met de juiste ondersteunende packages zie [dependencies] in de [pyproject.toml](https://github.com/d2hydro/waterlagen/blob/main/packages/waterlagen/pyproject.toml). Voeg hier waterlagen toe met
-
-```
+```console
 pip install waterlagen
 ```
 
-Zonder `.datastore` staan gegevens in `data/` onder de map waarin u Waterlagen start.
+Stel de opslag in met een [`.datastore`-profiel](https://d2hydro.github.io/waterlagen/produceren/configuratie/). Bij een standaardinstallatie staan de gegevens onder `data/` in de werkmap.
 
-## Lagen
-Lagen worden altijd geconverteerd naar GeoTIFF (raster) en GeoPackage (features). Voor efficient gebruikt in de cloud wordt met Cloud-Optimized-GeoTiff (COG) en GeoParquet gewerkt.
-
-### Bronlagen
-Vanaf [PDOK](https://www.pdok.nl/), [AHN.nl](https://www.ahn.nl/), [CBS](https://www.cbs.nl) en [NHI](https://nhi.nu/data/oppervlaktewater/hydamo-regionaal) kan worden gedownload:
-
-* AHN 3 t/m 6
-* BAG
-* Beheerregisters van de waterschappen
-* BGT
-* BRP
-* CBS buurten (inwoners, huishoudens en personenautos)
-* Diverse administratieve grenzen (landsgrens, waterschapsgrenzen, etc)
-* Dijkringen
-
-Lees verder bij de [bronlagen](https://d2hydro.github.io/waterlagen/bronlagen/).
-
-### Bewerkte lagen
-De volgende bewerkingen zijn beschikbaar:
-
-* Dichtinterpoleren van AHN DTM
-* Branden van BAG-panden op basis van AHN-hoogte
-* Lagen voor de nieuwe WaterSchadeSchatter: auto's (punten), DEM (WSWO, raster), functioneel landgebruik (raster) en inwoners (punten)
-* Afwateringseenheden
-
-Lees verder in de [documentatie](https://d2hydro.github.io/waterlagen/bewerkte-lagen/)
+Bekijk het [bronlagenoverzicht](https://d2hydro.github.io/waterlagen/bronlagen/) en de [Python-voorbeelden voor downloads](https://d2hydro.github.io/waterlagen/reference/bronlagen-downloaden/).
 
 ## Ontwikkelaars
+
 Ontwikkeld door D2Hydro.
 Ontwikkeld voor de Landelijke Voorziening Overstromingsinformatie (LVO), Hoogheemraadschap Hollands Noorderkwartier, Waterschap Aa en Maas en Waterschap Brabantse Delta.
+
+## Licentie
 
 De software wordt aangeboden onder de MIT-licentie. Rechten, credits en beheer worden vastgelegd in [#131](https://github.com/d2hydro/waterlagen/issues/131).
 

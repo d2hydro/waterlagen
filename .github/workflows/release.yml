@@ -1,74 +1,75 @@
 name: Release
 
 on:
-  push:
-    tags: [waterlagen-v*, wswo-lagen-v*, afwateringseenheden-v*]
-  workflow_dispatch:
-    inputs:
-      release_tag:
-        description: "Package tag to release (not a rehearsal)"
-        required: true
-        type: string
+  release:
+    types: [published]
 
 permissions:
   contents: read
 
 env:
-  RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
+  RELEASE_TAG: ${{ github.event.release.tag_name }}
 
-# Serialize publication, including the final latest change.
+# Keep PyPI compatibility checks and publication in the same queue.
 concurrency:
-  group: production-release
-  cancel-in-progress: false
+  group: package-release
+  queue: max
 
 jobs:
   build:
     runs-on: ubuntu-latest
     outputs:
       package: ${{ steps.select.outputs.package }}
+      prerelease: ${{ steps.select.outputs.prerelease }}
+      complete: ${{ steps.select.outputs.complete }}
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ env.RELEASE_TAG }}
-          fetch-depth: 0
+          ref: ${{ github.sha }}
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
-      - run: python -m pip install build pyyaml
-      - name: Select and verify exactly one package
+      - name: Validate the published prerelease and select its package
         id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: python -m tools.release_event >> "$GITHUB_OUTPUT"
+      - run: python -m pip install build pyyaml packaging
+        if: steps.select.outputs.complete == 'false'
+      - name: Build and verify exactly one package
+        if: steps.select.outputs.complete == 'false'
         shell: bash
         run: |
-          python -m tools.release_package --tag "$RELEASE_TAG" --output-dir dist/package --publication
-          python -c 'import os; from tools.release_package import select_package; print("package=" + select_package(os.environ["RELEASE_TAG"])[0])' >> "$GITHUB_OUTPUT"
+          source_date_epoch="$(git show -s --format=%ct "$GITHUB_SHA")"
+          SOURCE_DATE_EPOCH="$source_date_epoch" python -m tools.release_package --tag "$RELEASE_TAG" --output-dir dist/package --publication
+      - name: Check for conflicting PyPI files before publication
+        if: steps.select.outputs.complete == 'false'
+        shell: bash
+        run: python -m tools.verify_pypi_release --tag "$RELEASE_TAG" --artifact-dir dist/package
+      - uses: prefix-dev/setup-pixi@v0.9.6
+        if: steps.select.outputs.complete == 'false' && steps.select.outputs.package != 'waterlagen'
+        with:
+          pixi-version: v0.70.1
+          run-install: false
+          cache: false
+      - name: Check Waterlagen compatibility
+        if: steps.select.outputs.complete == 'false'
+        shell: bash
+        run: python -m tools.check_waterlagen_compatibility --artifact-dir dist/package --tag "$RELEASE_TAG"
       - uses: actions/upload-artifact@v7
+        if: steps.select.outputs.complete == 'false'
         with:
           name: selected-distributions
           path: dist/package/
-
-  draft:
-    needs: build
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - name: Create or verify draft release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        shell: bash
-        run: |
-          if gh release view "$RELEASE_TAG" --json isDraft > release.json; then
-            python -c 'import json; assert json.load(open("release.json"))["isDraft"], "Refusing an already public release"'
-          else
-            gh release create "$RELEASE_TAG" --draft --verify-tag --title "$RELEASE_TAG" --generate-notes
-          fi
+          overwrite: true
 
   publish:
-    needs: [build, draft]
+    needs: build
+    if: needs.build.outputs.complete == 'false'
     runs-on: ubuntu-latest
     environment:
-      name: pypi
+      name: pypi-${{ needs.build.outputs.package }}
       url: https://pypi.org/p/${{ needs.build.outputs.package }}
     permissions:
       contents: read
@@ -83,67 +84,97 @@ jobs:
         with:
           skip-existing: true
 
-  production-build:
+  verify-pypi:
     needs: publish
-    runs-on: windows-latest
-    permissions:
-      contents: write
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ env.RELEASE_TAG }}
+          ref: ${{ github.sha }}
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
+      - uses: actions/download-artifact@v8
+        with:
+          name: selected-distributions
+          path: dist/
+      - name: Verify the two published PyPI files
+        shell: bash
+        run: python -m tools.verify_pypi_release --tag "$RELEASE_TAG" --artifact-dir dist --after-upload
+
+  production-build:
+    needs: [build, verify-pypi]
+    if: needs.build.outputs.prerelease == 'false'
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    outputs:
+      ready: ${{ steps.plan.outputs.ready }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: python -m pip install packaging
+      - name: Freeze the production plan and retrieve any saved lock
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          python -m tools.production_release plan
+          if [ -f dist/production-plan.json ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
       - uses: prefix-dev/setup-pixi@v0.9.6
+        if: steps.plan.outputs.ready == 'true'
         with:
           pixi-version: v0.70.1
           run-install: false
           cache: false
       - name: Build Runmaker from the release source
+        if: steps.plan.outputs.ready == 'true'
         shell: pwsh
         run: |
           & tools/runscript_maken/desktop/build.cmd
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Reuse an existing draft lock without resolving it again
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        shell: bash
-        run: |
-          mkdir -p dist
-          gh release view "$RELEASE_TAG" --json assets > draft-assets.json
-          if python -c 'import json; import sys; sys.exit(not any(a["name"] == "pixi.lock" for a in json.load(open("draft-assets.json"))["assets"]))'; then
-            gh release download "$RELEASE_TAG" --pattern pixi.lock --dir dist
-          fi
       - name: Build both products with one published package solution
+        if: steps.plan.outputs.ready == 'true'
         shell: bash
         run: |
           lock=()
           if [ -f dist/pixi.lock ]; then lock=(--lockfile dist/pixi.lock); fi
           for attempt in {1..10}; do
-            if python -m tools.build_product_bundles --release-tag "$RELEASE_TAG" --commit "$(git rev-parse HEAD)" --output-dir dist "${lock[@]}"; then exit 0; fi
+            if python -m tools.build_product_bundles --plan dist/production-plan.json --output-dir dist "${lock[@]}"; then exit 0; fi
             if [ "$attempt" -lt 10 ]; then sleep 30; pixi clean cache --pypi --yes; fi
           done
           exit 1
-      - name: Preserve the shared lock in the draft before product tests
+      - name: Preserve the shared lock before product tests
+        if: steps.plan.outputs.ready == 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: gh release upload "$RELEASE_TAG" dist/pixi.lock --clobber
+        run: python -m tools.production_release lock
       - uses: actions/upload-artifact@v7
+        if: steps.plan.outputs.ready == 'true'
         with:
           name: production-assets
           path: |
             dist/*-productie.zip
             dist/pixi.lock
+            dist/production-plan.json
             dist/production-manifest.json
             dist/code_bijwerken.py
           if-no-files-found: error
+          overwrite: true
 
   production-test:
     needs: production-build
+    if: needs.production-build.outputs.ready == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -152,7 +183,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ env.RELEASE_TAG }}
+          ref: ${{ github.sha }}
       - uses: actions/download-artifact@v8
         with:
           name: production-assets
@@ -182,7 +213,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ env.RELEASE_TAG }}
+          ref: ${{ github.sha }}
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
@@ -193,4 +224,4 @@ jobs:
       - name: Verify complete assets and publish latest atomically
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python -m tools.finalize_release --tag "$RELEASE_TAG" --asset-dir dist --repository "${{ github.repository }}"
+        run: python -m tools.finalize_release --asset-dir dist

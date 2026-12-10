@@ -1,11 +1,21 @@
 # Afwateringseenheden
 
-Produceer afwateringseenheden en analyseer bovenstroomse afvoergebieden met gedeelde brondata uit `waterlagen`. De CLI’s zijn `afwateringseenheden` en `bovenstrooms`. Gebruik een GIS-omgeving met GDAL en PCRaster of de geteste Afwateringseenheden-productiezip.
+[![PyPI-versie van afwateringseenheden](https://img.shields.io/pypi/v/afwateringseenheden)](https://pypi.org/project/afwateringseenheden/)
+
+Produceer afwateringseenheden en analyseer bovenstroomse afvoergebieden met gedeelde brondata uit `waterlagen`.
+
+## Gebruik
+
+De CLI’s zijn `afwateringseenheden` en `bovenstrooms`. Gebruik een GIS-omgeving met GDAL en PCRaster of de geteste Afwateringseenheden-productiezip.
 
 Zie de [productiehandleiding](https://d2hydro.github.io/waterlagen/produceren/afwateringseenheden/) voor installatie, datastoreprofielen en voorbeelden.
 
+## Ontwikkelaars
+
 Ontwikkeld door D2Hydro.
 Ontwikkeld voor Waterschap Aa en Maas en Waterschap Brabantse Delta.
+
+## Licentie
 
 De software wordt aangeboden onder de MIT-licentie. Rechten, credits en beheer worden vastgelegd in [#131](https://github.com/d2hydro/waterlagen/issues/131).
 
