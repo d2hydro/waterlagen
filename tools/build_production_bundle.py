@@ -74,15 +74,15 @@ RUNSCRIPT_FILES = (
 )
 STANDALONE_UPDATER = "waterlagen-updater.py"
 RUNMAKER_EXE = "tools/runscript_maken/desktop/Waterlagen.Runmaker.exe"
+LEGACY_TAG_PATTERN = (
+    r"^(?:waterlagen-v|v)?"
+    r"(?P<version>\d{4}\.\d{1,2}\.\d+(?:(?:a|b|rc)\d+)?(?:\.post\d+)?(?:\.dev\d+)?)$"
+)
 
 
 def release_version(tag: str, repository: Path) -> str:
-    """Use the same tag pattern as hatch-vcs, rejecting paths and shell input."""
-    project = tomllib.loads(
-        (repository / "packages/waterlagen/pyproject.toml").read_text("utf-8")
-    )
-    pattern = project["tool"]["hatch"]["version"]["tag-pattern"]
-    match = re.fullmatch(pattern, tag)
+    """Parse historical Waterlagen tags used by the legacy production archive."""
+    match = re.fullmatch(LEGACY_TAG_PATTERN, tag)
     if match is None:
         raise ValueError(
             f"Release tag does not match the package version scheme: {tag!r}"

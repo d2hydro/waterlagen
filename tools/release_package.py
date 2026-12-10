@@ -2,7 +2,6 @@
 
 import argparse
 import json
-import os
 import re
 import shutil
 import subprocess
@@ -10,7 +9,6 @@ import sys
 import tarfile
 import tempfile
 import tomllib
-from contextlib import ExitStack
 from email.parser import BytesParser
 from email.utils import getaddresses
 from pathlib import Path
@@ -22,12 +20,12 @@ from tools.release_metadata import (
     VERSION,
     is_prerelease,
     replace_toml_value,
+    select_package,
 )
-from tools.update_citations import validate_citation
+from tools.update_citations import update_citation, validate_citation
 
 
-def select_package(tag: str, repository: Path = ROOT) -> tuple[str, str]:
-    """Select the tagged package and check the production pin for stable tags."""
+def _select_rehearsal_package(tag: str, repository: Path) -> tuple[str, str]:
     match = re.fullmatch(rf"({'|'.join(PACKAGES)})-v({VERSION})", tag)
     if match is None:
         raise ValueError("Use a package tag, for example wswo-lagen-v0.1.0")
@@ -175,31 +173,28 @@ def build_distribution(
     tag: str, output: Path, *, publication: bool = False, isolation: bool = True
 ) -> None:
     """Build the selected package, never its sibling packages."""
-    package, version = select_package(tag, repository=ROOT)
-    prerelease = is_prerelease(version)
-    # Validate the tag's source without rewriting it, also on a later-year rebuild.
-    validate_citation(ROOT / "packages" / package, version)
-    if (
-        publication
-        and not prerelease
-        and re.fullmatch(r"\d+\.\d+\.\d+(?:\.post\d+)?", version) is None
-    ):
-        raise ValueError("Publish a stable version, release candidate or dev release")
     if output.exists() and any(output.iterdir()):
         raise ValueError("Use an empty publication directory")
-    environment = os.environ.copy()
+    if publication:
+        package, version = select_package(tag)
+    else:
+        package, version = _select_rehearsal_package(tag, ROOT)
+        validate_citation(ROOT / "packages" / package, version)
+
     package_dir = ROOT / "packages" / package
-    with ExitStack() as stack:
-        if package == "waterlagen":
-            environment["SETUPTOOLS_SCM_PRETEND_VERSION"] = version
-        elif prerelease:
-            # Hatchling reads the static version. Apply the tag version in a build copy.
-            build_dir = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+    stage_version = publication or package == "waterlagen" or is_prerelease(version)
+    with tempfile.TemporaryDirectory() as temporary:
+        build_root = Path(temporary)
+        if stage_version:
             package_dir = shutil.copytree(
                 package_dir,
-                build_dir / package,
+                build_root / "packages" / package,
                 ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
             )
+        if publication:
+            update_citation(package_dir, version, int(version[:4]))
+
+        if stage_version:
             project = package_dir / "pyproject.toml"
             project.write_text(
                 replace_toml_value(
@@ -207,6 +202,7 @@ def build_distribution(
                 ),
                 encoding="utf-8",
             )
+        validate_citation(package_dir, version)
         subprocess.run(
             [
                 sys.executable,
@@ -217,12 +213,15 @@ def build_distribution(
                 str(output.resolve()),
                 *([] if isolation else ["--no-isolation"]),
             ],
-            env=environment,
             check=True,
         )
-    verify_distributions(
-        output, package, version, publication=publication, repository=ROOT
-    )
+        verify_distributions(
+            output,
+            package,
+            version,
+            publication=publication,
+            repository=package_dir.parents[1],
+        )
     print(json.dumps({"package": package, "version": version, "tag": tag}))
 
 

@@ -1,9 +1,11 @@
 [build-system]
-requires = ["hatchling", "hatch-vcs"]
+requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
 name = "waterlagen"
+# Local checkout version. A release build takes its version from the package tag.
+version = "2026.12.2+local"
 description = "Waterlagen: rasters en features downloaden en bewerken voor toepassing in waterbeheer"
 readme = "README.md"
 keywords = ["hydrologie", "waterbeheer", "PDOK", "BAG", "BGT", "AHN"]
@@ -32,19 +34,8 @@ dependencies = [
     "affine",
     "tqdm"
 ]
-dynamic = ["version"]
-
 [project.optional-dependencies]
 tests = ["pytest"]
-
-[tool.hatch.version]
-source = "vcs"
-tag-pattern = '^(?:waterlagen-v|v)?(?P<version>\d{4}\.\d{1,2}\.\d+(?:(?:a|b|rc)\d+)?(?:\.post\d+)?(?:\.dev\d+)?)$'
-
-[tool.hatch.version.raw-options]
-version_scheme = "no-guess-dev"
-root = "../.."
-git_describe_command = "git describe --dirty --tags --long --match [0-9]* --match v[0-9]* --match waterlagen-v[0-9]*"
 
 [tool.hatch.build]
 only-include = [

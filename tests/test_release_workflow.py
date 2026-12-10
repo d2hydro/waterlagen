@@ -17,6 +17,8 @@ sys.path.insert(0, str(ROOT))
 
 finalizer = importlib.import_module("tools.finalize_release")
 release_package = importlib.import_module("tools.release_package")
+release_event = importlib.import_module("tools.release_event")
+planner = importlib.import_module("tools.production_release")
 updater = importlib.import_module("tools.code_bijwerken")
 builder = importlib.import_module("tools.build_product_bundles")
 ProductVersions = builder.ProductVersions
@@ -27,8 +29,8 @@ build_bundles = builder.build_bundles
     "package,stable_version",
     [
         ("waterlagen", "2026.12.2"),
-        ("wswo-lagen", "0.1.0"),
-        ("afwateringseenheden", "0.1.0"),
+        ("wswo-lagen", "2027.1.0"),
+        ("afwateringseenheden", "2028.9.4"),
     ],
 )
 @pytest.mark.parametrize("suffix", ["", "rc1", ".dev1"])
@@ -42,6 +44,13 @@ def test_select_only_the_tagged_package(package, stable_version, suffix):
     [
         "v2026.12.1",
         "wswo-lagen-v0.2.0",
+        "waterlagen-v2027.01.2",
+        "waterlagen-v2027.13.2",
+        "waterlagen-v2027.1.02",
+        "waterlagen-v2027.1.2rc01",
+        "waterlagen-v2027.1.2a1",
+        "waterlagen-v2027.1.2.post1",
+        "waterlagen-v2027.1.2rc1.dev1",
         "../../bad",
         "afwateringseenheden-v0.1.0;echo hi",
     ],
@@ -49,6 +58,254 @@ def test_select_only_the_tagged_package(package, stable_version, suffix):
 def test_unknown_or_mismatched_release_tag_is_rejected(tag):
     with pytest.raises(ValueError):
         release_package.select_package(tag)
+
+
+def example_event(tag="waterlagen-v2027.1.0", run_number=8):
+    payload = {
+        "action": "published",
+        "repository": {"full_name": "d2hydro/waterlagen"},
+        "release": {
+            "id": run_number + 100,
+            "tag_name": tag,
+            "draft": False,
+            "prerelease": True,
+            "published_at": "2027-01-03T11:00:00Z",
+        },
+    }
+    return payload, "d2hydro/waterlagen", "1" * 40, run_number
+
+
+@pytest.mark.parametrize(
+    "changes", [{"draft": True}, {"prerelease": False}, {"id": 0}, {"id": True}]
+)
+def test_publication_requires_a_public_prerelease_with_a_release_id(changes):
+    arguments = example_event()
+    arguments[0]["release"].update(changes)
+    with pytest.raises(ValueError, match="public GitHub prerelease"):
+        release_event.published_event(*arguments)
+
+
+def test_checkout_and_live_tag_must_match_the_event_commit(tmp_path, monkeypatch):
+    payload, repository, sha, run_number = example_event()
+    event_path = tmp_path / "event.json"
+    event_path.write_text(json.dumps(payload), encoding="utf-8")
+    for name, value in {
+        "GITHUB_EVENT_PATH": str(event_path),
+        "GITHUB_REPOSITORY": repository,
+        "GITHUB_SHA": sha,
+        "GITHUB_RUN_NUMBER": str(run_number),
+    }.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(release_event.subprocess, "check_output", lambda *a, **k: sha)
+    event = release_event.read_event()
+    assert event.commit == sha
+    assert event.release_id == payload["release"]["id"]
+    monkeypatch.setattr(
+        release_event.subprocess, "check_output", lambda *a, **k: "2" * 40
+    )
+    with pytest.raises(ValueError, match="Checkout does not match"):
+        release_event.read_event()
+
+    def github(endpoint):
+        if endpoint == event.endpoint:
+            return json.dumps(payload["release"])
+        assert endpoint.endswith(f"/commits/tags/{event.tag}")
+        return json.dumps({"sha": "2" * 40})
+
+    monkeypatch.setattr(release_event, "github", github)
+    with pytest.raises(ValueError, match="tag moved"):
+        release_event.live_release(event)
+
+
+def test_frozen_asset_upload_targets_the_release_id_without_overwriting(
+    tmp_path, monkeypatch
+):
+    event = release_event.published_event(*example_event())
+    path = tmp_path / planner.PLAN
+    path.write_bytes(b"frozen plan")
+    asset = {
+        "id": 20,
+        "state": "uploaded",
+        "digest": "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest(),
+    }
+    calls = []
+
+    def github(*arguments):
+        calls.append(arguments)
+        return json.dumps(asset)
+
+    monkeypatch.setattr(release_event, "github", github)
+    release_event.upload_asset(event, path, None)
+    assert len(calls) == 1
+    assert calls[0][:2] == ("--method", "POST")
+    assert (
+        calls[0][-1]
+        == f"https://uploads.github.com/{event.endpoint}/assets?name={path.name}"
+    )
+    release_event.upload_asset(event, path, asset)
+    path.write_bytes(b"changed plan")
+    with pytest.raises(ValueError, match="Refusing to replace"):
+        release_event.upload_asset(event, path, asset)
+    assert len(calls) == 1
+
+
+def test_first_three_uploads_bootstrap_and_retry_with_frozen_plan_and_lock(
+    tmp_path, monkeypatch, capsys
+):
+    compatibility = importlib.import_module("tools.check_waterlagen_compatibility")
+    assets = {}
+    published = {"waterlagen": {"2026.12.1"}}
+    checked = []
+    incompatibilities = set()
+
+    def fetch_assets(event):
+        return {
+            name: {"bytes": value, "state": "uploaded"}
+            for name, value in assets.get(event.release_id, {}).items()
+        }
+
+    def upload(event, path, existing):
+        assert existing is None
+        assets.setdefault(event.release_id, {})[path.name] = path.read_bytes()
+
+    def download(repository, asset, path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(asset["bytes"])
+
+    def supports_waterlagen(package, version, waterlagen_version):
+        check = (package, version, waterlagen_version)
+        checked.append(check)
+        return check not in incompatibilities
+
+    monkeypatch.setattr(planner, "live_release", lambda event: {"prerelease": True})
+    monkeypatch.setattr(planner, "release_assets", fetch_assets)
+    monkeypatch.setattr(planner, "upload_asset", upload)
+    monkeypatch.setattr(planner, "download_asset", download)
+    monkeypatch.setattr(
+        compatibility,
+        "published_versions",
+        lambda package: published.get(package, set()),
+    )
+    monkeypatch.setattr(compatibility, "supports_waterlagen", supports_waterlagen)
+
+    events = [
+        release_event.published_event(*example_event(tag, run_number))
+        for run_number, tag in [
+            (1, "waterlagen-v2027.1.0"),
+            (2, "wswo-lagen-v2027.1.1"),
+            (3, "afwateringseenheden-v2027.1.3"),
+        ]
+    ]
+    for event in events[:2]:
+        published.setdefault(event.package, set()).add(event.version)
+        assert not planner.freeze_plan(event, tmp_path / str(event.release_id))
+    assert not assets
+    assert not checked
+
+    third = events[2]
+    published[third.package] = {third.version}
+    directory = tmp_path / "third"
+    assert planner.freeze_plan(third, directory)
+    previous = planner.read_plan(directory / planner.PLAN, third)
+    assert previous["versions"] == {event.package: event.version for event in events}
+    checks = [
+        ("wswo-lagen", "2027.1.1", "2027.1.0"),
+        ("afwateringseenheden", "2027.1.3", "2027.1.0"),
+    ]
+    assert checked == checks
+    assets[third.release_id][planner.LOCK] = b"frozen lock"
+    published["waterlagen"].add("2027.1.7")
+    incompatibilities.add(checks[0])
+    retry = tmp_path / "retry"
+    assert planner.freeze_plan(third, retry)
+    assert (retry / planner.PLAN).read_bytes() == (
+        directory / planner.PLAN
+    ).read_bytes()
+    assert (retry / planner.LOCK).read_bytes() == b"frozen lock"
+    assert checked == checks
+    incompatibilities.clear()
+
+    monkeypatch.setattr(
+        finalizer, "previous_deliveries", lambda event: (previous, "2026.12.1")
+    )
+    for event in events[:2]:
+        earlier = tmp_path / str(event.release_id)
+        assert planner.freeze_plan(event, earlier)
+        plan = planner.read_plan(earlier / planner.PLAN, event)
+        assert plan["versions"][event.package] == event.version
+        assert not finalizer.make_latest(event, plan)
+
+    later = release_event.published_event(*example_event("wswo-lagen-v2027.1.2", 4))
+    published["wswo-lagen"].add(later.version)
+    incompatibilities.add(("afwateringseenheden", "2027.1.4", "2027.1.7"))
+    published["afwateringseenheden"].add("2027.1.4")
+    checked.clear()
+    assert not planner.freeze_plan(later, tmp_path / "later")
+    assert later.release_id not in assets
+    assert not (tmp_path / "later" / planner.PLAN).exists()
+    assert checked == [
+        ("wswo-lagen", "2027.1.2", "2027.1.7"),
+        ("afwateringseenheden", "2027.1.4", "2027.1.7"),
+    ]
+    assert (
+        "compatibility with Waterlagen 2027.1.7: afwateringseenheden 2027.1.4"
+        in capsys.readouterr().out
+    )
+
+    published["afwateringseenheden"].add("2027.1.5")
+    assert planner.freeze_plan(later, tmp_path / "later")
+    plan = planner.read_plan(tmp_path / "later" / planner.PLAN, later)
+    assert plan["versions"] == {
+        "waterlagen": "2027.1.7",
+        "wswo-lagen": later.version,
+        "afwateringseenheden": "2027.1.5",
+    }
+
+
+def test_complete_predecessor_ignores_public_prereleases_and_uses_highest_revision(
+    tmp_path, monkeypatch
+):
+    event = release_event.published_event(*example_event())
+    manifests = {}
+
+    def release(tag, revision, release_id, prerelease=False):
+        manifests[release_id] = {
+            "release_tag": tag,
+            "revision": revision,
+            "versions": {
+                "waterlagen": "2027.1.0",
+                "wswo-lagen": "2027.1.0",
+                "afwateringseenheden": "2027.1.0",
+            },
+        }
+        return {
+            "tag_name": tag,
+            "id": release_id,
+            "draft": False,
+            "prerelease": prerelease,
+            "assets": [
+                {"name": name, "state": "uploaded", "id": release_id}
+                for name in updater.PRODUCTION_ASSETS
+            ],
+        }
+
+    pages = [
+        [
+            release("wswo-lagen-v2027.1.10", "2027.1.3", 1),
+            release("waterlagen-v2027.1.11", "2027.1.13", 2, prerelease=True),
+        ],
+        [release("afwateringseenheden-v2027.1.0", "2027.1.11", 3)],
+    ]
+    monkeypatch.setattr(planner, "github", lambda *args: json.dumps(pages))
+
+    def download(repository, asset, path):
+        assert asset["id"] != 2
+        path.write_text(json.dumps(manifests[asset["id"]]), encoding="utf-8")
+
+    monkeypatch.setattr(planner, "download_asset", download)
+    manifest, legacy = planner.previous_deliveries(event)
+    assert manifest == manifests[3]
+    assert legacy is None
 
 
 def make_delivery(tmp_path, monkeypatch, revision="2026.12.2", versions=None):
@@ -181,110 +438,136 @@ def test_stable_download_links_match_the_two_actual_assets():
 
 
 @pytest.mark.parametrize(
-    "failure", [None, "upload", "digest", "old_revision", "missing_zip"]
+    "failure",
+    [None, "upload", "digest", "download", "old_revision", "missing_zip", "downgrade"],
 )
 def test_only_complete_verified_newer_delivery_can_change_latest(
     tmp_path, monkeypatch, failure
 ):
-    manifest = make_delivery(tmp_path, monkeypatch)
+    event = release_event.published_event(*example_event())
+    manifest = make_delivery(
+        tmp_path,
+        monkeypatch,
+        event.revision,
+        ProductVersions(event.version, "2027.1.0", "2027.1.1"),
+    )
+    manifest.update(release_tag=event.tag, commit=event.commit)
+    (tmp_path / planner.MANIFEST).write_text(json.dumps(manifest), encoding="utf-8")
+    plan = {
+        key: manifest[key] for key in ("revision", "release_tag", "commit", "versions")
+    }
+    plan["release_id"] = event.release_id
+    (tmp_path / planner.PLAN).write_text(json.dumps(plan), encoding="utf-8")
     if failure == "missing_zip":
         (tmp_path / "wswo-productie.zip").unlink()
     calls = []
+    assets = {}
 
-    def github(*arguments, payload=None):
-        calls.append((arguments, payload))
-        if "tags/" in arguments[-1]:
-            return json.dumps({"id": 12, "draft": True, "prerelease": False})
-        if "--slurp" in arguments:
-            previous = (
-                []
-                if failure != "old_revision"
-                else [
-                    {
-                        "draft": False,
-                        "prerelease": False,
-                        "tag_name": "wswo-lagen-v0.1.1",
-                        "assets": [
-                            {"name": name} for name in updater.PRODUCTION_ASSETS
-                        ],
-                    }
-                ]
-            )
-            return json.dumps([previous])
-        if arguments[:2] == ("release", "download"):
-            return json.dumps({"revision": "2027.1.0"})
-        if arguments[:2] == ("release", "upload"):
-            if failure == "upload":
-                raise RuntimeError("network failure")
-            return ""
-        if arguments[-1].endswith("/assets"):
-            return json.dumps(
-                [
-                    {
-                        "name": name,
-                        "digest": "sha256:"
-                        + (
-                            "wrong"
-                            if failure == "digest"
-                            else hashlib.sha256(
-                                (tmp_path / name).read_bytes()
-                            ).hexdigest()
-                        ),
-                        "state": "uploaded",
-                    }
-                    for name in updater.PRODUCTION_ASSETS
-                ]
-            )
-        return ""
+    def add_asset(path, corrupt=False):
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        assets[path.name] = {
+            "name": path.name,
+            "digest": "sha256:" + ("wrong" if corrupt else digest),
+            "state": "uploaded",
+        }
 
-    monkeypatch.setattr(finalizer, "github", github)
+    def upload(event, path, existing, *, replace):
+        assert replace and path.name not in {planner.PLAN, planner.LOCK}
+        calls.append(("upload", path.name))
+        if failure == "upload":
+            raise RuntimeError("network failure")
+        add_asset(path, corrupt=failure == "digest")
+
+    def download(repository, asset, path):
+        assert asset["name"] == path.name
+        calls.append(("download", path.name))
+        if failure == "download":
+            raise ValueError("archive download failed")
+
+    def previous(event):
+        if failure == "old_revision":
+            return {"revision": "2027.1.11", "versions": plan["versions"]}, None
+        if failure == "downgrade":
+            return {
+                "revision": "2027.1.4",
+                "versions": {**plan["versions"], "wswo-lagen": "2027.1.5"},
+            }, None
+        return None, "2026.12.1"
+
+    add_asset(tmp_path / planner.PLAN)
+    add_asset(tmp_path / planner.LOCK)
+    monkeypatch.setattr(
+        finalizer, "github", lambda *args, payload: calls.append((args, payload))
+    )
+    monkeypatch.setattr(finalizer, "previous_deliveries", previous)
+    monkeypatch.setattr(finalizer, "live_release", lambda event: {"prerelease": True})
+    monkeypatch.setattr(finalizer, "release_assets", lambda event: assets.copy())
+    monkeypatch.setattr(finalizer, "upload_asset", upload)
+    monkeypatch.setattr(finalizer, "download_asset", download)
     if failure in {None, "old_revision"}:
-        finalizer.finalize(manifest["release_tag"], tmp_path, "d2hydro/waterlagen")
+        finalizer.finalize(event, tmp_path)
+        assert {
+            name for action, name in calls[:-1] if action == "download"
+        } == finalizer.PRODUCT_ZIPS
+        assert calls[-1][0] == ("--method", "PATCH", event.endpoint, "--input", "-")
         assert calls[-1][1] == {
-            "draft": False,
+            "prerelease": False,
             "make_latest": "false" if failure == "old_revision" else "true",
         }
-        assert calls[-1][0][0:3] == ("api", "--method", "PATCH")
+        calls.clear()
+        monkeypatch.setattr(
+            finalizer, "live_release", lambda event: {"prerelease": False}
+        )
+        finalizer.finalize(event, tmp_path)
+        assert {action for action, _ in calls} == {"download"}
     else:
         with pytest.raises((ValueError, RuntimeError)):
-            finalizer.finalize(manifest["release_tag"], tmp_path, "d2hydro/waterlagen")
+            finalizer.finalize(event, tmp_path)
         assert not any("PATCH" in arguments for arguments, payload in calls)
 
 
 def test_workflow_publishes_only_after_both_platforms_and_both_archives():
     workflow = (ROOT / ".github/workflows/release.yml").read_text("utf-8")
-    assert "release:\n    types: [published]" not in workflow
-    assert "'production-release'" in workflow
+    assert "release:\n    types: [published]" in workflow
     assert "--publication" in workflow
     assert "needs: production-test" in workflow
     assert "os: [ubuntu-latest, windows-latest]" in workflow
-    assert "--draft --verify-tag" in workflow
+    assert "gh release create" not in workflow
     assert "path: dist/package/" in workflow
     assert "python -m tools.finalize_release" in workflow
 
 
-def test_prereleases_skip_production_and_publish_after_pypi():
+def test_all_releases_share_one_queue_and_only_stable_tags_build_production():
     workflow = yaml.load(
         (ROOT / ".github/workflows/release.yml").read_text("utf-8"),
         Loader=yaml.BaseLoader,
     )
     jobs = workflow["jobs"]
-    group = workflow["concurrency"]["group"]
-    assert "contains(inputs.release_tag || github.ref_name, 'rc')" in group
-    assert "contains(inputs.release_tag || github.ref_name, '.dev')" in group
-    assert "format('prerelease-{0}', inputs.release_tag || github.ref_name)" in group
+    assert workflow["concurrency"] == {"group": "package-release", "queue": "max"}
+    assert workflow["on"] == {"release": {"types": ["published"]}}
 
     stable_only = "needs.build.outputs.prerelease == 'false'"
-    assert jobs["draft"]["steps"][0]["if"] == stable_only
-    assert jobs["publish"]["needs"] == ["build", "draft"]
+    assert jobs["publish"]["needs"] == "build"
     assert jobs["production-build"]["if"] == stable_only
     assert jobs["production-build"]["needs"] == ["build", "publish"]
+    plan = next(
+        step for step in jobs["production-build"]["steps"] if step.get("id") == "plan"
+    )
+    assert 'echo "ready=false" >> "$GITHUB_OUTPUT"' in plan["run"]
     assert jobs["production-test"]["needs"] == "production-build"
+    assert (
+        jobs["production-test"]["if"]
+        == "needs.production-build.outputs.ready == 'true'"
+    )
     assert jobs["finalize"]["needs"] == "production-test"
-    prerelease = jobs["github-prerelease"]
-    assert prerelease["needs"] == ["build", "publish"]
-    assert prerelease["if"] == "needs.build.outputs.prerelease == 'true'"
-    assert "--prerelease --latest=false" in prerelease["steps"][0]["run"]
+    checkouts = [
+        step
+        for job in jobs.values()
+        for step in job["steps"]
+        if step.get("uses", "").startswith("actions/checkout@")
+    ]
+    assert len(checkouts) == 4
+    assert all(step["with"]["ref"] == "${{ github.sha }}" for step in checkouts)
 
 
 def test_pypi_publish_uses_the_validated_package_environment_and_artifact():
@@ -317,6 +600,21 @@ def test_pypi_publish_uses_the_validated_package_environment_and_artifact():
         "path": "dist/package/",
     }
     assert download["with"] == {"name": "selected-distributions", "path": "dist/"}
+
+    steps = build["steps"]
+    pixi = next(
+        step
+        for step in steps
+        if step.get("uses", "").startswith("prefix-dev/setup-pixi@")
+    )
+    compatibility = next(
+        step
+        for step in steps
+        if "tools.check_waterlagen_compatibility" in step.get("run", "")
+    )
+    assert pixi["if"] == "steps.select.outputs.package != 'waterlagen'"
+    assert "if" not in compatibility
+    assert steps.index(pixi) < steps.index(compatibility) < steps.index(upload)
 
 
 @pytest.mark.parametrize("package", ["waterlagen", "wswo-lagen", "afwateringseenheden"])

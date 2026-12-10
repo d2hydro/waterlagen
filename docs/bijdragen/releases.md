@@ -19,23 +19,41 @@ Gebruik voor alle drie de GitHub Actions-publishers eigenaar `d2hydro`, reposito
 - Open voor het bestaande project `waterlagen` **Manage → Publishing** op PyPI en voeg de Trusted Publisher voor `pypi-waterlagen` toe. Verwijder de oude publisher voor `pypi` zodra publicatie via de nieuwe omgeving werkt en oude tags die de vorige workflow gebruiken niet meer hoeven te worden hervat. Zie [Trusted Publisher voor een bestaand project](https://docs.pypi.org/trusted-publishers/adding-a-publisher/).
 - Open voor `wswo-lagen` en `afwateringseenheden` **Publishing** in je PyPI-account en maak per nieuw project een Pending Publisher aan met de projectnaam en bijbehorende GitHub-omgeving uit de tabel. De eerste geslaagde publicatie maakt het project aan en zet de Pending Publisher om naar een Trusted Publisher. Zie [Pending Publisher voor een nieuw project](https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/).
 
-## Eén stabiel package uitgeven
+## Een package uitgeven
 
-Bereid vóór commit en releasetag één package lokaal voor:
+1. Open op GitHub **Releases → Draft a new release**.
+2. Selecteer een package-tag bij **Choose a tag**, of typ de naam en kies **Create new tag**. Kies bij een nieuwe tag onder **Target** de bron voor deze release.
+3. Vul de titel en release notes in, vink altijd **Set as a pre-release** aan en klik op **Publish release**.
 
-```console
-pixi run --locked python -m tools.prepare_release wswo-lagen 0.1.1
-```
+Gebruik `YYYY.M.patch` zonder voorloopnullen in maand of patch. Voeg voor een testversie `rc1` of `.dev1` toe.
 
-De opdracht werkt de eigen pin in `production/versions.toml`, de statische productversie, `CITATION.cff` en beide README-voorbeelden samen bij. Bij een gewijzigde pin wordt de onafhankelijke productierevisie één patch verhoogd. De andere packages behouden hun versies en citaties. Waterlagen blijft zijn versie uit eigen tags afleiden.
+| Uitgifte | Tagvoorbeeld | Resultaat |
+| --- | --- | --- |
+| Stabiel | `waterlagen-v2026.12.2` | PyPI en, zodra de drie gekozen versies samen werken, beide productiezips |
+| Release candidate | `wswo-lagen-v2027.1.0rc1` | PyPI en een GitHub-prerelease |
+| Ontwikkelversie | `afwateringseenheden-v2027.1.0.dev1` | PyPI en een GitHub-prerelease |
 
-Voor dezelfde voorbereide versie blijft het opgeslagen releasejaar behouden, ook bij een herhaling in een later jaar. Bij een nieuwe versie geldt standaard het huidige UTC-kalenderjaar; het jaar wordt niet uit het versienummer afgeleid. Geef desgewenst `--year 2027` op om het releasejaar expliciet te kiezen. De opdracht raadt geen publicatiedatum en voert geen Git-acties of publicatie uit. Controleer de lokale wijzigingen en maak daarna zelf commit en package-releasetag, bijvoorbeeld `wswo-lagen-v0.1.1`.
+De workflow bouwt vanaf de gepubliceerde tagcommit. Hij leidt versie, citatiejaar en releaselink af uit de tag, maakt de README-citatie en `CITATION.cff` in de buildkopie en controleert ze in de wheel en sdist.
 
-De releasecontrole leest de tagbron zonder wijzigingen en weigert een afwijkende naam, versie, releaselink of README/CFF vóór de bouw en publicatie. Wheel en sdist moeten de tag-CFF en README-beschrijving behouden. De organisaties in de citatie staan los van de persoonlijke `project.authors`; deze blijven behouden. Voorbeelden met 2026 zijn releasevoorbeelden, geen verklaring dat een nog niet gepubliceerde release al is verschenen.
+Controleer vóór de eerste PyPI-publicatie van ieder afgesplitst package de rechten en verplichte vermeldingen met de betrokkenen. De workflow vergelijkt de wheel en sdist met de package-`LICENSE`. [Packageheaders (#126)](https://github.com/d2hydro/waterlagen/issues/126), [rechten en vermeldingen (#131)](https://github.com/d2hydro/waterlagen/issues/131).
 
-Gebruik een unieke productierevisie per release. Verhoog deze zelf wanneer alleen de lock of Runmaker wijzigt, of bij een eerste uitgifte waarvan de beginpin al vastligt; een herhaling met dezelfde pin reserveert geen nieuwe revisie.
+## Ondersteunde Waterlagen-versies
 
-De vastgestelde packageheaders staan in [#126](https://github.com/d2hydro/waterlagen/issues/126). Controleer vóór de eerste PyPI-publicatie van ieder afgesplitst package met de betrokkenen de rechten en vereiste bestaande vermeldingen in [#131](https://github.com/d2hydro/waterlagen/issues/131). De publicatiecontrole weigert een eventuele placeholder en vergelijkt de wheel en sdist byte voor byte met de package-`LICENSE`. De controle stelt geen rechthebbenden vast en bewijst geen juridische overdracht.
+Wswo-lagen en Afwateringseenheden ondersteunen aanvankelijk alleen stabiel Waterlagen `2026.12.2`. Publiceer die Waterlagen-versie eerst. Verruim de inclusieve onder- en bovengrens in het productpackage na geslaagde proeven met alle gepubliceerde stabiele versies in die band. Toets een teruggedateerde Waterlagen-versie binnen een bestaande band vóór publicatie.
+
+Vóór publicatie test de workflow een nieuwe wheel van Wswo-lagen of Afwateringseenheden buiten de checkout met de stabiele Waterlagen-versies in de opgegeven band. De workflow geeft bij een Waterlagen-uitgifte advies op basis van de gepubliceerde productmetadata. Waterlagen wordt onafhankelijk naar PyPI gepubliceerd.
+
+## Beide productiezips leveren
+
+Houd GitHub-releaseassets bewerkbaar. De workflow kiest de eigen tagversie en voor de andere twee packages de nieuwste stabiele, niet-ingetrokken PyPI-versies met een wheel. Hij toetst of beide productpackages de gekozen Waterlagen-versie ondersteunen. Bij een ontbrekende of incompatibele combinatie blijft de GitHub-uitgifte een prerelease. Een volgende stabiele uitgifte toetst opnieuw de dan nieuwste combinatie.
+
+De eerste complete levering volgt zodra Waterlagen, Wswo-lagen en Afwateringseenheden stabiel op PyPI staan en de combinatie werkt. De workflow bewaart de drie exacte pins en de unieke productierevisie in het productieplan op de prerelease.
+
+De twee zips gebruiken de Runmaker uit de tagcommit en dezelfde bewaarde `pixi.lock`. Na tests op Windows en Ubuntu uploadt de workflow de zips en het manifest, controleert hij de downloads en promoveert hij de bestaande release met behoud van titel en release notes. De vorige levering blijft `latest` als de exacte pins niet samen kunnen worden geïnstalleerd of de tests falen. Alleen een nieuwere productierevisie zonder lagere packagepins kan `latest` worden.
+
+Hervat een mislukte uitgifte of eerdere opstartuitgifte via **Actions → Re-run all jobs** op de oorspronkelijke run. De workflow slaat bestaande PyPI-bestanden over en hergebruikt het opgeslagen plan en de lock. Een herstelde oudere levering kan beide geteste zips krijgen terwijl de nieuwere release `latest` blijft.
+
+## De release lokaal beproeven
 
 Voer een proef uit zonder tag, release of PyPI-publicatie:
 
@@ -45,28 +63,6 @@ pixi run --locked -e wswo-wheel python tests/release_rehearsal.py --output-dir .
 ```
 
 Gebruik op Linux een display, bijvoorbeeld `xvfb-run -a` vóór de tweede opdracht. De proef bouwt per package uitsluitend de geselecteerde wheel en sdist. Daarna installeert en toetst zij beide zips, verandert in een tijdelijke packagekopie uitsluitend de Afwateringseenheden-versie en herhaalt de proef. `rehearsal.json` legt platform, duur en uitkomsten vast. CI voert dit op Windows en Linux uit. De bestaande wheelproeven toetsen daarnaast de zelfstandige Python-producties en vaste referentie-uitvoer.
-
-De releaseworkflow start op een package-tag of handmatige opdracht met zo’n tag. Hij bouwt en publiceert alleen het gekozen package.
-
-Bij de eerste uitgifte zijn de andere afgesplitste packages mogelijk nog niet gepubliceerd. Hun exacte pins moeten op PyPI staan voordat de gezamenlijke lock kan worden opgelost. De packagepublicatie kan dan al geslaagd zijn terwijl de productielevering draft blijft. Geef ieder package met een eigen tag en unieke productierevisie uit. Hervat daarna de mislukte leveringen met dezelfde tags zodra alle pins beschikbaar zijn; bestaande PyPI-versies worden overgeslagen. Een later herstelde oudere levering wordt openbaar met beide geteste zips, maar verdringt een nieuwere productierevisie niet als `latest`.
-
-## Een release candidate of ontwikkelversie uitgeven
-
-Bereid per package de releaselink en citatie voor. Gebruik bijvoorbeeld:
-
-```console
-pixi run --locked python -m tools.prepare_release wswo-lagen 2026.12.2rc1
-```
-
-Commit de citatiewijzigingen en push de bijbehorende tag, bijvoorbeeld `wswo-lagen-v2026.12.2rc1` of `wswo-lagen-v2026.12.2.dev1`. Dezelfde tagsyntax geldt voor `waterlagen` en `afwateringseenheden`. De bouw gebruikt de tagversie en behoudt de productiepin, productierevisie en Pixi-lock.
-
-De workflow controleert de wheel en sdist, inclusief hun licentie, publiceert ze op PyPI en maakt een GitHub-prerelease. De productiezips van de bestaande `latest`-release blijven beschikbaar. Hervat een mislukte uitgifte met dezelfde tag.
-
-## Beide productiezips leveren
-
-De GitHub Release blijft draft tijdens de PyPI-publicatie, gezamenlijke lockgeneratie en proeven van beide productomgevingen op Windows en Linux. De builder neemt de Runmaker uit de releasetag mee, buiten de packages. Beide zips bevatten byte-identiek dezelfde `pixi.lock`. De workflow publiceert beide zips, lock, updater en `production-manifest.json` samen. Alleen na succesvolle tests en vergelijking van alle geüploade assethashes zet één API-aanroep de release openbaar en `latest`. Een fout laat de vorige complete release als `latest` staan.
-
-Publiceer drafts niet handmatig buiten deze procedure. Iedere stabiele package-release moet beide zips onder **Assets** bevatten; beide vaste downloadlinks verwijzen daardoor naar een complete levering. Uitgiften worden geserialiseerd; een oudere productierevisie kan een nieuwere niet verdringen. Een herbouw gebruikt de bestaande draft-lock met `pixi lock --check`; dezelfde revisie krijgt geen nieuw opgeloste lock. Een fout na PyPI-publicatie draait het package op PyPI niet terug: herstel de draftlevering met dezelfde tag en bestaande lock, of geef een nieuwe versie uit.
 
 ## Een package overdragen
 

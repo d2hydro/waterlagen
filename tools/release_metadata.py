@@ -6,6 +6,16 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGES = ("waterlagen", "wswo-lagen", "afwateringseenheden")
 VERSION = r"\d+\.\d+\.\d+(?:(?:a|b|rc)\d+)?(?:\.post\d+)?(?:\.dev\d+)?"
+STABLE_CALVER = r"[1-9][0-9]{3}\.(?:[1-9]|1[0-2])\.(?:0|[1-9][0-9]*)"
+RELEASE_VERSION = rf"{STABLE_CALVER}(?:rc(?:0|[1-9][0-9]*)|\.dev(?:0|[1-9][0-9]*))?"
+
+
+def select_package(tag: str) -> tuple[str, str]:
+    """Return the sole package and canonical CalVer version selected by a tag."""
+    match = re.fullmatch(rf"({'|'.join(PACKAGES)})-v({RELEASE_VERSION})", tag)
+    if match is None:
+        raise ValueError("Use a package CalVer tag, for example wswo-lagen-v2026.12.2")
+    return match.group(1), match.group(2)
 
 
 def is_prerelease(version: str) -> bool:
