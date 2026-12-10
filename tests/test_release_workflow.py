@@ -439,7 +439,16 @@ def test_stable_download_links_match_the_two_actual_assets():
 
 @pytest.mark.parametrize(
     "failure",
-    [None, "upload", "digest", "download", "old_revision", "missing_zip", "downgrade"],
+    [
+        None,
+        "upload",
+        "digest",
+        "download",
+        "old_revision",
+        "missing_zip",
+        "wrong_updater",
+        "downgrade",
+    ],
 )
 def test_only_complete_verified_newer_delivery_can_change_latest(
     tmp_path, monkeypatch, failure
@@ -460,6 +469,8 @@ def test_only_complete_verified_newer_delivery_can_change_latest(
     (tmp_path / planner.PLAN).write_text(json.dumps(plan), encoding="utf-8")
     if failure == "missing_zip":
         (tmp_path / "wswo-productie.zip").unlink()
+    if failure == "wrong_updater":
+        (tmp_path / "code_bijwerken.py").write_bytes(b"different updater")
     calls = []
     assets = {}
 
@@ -521,13 +532,15 @@ def test_only_complete_verified_newer_delivery_can_change_latest(
         finalizer.finalize(event, tmp_path)
         assert {action for action, _ in calls} == {"download"}
     else:
-        with pytest.raises((ValueError, RuntimeError)):
+        match = r"code_bijwerken\.py" if failure == "wrong_updater" else None
+        with pytest.raises((ValueError, RuntimeError), match=match):
             finalizer.finalize(event, tmp_path)
         assert not any("PATCH" in arguments for arguments, payload in calls)
 
 
 @pytest.mark.parametrize(
-    "state", ["complete", "missing_zip", "wrong_manifest", "wrong_hash", "rc"]
+    "state",
+    ["complete", "missing_zip", "wrong_manifest", "wrong_hash", "wrong_updater", "rc"],
 )
 def test_rerun_recognizes_only_the_complete_stable_release(
     tmp_path, monkeypatch, capsys, state
@@ -549,6 +562,8 @@ def test_rerun_recognizes_only_the_complete_stable_release(
     if state == "wrong_manifest":
         manifest["commit"] = "2" * 40
     (tmp_path / planner.MANIFEST).write_text(json.dumps(manifest), encoding="utf-8")
+    if state == "wrong_updater":
+        (tmp_path / "code_bijwerken.py").write_bytes(b"different updater")
 
     assets = {
         path.name: {
@@ -578,7 +593,8 @@ def test_rerun_recognizes_only_the_complete_stable_release(
         lambda *args: pytest.fail("A rerun must not mutate a stable release"),
     )
     if state != "complete":
-        with pytest.raises(ValueError):
+        match = r"code_bijwerken\.py" if state == "wrong_updater" else None
+        with pytest.raises(ValueError, match=match):
             release_event.main()
         assert not capsys.readouterr().out
     else:

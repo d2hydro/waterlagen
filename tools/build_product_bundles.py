@@ -264,7 +264,8 @@ def build_bundles(
                 for name in sorted(files):
                     archive.write(project / name, name)
             prepared.append(archive_path)
-        # Publish exactly the shared solution and the hashes of both complete archives.
+        # Record the hashes of both archives and the standalone release files.
+        standalone_updater = project / "tools/code_bijwerken.py"
         manifest_path = project / "production-manifest.json"
         manifest_path.write_text(
             json.dumps(
@@ -274,6 +275,9 @@ def build_bundles(
                     "commit": commit,
                     "versions": metadata["versions"],
                     "lock_sha256": metadata["lock_sha256"],
+                    "updater_sha256": hashlib.sha256(
+                        standalone_updater.read_bytes()
+                    ).hexdigest(),
                     "assets": {
                         path.name: hashlib.sha256(path.read_bytes()).hexdigest()
                         for path in prepared
@@ -287,7 +291,7 @@ def build_bundles(
             *prepared,
             project / "pixi.lock",
             manifest_path,
-            project / "tools/code_bijwerken.py",
+            standalone_updater,
         ]
         artifact_targets = [output_dir / path.name for path in artifacts]
         targets = tuple(output_dir / path.name for path in prepared)

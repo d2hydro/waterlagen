@@ -62,7 +62,11 @@ def _tested_hashes(event: ReleaseEvent, directory: Path) -> tuple[dict, dict[str
         raise ValueError("Production manifest differs from the frozen plan")
     if set(manifest["assets"]) != PRODUCT_ZIPS:
         raise ValueError("Production manifest must identify both product archives")
-    return plan, {**manifest["assets"], LOCK: manifest["lock_sha256"]}
+    return plan, {
+        **manifest["assets"],
+        LOCK: manifest["lock_sha256"],
+        "code_bijwerken.py": manifest["updater_sha256"],
+    }
 
 
 def verify_completed_release(event: ReleaseEvent) -> None:

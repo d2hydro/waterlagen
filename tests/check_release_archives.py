@@ -69,6 +69,8 @@ def main() -> None:
     pixi = Path(shutil.which("pixi")).resolve()
     clean = _probe_environment(pixi)
     manifest = json.loads((args.asset_dir / "production-manifest.json").read_bytes())
+    updater = (args.asset_dir / "code_bijwerken.py").read_bytes()
+    assert hashlib.sha256(updater).hexdigest() == manifest["updater_sha256"]
     locks = []
     runmaker_files = None
     for product in ("wswo", "afwateringseenheden"):
@@ -79,6 +81,7 @@ def main() -> None:
         )
         project = (args.output_dir / product).resolve()
         with ZipFile(path) as archive:
+            assert archive.read("tools/code_bijwerken.py") == updater
             current_files = {
                 name: archive.read(name)
                 for name in archive.namelist()
