@@ -814,7 +814,7 @@ def test_qgis_toont_scenario_afvoer_richting_en_waterverdeling(
         layers
     )
     scenario = root.find(
-        "./layer-tree-group/layer-tree-group[@name='01 Scenario’s']/layer-tree-group[@name='zomer']"
+        f"./layer-tree-group/layer-tree-group[@name='01 Scenario’s']/layer-tree-group[@name='{name}']"
     )
     assert scenario is not None
     assert scenario.find("./layer-tree-group[@name='Afvoerkaart']") is not None
