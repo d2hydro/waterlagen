@@ -10,6 +10,7 @@ from pathlib import Path
 from zipfile import ZipFile
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -251,13 +252,37 @@ def test_only_complete_verified_newer_delivery_can_change_latest(
 def test_workflow_publishes_only_after_both_platforms_and_both_archives():
     workflow = (ROOT / ".github/workflows/release.yml").read_text("utf-8")
     assert "release:\n    types: [published]" not in workflow
-    assert "group: production-release" in workflow
+    assert "'production-release'" in workflow
     assert "--publication" in workflow
     assert "needs: production-test" in workflow
     assert "os: [ubuntu-latest, windows-latest]" in workflow
     assert "--draft --verify-tag" in workflow
     assert "path: dist/package/" in workflow
     assert "python -m tools.finalize_release" in workflow
+
+
+def test_prereleases_skip_production_and_publish_after_pypi():
+    workflow = yaml.load(
+        (ROOT / ".github/workflows/release.yml").read_text("utf-8"),
+        Loader=yaml.BaseLoader,
+    )
+    jobs = workflow["jobs"]
+    group = workflow["concurrency"]["group"]
+    assert "contains(inputs.release_tag || github.ref_name, 'rc')" in group
+    assert "contains(inputs.release_tag || github.ref_name, '.dev')" in group
+    assert "format('prerelease-{0}', inputs.release_tag || github.ref_name)" in group
+
+    stable_only = "needs.build.outputs.prerelease == 'false'"
+    assert jobs["draft"]["steps"][0]["if"] == stable_only
+    assert jobs["publish"]["needs"] == ["build", "draft"]
+    assert jobs["production-build"]["if"] == stable_only
+    assert jobs["production-build"]["needs"] == ["build", "publish"]
+    assert jobs["production-test"]["needs"] == "production-build"
+    assert jobs["finalize"]["needs"] == "production-test"
+    prerelease = jobs["github-prerelease"]
+    assert prerelease["needs"] == ["build", "publish"]
+    assert prerelease["if"] == "needs.build.outputs.prerelease == 'true'"
+    assert "--prerelease --latest=false" in prerelease["steps"][0]["run"]
 
 
 @pytest.mark.parametrize("package", ["waterlagen", "wswo-lagen", "afwateringseenheden"])

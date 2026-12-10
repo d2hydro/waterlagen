@@ -16,9 +16,12 @@ permissions:
 env:
   RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
 
-# Serialize publication, including the final latest change.
+# Serialize production deliveries. Distinct prerelease tags can run together.
 concurrency:
-  group: production-release
+  group: >-
+    ${{ (contains(inputs.release_tag || github.ref_name, 'rc') ||
+    contains(inputs.release_tag || github.ref_name, '.dev')) &&
+    format('prerelease-{0}', inputs.release_tag || github.ref_name) || 'production-release' }}
   cancel-in-progress: false
 
 jobs:
@@ -26,6 +29,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       package: ${{ steps.select.outputs.package }}
+      prerelease: ${{ steps.select.outputs.prerelease }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -40,7 +44,15 @@ jobs:
         shell: bash
         run: |
           python -m tools.release_package --tag "$RELEASE_TAG" --output-dir dist/package --publication
-          python -c 'import os; from tools.release_package import select_package; print("package=" + select_package(os.environ["RELEASE_TAG"])[0])' >> "$GITHUB_OUTPUT"
+          python - <<'PY' >> "$GITHUB_OUTPUT"
+          import os
+          from tools.release_metadata import is_prerelease
+          from tools.release_package import select_package
+
+          package, version = select_package(os.environ["RELEASE_TAG"])
+          print(f"package={package}")
+          print(f"prerelease={str(is_prerelease(version)).lower()}")
+          PY
       - uses: actions/upload-artifact@v7
         with:
           name: selected-distributions
@@ -53,6 +65,7 @@ jobs:
       contents: write
     steps:
       - name: Create or verify draft release
+        if: needs.build.outputs.prerelease == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -83,8 +96,28 @@ jobs:
         with:
           skip-existing: true
 
+  github-prerelease:
+    needs: [build, publish]
+    if: needs.build.outputs.prerelease == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Publish GitHub prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          if gh release view "$RELEASE_TAG" --json isDraft,isPrerelease > release.json; then
+            python -c 'import json; r = json.load(open("release.json")); assert r["isPrerelease"] and not r["isDraft"], "Expected an existing public prerelease"'
+          else
+            gh release create "$RELEASE_TAG" --verify-tag --prerelease --latest=false --title "$RELEASE_TAG" --generate-notes
+          fi
+
   production-build:
-    needs: publish
+    needs: [build, publish]
+    if: needs.build.outputs.prerelease == 'false'
     runs-on: windows-latest
     permissions:
       contents: write

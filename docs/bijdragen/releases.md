@@ -4,7 +4,7 @@ editorial_status: ai
 
 # Releases en overdracht
 
-## Eén package uitgeven
+## Eén stabiel package uitgeven
 
 Bereid vóór commit en releasetag één package lokaal voor:
 
@@ -34,6 +34,18 @@ Gebruik op Linux een display, bijvoorbeeld `xvfb-run -a` vóór de tweede opdrac
 De releaseworkflow start op een package-tag of handmatige opdracht met zo’n tag. Hij bouwt en publiceert alleen het gekozen package. Configureer daarvoor PyPI Trusted Publishing voor ieder van de drie projecten, de workflow `release.yml` en omgeving `pypi`.
 
 Bij de eerste uitgifte zijn de andere afgesplitste packages mogelijk nog niet gepubliceerd. Hun exacte pins moeten op PyPI staan voordat de gezamenlijke lock kan worden opgelost. De packagepublicatie kan dan al geslaagd zijn terwijl de productielevering draft blijft. Geef ieder package met een eigen tag en unieke productierevisie uit. Hervat daarna de mislukte leveringen met dezelfde tags zodra alle pins beschikbaar zijn; bestaande PyPI-versies worden overgeslagen. Een later herstelde oudere levering wordt openbaar met beide geteste zips, maar verdringt een nieuwere productierevisie niet als `latest`.
+
+## Een release candidate of ontwikkelversie uitgeven
+
+Bereid per package de releaselink en citatie voor. Gebruik bijvoorbeeld:
+
+```console
+pixi run --locked python -m tools.prepare_release wswo-lagen 2026.12.2rc1
+```
+
+Commit de citatiewijzigingen en push de bijbehorende tag, bijvoorbeeld `wswo-lagen-v2026.12.2rc1` of `wswo-lagen-v2026.12.2.dev1`. Dezelfde tagsyntax geldt voor `waterlagen` en `afwateringseenheden`. De bouw gebruikt de tagversie en behoudt de productiepin, productierevisie en Pixi-lock.
+
+De workflow controleert de wheel en sdist, inclusief hun licentie, publiceert ze op PyPI en maakt een GitHub-prerelease. De productiezips van de bestaande `latest`-release blijven beschikbaar. Hervat een mislukte uitgifte met dezelfde tag.
 
 ## Beide productiezips leveren
 

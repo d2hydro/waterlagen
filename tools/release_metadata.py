@@ -1,7 +1,26 @@
 """Share package identifiers and version syntax between release tools."""
 
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGES = ("waterlagen", "wswo-lagen", "afwateringseenheden")
 VERSION = r"\d+\.\d+\.\d+(?:(?:a|b|rc)\d+)?(?:\.post\d+)?(?:\.dev\d+)?"
+
+
+def is_prerelease(version: str) -> bool:
+    """Recognize release candidates and development releases."""
+    return re.fullmatch(r"\d+\.\d+\.\d+(?:rc\d+|\.dev\d+)", version) is not None
+
+
+def replace_toml_value(text: str, section: str, key: str, value: str) -> str:
+    """Replace a TOML string value while preserving surrounding text."""
+    pattern = rf"(?ms)(^\[{re.escape(section)}\][^\n]*\n)(.*?)(?=^\[|\Z)"
+    match = re.search(pattern, text)
+    if match is None:
+        raise ValueError(f"Missing TOML section: {section}")
+    field = rf"""(?m)^({re.escape(key)}\s*=\s*)(?:"[^"]*"|'[^']*')"""
+    content, count = re.subn(field, lambda item: item[1] + f'"{value}"', match[2])
+    if count != 1:
+        raise ValueError(f"Expected one TOML field: {section}.{key}")
+    return text[: match.start(2)] + content + text[match.end(2) :]

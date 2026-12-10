@@ -7,25 +7,18 @@ import tomllib
 from datetime import UTC, datetime
 from pathlib import Path
 
-from tools.release_metadata import PACKAGES, ROOT, VERSION
+from tools.release_metadata import (
+    PACKAGES,
+    ROOT,
+    VERSION,
+    is_prerelease,
+    replace_toml_value,
+)
 from tools.update_citations import citation_files
 
 
 def _current_year() -> int:
     return datetime.now(UTC).year
-
-
-def _toml_value(text: str, section: str, key: str, value: str) -> str:
-    """Replace one existing string value while preserving comments and other sections."""
-    pattern = rf"(?ms)(^\[{re.escape(section)}\][^\n]*\n)(.*?)(?=^\[|\Z)"
-    match = re.search(pattern, text)
-    if match is None:
-        raise ValueError(f"Missing TOML section: {section}")
-    field = rf"""(?m)^({re.escape(key)}\s*=\s*)(?:"[^"]*"|'[^']*')"""
-    content, count = re.subn(field, lambda item: item[1] + f'"{value}"', match[2])
-    if count != 1:
-        raise ValueError(f"Expected one TOML field: {section}.{key}")
-    return text[: match.start(2)] + content + text[match.end(2) :]
 
 
 def _write_text(path: Path, content: str) -> None:
@@ -43,14 +36,11 @@ def _write_text(path: Path, content: str) -> None:
 def prepare_release(
     package: str, version: str, *, year: int | None = None, repository: Path = ROOT
 ) -> None:
-    """Prepare pins, static product version and citation; preserve a repeated preparation."""
+    """Prepare citations and update production pins for stable releases."""
     import yaml
 
     if package not in PACKAGES or re.fullmatch(VERSION, version) is None:
         raise ValueError("Choose a known package and valid version")
-    pins_path = repository / "production/versions.toml"
-    pins_text = pins_path.read_text("utf-8")
-    pins = tomllib.loads(pins_text)
     package_dir = repository / "packages" / package
     citation = yaml.safe_load((package_dir / "CITATION.cff").read_text("utf-8"))
     if year is None:
@@ -64,13 +54,20 @@ def prepare_release(
         else:
             year = _current_year()
     files = citation_files(package_dir, version, year)
+    if is_prerelease(version):
+        for path, content in files.items():
+            _write_text(path, content)
+        return
     if package != "waterlagen":
         project = package_dir / "pyproject.toml"
-        files[project] = _toml_value(
+        files[project] = replace_toml_value(
             project.read_text("utf-8"), "project", "version", version
         )
+    pins_path = repository / "production/versions.toml"
+    pins_text = pins_path.read_text("utf-8")
+    pins = tomllib.loads(pins_text)
     if pins["packages"][package] != version:
-        pins_text = _toml_value(pins_text, "packages", package, version)
+        pins_text = replace_toml_value(pins_text, "packages", package, version)
         revision = pins["revision"].split(".")
         revision[-1] = str(int(revision[-1]) + 1)
         # Revision is independent of the selected package's version/calendar scheme.

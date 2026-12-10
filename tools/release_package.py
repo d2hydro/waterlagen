@@ -4,25 +4,36 @@ import argparse
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tarfile
+import tempfile
 import tomllib
+from contextlib import ExitStack
 from email.parser import BytesParser
 from email.utils import getaddresses
 from pathlib import Path
 from zipfile import ZipFile
 
-from tools.release_metadata import PACKAGES, ROOT, VERSION
+from tools.release_metadata import (
+    PACKAGES,
+    ROOT,
+    VERSION,
+    is_prerelease,
+    replace_toml_value,
+)
 from tools.update_citations import validate_citation
 
 
 def select_package(tag: str, repository: Path = ROOT) -> tuple[str, str]:
-    """Validate a namespaced tag against the canonical production pins."""
+    """Select the tagged package and check the production pin for stable tags."""
     match = re.fullmatch(rf"({'|'.join(PACKAGES)})-v({VERSION})", tag)
     if match is None:
         raise ValueError("Use a package tag, for example wswo-lagen-v0.1.0")
     package, version = match.groups()
+    if is_prerelease(version):
+        return package, version
     spec = tomllib.loads((repository / "production/versions.toml").read_text("utf-8"))
     if spec["packages"][package] != version:
         raise ValueError("Release tag differs from the production package pin")
@@ -165,30 +176,50 @@ def build_distribution(
 ) -> None:
     """Build the selected package, never its sibling packages."""
     package, version = select_package(tag, repository=ROOT)
+    prerelease = is_prerelease(version)
     # Validate the tag's source without rewriting it, also on a later-year rebuild.
     validate_citation(ROOT / "packages" / package, version)
-    if publication and re.fullmatch(r"\d+\.\d+\.\d+(?:\.post\d+)?", version) is None:
-        raise ValueError(
-            "The complete production release workflow requires a stable package version"
-        )
+    if (
+        publication
+        and not prerelease
+        and re.fullmatch(r"\d+\.\d+\.\d+(?:\.post\d+)?", version) is None
+    ):
+        raise ValueError("Publish a stable version, release candidate or dev release")
     if output.exists() and any(output.iterdir()):
         raise ValueError("Use an empty publication directory")
     environment = os.environ.copy()
-    if package == "waterlagen":
-        environment["SETUPTOOLS_SCM_PRETEND_VERSION"] = version
-    subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "build",
-            str(ROOT / "packages" / package),
-            "--outdir",
-            str(output.resolve()),
-            *([] if isolation else ["--no-isolation"]),
-        ],
-        env=environment,
-        check=True,
-    )
+    package_dir = ROOT / "packages" / package
+    with ExitStack() as stack:
+        if package == "waterlagen":
+            environment["SETUPTOOLS_SCM_PRETEND_VERSION"] = version
+        elif prerelease:
+            # Hatchling reads the static version. Apply the tag version in a build copy.
+            build_dir = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+            package_dir = shutil.copytree(
+                package_dir,
+                build_dir / package,
+                ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+            )
+            project = package_dir / "pyproject.toml"
+            project.write_text(
+                replace_toml_value(
+                    project.read_text("utf-8"), "project", "version", version
+                ),
+                encoding="utf-8",
+            )
+        subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "build",
+                str(package_dir),
+                "--outdir",
+                str(output.resolve()),
+                *([] if isolation else ["--no-isolation"]),
+            ],
+            env=environment,
+            check=True,
+        )
     verify_distributions(
         output, package, version, publication=publication, repository=ROOT
     )

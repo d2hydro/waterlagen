@@ -62,6 +62,53 @@ def test_one_preparation_command_needs_no_separate_citation_step(
     )
 
 
+@pytest.mark.parametrize("package", PACKAGES)
+@pytest.mark.parametrize("version", ["2026.12.2rc1", "2026.12.2.dev1"])
+def test_prerelease_build_uses_tag_without_changing_production(
+    repository, monkeypatch, package, version
+):
+    before = snapshot(repository)
+    prepare.prepare_release(package, version, year=2026, repository=repository)
+    prepared = snapshot(repository)
+    package_dir = repository / "packages" / package
+    assert {path for path in prepared if prepared[path] != before[path]} == {
+        (package_dir / name).relative_to(repository)
+        for name in ("README.md", "CITATION.cff")
+    }
+    citations.validate_citation(package_dir, version)
+    tag = f"{package}-v{version}"
+    assert builder.select_package(tag, repository=repository) == (package, version)
+
+    def build(command, *, env, check):
+        source = Path(command[3])
+        assert check is True
+        if package == "waterlagen":
+            assert source == package_dir
+            assert env["SETUPTOOLS_SCM_PRETEND_VERSION"] == version
+        else:
+            assert source != package_dir
+            assert (
+                tomllib.loads((source / "pyproject.toml").read_text("utf-8"))[
+                    "project"
+                ]["version"]
+                == version
+            )
+            assert (source / "CITATION.cff").read_bytes() == (
+                package_dir / "CITATION.cff"
+            ).read_bytes()
+
+    def verify(output, selected_package, selected_version, *, publication, repository):
+        assert selected_package == package
+        assert selected_version == version
+        assert publication is True
+
+    monkeypatch.setattr(builder, "ROOT", repository)
+    monkeypatch.setattr(builder.subprocess, "run", build)
+    monkeypatch.setattr(builder, "verify_distributions", verify)
+    builder.build_distribution(tag, repository / "dist", publication=True)
+    assert snapshot(repository) == prepared
+
+
 @pytest.mark.parametrize(
     "package,version",
     [
