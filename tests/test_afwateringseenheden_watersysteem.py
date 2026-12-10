@@ -1,7 +1,9 @@
+import json
 import sqlite3
 import xml.etree.ElementTree as ET
 from contextlib import closing
 from pathlib import Path
+from types import SimpleNamespace
 
 import geopandas as gpd
 import pytest
@@ -16,8 +18,9 @@ from afwateringseenheden import (
     write_watersysteem,
 )
 from afwateringseenheden.lines import create_hydroobject_verbindingen
+from afwateringseenheden.upstream_classes import lees_opgeslagen_classificaties
+from afwateringseenheden.upstream_network import DrainageNetwork
 from shapely.geometry import LineString, MultiLineString, Point, box
-
 from waterlagen.settings import settings
 
 CRS = settings.crs
@@ -420,6 +423,91 @@ def test_ambiguous_junction_uses_deterministic_main_route_with_n_minus_one_edges
         ("in-a:0001", "out-b:0001"),
         ("in-b:0001", "out-a:0001"),
     }
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_gemaal_bewaart_beide_aansluitingen_van_kort_segment(legacy, tmp_path):
+    ids = [13016, 13058, 13050, 13064]
+    a, b = (0, 0), (0.2, 0)
+    segments = _segmenten(
+        [str(i) for i in ids],
+        [
+            LineString(coords)
+            for coords in [((-8, 0), a), (a, b), (b, (8, 2)), (b, (8, -2))]
+        ],
+    ).assign(segment_id=ids)
+    if legacy:
+        connections = gpd.GeoDataFrame(
+            {
+                "van_segment": [13058, 13058, 13016],
+                "naar_segment": [13064, 13050, 13064],
+                "objecttype": "gemaal",
+                "kunstwerk_bron_id": "gemaal-1",
+                "kunstwerk_code": "205BEU",
+            },
+            geometry=[Point(a)] * 3,
+            crs=CRS,
+        )
+    else:
+        points = _puntobjecten([Point(a)]).assign(objecttype="gemaal")
+        connections = create_hydroobject_verbindingen(segments, points, tolerance=2)
+        connections["van_segment"] = connections.van_segment_key.astype(int)
+        connections["naar_segment"] = connections.naar_segment_key.astype(int)
+        assert set(
+            zip(connections.van_segment, connections.naar_segment, strict=True)
+        ) == {
+            (13016, 13058),
+            (13058, 13050),
+            (13058, 13064),
+        }
+    network = DrainageNetwork(segments, connections)
+    assert network.parents[13058] == {13016}
+    assert network.parents[13050] == network.parents[13064] == {13058}
+    assert network.passages_at_end[0, 0, 13016] == {(13016, 13058)}
+    assert set(network.select([13064], {(13016, 13058)})) == {13064, 13058}
+    works = network.connections.loc[network.connections.objecttype.eq("gemaal")]
+    assert list(zip(works.van_segment, works.naar_segment, strict=True)) == [
+        (13016, 13058)
+    ]
+    if legacy:
+        previous = frozenset({(13016, 13058), (13016, 13050), (13016, 13064)})
+        assert network.old_structure_passages["205BEU", previous] == {(13016, 13058)}
+        saved = tmp_path / "inlaten.gpkg"
+        data = {
+            "classificatie": ["Inlaat"],
+            "kunstwerkcode": ["205BEU"],
+            "bronrun": ["test"],
+            "passages": [json.dumps(sorted(previous))],
+            "koppelstatus": ["gekoppeld"],
+        }
+        gpd.GeoDataFrame(data, geometry=[Point(a)], crs=CRS).to_file(
+            saved, layer="kunstwerkclassificaties", index=False
+        )
+        points, blocked = lees_opgeslagen_classificaties(
+            SimpleNamespace(network=network, identity="test"), saved
+        )
+        assert blocked == {(13016, 13058)}
+        assert json.loads(points.passages.iloc[0]) == [[13016, 13058]]
+
+
+def test_adjacent_structures_tag_their_own_connection_once():
+    a, b = (0, 0), (0.2, 0)
+    segments = _segmenten(
+        ["in", "middle", "out"],
+        [LineString([(-9, 0), a]), LineString([a, b]), LineString([b, (9, 0)])],
+    )
+    connections = create_hydroobject_verbindingen(
+        segments, _puntobjecten([Point(a), Point(b)]), tolerance=2
+    )
+    actual = list(
+        zip(
+            connections.van_segment_key,
+            connections.naar_segment_key,
+            connections.punt_code,
+            strict=True,
+        )
+    )
+    assert sorted(actual) == [("in", "middle", "s-0"), ("middle", "out", "s-1")]
 
 
 def test_geometric_crossing_without_pointobject_does_not_create_connection():
@@ -955,3 +1043,110 @@ def test_failed_write_cleans_temporary_file_and_preserves_existing_output(
 
     assert not list(tmp_path.glob(".watersysteem.gpkg.*.gpkg"))
     assert len(gpd.read_file(output_path, layer="hydroobject_segment")) == len(original)
+
+
+@pytest.mark.parametrize(
+    "gap, cut, expected",
+    [(0.00014, False, True), (0.0011, False, False), (0.00014, True, False)],
+)
+def test_submillimetre_confluence(gap, cut, expected):
+    segments = gpd.GeoDataFrame(
+        {
+            "segment_key": ["a", "b", "c"],
+            "segment_id": [1, 2, 3],
+            "bron_id": ["a", "b", "c"],
+            "duiker_knip_eind": [cut, False, True],
+        },
+        geometry=[
+            LineString([(0, 2), (1, gap)]),
+            LineString([(0, -1), (1, 0)]),
+            LineString([(1, 0), (2, 0)]),
+        ],
+        crs=CRS,
+    )
+    points = gpd.GeoDataFrame(geometry=[], crs=CRS)
+    built = create_hydroobject_verbindingen(segments, points, tolerance=2)
+    pairs = set(zip(built.van_segment_key, built.naar_segment_key, strict=True))
+    assert pairs == ({("a", "c"), ("b", "c")} if expected else {("b", "c")})
+    old = gpd.GeoDataFrame(
+        {"van_segment": [2], "naar_segment": [3]},
+        geometry=[Point(1, 0)],
+        crs=CRS,
+    )
+    network = DrainageNetwork(segments, old)
+    assert network.parents[3] == ({1, 2} if expected else {2})
+    assert len(DrainageNetwork(segments, network.connections).connections) == len(pairs)
+
+
+@pytest.mark.parametrize(
+    "extra, expected",
+    [
+        ([(1, 0), (2, 0)], True),
+        ([(2, 0), (1, 0)], False),
+        ([(1, 0.00005), (1, 0)], False),
+    ],
+)
+def test_connect_only_distinct_directed_endpoints(extra, expected):
+    segments = gpd.GeoDataFrame(
+        {"segment_key": ["a", "b"], "bron_id": ["a", "b"]},
+        geometry=[LineString([(0, 0), (1, 0.0001)]), LineString(extra)],
+        crs=CRS,
+    )
+    result = create_hydroobject_verbindingen(
+        segments, gpd.GeoDataFrame(geometry=[], crs=CRS), tolerance=2
+    )
+    assert list(zip(result.van_segment_key, result.naar_segment_key, strict=True)) == (
+        [("a", "b")] if expected else []
+    )
+
+
+@pytest.mark.parametrize("reason", ["ambiguous", "structure", "culvert_start"])
+def test_near_endpoint_preserves_protected_passages(reason):
+    lines = [LineString([(0, 1), (1, 0.0001)]), LineString([(1, 0), (2, 0)])]
+    if reason == "ambiguous":
+        lines.append(LineString([(1, -0.0001), (2, -1)]))
+    if reason == "structure":
+        lines.append(LineString([(0, -1), (1, 0)]))
+    keys = list("abc"[: len(lines)])
+    segments = gpd.GeoDataFrame(
+        {
+            "segment_key": keys,
+            "bron_id": keys,
+            "duiker_knip_start": [reason == "culvert_start" and k == "b" for k in keys],
+        },
+        geometry=lines,
+        crs=CRS,
+    )
+    points = gpd.GeoDataFrame(geometry=[], crs=CRS)
+    if reason == "structure":
+        points = gpd.GeoDataFrame(
+            {"bron_id": ["stuw:1"], "objecttype": ["stuw"]},
+            geometry=[Point(1, 0)],
+            crs=CRS,
+        )
+    result = create_hydroobject_verbindingen(segments, points, tolerance=0)
+    assert ("a", "b") not in set(
+        zip(result.van_segment_key, result.naar_segment_key, strict=True)
+    )
+
+
+def test_optional_hydamo_sluis_connects_both_channel_segments(hydamo_path):
+    gates = gpd.GeoDataFrame(
+        {
+            "code": ["20301"],
+            "naam": ["Sluis 9"],
+            "nen3610id": ["NL.WBHCODE.38.Sluis.681"],
+        },
+        geometry=[Point(50, 0)],
+        crs=CRS,
+    )
+    gates.to_file(hydamo_path, layer="sluis", driver="GPKG")
+    works = read_puntobjecten(hydamo_path, waterbeheercodes=["38"])
+    model = prepare_watersysteem(read_hydroobjecten(hydamo_path), works)
+    rows = model.hydroobject_verbinding
+    passage = rows.loc[rows.objecttype.eq("sluis")]
+    assert passage.punt_code.tolist() == ["20301"]
+    assert passage.geometry.iloc[0].equals(Point(50, 0))
+    assert passage.iloc[0].van_segment_key != passage.iloc[0].naar_segment_key
+    weirs = read_puntobjecten(hydamo_path, layers=("stuw",))
+    assert set(weirs.objecttype) == {"stuw"}

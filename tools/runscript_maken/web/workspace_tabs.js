@@ -1,6 +1,7 @@
 const title = document.getElementById("rm-workspace-title");
 const production = document.getElementById("production-panel");
 const analysis = document.getElementById("upstream-panel");
+const discharge = document.getElementById("discharge-panel");
 const productionTools = document.getElementById("rm-header-tools");
 const analysisTools = document.getElementById("rm-analysis-tools");
 let analysisLoad;
@@ -19,6 +20,7 @@ async function loadAnalysis(url) {
 function showAnalysis(url) {
   production.dispatchEvent(new Event("runmaker:leave-production"));
   production.hidden = productionTools.hidden = true;
+  discharge.hidden = true;
   analysis.hidden = analysisTools.hidden = false;
   title.textContent = "Bovenstrooms afvoergebied";
   title.focus();
@@ -39,6 +41,16 @@ function showAnalysis(url) {
 }
 
 production.addEventListener("click", event => {
+  if (event.target.closest("#rm-open-discharge")) {
+    production.dispatchEvent(new Event("runmaker:leave-production"));
+    production.hidden = productionTools.hidden = analysis.hidden = true;
+    discharge.hidden = analysisTools.hidden = false;
+    analysisTools.querySelector("#open-scenario")?.setAttribute("hidden", "");
+    title.textContent = "Stationaire afvoerkaart";
+    title.focus();
+    return;
+  }
+  analysisTools.querySelector("#open-scenario")?.removeAttribute("hidden");
   const link = event.target.closest("#rm-open-upstream");
   if (!link || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
   event.preventDefault();
@@ -46,7 +58,7 @@ production.addEventListener("click", event => {
 });
 
 document.getElementById("rm-back-to-layer-options").onclick = () => {
-  analysis.hidden = analysisTools.hidden = true;
+  analysis.hidden = analysisTools.hidden = discharge.hidden = true;
   production.hidden = productionTools.hidden = false;
   title.textContent = "Runmaker";
   production.dispatchEvent(new Event("runmaker:return-to-drainage-options"));

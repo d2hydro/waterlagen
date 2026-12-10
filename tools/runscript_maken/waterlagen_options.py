@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import json
 from dataclasses import asdict, dataclass
+from importlib.util import find_spec
 from math import isfinite
 from pathlib import Path
 from typing import Literal
 
-from importlib.util import find_spec
 from waterlagen.rijkswateren.download import RIJKSWATEREN_URL
 from waterlagen.settings import settings
 
@@ -368,6 +368,18 @@ EXTRA_OPTIONS = {
             ),
             "text",
             RIJKSWATEREN_URL,
+        ),
+        ExtraOption(
+            "met-rijkswateren",
+            "Rijkswateren meenemen in het rekennetwerk",
+            HelpText(
+                "Gebruik de RWS-waterlopen ook voor bovenstroomse afvoergebieden en de afvoerkaart.",
+                "afwateringseenheden",
+                "aanvullende-instellingen",
+            ),
+            "boolean",
+            False,
+            authority_only=True,
         ),
         ExtraOption(
             "overige-waterschappen",

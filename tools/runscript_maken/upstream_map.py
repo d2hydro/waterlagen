@@ -39,7 +39,7 @@ from afwateringseenheden.upstream_files import (
     save_scenario_files,
     scenario_script,
 )
-from afwateringseenheden.upstream_network import CompletedRun
+from afwateringseenheden.upstream_network import CompletedRun, network_selection
 from afwateringseenheden.upstream_scenario import (
     ALL_WEIRS,
     AREA_FILE,
@@ -57,7 +57,6 @@ from afwateringseenheden.upstream_scenario import (
 )
 from shapely import get_parts
 from shapely.geometry import Point
-
 from waterlagen._geopandas import read_file
 from waterlagen.datastore import DataStore
 
@@ -271,6 +270,7 @@ class UpstreamMap:
                 network = run.network
                 return {
                     "path": str(path),
+                    "networkSelection": network_selection(run.metadata),
                     "basisclassificaties": str(run.path / BASIS_BESTAND)
                     if points is not None
                     else None,

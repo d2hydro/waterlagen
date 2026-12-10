@@ -7,10 +7,11 @@ import re
 import shutil
 import subprocess
 import tempfile
-import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
+
+import tomllib
 
 from tools.build_production_bundle import REPO_ROOT, RUNSCRIPT_FILES, UPDATER_FILES
 
@@ -96,6 +97,15 @@ def render_manifest(
             "bovenstrooms = "
             + json.dumps(
                 'python -c "from afwateringseenheden.upstream_cli import cli; cli()"'
+            ),
+            *(
+                f'{task} = "python -m afwateringseenheden.{module}"'
+                for task, module in (
+                    ("afvoerkaart", "discharge_cli"),
+                    ("waterverdeling", "distribution_cli"),
+                    ("afvoerkaart-leveren", "discharge_delivery"),
+                    ("import-wateraanvoersysteem", "import_water_supply"),
+                )
             ),
             "",
             "[environments]",

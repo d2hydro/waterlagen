@@ -11,9 +11,13 @@ import rasterio
 from shapely import get_coordinates, get_point
 from shapely.geometry import LineString, Point
 from shapely.ops import substring
-
 from waterlagen._geopandas import read_file
 
+from .lines import (
+    StructurePassages,
+    connect_near_endpoints,
+    restore_exact_structure_nodes,
+)
 from .raster import DEM_FILENAME, has_target_cells
 
 
@@ -27,6 +31,14 @@ class DrainageNetwork:
             "segment_id", drop=False, verify_integrity=True
         )
         self.raster_ids = dict(zip(segments.segment_id, segments.index, strict=True))
+        self.old_structure_passages: StructurePassages = {}
+        connections = restore_exact_structure_nodes(
+            segments,
+            connections,
+            numbered=True,
+            old_passages=self.old_structure_passages,
+        )
+        connections = connect_near_endpoints(segments, connections, numbered=True)
         self.connections = connections
         if (
             not segments.crs
@@ -119,6 +131,20 @@ class DrainageNetwork:
         return lines
 
 
+def network_selection(metadata: dict) -> str:
+    """Describe the drainage targets selected for this run."""
+    params = metadata.get("parameters", {})
+    codes = params.get("waterbeheercode")
+    if not codes:
+        return "Rekennetwerk: gebiedsselectie inclusief Rijkswateren"
+    label = f"Rekennetwerk: waterschap {codes}"
+    if params.get("overige_waterschappen"):
+        label += " + overige waterschappen"
+    if params.get("met_rijkswateren"):
+        label += " + Rijkswateren"
+    return label
+
+
 class CompletedRun:
     """Read the vector network and raster catalogue belonging to one production."""
 
@@ -159,7 +185,18 @@ class CompletedRun:
                 gpkg,
                 layer="hydroobject_segment",
                 fid_as_index=True,
-                columns=["segment_id", "bron_id", "afwateringsdoel"],
+                columns=[
+                    "segment_id",
+                    "bron_id",
+                    "afwateringsdoel",
+                    "duiker_knip_start",
+                    "duiker_knip_eind",
+                    "duiker_ids",
+                    "aansluit_duiker_ids",
+                    "brandcategorie",
+                    "categorieoppwaterlichaam",
+                    "code",
+                ],
             )
             connections = read_file(gpkg, layer="hydroobject_verbinding")
         except (OSError, RuntimeError) as error:
@@ -218,3 +255,17 @@ class CompletedRun:
         from .upstream_source_check import load_structure_references
 
         return load_structure_references(self)
+
+    @cached_property
+    def omweg_netwerk(self):
+        """Cache the directed adjacency and structures used by bypass detection."""
+        from .omwegen import OmwegNetwerk
+
+        return OmwegNetwerk.from_run(self)
+
+    @cached_property
+    def omweg_bronnen(self):
+        """Load evidence once per run and only when a route needs assessment."""
+        from .omweg_bronnen import OmwegBronnen
+
+        return OmwegBronnen.from_run(self)

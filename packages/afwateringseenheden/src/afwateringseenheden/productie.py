@@ -7,6 +7,30 @@ from pathlib import Path
 
 import geopandas as gpd
 from shapely.ops import unary_union
+from waterlagen._geopackage import write_geopackage_layer_atomically
+from waterlagen._geopandas import read_file
+from waterlagen._production import (
+    ProductionRun,
+    _file_identity,
+    production_run,
+    validate_run_target,
+)
+from waterlagen._sources import SourcePreparation, source_options
+from waterlagen.ahn.productie import prepare_ahn
+from waterlagen.areas import (
+    Area,
+    ProductionArea,
+    area_authority_codes,
+    area_name,
+    ensure_land_boundary,
+    resolve_area,
+    resolve_workers,
+)
+from waterlagen.datastore import DataStore
+from waterlagen.hydamo import download_hydamo
+from waterlagen.logger import get_logger
+from waterlagen.rijkswateren.download import RIJKSWATEREN_URL, download_rijkswateren
+from waterlagen.settings import settings
 
 from afwateringseenheden import (
     calculate_afwateringseenheden_tiles,
@@ -34,30 +58,6 @@ from afwateringseenheden.tiles import (
     _calculation_geometry,
     _tiles_for_gebied,
 )
-from waterlagen._geopackage import write_geopackage_layer_atomically
-from waterlagen._geopandas import read_file
-from waterlagen._production import (
-    ProductionRun,
-    _file_identity,
-    production_run,
-    validate_run_target,
-)
-from waterlagen._sources import SourcePreparation, source_options
-from waterlagen.ahn.productie import prepare_ahn
-from waterlagen.areas import (
-    Area,
-    ProductionArea,
-    area_authority_codes,
-    area_name,
-    ensure_land_boundary,
-    resolve_area,
-    resolve_workers,
-)
-from waterlagen.datastore import DataStore
-from waterlagen.hydamo import download_hydamo
-from waterlagen.logger import get_logger
-from waterlagen.rijkswateren.download import RIJKSWATEREN_URL, download_rijkswateren
-from waterlagen.settings import settings
 
 from ._resampling import _validate_dem_resampling
 from .brandlagen import _empty_brandlagen
@@ -125,6 +125,7 @@ def _run_parameters(
     tile_buffer: int,
     code: str | None,
     overige_waterschappen: bool,
+    met_rijkswateren: bool = False,
     eigen_hydamo: Path | None,
     rijkswateren_url: str,
     duiker_tolerance: float,
@@ -145,6 +146,8 @@ def _run_parameters(
         "random_seed": 12345,
         "waterbeheercode": code,
         "overige_waterschappen": overige_waterschappen,
+        # Preserve the identity of runs created before RWS targets were optional.
+        **({"met_rijkswateren": True} if met_rijkswateren else {}),
         "eigen_hydamo": str(Path(eigen_hydamo).resolve())
         if eigen_hydamo is not None
         else None,
@@ -152,6 +155,8 @@ def _run_parameters(
         "source_policy": SOURCE_POLICY,
         "source_layers": {
             "gkw": ["hydroobject", "gemaal", "stuw", "duikersifonhevel"],
+            "gkw_optional": ["sluis"],
+            "own_optional": ["sluis"] if eigen_hydamo is not None else [],
             "rws": ["hydroobject"],
             "rws_optional": ["duikersifonhevel"],
             "own": ["hydroobject", "gemaal", "stuw", "duikersifonhevel"]
@@ -297,6 +302,7 @@ def main(
     preparation: SourcePreparation | None = None,
     brandlagen: BrandlagenConfig | None = None,
     overige_waterschappen: bool = False,
+    met_rijkswateren: bool = False,
     eigen_hydamo: Path | None = None,
     rijkswateren_url: str = RIJKSWATEREN_URL,
     duiker_tolerance: float = 0.5,
@@ -336,7 +342,9 @@ def main(
         Recorded source identities and defaults must match when resuming a run.
     overige_waterschappen : bool, optional
         Include surrounding water authorities as targets, default False. Requires
-        an authority area. RWS remains burn context when an authority is chosen.
+        an authority area.
+    met_rijkswateren : bool, optional
+        Include primary RWS waterways as drainage targets for the selected authority area.
     eigen_hydamo : pathlib.Path, optional
         Complete hydroobject/gemaal/stuw/duikersifonhevel replacement for the selected authority.
         Validated before AHN preparation. Requires an authority area.
@@ -369,7 +377,9 @@ def main(
     """
     _validate_dem_resampling(dem_resampling)
     code = ",".join(area_authority_codes(area)) or None
-    validate_authority_options(code, overige_waterschappen, eigen_hydamo)
+    validate_authority_options(
+        code, overige_waterschappen, eigen_hydamo, met_rijkswateren
+    )
     validate_complex_length(max_complex_routelengte)
     _validate_culvert_options(duiker_tolerance, max_aansluitlengte)
     points, classification_source = _classification_source(
@@ -441,6 +451,7 @@ def main(
         tile_buffer=tile_buffer,
         code=code,
         overige_waterschappen=overige_waterschappen,
+        met_rijkswateren=met_rijkswateren,
         eigen_hydamo=eigen_hydamo,
         rijkswateren_url=rijkswateren_url,
         duiker_tolerance=duiker_tolerance,
@@ -529,6 +540,7 @@ def main(
             spatial_selection=context,
             waterbeheercode=code,
             overige_waterschappen=overige_waterschappen,
+            met_rijkswateren=met_rijkswateren,
             eigen_hydamo=eigen_hydamo,
         )
         run.metadata["rws_duikersifonhevel_present"] = sources.rws_culverts_present

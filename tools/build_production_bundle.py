@@ -7,10 +7,11 @@ import re
 import shutil
 import subprocess
 import tempfile
-import tomllib
 from pathlib import Path
 from urllib.parse import urlsplit
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+
+import tomllib
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PRODUCTION_SCRIPTS = (
@@ -43,6 +44,8 @@ RUNSCRIPT_FILES = (
     "tools/runscript_maken/map_data.py",
     "tools/runscript_maken/map_tiles.py",
     "tools/runscript_maken/native_dialogs.py",
+    "tools/runscript_maken/discharge_workspace.py",
+    "tools/runscript_maken/web/discharge.js",
     "tools/runscript_maken/upstream_cli.py",
     "tools/runscript_maken/upstream_map.py",
     "tools/runscript_maken/web/app.js",

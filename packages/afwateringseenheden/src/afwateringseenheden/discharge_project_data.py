@@ -1,0 +1,404 @@
+"""Prepare the scenario networks used by the QGIS overview action."""
+
+import json
+import sqlite3
+from collections import defaultdict
+from collections.abc import Sequence
+from contextlib import closing
+from hashlib import file_digest, sha256
+from math import fsum
+from pathlib import Path
+
+from afwateringseenheden.upstream_network import CompletedRun
+
+_SCENARIO_LABELS = {"zomer_hoogwater": "zomer", "winter_hoogwater": "winter"}
+
+
+def _table(path: Path, table: str, columns: str) -> list:
+    if not path.is_file():
+        return []
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        exists = db.execute(
+            "SELECT 1 FROM sqlite_master WHERE name = ?", (table,)
+        ).fetchone()
+        fields = {item[1] for item in db.execute(f'PRAGMA table_info("{table}")')}
+        if exists is None or any(
+            column.strip() not in fields for column in columns.split(",")
+        ):
+            return []
+        return db.execute(f"SELECT {columns} FROM {table}").fetchall()
+
+
+def _goal_segments(run: CompletedRun) -> dict[str, list[int]]:
+    goals: dict[str, set[int]] = defaultdict(set)
+    network = run.network
+    for connection in network.connections.itertuples():
+        kind = str(getattr(connection, "objecttype", "")).casefold()
+        identifier = getattr(connection, "kunstwerk_bron_id", None)
+        if not isinstance(identifier, str):
+            identifier = getattr(connection, "punt_bron_id", None)
+        if kind not in {"stuw", "afsluitmiddel"} or not isinstance(identifier, str):
+            continue
+        key = goal_key(identifier.split(":", 1)[-1])
+        xy = connection.geometry.x, connection.geometry.y
+        for segment in (connection.van_segment, connection.naar_segment):
+            goals[key].update(network.incoming_at_end.get((*xy, int(segment)), ()))
+    return {key: sorted(starts) for key, starts in goals.items() if starts}
+
+
+def overview_data(
+    scenario_areas: Sequence[Path], *, basisrun: Path | None = None
+) -> dict:
+    """Read each archived scenario and reconstruct its directed passages."""
+    if not scenario_areas:
+        raise ValueError("Kies ten minste één afvoerkaart.")
+    scenarios = []
+    for area in scenario_areas:
+        area = area.resolve(strict=True)
+        record = area.with_name("scenario.json")
+        metadata = (
+            json.loads(record.read_text(encoding="utf-8-sig"))
+            if record.is_file()
+            else {}
+        )
+        if metadata.get("status", "compleet") != "compleet":
+            raise ValueError(f"Scenario is nog niet compleet: {record.parent.name}.")
+        edition = str(metadata.get("scenario") or area.parent.name)
+        selection = metadata.get("beheerscenario") or {}
+        code = str(selection.get("code") or edition)
+        name = str(selection.get("naam") or _SCENARIO_LABELS.get(code, code))
+        snapshot, _ = _saved_file(
+            area.parent, metadata, "waterverdeling", "waterverdeling.gpkg"
+        )
+        raster, raster_sha = _saved_file(
+            area.parent, metadata, "raster", "afvoerraster.tif"
+        )
+        if snapshot is not None and selection.get("code"):
+            _verify_scenario(snapshot, code, selection.get("scenarioid"))
+        saved_base = metadata.get("basisrun")
+        base = (record.parent / saved_base).resolve() if saved_base else None
+        if basisrun is not None:
+            basisrun = basisrun.resolve(strict=True)
+            if base is not None and base != basisrun:
+                raise ValueError("Het scenario hoort bij een andere basisrun.")
+            base = basisrun
+        scenarios.append(
+            {
+                "code": code,
+                "name": name,
+                "input_code": selection.get("code", name),
+                "id": selection.get("scenarioid"),
+                "edition": edition,
+                "execution": metadata.get("uitvoering"),
+                "run_identity": metadata.get("bronrun"),
+                "base_hash": metadata.get("basismanifest_sha256"),
+                "raster": str(raster) if raster is not None else None,
+                "raster_sha": raster_sha,
+                "snapshot": str(snapshot) if snapshot is not None else None,
+                "base": str(base) if base is not None else None,
+                "area": str(area),
+            }
+        )
+    bases = {item["base"] for item in scenarios}
+    if len(bases) != 1:
+        raise ValueError("Alle scenario’s moeten bij dezelfde basisrun horen.")
+    if len({item["name"] for item in scenarios}) != len(scenarios):
+        raise ValueError("De afvoerkaarten hebben dubbele scenarionamen.")
+    base_value = bases.pop()
+    if base_value is None:
+        return {"scenarios": scenarios, "base": None}
+
+    base = Path(base_value)
+    run = CompletedRun(base)
+    base_edges = {
+        (int(source), int(destination))
+        for destination, sources in run.network.parents.items()
+        for source in sources
+    }
+    for scenario in scenarios:
+        if scenario["run_identity"] and scenario["run_identity"] != run.identity:
+            raise ValueError(
+                f"{scenario['name']}: het opgeslagen scenario hoort bij een andere basisrun."
+            )
+        area = Path(scenario["area"])
+        control = area.with_name("controle.gpkg")
+        parents: dict[int, list[int]] = defaultdict(list)
+        saved_edges = _active_edges(control)
+        scenario["stored_routes"] = saved_edges is not None
+        edges = sorted(
+            saved_edges
+            if saved_edges is not None
+            else _effective_edges(control, base_edges)
+        )
+        scenario["network_hash"] = sha256(
+            json.dumps(edges, separators=(",", ":")).encode("ascii")
+        ).hexdigest()
+        for source, destination in edges:
+            parents[destination].append(source)
+        scenario["parents"] = parents
+        scenario["hectares"] = dict(
+            _table(area, "debieten", "segment_id, oppervlak_ha")
+        )
+    return {"scenarios": scenarios, "base": str(base), "goals": _goal_segments(run)}
+
+
+def _physical_geometry(base: Path, file: str, table: str) -> bytes:
+    """Compare segment IDs, geometry and coordinate system across base runs."""
+    digest = sha256()
+    with closing(sqlite3.connect((base / file).as_uri() + "?mode=ro", uri=True)) as db:
+        crs = db.execute(
+            "SELECT org.organization, org.organization_coordsys_id, org.definition "
+            "FROM gpkg_geometry_columns geo JOIN gpkg_spatial_ref_sys org USING (srs_id) "
+            "WHERE geo.table_name = ? AND geo.column_name = 'geom'",
+            (table,),
+        ).fetchone()
+        if crs is None:
+            raise ValueError(f"Geen geometrie of coördinatenstelsel in {file}/{table}.")
+        digest.update(json.dumps(crs).encode())
+        for segment, geom in db.execute(
+            f'SELECT segment_id, geom FROM "{table}" ORDER BY segment_id, geom'
+        ):
+            digest.update(int(segment).to_bytes(8, "big", signed=True))
+            digest.update(len(geom).to_bytes(8, "big"))
+            digest.update(geom)
+    return digest.digest()
+
+
+def comparison_data(scenario_areas: Sequence[Path], map_base: Path) -> dict:
+    """Combine stored routes only when the base variants share their physical map."""
+    map_base = map_base.resolve(strict=True)
+    inputs = [overview_data([area]) for area in scenario_areas]
+    reference = next((data for data in inputs if data["base"] == str(map_base)), None)
+    if reference is None:
+        raise ValueError("Kies als kaartbasis de basisrun van een van de scenario’s.")
+    reference_scenario = reference["scenarios"][0]
+    scenarios = [item["scenarios"][0] for item in inputs]
+    if len({item["name"] for item in scenarios}) != len(scenarios):
+        raise ValueError("De afvoerkaarten hebben dubbele scenarionamen.")
+    if not all(item.get("stored_routes") for item in scenarios):
+        raise ValueError(
+            "Voor een vergelijking van basisvarianten zijn opgeslagen scenarioroutes nodig."
+        )
+    for data in inputs:
+        if (
+            data.get("goals") != reference.get("goals")
+            or data["scenarios"][0]["hectares"] != reference_scenario["hectares"]
+        ):
+            raise ValueError(
+                "Doelsegmenten of lokale oppervlakten verschillen tussen basisvarianten."
+            )
+    for file, table in (
+        ("watersysteem.gpkg", "hydroobject_segment"),
+        ("afwateringseenheden.gpkg", "afvoergebiedaanvoergebied"),
+    ):
+        hashes = {
+            _physical_geometry(Path(data["base"]), file, table) for data in inputs
+        }
+        if len(hashes) != 1:
+            raise ValueError(f"De fysieke basis verschilt in {file}/{table}.")
+    return {
+        **reference,
+        "scenarios": scenarios,
+        "reference_identity": reference_scenario["run_identity"],
+    }
+
+
+def goal_key(identifier: str) -> str:
+    """Normalizeer NEN3610-doelsleutels en laat eigen doel-ID's herkenbaar."""
+    return identifier.strip().casefold().removeprefix("nl.wbhcode.")
+
+
+def _reference_roots(
+    path: Path, run_identity: str
+) -> dict[str, tuple[int, ...] | None]:
+    rows = _table(
+        path, "doelen", "doel_id, nen3610id, segment_id, heel_segment, bronrun"
+    )
+    if any(row[-1] != run_identity for row in rows):
+        return {}
+    starts_by_goal: dict[str, set[int]] = defaultdict(set)
+    keys_by_goal: dict[str, set[str]] = defaultdict(set)
+    partial = set()
+    for identifier, nen_id, segment, whole, _ in rows:
+        if identifier is None:
+            continue
+        key = f"doel:{identifier}"
+        if nen_id:
+            keys_by_goal[key].update((nen_id, goal_key(nen_id)))
+        else:
+            keys_by_goal[key].update((key, goal_key(key)))
+        if segment is not None:
+            starts_by_goal[key].add(int(segment))
+        if not whole:
+            partial.add(key)
+    result: dict[str, tuple[int, ...] | None] = {}
+    for identifier, aliases in keys_by_goal.items():
+        roots = (
+            None if identifier in partial else tuple(sorted(starts_by_goal[identifier]))
+        )
+        for alias in aliases:
+            if alias in result and result[alias] != roots:
+                # Een dubbel bronkenmerk mag twee afzonderlijke doelen niet samenvoegen.
+                result[alias] = None
+            else:
+                result[alias] = roots
+    return result
+
+
+def native_selection(data: dict, reference: Path | None = None) -> dict:
+    """Bereken gedeelde doelselecties, zonder kopie van segmentgeometrie."""
+    goals: dict[str, tuple[int, ...] | None] = {
+        key: tuple(sorted(set(starts))) for key, starts in data.get("goals", {}).items()
+    }
+    identities = {item.get("run_identity") for item in data["scenarios"]}
+    run_identity = data.get("reference_identity")
+    if run_identity is None and len(identities) == 1:
+        run_identity = next(iter(identities))
+    if reference is not None and run_identity:
+        goals.update(_reference_roots(reference, run_identity))
+    # Een alias of twee doelen met dezelfde startsegmenten delen alle afgeleide gegevens.
+    root_sets = dict.fromkeys(goals.values())
+    selections = {roots: number for number, roots in enumerate(root_sets, start=1)}
+    return {
+        "goals": {key: selections[roots] for key, roots in goals.items()},
+        "scenarios": {
+            item["name"]: _scenario_selection(item, selections)
+            for item in data["scenarios"]
+        },
+    }
+
+
+def _scenario_selection(
+    scenario: dict, selections: dict[tuple[int, ...] | None, int]
+) -> dict:
+    membership: dict[int, list[str]] = defaultdict(list)
+    stats: dict[int, dict[str, str | float | int | None]] = {}
+    for roots, selection in selections.items():
+        if roots is None or not scenario.get("stored_routes"):
+            stats[selection] = {
+                "status": "ontbreekt",
+                "oppervlak_ha": None,
+                "aantal_segmenten": None,
+            }
+            continue
+        physical = _reachable_physical(roots, scenario["parents"], scenario["hectares"])
+        if roots and not physical:
+            stats[selection] = {
+                "status": "ontbreekt",
+                "oppervlak_ha": None,
+                "aantal_segmenten": None,
+            }
+            continue
+        stats[selection] = {
+            "status": "berekend" if physical else "leeg",
+            "oppervlak_ha": fsum(
+                scenario["hectares"][segment] or 0.0 for segment in physical
+            ),
+            "aantal_segmenten": len(physical),
+        }
+        token = str(selection)
+        for segment in physical:
+            membership[segment].append(token)
+    return {
+        "membership": {
+            segment: "," + ",".join(membership[segment]) + ","
+            for segment in sorted(membership)
+        },
+        "stats": stats,
+    }
+
+
+def _reachable_physical(
+    roots: tuple[int, ...], parents: dict[int, list[int]], hectares: dict[int, float]
+) -> set[int]:
+    if any(root not in hectares for root in roots):
+        return set()
+    pending = list(roots)
+    seen = set(roots)
+    while pending:
+        for parent in parents.get(pending.pop(), ()):
+            if parent not in seen:
+                pending.append(parent)
+                seen.add(parent)
+    return seen.intersection(hectares)
+
+
+def _saved_file(
+    directory: Path, metadata: dict, role: str, legacy_name: str
+) -> tuple[Path | None, str | None]:
+    record = (metadata.get("bestanden") or {}).get(role) or {}
+    path = directory / (record.get("naam") or legacy_name)
+    if not path.is_file():
+        if record:
+            raise ValueError(f"Ontbrekende scenariobron: {path}.")
+        return None, None
+    expected = record.get("sha256")
+    if expected:
+        with path.open("rb") as file:
+            actual = file_digest(file, "sha256").hexdigest()
+        if actual != expected:
+            raise ValueError(
+                f"De bewaarde scenariobron wijkt af van het manifest: {path}."
+            )
+    return path, expected
+
+
+def _verify_scenario(snapshot: Path, code: str, scenario_id: str | None) -> None:
+    legacy = _table(snapshot, "scenario", "code, scenarioid")
+    if legacy:
+        if not any(
+            name == code and (scenario_id is None or identifier == scenario_id)
+            for name, identifier in legacy
+        ):
+            raise ValueError(
+                f"Scenario {code} ontbreekt in het bewaarde beheerbestand."
+            )
+        return
+    simple = dict(_table(snapshot, "scenario", "scenario, fid"))
+    if code not in simple:
+        raise ValueError(f"Scenario {code} ontbreekt in het bewaarde beheerbestand.")
+    for payload, uri in _table(snapshot, "gpkg_metadata", "metadata, md_standard_uri"):
+        if uri == "https://waterlagen.nl/geopackage/beheer-metadata":
+            identifier = json.loads(payload).get("scenarios", {}).get(str(simple[code]))
+            if identifier and scenario_id and identifier != scenario_id:
+                raise ValueError(
+                    f"Scenario-ID van {code} wijkt af van de bewaarde invoer."
+                )
+
+
+def _active_edges(control: Path) -> set[tuple[int, int]] | None:
+    if control.is_file():
+        with closing(
+            sqlite3.connect(control.resolve().as_uri() + "?mode=ro", uri=True)
+        ) as db:
+            if db.execute(
+                "SELECT 1 FROM sqlite_master WHERE name = 'actieve_passages'"
+            ).fetchone():
+                return set(
+                    db.execute("SELECT van_segment, naar_segment FROM actieve_passages")
+                )
+    return None
+
+
+def _effective_edges(
+    control: Path, base_edges: set[tuple[int, int]]
+) -> set[tuple[int, int]]:
+    # Before active passages were saved, reconstruct them from each edition's accounting.
+    closed = set(_table(control, "geblokkeerde_passages", "van_segment, naar_segment"))
+    relations = {
+        (a, b)
+        for a, b, boundary in _table(
+            control, "verdeelrelaties", "van_segment, naar_segment, grensbestemming"
+        )
+        if a is not None and b is not None and not boundary
+    }
+    boundaries = {
+        (a, b)
+        for a, b, boundary in _table(
+            control,
+            "koppelingen_waterverdeling",
+            "segment_id, naar_segment, grensbestemming",
+        )
+        if a is not None and b is not None and boundary
+    }
+    return (base_edges | relations) - closed - boundaries

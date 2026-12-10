@@ -13,7 +13,6 @@ from rasterio.windows import Window, from_bounds
 from scipy.ndimage import binary_dilation, label
 from shapely.geometry import Point, box
 from shapely.geometry.base import BaseGeometry
-
 from waterlagen._geopackage import write_geopackage_layer_atomically
 from waterlagen._production import _file_identity
 from waterlagen.logger import get_logger
@@ -25,7 +24,7 @@ from .duikers import _frame_identity
 from .sources import WatersysteemSources
 
 logger = get_logger(__name__)
-WATERNET_POLICY = "hydamo_rws_connectivity_without_optional_roles_v6"
+WATERNET_POLICY = "hydamo_rws_exact_structure_nodes_v7"
 NEIGHBOURS = np.ones((3, 3), dtype=bool)
 
 

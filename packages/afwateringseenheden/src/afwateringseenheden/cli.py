@@ -3,12 +3,13 @@
 import sys
 from pathlib import Path
 
-from afwateringseenheden import productie, read_brandlagen_config
-from afwateringseenheden._resampling import DEM_RESAMPLING_METHODS
-from afwateringseenheden.sources import validate_authority_options
 from waterlagen._cli import production_parser, run_cli
 from waterlagen.areas import area_authority_codes
 from waterlagen.rijkswateren.download import RIJKSWATEREN_URL
+
+from afwateringseenheden import productie, read_brandlagen_config
+from afwateringseenheden._resampling import DEM_RESAMPLING_METHODS
+from afwateringseenheden.sources import validate_authority_options
 
 
 def _config(arguments: dict) -> dict:
@@ -23,7 +24,10 @@ def _config(arguments: dict) -> dict:
     area = arguments["area"]
     code = ",".join(area_authority_codes(area)) or None
     validate_authority_options(
-        code, arguments["overige_waterschappen"], arguments["eigen_hydamo"]
+        code,
+        arguments["overige_waterschappen"],
+        arguments["eigen_hydamo"],
+        arguments["met_rijkswateren"],
     )
     classification_options = (
         "inlaten_doorlaten",
@@ -53,6 +57,11 @@ def cli() -> None:
         "--overige-waterschappen",
         action="store_true",
         help="Ook overige waterschappen als doelen; vereist een waterschapscode",
+    )
+    parser.add_argument(
+        "--met-rijkswateren",
+        action="store_true",
+        help="Neem primaire Rijkswateren mee als afwateringsdoel; vereist een waterschapscode",
     )
     parser.add_argument(
         "--eigen-hydamo",
@@ -154,8 +163,9 @@ def cli() -> None:
     if any(arg.split("=")[0] in analysis_flags for arg in sys.argv[1:]):
         import argparse
 
-        from afwateringseenheden.upstream import analyze
         from waterlagen._run_logging import production_logging
+
+        from afwateringseenheden.upstream import analyze
 
         analysis = argparse.ArgumentParser(
             description="Bovenstrooms afvoergebied op een bestaande run",

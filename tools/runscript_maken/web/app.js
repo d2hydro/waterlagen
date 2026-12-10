@@ -626,7 +626,7 @@ for (const [index, [key, name]] of layers.entries()) {
     addOptionGroup(fields, "Ontbrekende terreinhoogtes aanvullen", ["interpolation-max-distance-m"]);
   }
   if (key === "afwateringseenheden") {
-    addOptionGroup(fields, "HyDAMO en Rijkswateren", ["eigen-hydamo", "rijkswateren-url"]);
+    addOptionGroup(fields, "HyDAMO en Rijkswateren", ["eigen-hydamo", "met-rijkswateren", "rijkswateren-url"]);
     const classification = addOptionGroup(fields, "Inlaten en doorlaten", classificationFlags);
     classificationControls = addClassificationControls(classification, api);
     addOptionGroup(fields, "Afstroming en duikers", [

@@ -1,11 +1,11 @@
 """Verify the shared bundle inputs and isolated product launchers."""
 
 import importlib
-import tomllib
 from pathlib import Path
 from zipfile import ZipFile
 
 import pytest
+import tomllib
 
 
 @pytest.fixture
@@ -60,6 +60,23 @@ def test_product_archives_share_runmaker_manifest_and_lock(
             "afwateringseenheden": "==0.2.0"
         }
         assert "pcraster" not in manifest["dependencies"]
+        drainage_tasks = manifest["feature"]["afwateringseenheden"]["tasks"]
+        assert {
+            task: drainage_tasks[task]
+            for task in (
+                "afvoerkaart",
+                "waterverdeling",
+                "afvoerkaart-leveren",
+                "import-wateraanvoersysteem",
+            )
+        } == {
+            "afvoerkaart": "python -m afwateringseenheden.discharge_cli",
+            "waterverdeling": "python -m afwateringseenheden.distribution_cli",
+            "afvoerkaart-leveren": "python -m afwateringseenheden.discharge_delivery",
+            "import-wateraanvoersysteem": "python -m afwateringseenheden.import_water_supply",
+        }
+        assert "tools/runscript_maken/discharge_workspace.py" in drainage.namelist()
+        assert "tools/runscript_maken/web/discharge.js" in drainage.namelist()
         assert set(manifest["feature"]["wswo"]["tasks"]) == {
             "functioneel_landgebruik",
             "dem",

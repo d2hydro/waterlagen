@@ -60,6 +60,10 @@ inwoners = "python scripts/inwoners.py"
 autos = "python scripts/autos.py"
 afwateringseenheden = "python scripts/afwateringseenheden.py"
 bovenstrooms = "python -m tools.runscript_maken.upstream_cli"
+afvoerkaart = "python -m afwateringseenheden.discharge_cli"
+waterverdeling = "python -m afwateringseenheden.distribution_cli"
+afvoerkaart-leveren = "python -m afwateringseenheden.discharge_delivery"
+import-wateraanvoersysteem = "python -m afwateringseenheden.import_water_supply"
 
 [feature.docs.dependencies]
 mkdocs = "*"

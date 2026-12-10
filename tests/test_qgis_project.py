@@ -6,6 +6,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+from base64 import b64decode
 from contextlib import closing
 from pathlib import Path
 from time import monotonic
@@ -17,7 +18,6 @@ import pytest
 from afwateringseenheden import qgis_project
 from afwateringseenheden.classificatiebron import lees_classificaties
 from shapely.geometry import LineString, Point, box
-
 from waterlagen._geopandas import read_file
 
 
@@ -256,6 +256,19 @@ def test_qgis_project_contains_only_linked_structures_and_quiet_basemaps(
         [start],
         classificatie=["Inlaat"],
     )
+    if multiple_source_layers:
+        _write(
+            base / "inlaten-en-doorlaten.gpkg",
+            "kunstwerkclassificaties",
+            [start, end, end],
+            classificatie=["Inlaat", "Inlaat", "Inlaat"],
+            koppelstatus=["gekoppeld", "gekoppeld", "te beoordelen"],
+            nen3610id=[
+                "NL.WBHCODE.38.Stuw.108TDE",
+                "NL.WBHCODE.38.Gemaal.01",
+                "NL.WBHCODE.12.Stuw.108TDE",
+            ],
+        )
     _record_writer_coverage(tmp_path, monkeypatch)
     project = qgis_project.create_qgis_project(source)
     model = scenario / "modelwaterlopen.gpkg"
@@ -275,7 +288,7 @@ def test_qgis_project_contains_only_linked_structures_and_quiet_basemaps(
         root = ElementTree.fromstring(archive.read(qgs))
     node = root.find(".//layer-tree-layer[@name='Kunstwerken in het model']")
     assert node is not None
-    assert node.get("checked") == "Qt::Unchecked"
+    assert node.get("checked") == "Qt::Checked"
     group = root.find(".//layer-tree-group[@name='Bovenstrooms afvoergebied']")
     assert group is not None
     assert [item.get("name") for item in group.findall("layer-tree-layer")] == [
@@ -318,10 +331,42 @@ def test_qgis_project_contains_only_linked_structures_and_quiet_basemaps(
         "./projectlayers/maplayer[layername='Kunstwerken in het model']/renderer-v2"
     )
     assert model_renderer is not None
-    assert [
-        category.get("label")
-        for category in model_renderer.findall("categories/category")
-    ] == ["Gemaal", "Stuw", "Duiker/sifon/hevel"]
+    labels = [c.get("label") for c in model_renderer.findall("categories/category")]
+    assert labels[:3] == ["Gemaal", "Stuw", "Duiker/sifon/hevel"]
+    assert labels[3:] == (
+        ["Gemaal als inlaat", "Stuw als inlaat"] if multiple_source_layers else []
+    )
+    if multiple_source_layers:
+        goals = root.find(
+            "./projectlayers/maplayer[layername='Afwateringsdoelen']/renderer-v2"
+        )
+        assert goals is not None
+        assert goals.find("categories/category[@value='stuw|inlaat']") is not None
+        assert "12.stuw.108tde" not in model_renderer.attrib["attr"]
+        for kind, minimum, shape in (
+            ("stuw", "4.65", "circle"),
+            ("gemaal", "5.1", "path"),
+        ):
+            category = model_renderer.find(
+                f"categories/category[@value='{kind}|inlaat']"
+            )
+            assert category is not None
+            svg_layer = model_renderer.find(
+                f"symbols/symbol[@name='{category.get('symbol')}']/layer"
+            )
+            assert svg_layer is not None and svg_layer.get("class") == "SvgMarker"
+            svg = svg_layer.find("Option/Option[@name='name']")
+            assert svg is not None
+            root_svg = ElementTree.fromstring(
+                b64decode(svg.attrib["value"].removeprefix("base64:"))
+            )
+            assert root_svg[0].tag.endswith("}" + shape)
+            assert root_svg[0].get("fill") == "#FFD253"
+            size = svg_layer.find(".//Option[@name='size']/Option[@name='expression']")
+            assert size is not None
+            assert size.attrib["value"] == (
+                f"scale_exp(clamp(26000,@map_scale,250000),26000,250000,7.7,{minimum},0.42)"
+            )
     area = group.find("./layer-tree-layer[@name='Afvoergebied bij gekozen doel']")
     waterways = root.find(
         "./layer-tree-group/layer-tree-layer[@name='Waterlopen in het model']"
@@ -396,6 +441,23 @@ def test_qgis_project_contains_only_linked_structures_and_quiet_basemaps(
         "OpenStreetMap",
         "PDOK-luchtfoto",
     }
+    operations = root.findall("./transformContext/srcDest")
+    assert {
+        (
+            item.findtext("src/spatialrefsys/authid"),
+            item.findtext("dest/spatialrefsys/authid"),
+        )
+        for item in operations
+    } == {
+        ("EPSG:3857", "EPSG:28992"),
+    }
+    assert all(
+        "+proj=helmert" in item.attrib["coordinateOp"]
+        and "+proj=webmerc" in item.attrib["coordinateOp"]
+        and item.get("allowFallback") == "0"
+        for item in operations
+    )
+
     for raster in raster_layers:
         renderer = raster.find(".//rasterrenderer")
         assert renderer is not None

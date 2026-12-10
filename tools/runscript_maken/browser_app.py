@@ -155,6 +155,7 @@ class RunApplication:
         self.startup_message = "Gebiedsgrenzen opzoeken in de datastore…"
         self.coverage = CoveragePreview()
         self.upstream_map = None
+        self.discharge_workspace = None
         self._upstream_lock = Lock()
         self._production_roots: set[Path] = set()
         self._production_windows: list[Popen] = []
@@ -212,6 +213,20 @@ class RunApplication:
         return _window_commands(options, self.project)
 
     def dispatch(self, action: str, values: dict) -> dict:
+        if action.startswith("discharge-"):
+            if "afwateringseenheden" not in available_layers():
+                raise ValueError(
+                    "De stationaire afvoerkaart vereist het pakket afwateringseenheden."
+                )
+            from .discharge_workspace import DischargeWorkspace
+
+            with self._upstream_lock:
+                if self.discharge_workspace is None:
+                    self.discharge_workspace = DischargeWorkspace(
+                        self.project, self.dialogs
+                    )
+                workspace = self.discharge_workspace
+            return workspace.dispatch(action.removeprefix("discharge-"), values)
         if action.startswith("upstream-"):
             if "afwateringseenheden" not in available_layers():
                 raise ValueError(
@@ -429,6 +444,13 @@ class RunApplication:
             return {"path": self.dialogs.brandlagen(values.get("path", ""))}
         if action == "update":
             with self._upstream_lock:
+                if (
+                    self.discharge_workspace is not None
+                    and self.discharge_workspace.busy
+                ):
+                    raise ValueError(
+                        "Wacht met code bijwerken. De stationaire afvoerkaart draait nog."
+                    )
                 analysis = (
                     self.upstream_map.analysis
                     if self.upstream_map is not None
