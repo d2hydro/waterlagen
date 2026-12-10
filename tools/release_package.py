@@ -78,7 +78,8 @@ def verify_distributions(
             or b"Copyright (c)" not in license_bytes
         ):
             raise ValueError(
-                "Publication blocked: confirm package copyright in #131 first"
+                "Publication blocked: verify the copyright notice in "
+                f"packages/{package}/LICENSE"
             )
     for path in directory.iterdir():
         if path.suffix == ".whl":
@@ -228,7 +229,9 @@ def main() -> None:
     parser.add_argument("--tag", required=True)
     parser.add_argument("--output-dir", type=Path, default=Path("dist/package"))
     parser.add_argument(
-        "--publication", action="store_true", help="Require #131 copyright approval"
+        "--publication",
+        action="store_true",
+        help="Prepare and verify a release for PyPI",
     )
     parser.add_argument(
         "--no-isolation",

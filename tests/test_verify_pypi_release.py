@@ -102,3 +102,23 @@ def test_postcheck_waits_for_both_pypi_files(distributions, monkeypatch, propaga
         with pytest.raises(ValueError, match=r"did not list both files.*tar.gz"):
             verifier.verify_release(tag, directory, after_upload=True)
     assert delays == [verifier.RETRY_SECONDS] * 2
+
+
+def test_postcheck_accepts_files_that_become_visible_after_four_minutes(
+    distributions, monkeypatch
+):
+    tag, directory, hashes = distributions("2027.1.0")
+    delays = []
+
+    def published_hashes(*args):
+        elapsed = sum(delays)
+        if elapsed < 120:
+            return {}
+        if elapsed < 240:
+            return dict(list(hashes.items())[:1])
+        return hashes
+
+    monkeypatch.setattr(verifier, "_published_hashes", published_hashes)
+    monkeypatch.setattr(verifier.time, "sleep", delays.append)
+    verifier.verify_release(tag, directory, after_upload=True)
+    assert sum(delays) == 240

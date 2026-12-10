@@ -818,7 +818,7 @@ def test_publication_requires_replaced_copyright_and_exact_both_licenses(
     release_package.verify_distributions(
         directory, package, "0.1.0", repository=repository
     )
-    with pytest.raises(ValueError, match="#131"):
+    with pytest.raises(ValueError, match=rf"packages/{package}/LICENSE"):
         release_package.verify_distributions(
             directory, package, "0.1.0", publication=True, repository=repository
         )

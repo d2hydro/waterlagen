@@ -25,7 +25,7 @@ Ontwikkeld voor de Landelijke Voorziening Overstromingsinformatie (LVO), Hooghee
 
 ## Licentie
 
-De software wordt aangeboden onder de MIT-licentie. Rechten, credits en beheer worden vastgelegd in [#131](https://github.com/d2hydro/waterlagen/issues/131).
+De vastgestelde [MIT-licentie](https://github.com/d2hydro/waterlagen/blob/main/packages/waterlagen/LICENSE) bevat de copyrightvermelding.
 
 <!-- citation:start -->
 ## Citeren
