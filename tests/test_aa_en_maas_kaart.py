@@ -1,8 +1,11 @@
 """Controleer een opnieuw gegenereerde QGIS-kaart voor de Aa en Maas-referentierun."""
 
+import json
 import os
 import sqlite3
 from collections import Counter
+from contextlib import closing
+from hashlib import sha256
 from pathlib import Path
 from xml.etree import ElementTree
 from zipfile import ZipFile
@@ -297,4 +300,20 @@ def test_klantlevering_maatgevend_en_zomer(tmp_path):
         assert lines.loc[lines.richting == "In", "q_m3s"].sum() - q["201K"] - q[
             "257IA"
         ] == pytest.approx(expected[1], abs=1e-6)
-        assert len(_records(tmp_path, layers["Totale afvoer (m³/s)"])) == 33606
+        flow_uri = layers["Totale afvoer (m³/s)"].findtext("datasource")
+        flow_path = (tmp_path / flow_uri.partition("|")[0]).resolve(strict=True)
+        with closing(sqlite3.connect(flow_path.as_uri() + "?mode=ro", uri=True)) as db:
+            rows = db.execute(
+                "SELECT segment_id, q_lokaal_m3s, q_m3s, status "
+                "FROM debieten ORDER BY segment_id"
+            ).fetchall()
+        assert len(rows) == 33606
+        # Vastgesteld op de klantuitvoer en op de onafhankelijke herberekening.
+        expected_hash = {
+            "maatgevend": "15aac3d2e5731afff40a8b62ace6a86fd061c2b26895ebdd252c50f3eb3f9d67",
+            "zomer": "d34132c0b666a824de8f7e015e16107ec1cf5a828a419ad86ff1c27b72d1ad0c",
+        }[group.get("name")]
+        values = json.dumps(rows, allow_nan=False, separators=(",", ":")).encode(
+            "utf-8"
+        )
+        assert sha256(values).hexdigest() == expected_hash
