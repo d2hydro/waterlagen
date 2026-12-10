@@ -5,6 +5,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -175,11 +176,20 @@ def upload_asset(
 def main() -> None:
     event = read_event()
     release = live_release(event)
-    if not release["prerelease"]:
-        raise ValueError("The live GitHub release must still be a prerelease")
     prerelease = is_prerelease(event.version)
+    complete = not release["prerelease"]
+    if complete:
+        if prerelease:
+            raise ValueError(
+                "The live GitHub release must still be a prerelease for this tag"
+            )
+        from tools.finalize_release import verify_completed_release
+
+        verify_completed_release(event)
+        print(f"GitHub release {event.tag} is already complete", file=sys.stderr)
     print(f"package={event.package}")
     print(f"prerelease={str(prerelease).lower()}")
+    print(f"complete={str(complete).lower()}")
 
 
 if __name__ == "__main__":

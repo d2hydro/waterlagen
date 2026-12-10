@@ -18,6 +18,15 @@ def select_package(tag: str) -> tuple[str, str]:
     return match.group(1), match.group(2)
 
 
+def distribution_filenames(package: str, version: str) -> set[str]:
+    """Return the filenames of the sole wheel and sdist for a package release."""
+    distribution = package.replace("-", "_")
+    return {
+        f"{distribution}-{version}-py3-none-any.whl",
+        f"{distribution}-{version}.tar.gz",
+    }
+
+
 def is_prerelease(version: str) -> bool:
     """Recognize release candidates and development releases."""
     return re.fullmatch(r"\d+\.\d+\.\d+(?:rc\d+|\.dev\d+)", version) is not None

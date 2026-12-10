@@ -21,6 +21,7 @@ jobs:
     outputs:
       package: ${{ steps.select.outputs.package }}
       prerelease: ${{ steps.select.outputs.prerelease }}
+      complete: ${{ steps.select.outputs.complete }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -35,25 +36,37 @@ jobs:
         shell: bash
         run: python -m tools.release_event >> "$GITHUB_OUTPUT"
       - run: python -m pip install build pyyaml packaging
+        if: steps.select.outputs.complete == 'false'
       - name: Build and verify exactly one package
+        if: steps.select.outputs.complete == 'false'
         shell: bash
-        run: python -m tools.release_package --tag "$RELEASE_TAG" --output-dir dist/package --publication
+        run: |
+          source_date_epoch="$(git show -s --format=%ct "$GITHUB_SHA")"
+          SOURCE_DATE_EPOCH="$source_date_epoch" python -m tools.release_package --tag "$RELEASE_TAG" --output-dir dist/package --publication
+      - name: Check for conflicting PyPI files before publication
+        if: steps.select.outputs.complete == 'false'
+        shell: bash
+        run: python -m tools.verify_pypi_release --tag "$RELEASE_TAG" --artifact-dir dist/package
       - uses: prefix-dev/setup-pixi@v0.9.6
-        if: steps.select.outputs.package != 'waterlagen'
+        if: steps.select.outputs.complete == 'false' && steps.select.outputs.package != 'waterlagen'
         with:
           pixi-version: v0.70.1
           run-install: false
           cache: false
       - name: Check Waterlagen compatibility
+        if: steps.select.outputs.complete == 'false'
         shell: bash
         run: python -m tools.check_waterlagen_compatibility --artifact-dir dist/package --tag "$RELEASE_TAG"
       - uses: actions/upload-artifact@v7
+        if: steps.select.outputs.complete == 'false'
         with:
           name: selected-distributions
           path: dist/package/
+          overwrite: true
 
   publish:
     needs: build
+    if: needs.build.outputs.complete == 'false'
     runs-on: ubuntu-latest
     environment:
       name: pypi-${{ needs.build.outputs.package }}
@@ -71,8 +84,26 @@ jobs:
         with:
           skip-existing: true
 
+  verify-pypi:
+    needs: publish
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - uses: actions/download-artifact@v8
+        with:
+          name: selected-distributions
+          path: dist/
+      - name: Verify the two published PyPI files
+        shell: bash
+        run: python -m tools.verify_pypi_release --tag "$RELEASE_TAG" --artifact-dir dist --after-upload
+
   production-build:
-    needs: [build, publish]
+    needs: [build, verify-pypi]
     if: needs.build.outputs.prerelease == 'false'
     runs-on: windows-latest
     permissions:
@@ -139,6 +170,7 @@ jobs:
             dist/production-manifest.json
             dist/code_bijwerken.py
           if-no-files-found: error
+          overwrite: true
 
   production-test:
     needs: production-build

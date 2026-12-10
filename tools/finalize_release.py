@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -51,10 +52,7 @@ def make_latest(event: ReleaseEvent, plan: dict) -> bool:
     return legacy is None or revision > _release_order(legacy)
 
 
-def finalize(event: ReleaseEvent, directory: Path) -> None:
-    """Verify local and downloaded assets before the single promotion update."""
-    if is_prerelease(event.version):
-        raise ValueError("Production requires a stable package tag")
+def _tested_hashes(event: ReleaseEvent, directory: Path) -> tuple[dict, dict[str, str]]:
     plan = read_plan(directory / PLAN, event)
     manifest = json.loads((directory / MANIFEST).read_bytes())
     if any(
@@ -64,10 +62,41 @@ def finalize(event: ReleaseEvent, directory: Path) -> None:
         raise ValueError("Production manifest differs from the frozen plan")
     if set(manifest["assets"]) != PRODUCT_ZIPS:
         raise ValueError("Production manifest must identify both product archives")
+    return plan, {**manifest["assets"], LOCK: manifest["lock_sha256"]}
+
+
+def verify_completed_release(event: ReleaseEvent) -> None:
+    """Recognize an already promoted release from its frozen plan and assets."""
+    assets = release_assets(event)
+    for name in PRODUCTION_ASSETS | {PLAN}:
+        asset = assets.get(name)
+        if (
+            asset is None
+            or asset["state"] != "uploaded"
+            or re.fullmatch(r"sha256:[0-9a-f]{64}", asset.get("digest") or "") is None
+        ):
+            raise ValueError(f"Existing stable release lacks a verified asset: {name}")
+    with TemporaryDirectory() as temporary:
+        directory = Path(temporary)
+        for name in (PLAN, MANIFEST):
+            download_asset(event.repository, assets[name], directory / name)
+        _, hashes = _tested_hashes(event, directory)
+    for name, digest in hashes.items():
+        if assets[name]["digest"] != f"sha256:{digest}":
+            raise ValueError(
+                f"Existing stable release differs from the tested delivery: {name}"
+            )
+
+
+def finalize(event: ReleaseEvent, directory: Path) -> None:
+    """Verify local and downloaded assets before the single promotion update."""
+    if is_prerelease(event.version):
+        raise ValueError("Production requires a stable package tag")
+    plan, hashes = _tested_hashes(event, directory)
     for name in PRODUCTION_ASSETS:
         if not (directory / name).is_file():
             raise ValueError(f"Missing release asset: {name}")
-    for name, digest in {**manifest["assets"], LOCK: manifest["lock_sha256"]}.items():
+    for name, digest in hashes.items():
         if file_digest(directory / name) != digest:
             raise ValueError(f"Release asset differs from the tested delivery: {name}")
 

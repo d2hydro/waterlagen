@@ -18,6 +18,7 @@ from tools.release_metadata import (
     PACKAGES,
     ROOT,
     VERSION,
+    distribution_filenames,
     is_prerelease,
     replace_toml_value,
     select_package,
@@ -53,10 +54,7 @@ def verify_distributions(
 ) -> None:
     """Check selection, versions, package boundaries and canonical license bytes."""
     normalized = package.replace("-", "_")
-    expected = {
-        f"{normalized}-{version}-py3-none-any.whl",
-        f"{normalized}-{version}.tar.gz",
-    }
+    expected = distribution_filenames(package, version)
     if {path.name for path in directory.iterdir()} != expected:
         raise ValueError(
             "Publication directory must contain only the selected wheel and sdist"

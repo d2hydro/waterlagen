@@ -186,8 +186,12 @@ def _probe_manifest(package: str, wheel: Path, waterlagen: Path) -> str:
     workspace = tomllib.loads((ROOT / "pixi.toml").read_text(encoding="utf-8"))
     environment = PRODUCT_ENVIRONMENTS[package]
     feature = workspace["feature"][f"{environment}-wheel"]
-    dependencies = {**workspace["dependencies"], **feature["dependencies"]}
-    pypi_dependencies = feature.get("pypi-dependencies", {})
+    dependencies = dict(workspace["dependencies"])
+    dependencies.update(
+        (name, value)
+        for name, value in feature["dependencies"].items()
+        if name != "pip"
+    )
     return (
         "\n".join(
             [
@@ -203,10 +207,6 @@ def _probe_manifest(package: str, wheel: Path, waterlagen: Path) -> str:
                 ),
                 "",
                 "[pypi-dependencies]",
-                *(
-                    f"{name} = {json.dumps(value)}"
-                    for name, value in pypi_dependencies.items()
-                ),
                 f"{package} = {{ path = {json.dumps(wheel.name)} }}",
                 f"waterlagen = {{ path = {json.dumps(waterlagen.name)} }}",
             ]

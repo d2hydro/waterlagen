@@ -526,6 +526,66 @@ def test_only_complete_verified_newer_delivery_can_change_latest(
         assert not any("PATCH" in arguments for arguments, payload in calls)
 
 
+@pytest.mark.parametrize(
+    "state", ["complete", "missing_zip", "wrong_manifest", "wrong_hash", "rc"]
+)
+def test_rerun_recognizes_only_the_complete_stable_release(
+    tmp_path, monkeypatch, capsys, state
+):
+    tag = "waterlagen-v2027.1.0rc1" if state == "rc" else "waterlagen-v2027.1.0"
+    event = release_event.published_event(*example_event(tag))
+    manifest = make_delivery(
+        tmp_path,
+        monkeypatch,
+        event.revision,
+        ProductVersions(event.version, "2027.1.0", "2027.1.1"),
+    )
+    manifest.update(release_tag=event.tag, commit=event.commit)
+    plan = {
+        key: manifest[key] for key in ("revision", "release_tag", "commit", "versions")
+    }
+    plan["release_id"] = event.release_id
+    (tmp_path / planner.PLAN).write_text(json.dumps(plan), encoding="utf-8")
+    if state == "wrong_manifest":
+        manifest["commit"] = "2" * 40
+    (tmp_path / planner.MANIFEST).write_text(json.dumps(manifest), encoding="utf-8")
+
+    assets = {
+        path.name: {
+            "state": "uploaded",
+            "digest": "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest(),
+        }
+        for path in tmp_path.iterdir()
+        if path.is_file()
+    }
+    if state == "missing_zip":
+        del assets["wswo-productie.zip"]
+    if state == "wrong_hash":
+        assets["wswo-productie.zip"]["digest"] = "sha256:" + "0" * 64
+
+    def download(repository, asset, path):
+        path.write_bytes((tmp_path / path.name).read_bytes())
+
+    monkeypatch.setattr(release_event, "read_event", lambda: event)
+    monkeypatch.setattr(
+        release_event, "live_release", lambda event: {"prerelease": False}
+    )
+    monkeypatch.setattr(finalizer, "release_assets", lambda event: assets)
+    monkeypatch.setattr(finalizer, "download_asset", download)
+    monkeypatch.setattr(
+        finalizer,
+        "github",
+        lambda *args: pytest.fail("A rerun must not mutate a stable release"),
+    )
+    if state != "complete":
+        with pytest.raises(ValueError):
+            release_event.main()
+        assert not capsys.readouterr().out
+    else:
+        release_event.main()
+        assert "complete=true" in capsys.readouterr().out
+
+
 def test_workflow_publishes_only_after_both_platforms_and_both_archives():
     workflow = (ROOT / ".github/workflows/release.yml").read_text("utf-8")
     assert "release:\n    types: [published]" in workflow
@@ -548,8 +608,12 @@ def test_all_releases_share_one_queue_and_only_stable_tags_build_production():
 
     stable_only = "needs.build.outputs.prerelease == 'false'"
     assert jobs["publish"]["needs"] == "build"
+    assert jobs["publish"]["if"] == "needs.build.outputs.complete == 'false'"
+    assert jobs["verify-pypi"]["needs"] == "publish"
+    assert "if" not in jobs["verify-pypi"]
+    assert "permissions" not in jobs["verify-pypi"]
     assert jobs["production-build"]["if"] == stable_only
-    assert jobs["production-build"]["needs"] == ["build", "publish"]
+    assert jobs["production-build"]["needs"] == ["build", "verify-pypi"]
     plan = next(
         step for step in jobs["production-build"]["steps"] if step.get("id") == "plan"
     )
@@ -566,7 +630,7 @@ def test_all_releases_share_one_queue_and_only_stable_tags_build_production():
         for step in job["steps"]
         if step.get("uses", "").startswith("actions/checkout@")
     ]
-    assert len(checkouts) == 4
+    assert len(checkouts) == 5
     assert all(step["with"]["ref"] == "${{ github.sha }}" for step in checkouts)
 
 
@@ -577,6 +641,7 @@ def test_pypi_publish_uses_the_validated_package_environment_and_artifact():
     )
     build = workflow["jobs"]["build"]
     publish = workflow["jobs"]["publish"]
+    verify = workflow["jobs"]["verify-pypi"]
 
     assert build["outputs"]["package"] == "${{ steps.select.outputs.package }}"
     assert publish["environment"] == {
@@ -584,6 +649,7 @@ def test_pypi_publish_uses_the_validated_package_environment_and_artifact():
         "url": "https://pypi.org/p/${{ needs.build.outputs.package }}",
     }
     assert publish["permissions"] == {"contents": "read", "id-token": "write"}
+    assert len(publish["steps"]) == 2
 
     upload = next(
         step
@@ -598,6 +664,7 @@ def test_pypi_publish_uses_the_validated_package_environment_and_artifact():
     assert upload["with"] == {
         "name": "selected-distributions",
         "path": "dist/package/",
+        "overwrite": "true",
     }
     assert download["with"] == {"name": "selected-distributions", "path": "dist/"}
 
@@ -612,9 +679,47 @@ def test_pypi_publish_uses_the_validated_package_environment_and_artifact():
         for step in steps
         if "tools.check_waterlagen_compatibility" in step.get("run", "")
     )
-    assert pixi["if"] == "steps.select.outputs.package != 'waterlagen'"
-    assert "if" not in compatibility
+    assert pixi["if"] == (
+        "steps.select.outputs.complete == 'false' && steps.select.outputs.package != 'waterlagen'"
+    )
+    assert compatibility["if"] == "steps.select.outputs.complete == 'false'"
     assert steps.index(pixi) < steps.index(compatibility) < steps.index(upload)
+    package_build = next(
+        step for step in steps if "tools.release_package" in step.get("run", "")
+    )
+    preflight = next(
+        step for step in steps if "tools.verify_pypi_release" in step.get("run", "")
+    )
+    assert steps.index(package_build) < steps.index(preflight) < steps.index(upload)
+    assert 'git show -s --format=%ct "$GITHUB_SHA"' in package_build["run"]
+    assert "SOURCE_DATE_EPOCH" in package_build["run"]
+    assert preflight["if"] == upload["if"] == "steps.select.outputs.complete == 'false'"
+    assert "--after-upload" not in preflight["run"]
+    assert verify["steps"][2]["with"] == download["with"]
+    assert "tools.verify_pypi_release" in verify["steps"][-1]["run"]
+    assert "--after-upload" in verify["steps"][-1]["run"]
+
+
+def test_production_artifact_can_replace_a_previous_workflow_attempt():
+    workflow = yaml.load(
+        (ROOT / ".github/workflows/release.yml").read_text("utf-8"),
+        Loader=yaml.BaseLoader,
+    )
+    jobs = workflow["jobs"]
+    upload = next(
+        step
+        for step in jobs["production-build"]["steps"]
+        if step.get("uses", "").startswith("actions/upload-artifact@")
+    )
+    assert upload["with"]["name"] == "production-assets"
+    assert upload["with"]["overwrite"] == "true"
+    for job in ("production-test", "finalize"):
+        download = next(
+            step
+            for step in jobs[job]["steps"]
+            if step.get("uses", "").startswith("actions/download-artifact@")
+        )
+        assert download["with"]["name"] == upload["with"]["name"]
 
 
 @pytest.mark.parametrize("package", ["waterlagen", "wswo-lagen", "afwateringseenheden"])
