@@ -63,7 +63,10 @@ def check_installation() -> None:
     license_path = product.locate_file(
         next(path for path in product.files if path.name == "LICENSE")
     )
-    assert license_path.read_bytes() == (REPOSITORY / "LICENSE").read_bytes()
+    assert (
+        license_path.read_bytes()
+        == (REPOSITORY / "packages/afwateringseenheden/LICENSE").read_bytes()
+    )
     assert productie.prepare_ahn is prepare_ahn
     require_pcraster()
 

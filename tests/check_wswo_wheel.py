@@ -64,7 +64,10 @@ def check_installation() -> None:
     license_path = product.locate_file(
         next(path for path in product.files if path.name == "LICENSE")
     )
-    assert license_path.read_bytes() == (REPOSITORY / "LICENSE").read_bytes()
+    assert (
+        license_path.read_bytes()
+        == (REPOSITORY / "packages/wswo-lagen/LICENSE").read_bytes()
+    )
     assert DEFAULT_MAPPING_CSV.is_file()
     load_landuse_table(DEFAULT_MAPPING_CSV)
 
