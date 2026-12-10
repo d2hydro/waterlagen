@@ -17,7 +17,7 @@ Ontwikkeld voor Waterschap Aa en Maas en Waterschap Brabantse Delta.
 
 ## Licentie
 
-De software wordt aangeboden onder de MIT-licentie. Rechten, credits en beheer worden vastgelegd in [#131](https://github.com/d2hydro/waterlagen/issues/131).
+Het package bevat een [MIT-licentietekst](https://github.com/d2hydro/waterlagen/blob/main/packages/afwateringseenheden/LICENSE). De bevestiging van rechthebbenden en verplichte vermeldingen loopt via [#131](https://github.com/d2hydro/waterlagen/issues/131).
 
 <!-- citation:start -->
 ## Citeren
