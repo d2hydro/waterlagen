@@ -5,7 +5,7 @@ import re
 import tomllib
 from pathlib import Path
 
-from tools.release_package import PACKAGES, ROOT, VERSION
+from tools.release_metadata import PACKAGES, ROOT, VERSION
 
 
 def citation_text(metadata: dict) -> str:
@@ -34,8 +34,8 @@ def citation_text(metadata: dict) -> str:
     )
 
 
-def update_citation(package_dir: Path, version: str, year: int) -> None:
-    """Werk uitsluitend de citatiebestanden bij, zonder een releasedatum te raden."""
+def citation_files(package_dir: Path, version: str, year: int) -> dict[Path, str]:
+    """Bereid de twee citatiebestanden voor zonder bestanden te wijzigen."""
     import yaml
 
     if re.fullmatch(VERSION, version) is None or not 1000 <= year <= 9999:
@@ -45,6 +45,8 @@ def update_citation(package_dir: Path, version: str, year: int) -> None:
     citation_path = package_dir / "CITATION.cff"
     metadata = yaml.safe_load(citation_path.read_text("utf-8"))
     package = package_dir.name
+    if metadata.get("version") != version:
+        metadata.pop("date-released", None)
     metadata["version"] = version
     metadata["url"] = (
         f"https://github.com/d2hydro/waterlagen/releases/tag/{package}-v{version}"
@@ -71,11 +73,54 @@ def update_citation(package_dir: Path, version: str, year: int) -> None:
             raise ValueError("Verwacht precies één citatieblok in de README")
     else:
         text = text.rstrip() + "\n\n" + block + "\n"
-    citation_path.write_text(
-        yaml.safe_dump(metadata, allow_unicode=True, sort_keys=False, width=100),
-        encoding="utf-8",
-    )
-    readme.write_text(text, encoding="utf-8")
+    return {
+        citation_path: yaml.safe_dump(
+            metadata, allow_unicode=True, sort_keys=False, width=100
+        ),
+        readme: text,
+    }
+
+
+def update_citation(package_dir: Path, version: str, year: int) -> None:
+    """Werk uitsluitend de citatiebestanden bij, zonder een releasedatum te raden."""
+    for path, content in citation_files(package_dir, version, year).items():
+        path.write_text(content, encoding="utf-8")
+
+
+def validate_citation(package_dir: Path, version: str) -> None:
+    """Weiger verouderde releasegegevens zonder de tagbron te herschrijven."""
+    import yaml
+
+    metadata = yaml.safe_load((package_dir / "CITATION.cff").read_text("utf-8"))
+    preferred = metadata["preferred-citation"]
+    year = preferred["year"]
+    package = package_dir.name
+    url = f"https://github.com/d2hydro/waterlagen/releases/tag/{package}-v{version}"
+    if (
+        metadata["cff-version"] != "1.2.0"
+        or metadata["type"] != "software"
+        or metadata["title"] != package
+        or metadata["version"] != version
+        or metadata["url"] != url
+        or type(year) is not int
+        or not 1000 <= year <= 9999
+        or preferred
+        != {
+            "type": "software",
+            "title": package,
+            "authors": metadata["authors"],
+            "version": version,
+            "year": year,
+            "url": url,
+        }
+    ):
+        raise ValueError("Citation does not match the selected package release")
+    readme = (package_dir / "README.md").read_text("utf-8")
+    if (
+        readme.count("<!-- citation:start -->") != 1
+        or citation_text(metadata) not in readme
+    ):
+        raise ValueError("README citation does not match CITATION.cff")
 
 
 def main() -> None:

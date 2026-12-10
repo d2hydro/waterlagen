@@ -13,9 +13,8 @@ from email.utils import getaddresses
 from pathlib import Path
 from zipfile import ZipFile
 
-ROOT = Path(__file__).resolve().parents[1]
-PACKAGES = ("waterlagen", "wswo-lagen", "afwateringseenheden")
-VERSION = r"\d+\.\d+\.\d+(?:(?:a|b|rc)\d+)?(?:\.post\d+)?(?:\.dev\d+)?"
+from tools.release_metadata import PACKAGES, ROOT, VERSION
+from tools.update_citations import validate_citation
 
 
 def select_package(tag: str, repository: Path = ROOT) -> tuple[str, str]:
@@ -64,6 +63,8 @@ def verify_distributions(
         .replace("\r\n", "\n")
         .rstrip("\n")
     )
+    validate_citation(package_dir, version)
+    citation = (package_dir / "CITATION.cff").read_bytes()
     if publication:
         if (
             b"Ontwikkelaars Waterlagen" in license_bytes
@@ -138,6 +139,15 @@ def verify_distributions(
                 raise ValueError(
                     "Source distribution must contain the canonical README"
                 )
+        citation_name = (
+            f"{normalized}/CITATION.cff"
+            if path.suffix == ".whl"
+            else f"{normalized}-{version}/CITATION.cff"
+        )
+        if contents.get(citation_name) != citation:
+            raise ValueError(
+                f"Distribution citation differs from the tag source in {path.name}"
+            )
         if any("runscript_maken" in name or "Runmaker" in name for name in contents):
             raise ValueError("Runmaker must remain outside Python distributions")
         other_packages = {
@@ -154,7 +164,9 @@ def build_distribution(
     tag: str, output: Path, *, publication: bool = False, isolation: bool = True
 ) -> None:
     """Build the selected package, never its sibling packages."""
-    package, version = select_package(tag)
+    package, version = select_package(tag, repository=ROOT)
+    # Validate the tag's source without rewriting it, also on a later-year rebuild.
+    validate_citation(ROOT / "packages" / package, version)
     if publication and re.fullmatch(r"\d+\.\d+\.\d+(?:\.post\d+)?", version) is None:
         raise ValueError(
             "The complete production release workflow requires a stable package version"
@@ -177,7 +189,9 @@ def build_distribution(
         env=environment,
         check=True,
     )
-    verify_distributions(output, package, version, publication=publication)
+    verify_distributions(
+        output, package, version, publication=publication, repository=ROOT
+    )
     print(json.dumps({"package": package, "version": version, "tag": tag}))
 
 

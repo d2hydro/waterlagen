@@ -16,8 +16,10 @@ sys.path.insert(0, str(ROOT))
 
 
 def main() -> None:
+    import yaml
     from tools.build_product_bundles import ProductVersions, build_bundles
     from tools.release_package import PACKAGES, build_distribution
+    from tools.prepare_release import prepare_release
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-dir", type=Path, required=True)
@@ -54,7 +56,7 @@ def main() -> None:
         baseline,
         wheel_dir=wheels,
         revision=spec["revision"],
-        release_tag="wswo-lagen-v0.1.0",
+        release_tag=f"wswo-lagen-v{versions.wswo}",
         commit=commit,
     )
 
@@ -75,7 +77,8 @@ def main() -> None:
 
     probe(baseline)
     # Change only Afwateringseenheden's version in a temporary package copy.
-    copied = output / "changed-package"
+    temporary_repository = output / "changed-package"
+    copied = temporary_repository / "packages/afwateringseenheden"
     shutil.copytree(
         ROOT / "packages/afwateringseenheden",
         copied,
@@ -84,10 +87,16 @@ def main() -> None:
     old = versions.afwateringseenheden
     components = old.split(".")
     new = ".".join([*components[:-1], str(int(components[-1]) + 1)])
-    project = copied / "pyproject.toml"
-    project.write_text(
-        project.read_text("utf-8").replace(f'version = "{old}"', f'version = "{new}"'),
-        encoding="utf-8",
+    (temporary_repository / "production").mkdir()
+    shutil.copyfile(
+        ROOT / "production/versions.toml",
+        temporary_repository / "production/versions.toml",
+    )
+    citation_year = yaml.safe_load((copied / "CITATION.cff").read_text("utf-8"))[
+        "preferred-citation"
+    ]["year"]
+    prepare_release(
+        "afwateringseenheden", new, year=citation_year, repository=temporary_repository
     )
     subprocess.run(
         [
@@ -103,14 +112,15 @@ def main() -> None:
         check=True,
     )
     changed = output / "changed"
-    revision = spec["revision"].split(".")
-    revision[-1] = str(int(revision[-1]) + 1)
+    prepared = tomllib.loads(
+        (temporary_repository / "production/versions.toml").read_text("utf-8")
+    )
     build_bundles(
         ProductVersions(versions.waterlagen, versions.wswo, new),
         changed,
         wheel_dir=wheels,
         seed_lockfile=baseline / "pixi.lock",
-        revision=".".join(revision),
+        revision=prepared["revision"],
         release_tag=f"afwateringseenheden-v{new}",
         commit=commit,
     )

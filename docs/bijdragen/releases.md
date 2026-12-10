@@ -6,15 +6,19 @@ editorial_status: ai
 
 ## Eén package uitgeven
 
-Kies een tag `waterlagen-v2026.12.2`, `wswo-lagen-v0.1.0` of `afwateringseenheden-v0.1.0`. Werk alleen de versie van het gekozen package bij; WSWO en Afwateringseenheden gebruiken hun eigen `pyproject.toml`, Waterlagen leidt zijn versie af uit eigen tags. Leg de drie exacte pins en een hogere gedeelde productierevisie vast in `production/versions.toml`. Gebruik een unieke revisie per release. Verhoog die revisie ook wanneer alleen de lock of Runmaker wijzigt.
-
-Werk vóór de releasetag de citatie van het gekozen package bij. De opdracht gebruikt de packageversie uit `production/versions.toml` en werkt `CITATION.cff` en beide README-voorbeelden samen bij:
+Bereid vóór commit en releasetag één package lokaal voor:
 
 ```console
-pixi run --locked --environment docs python -m tools.update_citations --package wswo-lagen --year 2026
+pixi run --locked python -m tools.prepare_release wswo-lagen 0.1.1
 ```
 
-Vul het werkelijke releasejaar in, ook als dat afwijkt van het jaar in de versienaam. De opdracht raadt geen publicatiedatum. De organisaties in de citatie staan los van de persoonlijke `project.authors`; deze blijven behouden. Controleer met `pixi run --locked --environment docs pytest tests/test_citations.py` de versies, het jaar, de releaselinks en README tegen de CFF. Voorbeelden met 2026 zijn releasevoorbeelden, geen verklaring dat een nog niet gepubliceerde release al is verschenen.
+De opdracht werkt de eigen pin in `production/versions.toml`, de statische productversie, `CITATION.cff` en beide README-voorbeelden samen bij. Bij een gewijzigde pin wordt de onafhankelijke productierevisie één patch verhoogd. De andere packages behouden hun versies en citaties. Waterlagen blijft zijn versie uit eigen tags afleiden.
+
+Voor dezelfde voorbereide versie blijft het opgeslagen releasejaar behouden, ook bij een herhaling in een later jaar. Bij een nieuwe versie geldt standaard het huidige UTC-kalenderjaar; het jaar wordt niet uit het versienummer afgeleid. Geef desgewenst `--year 2027` op om het releasejaar expliciet te kiezen. De opdracht raadt geen publicatiedatum en voert geen Git-acties of publicatie uit. Controleer de lokale wijzigingen en maak daarna zelf commit en package-releasetag, bijvoorbeeld `wswo-lagen-v0.1.1`.
+
+De releasecontrole leest de tagbron zonder wijzigingen en weigert een afwijkende naam, versie, releaselink of README/CFF vóór de bouw en publicatie. Wheel en sdist moeten de tag-CFF en README-beschrijving behouden. De organisaties in de citatie staan los van de persoonlijke `project.authors`; deze blijven behouden. Voorbeelden met 2026 zijn releasevoorbeelden, geen verklaring dat een nog niet gepubliceerde release al is verschenen.
+
+Gebruik een unieke productierevisie per release. Verhoog deze zelf wanneer alleen de lock of Runmaker wijzigt, of bij een eerste uitgifte waarvan de beginpin al vastligt; een herhaling met dezelfde pin reserveert geen nieuwe revisie.
 
 De vastgestelde packageheaders staan in [#126](https://github.com/d2hydro/waterlagen/issues/126). Controleer vóór de eerste PyPI-publicatie van ieder afgesplitst package met de betrokkenen de rechten en vereiste bestaande vermeldingen in [#131](https://github.com/d2hydro/waterlagen/issues/131). De publicatiecontrole weigert een eventuele placeholder en vergelijkt de wheel en sdist byte voor byte met de package-`LICENSE`. De controle stelt geen rechthebbenden vast en bewijst geen juridische overdracht.
 

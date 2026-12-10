@@ -30,6 +30,7 @@ ruff = "==0.15.0"
 scipy = "*"
 
 [feature.dev.pypi-dependencies]
+pyyaml = "==6.0.3"
 waterlagen = { path = "packages/waterlagen", editable = true }
 afwateringseenheden = { path = "packages/afwateringseenheden", editable = true }
 wswo-lagen = { path = "packages/wswo-lagen", editable = true }
@@ -40,6 +41,9 @@ pip = "*"
 
 [feature.wswo-wheel.dependencies]
 pip = "*"
+
+[feature.wswo-wheel.pypi-dependencies]
+pyyaml = "==6.0.3"
 
 [feature.afwateringseenheden-wheel.dependencies]
 pip = "*"

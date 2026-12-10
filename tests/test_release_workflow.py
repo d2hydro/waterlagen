@@ -271,16 +271,31 @@ def test_publication_requires_replaced_copyright_and_exact_both_licenses(
         '[project]\nreadme = "README.md"\nauthors = [{name = "Test Fixture"}]\n'
     )
     (source.parent / "README.md").write_text("Fixture README\n")
+    import shutil
+    from tools.update_citations import update_citation
+
+    shutil.copyfile(
+        ROOT / "packages" / package / "CITATION.cff", source.parent / "CITATION.cff"
+    )
+    update_citation(source.parent, "0.1.0", 2026)
+    readme = (source.parent / "README.md").read_bytes()
+    citation = (source.parent / "CITATION.cff").read_bytes()
     source.write_bytes(b"MIT License\nCopyright (c) 2026 Ontwikkelaars Waterlagen\n")
     directory = tmp_path / "dist"
     directory.mkdir()
     normalized = package.replace("-", "_")
     wheel = directory / f"{normalized}-0.1.0-py3-none-any.whl"
     sdist = directory / f"{normalized}-0.1.0.tar.gz"
-    metadata = f"Name: {package}\nVersion: 0.1.0\nAuthor: Test Fixture\n\nFixture README\n".encode()
+    metadata = (
+        f"Name: {package}\nVersion: 0.1.0\nAuthor: Test Fixture\n\n".encode() + readme
+    )
 
-    def artifacts(license_bytes):
+    def artifacts(license_bytes, stale_citation=None):
         with ZipFile(wheel, "w") as archive:
+            archive.writestr(
+                f"{normalized}/CITATION.cff",
+                b"stale" if stale_citation == "wheel" else citation,
+            )
             archive.writestr(f"{normalized}-0.1.0.dist-info/METADATA", metadata)
             archive.writestr(
                 f"{normalized}-0.1.0.dist-info/licenses/LICENSE", license_bytes
@@ -289,7 +304,8 @@ def test_publication_requires_replaced_copyright_and_exact_both_licenses(
             for name, content in (
                 ("PKG-INFO", metadata),
                 ("LICENSE", license_bytes),
-                ("README.md", b"Fixture README\n"),
+                ("README.md", readme),
+                ("CITATION.cff", b"stale" if stale_citation == "sdist" else citation),
             ):
                 entry = tarfile.TarInfo(f"{normalized}-0.1.0/{name}")
                 entry.size = len(content)
@@ -313,6 +329,13 @@ def test_publication_requires_replaced_copyright_and_exact_both_licenses(
     release_package.verify_distributions(
         directory, package, "0.1.0", publication=True, repository=repository
     )
+    for kind in ("wheel", "sdist"):
+        artifacts(source.read_bytes(), stale_citation=kind)
+        with pytest.raises(ValueError, match="citation differs from the tag source"):
+            release_package.verify_distributions(
+                directory, package, "0.1.0", publication=True, repository=repository
+            )
+    artifacts(source.read_bytes())
     (directory / "another-package.whl").write_bytes(b"unselected")
     with pytest.raises(ValueError, match="only the selected"):
         release_package.verify_distributions(
