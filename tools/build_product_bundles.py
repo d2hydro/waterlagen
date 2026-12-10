@@ -211,6 +211,7 @@ def build_bundles(
             (project / "run-maken.sh").write_text(
                 f'#!/bin/sh\ncd -- "$(dirname -- "$0")" || exit 1\nexec pixi run --locked --environment {product} run-maken\n',
                 encoding="utf-8",
+                newline="\n",
             )
             (project / "README.md").write_text(
                 f"# {product} produceren\n\nPak de zip uit en start `run-maken.bat` (Windows) of `sh run-maken.sh` (Linux).\nInstalleer eerst Pixi. Kies een datastoreprofiel en een gebied.\nVia de terminal: `pixi run --locked --environment {product} run-maken`.\nOpen resultaten in QGIS; voortgang en fouten staan in het runvenster en het productielog.\n",

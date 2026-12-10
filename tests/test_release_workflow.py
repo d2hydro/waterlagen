@@ -335,6 +335,8 @@ def test_updater_selects_product_zip_and_shared_revision(tmp_path, monkeypatch):
         files = updater._bundle(
             "afwateringseenheden-v0.1.1", product=product, manifest=manifest
         )
+        launcher = files["run-maken.sh"]
+        assert launcher.endswith(b"\n") and b"\r" not in launcher
         metadata = json.loads(files[updater.METADATA])
         assert metadata["revision"] == "2026.12.2"
         assert metadata["versions"]["wswo-lagen"] == "0.1.0"
@@ -611,6 +613,29 @@ def test_workflow_publishes_only_after_both_platforms_and_both_archives():
     assert "gh release create" not in workflow
     assert "path: dist/package/" in workflow
     assert "python -m tools.finalize_release" in workflow
+
+
+@pytest.mark.parametrize(
+    "filename, bundled, matches",
+    [
+        ("tools/source.py", b"first\r\nsecond\r\n", True),
+        ("tools/source.py", b"first\r\nchanged\r\n", False),
+        ("tools/plugin.dll", b"first\r\nsecond\r\n", False),
+    ],
+)
+def test_release_archives_compare_windows_text_against_linux_checkout(
+    tmp_path, filename, bundled, matches
+):
+    from check_release_archives import _check_checkout_sources
+
+    source = tmp_path / filename
+    source.parent.mkdir()
+    source.write_bytes(b"first\nsecond\n")
+    if matches:
+        _check_checkout_sources({filename: bundled}, tmp_path)
+    else:
+        with pytest.raises(AssertionError, match=filename):
+            _check_checkout_sources({filename: bundled}, tmp_path)
 
 
 def test_all_releases_share_one_queue_and_only_stable_tags_build_production():
