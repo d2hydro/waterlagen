@@ -19,8 +19,9 @@ Drie Python-packages voor gedeelde GIS-brondata en de productie van kaartlagen v
 
 ```mermaid
 flowchart LR
-    WSWO["wswo-lagen"] -->|gebruikt| Waterlagen["waterlagen"]
-    Afwatering["afwateringseenheden"] -->|gebruikt| Waterlagen
+    Waterlagen["waterlagen"] -->|basislagen| WSWO["wswo-lagen"] 
+    Waterlagen -->|basislagen| Afwatering["afwateringseenheden"] 
+    
 ```
 
 ## Zelf produceren
