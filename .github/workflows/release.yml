@@ -81,7 +81,7 @@ jobs:
     needs: [build, draft]
     runs-on: ubuntu-latest
     environment:
-      name: pypi
+      name: pypi-${{ needs.build.outputs.package }}
       url: https://pypi.org/p/${{ needs.build.outputs.package }}
     permissions:
       contents: read

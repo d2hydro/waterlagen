@@ -24,14 +24,16 @@ build_bundles = builder.build_bundles
 
 
 @pytest.mark.parametrize(
-    "package,version",
+    "package,stable_version",
     [
         ("waterlagen", "2026.12.2"),
         ("wswo-lagen", "0.1.0"),
         ("afwateringseenheden", "0.1.0"),
     ],
 )
-def test_select_only_the_tagged_package(package, version):
+@pytest.mark.parametrize("suffix", ["", "rc1", ".dev1"])
+def test_select_only_the_tagged_package(package, stable_version, suffix):
+    version = f"{stable_version}{suffix}"
     assert release_package.select_package(f"{package}-v{version}") == (package, version)
 
 
@@ -283,6 +285,38 @@ def test_prereleases_skip_production_and_publish_after_pypi():
     assert prerelease["needs"] == ["build", "publish"]
     assert prerelease["if"] == "needs.build.outputs.prerelease == 'true'"
     assert "--prerelease --latest=false" in prerelease["steps"][0]["run"]
+
+
+def test_pypi_publish_uses_the_validated_package_environment_and_artifact():
+    workflow = yaml.load(
+        (ROOT / ".github/workflows/release.yml").read_text("utf-8"),
+        Loader=yaml.BaseLoader,
+    )
+    build = workflow["jobs"]["build"]
+    publish = workflow["jobs"]["publish"]
+
+    assert build["outputs"]["package"] == "${{ steps.select.outputs.package }}"
+    assert publish["environment"] == {
+        "name": "pypi-${{ needs.build.outputs.package }}",
+        "url": "https://pypi.org/p/${{ needs.build.outputs.package }}",
+    }
+    assert publish["permissions"] == {"contents": "read", "id-token": "write"}
+
+    upload = next(
+        step
+        for step in build["steps"]
+        if step.get("uses", "").startswith("actions/upload-artifact@")
+    )
+    download = next(
+        step
+        for step in publish["steps"]
+        if step.get("uses", "").startswith("actions/download-artifact@")
+    )
+    assert upload["with"] == {
+        "name": "selected-distributions",
+        "path": "dist/package/",
+    }
+    assert download["with"] == {"name": "selected-distributions", "path": "dist/"}
 
 
 @pytest.mark.parametrize("package", ["waterlagen", "wswo-lagen", "afwateringseenheden"])

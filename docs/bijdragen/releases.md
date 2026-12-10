@@ -4,6 +4,21 @@ editorial_status: ai
 
 # Releases en overdracht
 
+## PyPI Trusted Publishing instellen
+
+Maak vóór publicatie de drie omgevingen aan onder **Settings → Environments** in de GitHub-repository `d2hydro/waterlagen`. De releaseworkflow kiest de omgeving op basis van het gevalideerde package.
+
+| PyPI-project | GitHub-omgeving |
+| --- | --- |
+| `waterlagen` | `pypi-waterlagen` |
+| `wswo-lagen` | `pypi-wswo-lagen` |
+| `afwateringseenheden` | `pypi-afwateringseenheden` |
+
+Gebruik voor alle drie de GitHub Actions-publishers eigenaar `d2hydro`, repository `waterlagen` en workflowbestand `release.yml`. Vul per project de GitHub-omgeving uit de tabel in.
+
+- Open voor het bestaande project `waterlagen` **Manage → Publishing** op PyPI en voeg de Trusted Publisher voor `pypi-waterlagen` toe. Verwijder de oude publisher voor `pypi` zodra publicatie via de nieuwe omgeving werkt en oude tags die de vorige workflow gebruiken niet meer hoeven te worden hervat. Zie [Trusted Publisher voor een bestaand project](https://docs.pypi.org/trusted-publishers/adding-a-publisher/).
+- Open voor `wswo-lagen` en `afwateringseenheden` **Publishing** in je PyPI-account en maak per nieuw project een Pending Publisher aan met de projectnaam en bijbehorende GitHub-omgeving uit de tabel. De eerste geslaagde publicatie maakt het project aan en zet de Pending Publisher om naar een Trusted Publisher. Zie [Pending Publisher voor een nieuw project](https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/).
+
 ## Eén stabiel package uitgeven
 
 Bereid vóór commit en releasetag één package lokaal voor:
@@ -31,7 +46,7 @@ pixi run --locked -e wswo-wheel python tests/release_rehearsal.py --output-dir .
 
 Gebruik op Linux een display, bijvoorbeeld `xvfb-run -a` vóór de tweede opdracht. De proef bouwt per package uitsluitend de geselecteerde wheel en sdist. Daarna installeert en toetst zij beide zips, verandert in een tijdelijke packagekopie uitsluitend de Afwateringseenheden-versie en herhaalt de proef. `rehearsal.json` legt platform, duur en uitkomsten vast. CI voert dit op Windows en Linux uit. De bestaande wheelproeven toetsen daarnaast de zelfstandige Python-producties en vaste referentie-uitvoer.
 
-De releaseworkflow start op een package-tag of handmatige opdracht met zo’n tag. Hij bouwt en publiceert alleen het gekozen package. Configureer daarvoor PyPI Trusted Publishing voor ieder van de drie projecten, de workflow `release.yml` en omgeving `pypi`.
+De releaseworkflow start op een package-tag of handmatige opdracht met zo’n tag. Hij bouwt en publiceert alleen het gekozen package.
 
 Bij de eerste uitgifte zijn de andere afgesplitste packages mogelijk nog niet gepubliceerd. Hun exacte pins moeten op PyPI staan voordat de gezamenlijke lock kan worden opgelost. De packagepublicatie kan dan al geslaagd zijn terwijl de productielevering draft blijft. Geef ieder package met een eigen tag en unieke productierevisie uit. Hervat daarna de mislukte leveringen met dezelfde tags zodra alle pins beschikbaar zijn; bestaande PyPI-versies worden overgeslagen. Een later herstelde oudere levering wordt openbaar met beide geteste zips, maar verdringt een nieuwere productierevisie niet als `latest`.
 
