@@ -234,7 +234,7 @@ def _has_updater(names: Collection[str]) -> bool:
     )
 
 
-def _product_release(tag: str | None, product: str) -> tuple[str, dict]:
+def _product_release(tag: str | None, product: str) -> tuple[str, dict] | None:
     """Find complete stable deliveries across independently versioned releases."""
     base = f"https://api.github.com/repos/{REPOSITORY}/releases"
     if tag is not None:
@@ -276,7 +276,11 @@ def _product_release(tag: str | None, product: str) -> tuple[str, dict]:
             raise ValueError("Ongeldig productieleveringsmanifest")
         candidates.append((release_tag, manifest))
     if not candidates:
-        raise ValueError(f"Geen complete stabiele productielevering voor {product}")
+        if tag is not None:
+            raise ValueError(
+                f"Release {tag} bevat geen stabiele update voor {product}."
+            )
+        return None
     return max(candidates, key=lambda item: _release_order(item[1]["revision"]))
 
 
@@ -585,7 +589,15 @@ def update(root: Path, *, version: str | None = None, yes: bool = False) -> None
         product = metadata.get("product")
         manifest = None
         if product in {"wswo", "afwateringseenheden"}:
-            tag, manifest = _product_release(version, product)
+            release = _product_release(version, product)
+            if release is None:
+                name = "WSWO" if product == "wswo" else "Afwateringseenheden"
+                print(
+                    f"Er is nog geen officiële update voor {name} beschikbaar. "
+                    "Je kunt verder werken met de geïnstalleerde versie."
+                )
+                return
+            tag, manifest = release
             latest = manifest["revision"]
         else:
             tag = _release(version)
