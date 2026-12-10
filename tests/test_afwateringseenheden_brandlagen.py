@@ -3,11 +3,7 @@ from dataclasses import replace
 import geopandas as gpd
 import numpy as np
 import pytest
-from rasterio.features import rasterize
-from shapely.affinity import translate
-from shapely.geometry import LineString, MultiLineString, MultiPolygon, Point, box
-
-from waterlagen.afwateringseenheden import (
+from afwateringseenheden import (
     Brandlaag,
     BrandlagenConfig,
     calculate_afwateringseenheden_tiles,
@@ -15,8 +11,12 @@ from waterlagen.afwateringseenheden import (
     read_brandlagen,
     read_brandlagen_config,
 )
-from waterlagen.afwateringseenheden import brandlagen as module
-from waterlagen.afwateringseenheden.raster import _grid_for_square
+from afwateringseenheden import brandlagen as module
+from afwateringseenheden.raster import _grid_for_square
+from rasterio.features import rasterize
+from shapely.affinity import translate
+from shapely.geometry import LineString, MultiLineString, MultiPolygon, Point, box
+
 from waterlagen.settings import settings
 
 
@@ -254,7 +254,7 @@ def test_tile_preflight_runs_before_workers(tmp_path, monkeypatch):
         brandwaarde=[-1, 1],
         prioriteit=[1, 1],
     )
-    from waterlagen.afwateringseenheden import tiles
+    from afwateringseenheden import tiles
 
     monkeypatch.setattr(
         tiles, "_calculate_tiles_parallel", lambda *a: pytest.fail("workers started")

@@ -4,7 +4,7 @@ import pytest
 from rasterio.transform import from_origin
 from shapely.geometry import box
 
-from waterlagen.functioneel_landgebruik.bronnen_voorbereiden import (
+from wswo_lagen.functioneel_landgebruik.bronnen_voorbereiden import (
     prepare_water,
     prepare_wegen,
 )
@@ -16,7 +16,7 @@ from waterlagen.functioneel_landgebruik.bronnen_voorbereiden import (
 def test_road_boundary_raster_is_independent_of_file_order(
     tmp_path, local_ids, shared_code
 ):
-    from waterlagen.functioneel_landgebruik.rasteriseren import rasterize_features
+    from wswo_lagen.functioneel_landgebruik.rasteriseren import rasterize_features
 
     roads = gpd.GeoDataFrame(
         {

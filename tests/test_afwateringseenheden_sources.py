@@ -2,22 +2,22 @@
 
 import geopandas as gpd
 import numpy as np
+import pyogrio
 import pytest
 import rasterio
-import pyogrio
-from shapely.geometry import LineString, Point, box
-
-from waterlagen import _geopandas as wgpd
-from waterlagen.afwateringseenheden import (
+from afwateringseenheden import (
     Brandlaag,
     BrandlagenConfig,
+    calculate_subcatchments,
     prepare_watersysteem,
     read_watersysteem_sources,
     write_watersysteem,
-    calculate_subcatchments,
 )
-from waterlagen.afwateringseenheden.raster import prepare_watersysteem_rasters
-from waterlagen.afwateringseenheden.sources import _source_ids
+from afwateringseenheden.raster import prepare_watersysteem_rasters
+from afwateringseenheden.sources import _source_ids
+from shapely.geometry import LineString, Point, box
+
+from waterlagen import _geopandas as wgpd
 
 
 def test_compact_ids_survive_relocation_reindexing_and_selection(sources):
@@ -274,8 +274,8 @@ def test_culvert_spatial_selection_in_source_crs_preserves_full_geometry(sources
 
 
 def test_culvert_source_wal_changes_preparation_identity(sources):
-    from contextlib import closing
     import sqlite3
+    from contextlib import closing
 
     write_culverts(sources[0], ["30"])
     with closing(sqlite3.connect(sources[0])) as connection:

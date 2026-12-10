@@ -15,8 +15,6 @@ from waterlagen.areas import (
     resolve_area,
 )
 from waterlagen.datastore import DataStore
-from waterlagen.dem import DemConfig
-from waterlagen.dem.workflow import dem_parameters, has_source_mosaic, pending_coverage
 
 from .waterlagen import RunSettings, _scope
 
@@ -45,6 +43,8 @@ class CoverageContext:
 
     def required(self) -> tuple[dict[str, str], bool]:
         """Use the measured search area of a matching failed run, when known."""
+        from wswo_lagen.dem.workflow import pending_coverage
+
         pending = pending_coverage(self.run, self.parameters)
         if pending and pending["observed"]["product"] == self.product:
             return pending["required"], True
@@ -54,6 +54,9 @@ class CoverageContext:
 
 
 def _context(options: RunSettings, version: dekking.AHNVersion) -> CoverageContext:
+    from wswo_lagen.dem import DemConfig
+    from wswo_lagen.dem.workflow import dem_parameters
+
     store = DataStore()
     flag, *values = options.area_arguments
     if flag == "--bounds":
@@ -149,6 +152,8 @@ class CoveragePreview:
     ) -> CoverageReport | None:
         """Validate the displayed result or the report already linked to the script."""
         context = _context(options, version)
+        from wswo_lagen.dem.workflow import has_source_mosaic
+
         if has_source_mosaic(context.run):
             if result_id:
                 raise ValueError(

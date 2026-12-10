@@ -249,27 +249,6 @@
 .map-options-content { padding: 0 10px 8px; max-height: 330px; overflow: auto; }
 .map-options-content > label { display: block; margin-top: 5px; }
 #upstream-app .map-options-content > [hidden] { display: none; }
-.viewing-result .upstream-layout { grid-template-columns: minmax(0, 1fr); }
-.viewing-result .analysis-form,
-.viewing-result #class-legend,
-.viewing-result #review-legend { display: none; }
-#result-panel {
-  position: absolute;
-  top: 10px;
-  right: 52px;
-  width: min(230px, calc(100% - 165px));
-  max-height: calc(100% - 40px);
-  overflow: auto;
-  padding: 8px;
-  border: 1px solid var(--line);
-  border-radius: 8px;
-  background: var(--paper);
-  z-index: 3;
-}
-#result-panel header { display: flex; align-items: center; justify-content: space-between; }
-#result-title { overflow-wrap: anywhere; min-width: 0; }
-#result-weir { width: 100%; margin-top: 6px; }
-#upstream-app #result-edit { margin-top: 6px; text-align: left; }
 #scenario-current { margin: 0 0 10px; padding-inline: 2px; color: var(--heading); font-weight: 600; }
 #scenario-dialog {
   width: min(460px, calc(100vw - 32px));
@@ -296,21 +275,6 @@
 }
 #scenario-error { color: #a52b28; font-size: .875rem; }
 .scenario-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; }
-#upstream-app #close-result { padding: 0 7px; font-size: 1.2rem; }
-#result-panel .result-row {
-  display: flex; align-items: center; gap: 7px; width: 100%; text-align: left;
-  padding: 4px 6px; overflow-wrap: anywhere;
-}
-.result-dot { flex: 0 0 10px; height: 10px; border-radius: 50%; }
-.result-inlet { background: var(--inlaat-kleur); }
-#result-panel details { border-top: 1px solid var(--line); margin-top: 6px; padding-top: 6px; }
-#result-panel details summary { cursor: pointer; color: var(--heading); }
-.review-point { margin: 6px 0; overflow-wrap: anywhere; }
-.review-point small { display: block; color: var(--sub); }
-#result-classes small { color: var(--sub); margin-left: auto; }
-@media (max-width: 600px) {
-  #result-panel { top: 52px; right: 52px; width: min(210px, calc(100% - 76px)); max-height: 45%; }
-}
 .map-notices {
   position: absolute;
   top: 52px;

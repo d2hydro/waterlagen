@@ -7,7 +7,7 @@ editorial_status: ai
 Met de Python-controle bekijkt u hoe een pand aan zijn landgebruiksklasse komt. De standaarduitsneden zijn Flik-Flak en Vughterstraat. Voor een andere uitsnede geeft u `bounds` mee.
 
 ```python
-from waterlagen.functioneel_landgebruik.controle import main
+from wswo_lagen.functioneel_landgebruik.controle import main
 
 main(overwrite=True)
 ```
@@ -33,6 +33,6 @@ Vergelijk de `basis_`-kolommen met de uiteindelijke klasse en `reden_klasse`. Vo
 
 ## Meerdere gemalen in één pand controleren
 
-Met `waterlagen.functioneel_landgebruik.controle_gemalen.main()` controleert u de uitsnede rond gemaal Lely. Open `controle.gpkg` in `processed_data/functioneel_landgebruik/controle_gemalen_lely/`. Vergelijk `gekoppelde_gemalen` en `gemaalcapaciteit_m3_min` in `bag_controle` met de afzonderlijke capaciteiten in `gemalen_controle`.
+Met `wswo_lagen.functioneel_landgebruik.controle_gemalen.main()` controleert u de uitsnede rond gemaal Lely. Open `controle.gpkg` in `processed_data/functioneel_landgebruik/controle_gemalen_lely/`. Vergelijk `gekoppelde_gemalen` en `gemaalcapaciteit_m3_min` in `bag_controle` met de afzonderlijke capaciteiten in `gemalen_controle`.
 
 [Terug naar functioneel landgebruik produceren](landgebruik.md)

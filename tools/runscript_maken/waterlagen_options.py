@@ -8,7 +8,7 @@ from math import isfinite
 from pathlib import Path
 from typing import Literal
 
-from waterlagen.dem.config import DemConfig
+from importlib.util import find_spec
 from waterlagen.rijkswateren.download import RIJKSWATEREN_URL
 from waterlagen.settings import settings
 
@@ -66,7 +66,13 @@ CLASSIFICATION_HELP = HelpText(
 )
 
 
-DEM = DemConfig()
+# Only load product configuration when that product is installed.
+if find_spec("wswo_lagen") is not None:
+    from wswo_lagen.dem.config import DemConfig
+
+    DEM = DemConfig()
+else:
+    DEM = None
 EXTRA_OPTIONS = {
     "functioneel_landgebruik": (
         ExtraOption(
@@ -220,7 +226,9 @@ EXTRA_OPTIONS = {
             str(DEM.interpolation_max_distance_m),
             minimum=0,
         ),
-    ),
+    )
+    if DEM is not None
+    else (),
     "inwoners": (
         ExtraOption(
             "no-geoparquet",
@@ -403,7 +411,7 @@ def _validate_geopackage(path: Path, flag: str) -> None:
     if flag == "eigen-hydamo":
         required = {"hydroobject", "gemaal", "stuw", "duikersifonhevel"}
     else:
-        from waterlagen.functioneel_landgebruik.landgebruik_berekenen import (
+        from wswo_lagen.functioneel_landgebruik.landgebruik_berekenen import (
             FunctioneelLandgebruikLayers,
         )
 
@@ -467,7 +475,7 @@ def validate_option_path(option: ExtraOption, value: str | Path) -> Path:
         except rasterio.errors.RasterioIOError as error:
             raise ValueError("Kan de DTM-VRT niet openen.") from error
     elif suffix == ".csv":
-        from waterlagen.functioneel_landgebruik.landgebruikstabel import (
+        from wswo_lagen.functioneel_landgebruik.landgebruikstabel import (
             load_landuse_table,
         )
 
@@ -478,7 +486,7 @@ def validate_option_path(option: ExtraOption, value: str | Path) -> Path:
                 "Ongeldige codetabel. Gebruik UTF-8 en puntkomma’s."
             ) from error
     elif suffix == ".toml":
-        from waterlagen.afwateringseenheden.config import read_brandlagen_config
+        from afwateringseenheden.config import read_brandlagen_config
 
         try:
             read_brandlagen_config(path)
@@ -537,7 +545,7 @@ def extra_arguments(
         if not is_default or option.flag == "building-workers":
             arguments.extend(["--" + option.flag, argument])
     if classifications:
-        from waterlagen.afwateringseenheden.classificatiebron import lees_classificaties
+        from afwateringseenheden.classificatiebron import lees_classificaties
 
         if set(classifications) != set(CLASSIFICATION_FLAGS):
             raise ValueError(

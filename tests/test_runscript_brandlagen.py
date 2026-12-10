@@ -5,9 +5,9 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from afwateringseenheden.config import Brandlaag, read_brandlagen_config
 from test_runscript_maken import generator
-from waterlagen.afwateringseenheden.config import read_brandlagen_config
-from waterlagen.afwateringseenheden.config import Brandlaag
+
 from waterlagen.datastore import DataStore
 
 editor = importlib.import_module("runscript_tool_tests.brandlagen")

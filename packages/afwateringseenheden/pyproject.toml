@@ -1,0 +1,47 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "afwateringseenheden"
+version = "0.1.0"
+description = "Afwateringseenheden produceren en bovenstrooms afvoergebied berekenen"
+readme = "README.md"
+authors = [
+  { name = "Daniel Tollenaar" },
+  { name = "Neeltje Goorden" },
+]
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+dependencies = [
+  "waterlagen",
+  "affine",
+  "geopandas",
+  "numpy",
+  "pandas",
+  "pyogrio",
+  "pyproj",
+  "rasterio",
+  "scipy",
+  "shapely",
+]
+
+[project.urls]
+Source = "https://github.com/d2hydro/waterlagen"
+Documentation = "https://d2hydro.github.io/waterlagen/produceren/afwateringseenheden/"
+
+[project.scripts]
+afwateringseenheden = "afwateringseenheden_entry:main"
+bovenstrooms = "afwateringseenheden.upstream_cli:cli"
+
+
+[tool.hatch.build.targets.wheel]
+sources = ["src"]
+only-include = ["src/afwateringseenheden", "src/afwateringseenheden_entry.py"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"CITATION.cff" = "afwateringseenheden/CITATION.cff"
+
+[tool.hatch.build.targets.sdist.force-include]
+"CITATION.cff" = "CITATION.cff"

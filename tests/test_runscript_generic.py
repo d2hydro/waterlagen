@@ -11,7 +11,16 @@ import pytest
 from test_runscript_maken import REPOSITORY, generic_window, script_helpers
 
 
-def test_generic_parts_work_with_only_the_standard_library(tmp_path):
+@pytest.mark.parametrize("copied_tools", [False, True])
+def test_generic_parts_work_with_only_the_standard_library(tmp_path, copied_tools):
+    tools = REPOSITORY / "tools"
+    if copied_tools:
+        tools = tmp_path / "tools"
+        shutil.copytree(
+            REPOSITORY / "tools/runscript_maken",
+            tools / "runscript_maken",
+            ignore=shutil.ignore_patterns("__pycache__", "desktop", "web"),
+        )
     code = """
 import sys
 from pathlib import Path
@@ -31,7 +40,7 @@ print(command)
             "-S",
             "-c",
             code,
-            str(REPOSITORY / "tools"),
+            str(tools),
             str(tmp_path),
         ],
         capture_output=True,
@@ -336,3 +345,11 @@ def test_batch_runs_independently_with_literal_arguments(
             "arguments": ["aangepast", *arguments[1:]],
         }
     assert legacy.read_bytes() == legacy_bytes
+
+
+def test_standalone_run_script_copy_matches_canonical_source():
+    source = REPOSITORY / "packages/waterlagen/src/waterlagen_run_script.py"
+    standalone = REPOSITORY / "tools/runscript_maken/waterlagen_run_script.py"
+    header, generated = standalone.read_text(encoding="utf-8").split("\n\n", 1)
+    assert "pixi run python tools/sync_run_script.py" in header
+    assert generated == source.read_text(encoding="utf-8")

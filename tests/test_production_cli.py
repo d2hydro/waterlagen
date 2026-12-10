@@ -81,12 +81,11 @@ PRODUCTS = [
     ],
 )
 def test_authority_cli_options(tmp_path, monkeypatch, options, valid):
-    path = Path(__file__).parents[1] / "scripts" / "afwateringseenheden.py"
-    spec = importlib.util.spec_from_file_location("afwateringseenheden_cli", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    from afwateringseenheden import cli as module
+
+    path = "afwateringseenheden"
     main = Mock(return_value=tmp_path / "result")
-    monkeypatch.setattr(module, "main", main)
+    monkeypatch.setattr(module.productie, "main", main)
     monkeypatch.setattr("sys.argv", [str(path), "--data-dir", str(tmp_path), *options])
     if valid:
         module.cli()
@@ -103,12 +102,11 @@ def test_authority_cli_options(tmp_path, monkeypatch, options, valid):
 
 
 def test_brandlagen_cli_reads_relative_sources_and_defaults(tmp_path, monkeypatch):
-    path = Path(__file__).parents[1] / "scripts" / "afwateringseenheden.py"
-    spec = importlib.util.spec_from_file_location("afwateringseenheden_cli", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    from afwateringseenheden import cli as module
+
+    path = "afwateringseenheden"
     main = Mock(return_value=tmp_path / "result")
-    monkeypatch.setattr(module, "main", main)
+    monkeypatch.setattr(module.productie, "main", main)
     config = tmp_path / "burn.toml"
     config.write_text(
         '[defaults]\nbrandwaarde = -3\nprioriteit = 2\n[[lagen]]\npath = "roads.gpkg"\nlayer = "roads"\n'
@@ -139,14 +137,28 @@ def test_brandlagen_cli_reads_relative_sources_and_defaults(tmp_path, monkeypatc
     )
 
 
-@pytest.mark.parametrize("product", PRODUCTS)
-def test_help_is_shared_and_does_not_start_production(product, monkeypatch, capsys):
+def _load_cli(product):
+    if product == "afwateringseenheden":
+        from afwateringseenheden import cli
+
+        return product, cli, cli.productie
+    if product in ("dem", "functioneel_landgebruik", "inwoners", "autos"):
+        from importlib import import_module
+
+        cli = import_module(f"wswo_lagen.{product}.cli")
+        return product, cli, cli.workflow if product == "dem" else cli.productie
     path = Path(__file__).parents[1] / "scripts" / f"{product}.py"
     spec = importlib.util.spec_from_file_location(product, path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
+    return path, module, module
+
+
+@pytest.mark.parametrize("product", PRODUCTS)
+def test_help_is_shared_and_does_not_start_production(product, monkeypatch, capsys):
+    path, module, workflow_module = _load_cli(product)
     main = Mock()
-    monkeypatch.setattr(module, "main", main)
+    monkeypatch.setattr(workflow_module, "main", main)
     monkeypatch.setattr("sys.argv", [str(path), "--help"])
     with pytest.raises(SystemExit) as result:
         module.cli()
@@ -179,12 +191,9 @@ def test_cli_passes_bounds_in_project_crs(product, tmp_path, monkeypatch):
     from waterlagen.settings import settings
 
     monkeypatch.setattr(settings, "crs", "EPSG:4326")
-    path = Path(__file__).parents[1] / "scripts" / f"{product}.py"
-    spec = importlib.util.spec_from_file_location(product, path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    path, module, workflow_module = _load_cli(product)
     main = Mock(return_value=tmp_path / "result")
-    monkeypatch.setattr(module, "main", main)
+    monkeypatch.setattr(workflow_module, "main", main)
     monkeypatch.setattr(
         "sys.argv",
         [str(path), "--bounds", "-1.5", "0", "2", "3", "--data-dir", str(tmp_path)],
@@ -202,17 +211,14 @@ def test_cli_passes_bounds_in_project_crs(product, tmp_path, monkeypatch):
 def test_cli_passes_polygon_file_without_replacing_it_with_bounds(
     product, tmp_path, monkeypatch
 ):
-    path = Path(__file__).parents[1] / "scripts" / f"{product}.py"
-    spec = importlib.util.spec_from_file_location(product, path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    path, module, workflow_module = _load_cli(product)
     polygon_path = tmp_path / "gebied.gpkg"
     triangle = Polygon([(110000, 515000), (111000, 515000), (110000, 516000)])
     gpd.GeoDataFrame(geometry=[triangle], crs=28992).to_file(
         polygon_path, layer="gebied"
     )
     main = Mock(return_value=tmp_path / "result")
-    monkeypatch.setattr(module, "main", main)
+    monkeypatch.setattr(workflow_module, "main", main)
     monkeypatch.setattr(
         "sys.argv",
         [
@@ -262,6 +268,9 @@ def test_runmaker_passes_selected_paths_to_each_workflow(
 ):
     import runpy
 
+    if product == "afwateringseenheden":
+        from afwateringseenheden import productie
+
     project = Path(__file__).parents[1]
     monkeypatch.syspath_prepend(str(project))
     monkeypatch.syspath_prepend(str(project / "scripts"))
@@ -290,7 +299,15 @@ def test_runmaker_passes_selected_paths_to_each_workflow(
     path = project / "scripts" / f"{product}.py"
     module = "workflow" if product == "dem" else "productie"
     workflow = Mock(return_value=output)
-    monkeypatch.setattr(f"waterlagen.{product}.{module}.main", workflow)
+    if product == "afwateringseenheden":
+        monkeypatch.setattr(productie, "main", workflow)
+    else:
+        package = (
+            "wswo_lagen"
+            if product in ("dem", "functioneel_landgebruik", "inwoners", "autos")
+            else "waterlagen"
+        )
+        monkeypatch.setattr(f"{package}.{product}.{module}.main", workflow)
     monkeypatch.setenv("WATERLAGEN_DATASTORE", "onjuist.datastore")
     monkeypatch.setattr("sys.argv", [str(path), *command[len(executable) :]])
     runpy.run_path(str(path), run_name="__main__")
@@ -361,12 +378,9 @@ def test_invalid_bounds_fail_before_io(tmp_path, monkeypatch, values):
 
 @pytest.mark.parametrize("product", PRODUCTS)
 def test_cli_accepts_alkmaar_centrum(product, tmp_path, monkeypatch):
-    path = Path(__file__).parents[1] / "scripts" / f"{product}.py"
-    spec = importlib.util.spec_from_file_location(product, path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    path, module, workflow_module = _load_cli(product)
     main = Mock(return_value=tmp_path / "result")
-    monkeypatch.setattr(module, "main", main)
+    monkeypatch.setattr(workflow_module, "main", main)
     monkeypatch.setattr(
         "sys.argv",
         [str(path), "--area", "alkmaar_centrum", "--data-dir", str(tmp_path)],
@@ -398,12 +412,11 @@ def test_invalid_arguments_do_not_start_production(arguments):
 
 @pytest.mark.parametrize("offset", [None, "0", "0.15"])
 def test_dem_cli_passes_building_offset(tmp_path, monkeypatch, offset):
-    path = Path(__file__).parents[1] / "scripts" / "dem.py"
-    spec = importlib.util.spec_from_file_location("dem", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    from wswo_lagen.dem import cli as module
+
+    path = "dem"
     main = Mock(return_value=tmp_path / "result")
-    monkeypatch.setattr(module, "main", main)
+    monkeypatch.setattr(module.workflow, "main", main)
     arguments = [str(path), "--data-dir", str(tmp_path)]
     if offset is not None:
         arguments.extend(["--building-offset-m", offset])
@@ -511,38 +524,67 @@ def test_named_polygon_is_independent_of_tile_size(name, size, count):
     assert area_name("38") == "waterschap_38"
 
 
+def _start_logging_with_cached_worker_levels(initialize, *args):
+    namespaces = ("waterlagen", "test_provider")
+    for namespace in namespaces:
+        get_logger(namespace).setLevel(logging.WARNING)
+    for namespace in namespaces:
+        assert not get_logger(f"{namespace}.worker").isEnabledFor(logging.INFO)
+    initialize(*args)
+
+
 def _worker_log(path):
     with tile_logging(path):
-        get_logger("waterlagen.test.worker").info("worker-message")
+        get_logger("waterlagen.worker").info("worker-message")
+        get_logger("test_provider.worker").info("producer-worker-record")
 
 
-def test_logging_collects_spawned_and_nested_records_and_restores_caller(tmp_path):
+def test_logging_collects_spawned_and_nested_records_and_restores_caller(
+    tmp_path, caplog
+):
+    for namespace in ("waterlagen", "test_provider"):
+        caplog.set_level(logging.WARNING, logger=namespace)
+    monitored = (get_logger("waterlagen.test"), get_logger("test_provider.test"))
+    assert not any(logger.isEnabledFor(logging.INFO) for logger in monitored)
     root = logging.getLogger()
     package = logging.getLogger("waterlagen")
     root_state = root.handlers[:], root.level
     package_state = package.handlers[:], package.level, package.propagate
-    with production_logging():
-        get_logger("waterlagen.test").info("preparation-message")
+    producer = logging.getLogger("test_provider")
+    producer_state = producer.handlers[:], producer.level, producer.propagate
+    with production_logging(namespaces=("test_provider",)):
+        assert all(logger.isEnabledFor(logging.INFO) for logger in monitored)
+        monitored[0].info("preparation-message")
         with run_log(tmp_path / "parent"):
             get_logger("waterlagen.test").info("parent-message")
             with production_logging(), run_log(tmp_path / "nested"):
                 get_logger("waterlagen.test").info("nested-message")
+                worker_logging = executor_logging()
                 with ProcessPoolExecutor(
-                    max_workers=1, mp_context=get_context("spawn"), **executor_logging()
+                    max_workers=1,
+                    mp_context=get_context("spawn"),
+                    initializer=_start_logging_with_cached_worker_levels,
+                    initargs=(
+                        worker_logging["initializer"],
+                        *worker_logging["initargs"],
+                    ),
                 ) as pool:
                     pool.submit(_worker_log, tmp_path / "tile.log").result(timeout=30)
+    assert not any(logger.isEnabledFor(logging.INFO) for logger in monitored)
     content = (tmp_path / "parent" / "productie.log").read_text()
     for message in (
         "preparation-message",
         "parent-message",
         "nested-message",
         "worker-message",
+        "producer-worker-record",
     ):
         assert content.count(message) == 1
     assert not (tmp_path / "nested" / "productie.log").exists()
     assert not (tmp_path / "tile.log").exists()
     assert (root.handlers, root.level) == root_state
     assert (package.handlers, package.level, package.propagate) == package_state
+    assert (producer.handlers, producer.level, producer.propagate) == producer_state
 
 
 @pytest.mark.parametrize(
@@ -565,12 +607,11 @@ def test_logging_collects_spawned_and_nested_records_and_restores_caller(tmp_pat
     ],
 )
 def test_afwateringseenheden_dem_resampling_cli(tmp_path, monkeypatch, capsys, method):
-    path = Path(__file__).parents[1] / "scripts" / "afwateringseenheden.py"
-    spec = importlib.util.spec_from_file_location("dem_resampling_cli", path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    from afwateringseenheden import cli as module
+
+    path = "afwateringseenheden"
     main = Mock(return_value=tmp_path / "result")
-    monkeypatch.setattr(module, "main", main)
+    monkeypatch.setattr(module.productie, "main", main)
     arguments = [str(path), "--data-dir", str(tmp_path)]
     if method is not None:
         arguments.extend(["--dem-resampling", method])
@@ -600,12 +641,9 @@ def test_afwateringseenheden_dem_resampling_cli(tmp_path, monkeypatch, capsys, m
 
 @pytest.mark.parametrize("product", PRODUCTS)
 def test_cli_passes_multiple_authorities_as_one_area(product, tmp_path, monkeypatch):
-    path = Path(__file__).parents[1] / "scripts" / f"{product}.py"
-    spec = importlib.util.spec_from_file_location(product, path)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    path, module, workflow_module = _load_cli(product)
     main = Mock(return_value=tmp_path / "result")
-    monkeypatch.setattr(module, "main", main)
+    monkeypatch.setattr(workflow_module, "main", main)
     monkeypatch.setattr(
         "sys.argv",
         [str(path), "--waterbeheercode", "13,12,12", "--data-dir", str(tmp_path)],

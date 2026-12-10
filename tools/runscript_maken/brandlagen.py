@@ -5,17 +5,18 @@ from __future__ import annotations
 import json
 import tempfile
 import tomllib
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
-from collections.abc import Callable, Sequence
 
-from waterlagen._crs import read_layer_crs_info
-from waterlagen.afwateringseenheden.config import (
+from afwateringseenheden.config import (
     Brandlaag,
     BrandlagenConfig,
     read_brandlagen_config,
 )
+
+from waterlagen._crs import read_layer_crs_info
 from waterlagen.datastore import DataStore
 
 from .window import add_help

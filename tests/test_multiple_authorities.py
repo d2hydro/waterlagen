@@ -104,7 +104,7 @@ def test_complete_tiles_cover_both_authorities_and_the_small_sliver(authority_ar
 def test_cbs_selection_keeps_addresses_in_a_small_boundary_hole(
     authority_areas, tmp_path, monkeypatch
 ):
-    from waterlagen import _cbs_production as cbs
+    from wswo_lagen import _cbs_production as cbs
 
     store, _, _ = authority_areas
     area = areas.resolve_area("12,13", store, SourcePreparation(offline=True))

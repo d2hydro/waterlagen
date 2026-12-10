@@ -85,7 +85,18 @@ window.fetch=async(url,init)=>{
  return {ok:true,json:async()=>result};
 };
 window.eval(fs.readFileSync(path.join(directory,'d3.min.js'),'utf8'));
-const checks=`
+const checks=process.argv.includes('--product-only') ? `
+ assert.equal(root.hidden,false);
+ assert.equal(q('#rm-layers').children.length,data.layers.length);
+ for (const [key] of data.layers) {
+   toggleOptions(key);
+   assert.equal(optionPanels.get(key).hidden,false);
+ }
+ assert.equal(Boolean(q('#rm-ahn-result')),data.layers.some(([key])=>key==='dem'));
+ assert.equal(Boolean(q('#rm-open-upstream')),data.layers.some(([key])=>key==='afwateringseenheden'));
+ collectValues();
+ window.result='Geslaagd: productomgeving opent alleen eigen productopties';
+` : `
  const assert=window.assert;
  const settle=()=>new Promise(resolve=>setTimeout(resolve,0));
  assert.equal(root.hidden,false);

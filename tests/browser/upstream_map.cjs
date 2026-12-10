@@ -72,10 +72,6 @@ async function testMapImagesDuringZoom() {
         width = 400;
         height = 300;
         map = { lines: [] };
-        export function showReviews(points) {
-          analysisArea = {groups: new Map(), appliedInlets: [], reviewPoints: points, inputsKnown: true};
-          renderResultPanel();
-        }
         export { drawUnits, drawWaterLines, view, watchAnalysis, zoom };
       `,
       { context },
@@ -83,21 +79,7 @@ async function testMapImagesDuringZoom() {
     await upstream.link(() => icons);
     await upstream.evaluate();
     const { drawUnits, drawWaterLines, view, zoom } = upstream.namespace;
-    upstream.namespace.showReviews([
-      {kind: "Inlaat", code: "254B", reason: "Geen passend kunstwerk gevonden."},
-      {kind: "Uitlaat", code: "Test", reason: "Tegenstrijdige klassen."},
-    ]);
-    const review = get("result-inlet-review");
-    assert.equal(review.querySelector("summary").textContent, "Niet toegepaste inlaten (1)");
-    review.querySelector("summary").click();
-    assert.equal(review.open, true);
-    assert.equal(review.querySelector("strong").textContent, "254B");
-    assert.equal(review.querySelector("small").textContent, "Geen passend kunstwerk gevonden.");
-    assert.equal(get("result-other-review").hidden, false);
-    upstream.namespace.showReviews([]);
-    assert.equal(review.open, false);
-    assert.equal(review.querySelector("summary").textContent, "Niet toegepaste inlaten (0)");
-    assert.equal(get("result-other-review").hidden, true);
+    assert.equal(get("result-panel"), null, "Resultaatinspectie hoort bij QGIS");
 
     const viewport = () => {
       const dx = 200 / view.scale, dy = 150 / view.scale;

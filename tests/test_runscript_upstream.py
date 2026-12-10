@@ -14,15 +14,14 @@ from urllib.request import urlopen
 import geopandas as gpd
 import pytest
 import test_afwateringseenheden_upstream
+from afwateringseenheden.upstream import analyze
+from afwateringseenheden.upstream_classes import assess
+from afwateringseenheden.upstream_network import CompletedRun
+from afwateringseenheden.upstream_scenario import read_scenario
 from shapely.geometry import LineString, Point, Polygon, box
 from test_runscript_browser import app, server_module
 
 from waterlagen._geopandas import read_file
-from waterlagen.afwateringseenheden.upstream import analyze
-from waterlagen.afwateringseenheden.upstream_classes import assess
-from waterlagen.afwateringseenheden.upstream_network import CompletedRun
-from waterlagen.afwateringseenheden.upstream_scenario import read_scenario
-
 
 completed_run = test_afwateringseenheden_upstream.completed_run
 
@@ -216,11 +215,14 @@ def test_scenario_resultaat_opent_zonder_hydamo(completed_run, tmp_path):
         check=False,
     )
     assert cli.returncode == 0, cli.stdout + cli.stderr
-    result = reopened.dispatch("upstream-scenario-open", {})["result"]
-    assert read_file(Path(result["path"]), layer="waterlopen").segment_id.tolist() == [
-        60
-    ]
-    assert result["areas"]
+    dialogs.allow_overwrite = True
+    assert "scenario" in reopened.dispatch("upstream-scenario-open", {})
+    assert read_file(
+        dialogs.scenario_source / "afvoergebied.gpkg", layer="waterlopen"
+    ).segment_id.tolist() == [60]
+    assert _segments(
+        reopened.dispatch("upstream-selection", {"active": active})["lines"]
+    ) == {60}
 
 
 def test_uitgelichte_route_stopt_op_eigen_doelcel(completed_run, tmp_path):
@@ -494,7 +496,10 @@ def test_analyseconsole_toont_en_bewaart_uitvoer(tmp_path):
     assert log.read_text(encoding="utf-8") == process.stdout
 
 
-def test_afvoergebied_wordt_op_de_kaart_geopend(completed_run, tmp_path, monkeypatch):
+@pytest.mark.parametrize("qgis_project", [False, True])
+def test_analyse_toont_voortgang_fout_log_en_qgis_uitvoer(
+    completed_run, tmp_path, monkeypatch, qgis_project
+):
     dialogs = _Dialogs()
     dialogs.run = completed_run
     dialogs.destination = tmp_path / "afvoer.bat"
@@ -518,7 +523,13 @@ def test_afvoergebied_wordt_op_de_kaart_geopend(completed_run, tmp_path, monkeyp
             output, process, output.with_name("analyse.log")
         ),
     )
-    saved = kaart("scenario-save", name="Afvoer", root=str(tmp_path), start=True)
+    saved = kaart(
+        "scenario-save",
+        name="Afvoer",
+        root=str(tmp_path),
+        start=True,
+        qgis_project=qgis_project,
+    )
     directory = Path(saved["output_directory"])
     (directory / "analyse.log").write_text(
         "Analyse gestopt: synthetische fout\n", encoding="utf-8"
@@ -541,6 +552,7 @@ def test_afvoergebied_wordt_op_de_kaart_geopend(completed_run, tmp_path, monkeyp
     assert kaart("analysis-status", **job) == {
         "state": "failed",
         "error": "Analyse gestopt: synthetische fout",
+        "log": str(directory / "analyse.log"),
     }
 
     dialogs.source = analyze(
@@ -551,18 +563,15 @@ def test_afvoergebied_wordt_op_de_kaart_geopend(completed_run, tmp_path, monkeyp
     process.poll.return_value = 0
     data = json.loads(json.dumps(kaart("analysis-status", **job), allow_nan=False))
     assert data.pop("state") == "complete"
-    opened = json.loads(json.dumps(kaart("analysis-open"), allow_nan=False))
-    assert opened == data
-    assert opened["canEdit"] is True
-    assert data["path"] == str(dialogs.source)
-    assert len(data["areas"]) == 1
-    assert data["areas"][0]["properties"]["doel_id"] == goal
-    assert data["goals"][0]["properties"] == {"doel_id": goal, "naam": "Doel"}
-    assert data["classes"] == [] and data["inputsKnown"]
-    area = read_file(dialogs.source, layer="afvoergebied")
-    assert data["bounds"] == area.total_bounds.tolist()
-    assert data["areas"][0]["geometry"]["type"] == "MultiPolygon"
+    if qgis_project:
+        assert data.pop("qgisCreated") is False
+        dialogs.source.with_suffix(".qgz").write_bytes(b"QGIS-project")
+        assert kaart("analysis-status", **job)["qgisCreated"] is True
+    assert data == {"path": str(dialogs.source), "log": str(directory / "analyse.log")}
     assert kaart("selection")["goals"][0][0]["properties"]["doel_id"] == goal
+    # Completion does not read result geometry: an opaque result file is enough.
+    dialogs.source.write_bytes(b"Resultaatinspectie vindt in QGIS plaats")
+    assert kaart("analysis-status", **job)["state"] == "complete"
 
 
 def test_resultaat_gebruikt_opgeslagen_doelen_en_inlaten(
@@ -585,15 +594,9 @@ def test_resultaat_gebruikt_opgeslagen_doelen_en_inlaten(
         crs="EPSG:28992",
     ).to_file(classes, layer="kunstwerkclassificaties")
     dialogs.source = analyze(completed_run, goals, classes, tmp_path / "resultaat.gpkg")
-    data = application.dispatch("upstream-analysis-open", {})
-    assert [g["properties"]["naam"] for g in data["goals"]] == ["Doel A", "Doel B"]
-    used, skipped = data["classes"]
-    assert used["properties"]["koppelstatus"] == "gekoppeld"
-    assert used["geometry"]["coordinates"] == [9.5, 2.5]
-    assert skipped["properties"]["koppelstatus"] == "te beoordelen"
-    assert skipped["properties"]["passages"] == "[]"
-    assert application.dispatch("upstream-selection", {})["goals"] == []
-
+    assert application.dispatch(
+        "upstream-scenario-edit", {"path": str(dialogs.source)}
+    ) == {"loaded": True}
     processed = tmp_path / "resultaten"
     legacy_root = processed / "bovenstrooms-afvoergebied" / "test" / "basis"
     legacy_root.mkdir(parents=True)
@@ -605,10 +608,6 @@ def test_resultaat_gebruikt_opgeslagen_doelen_en_inlaten(
     with pytest.raises(ValueError, match="mapnaam"):
         application.dispatch("upstream-scenario-preview", {"name": "../andere-map"})
 
-    assert data["canEdit"]
-    assert application.dispatch("upstream-scenario-edit", {"path": data["path"]}) == {
-        "loaded": True
-    }
     settings = {"name": "114GMW open", "root": str(legacy_root)}
     first = application.dispatch("upstream-scenario-save", settings)
     directory = Path(first["output_directory"])
@@ -648,11 +647,11 @@ def test_resultaat_gebruikt_opgeslagen_doelen_en_inlaten(
         directory / "inlaten-en-doorlaten.gpkg",
         directory / "afvoergebied.gpkg",
     )
-    reopened = application.dispatch("upstream-analysis-open", {})
-    assert reopened["title"] == "114GMW open · uitvoering 1"
-    assert reopened["scenario"] == {**settings, "edition": "1"}
     dialogs.scenario_source = directory
-    assert reloaded_app.dispatch("upstream-scenario-open", {}) == {"result": reopened}
+    dialogs.allow_overwrite = True
+    assert reloaded_app.dispatch("upstream-scenario-open", {}) == {
+        "scenario": {**settings, "edition": "1"}
+    }
     assert dialogs.scenario_fallback == scenario_root
     assert (directory / "afvoergebied.gpkg").is_file()
 
@@ -666,8 +665,14 @@ def test_resultaat_gebruikt_opgeslagen_doelen_en_inlaten(
         json.dumps(legacy_info), encoding="utf-8"
     )
     dialogs.scenario_source = legacy_edition.parent
-    legacy_result = reloaded_app.dispatch("upstream-scenario-open", {})["result"]
-    assert legacy_result["scenario"] == {
+    with pytest.raises(ValueError, match="inlaten-en-doorlaten.gpkg ontbreekt"):
+        reloaded_app.dispatch("upstream-scenario-open", {})
+    copy2(
+        directory / "inlaten-en-doorlaten.gpkg",
+        legacy_edition / "inlaten-en-doorlaten.gpkg",
+    )
+    legacy_result = reloaded_app.dispatch("upstream-scenario-open", {})["scenario"]
+    assert legacy_result == {
         "name": "Oude indeling",
         "root": str(legacy_root),
         "edition": "001",
@@ -677,17 +682,8 @@ def test_resultaat_gebruikt_opgeslagen_doelen_en_inlaten(
     )
     assert Path(legacy_preview["path"]) == legacy_root / "oude-indeling-2"
 
-    # A standalone area has no record of the inputs used.
-    dialogs.source = tmp_path / "oud.gpkg"
-    gpd.GeoDataFrame(geometry=[box(0, 0, 1, 1)], crs="EPSG:28992").to_file(
-        dialogs.source, layer="afvoergebied"
-    )
-    old = application.dispatch("upstream-analysis-open", {})
-    assert len(old["areas"]) == 1
-    assert not old["inputsKnown"] and old["classes"] == [] and old["goals"] == []
 
-
-def test_resultaat_toont_toegepaste_inlaten_en_bewerken_herstelt_de_invoer(
+def test_voltooid_scenario_herstelt_alle_classificaties_als_invoer(
     completed_run, tmp_path
 ):
     dialogs = _Dialogs()
@@ -743,29 +739,7 @@ def test_resultaat_toont_toegepaste_inlaten_en_bewerken_herstelt_de_invoer(
     assert read_file(result, layer="afvoergebied").kunstwerkcode.tolist() == ["S1"]
 
     dialogs.scenario_source = directory
-    saved = application.dispatch("upstream-scenario-open", {})["result"]
-    assert len(saved["classes"]) == 1
-    assert saved["classes"][0]["properties"]["kunstwerkcode"] == "S1"
-    assessments = read_file(
-        directory / "inlaten-en-doorlaten.gpkg", layer="kunstwerkclassificaties"
-    )
-    reason = assessments.loc[
-        assessments.kunstwerkcode.eq("onbekend"), "bronmelding"
-    ].item()
-    assert reason
-    assert [row for row in saved["reviewPoints"] if row["kind"] == "Inlaat"] == [
-        {"code": "onbekend", "reason": reason, "kind": "Inlaat"}
-    ]
-    standalone = tmp_path / "los.gpkg"
-    copy2(result, standalone)
-    dialogs.source = standalone
-    detached = application.dispatch("upstream-analysis-open", {})
-    assert detached["reviewPoints"] is None
-    assert detached["classes"] == saved["classes"]
-
-    assert application.dispatch("upstream-scenario-edit", {"path": str(result)}) == {
-        "loaded": True
-    }
+    assert "scenario" in application.dispatch("upstream-scenario-open", {})
     selected = application.dispatch("upstream-selection", {})
     assert sorted(
         point["properties"]["classificatie"] for point in selected["classes"]
@@ -1124,15 +1098,26 @@ def test_alle_stuwen_berekenen_bewaart_iedere_stuw_als_eigen_doel(
     assert "bijdragen" not in set(gpd.list_layers(output).name)
 
     dialogs.scenario_source = directory
-    opened = application.dispatch("upstream-scenario-open", {})["result"]
-    assert opened["allWeirs"] is True
-    assert opened["areas"] == []
-    selected = application.dispatch(
-        "upstream-analysis-goal",
-        {"path": str(output), "doel_id": areas.doel_id.iloc[0]},
+    dialogs.allow_overwrite = True
+    opened = application.dispatch("upstream-scenario-open", {})["scenario"]
+    assert "allWeirs" not in opened
+    assert set(application.upstream_map.goals) == set(areas.doel_id.astype(str))
+    ids = list(application.upstream_map.goals)
+    application.dispatch("upstream-goal-remove", {"doel_id": ids[0]})
+    application.dispatch(
+        "upstream-goal-rename", {"doel_id": ids[1], "naam": "Bewerkte stuw"}
     )
-    assert len(selected["areas"]) == 1
-    assert selected["areas"][0]["properties"]["doel_id"] == areas.doel_id.iloc[0]
+    again = application.dispatch("upstream-scenario-save", {})
+    assert not read_scenario(Path(again["output_directory"]))["alle_stuwen"]
+    saved_goals = read_file(
+        Path(again["output_directory"]) / "doelen.gpkg", layer="doelen"
+    )
+    assert set(saved_goals.doel_id.astype(str)) == {ids[1]}
+    assert saved_goals.naam.unique().tolist() == ["Bewerkte stuw"]
+    arguments = shlex.split(again["command"])
+    assert arguments[arguments.index("--waterdoelen") + 1] == str(
+        Path(again["output_directory"]) / "doelen.gpkg"
+    )
 
 
 def test_afwateringseenheden_tonen_vlakken_en_grenzen_in_kaartuitsnede(
@@ -1225,7 +1210,7 @@ def test_runmaker_link_opent_analysekaart(tmp_path):
             assert b'id="choose-run"' in page
             assert b'id="show-units" type="checkbox">' in page
             assert b'id="calculate-weirs">Alle stuwen berekenen' in page
-            assert b'id="result-weir" aria-label="Kies een stuw" hidden' in page
+            assert b'id="result-panel"' not in page
             assert b'id="analysis-actions"' in page
             assert b'id="class-options"' in page
             assert b"Bestand beheren" not in page and b"Alle locaties" not in page
@@ -1241,7 +1226,7 @@ def test_runmaker_link_opent_analysekaart(tmp_path):
             assert b'id="open-scenario"' in page.split(b"</header>", 1)[0]
             assert b"Berekend afvoergebied" not in page
             assert b'id="result-variant"' not in page
-            assert b'id="close-result"' in page
+            assert b'id="close-result"' not in page
             assert b'class="legend-stuw"' in page
             assert b'class="legend-gemaal"' in page
             assert b"Aanvoerkaart openen" not in page

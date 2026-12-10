@@ -32,7 +32,9 @@ Onder **Opslag ? Landgebruikarchief** kun je bestaande landgebruikruns aanwijzen
 
 ## Productiemappen
 
-Elke productie heeft een eigen map: `processed_data/<product>/<gebied>/<run-id>/`. Bekijk `run.json` voor de status en instellingen en `productie.log` voor het verloop. Gebruik een nieuwe runnaam bij gewijzigde invoer, softwareversie of rekeninstellingen. Bewaar de tussenbestanden om te kunnen hervatten.
+Elke productie heeft een eigen map `processed_data/<product>/<gebied>/<run-id>/`. Bekijk `run.json` voor de status, instellingen en geïnstalleerde versies van de producent en de brondata-package. Bekijk `productie.log` voor het verloop. Gebruik een nieuwe runnaam bij gewijzigde invoer, softwareversie of rekeninstellingen. Bewaar de tussenbestanden om te kunnen hervatten.
+
+Bij automatisch geselecteerde [AHN-invoer](../bronlagen/ahn.md) staan onder `source_provenance.ahn` de gebruikte kaartbladen met generatie, publicatiegegevens en lokale bronbestanden. De download-URL komt uit de geraadpleegde catalogus. Bij expliciet opgegeven lokale bronbestanden is de herkomst onbekend. Bij een DEM-run verwijst `landuse_dependency.path` naar de gebruikte landgebruikrun, ook als deze automatisch is aangemaakt.
 
 ## Openbare brandbronnen
 

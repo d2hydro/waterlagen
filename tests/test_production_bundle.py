@@ -58,7 +58,7 @@ def test_bundle_is_standalone_and_contains_only_public_inputs(
     real_run = subprocess.run
     repository = tmp_path / "private-checkout"
     for path in [
-        "pyproject.toml",
+        "packages/waterlagen/pyproject.toml",
         "pixi.toml",
         "LICENSE",
         "envs/pixi.toml.in",
@@ -125,11 +125,9 @@ def test_bundle_is_standalone_and_contains_only_public_inputs(
         }
         # The installed Runmaker needs the analysis view and its imports.
         assert {
-            "tools/runscript_maken/_qgis_project_writer.py",
+            "tools/runscript_maken/waterlagen_run_script.py",
             "tools/runscript_maken/analysis_console.py",
-            "tools/runscript_maken/qgis_project.py",
             "tools/runscript_maken/upstream_cli.py",
-            "tools/runscript_maken/upstream_files.py",
             "tools/runscript_maken/upstream_map.py",
             "tools/runscript_maken/web/classification_options.js",
             "tools/runscript_maken/web/file_icon.js",
@@ -188,7 +186,7 @@ def test_bundle_is_standalone_and_contains_only_public_inputs(
     result = real_run(
         [sys.executable, *task[1:], "--help"],
         cwd=unpacked,
-        env={**os.environ, "PYTHONPATH": str(REPOSITORY / "src")},
+        env={**os.environ, "PYTHONPATH": str(REPOSITORY / "packages/waterlagen/src")},
         capture_output=True,
         text=True,
         check=False,

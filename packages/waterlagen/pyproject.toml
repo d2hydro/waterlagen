@@ -1,0 +1,99 @@
+[build-system]
+requires = ["hatchling", "hatch-vcs"]
+build-backend = "hatchling.build"
+
+[project]
+name = "waterlagen"
+description = "Waterlagen: rasters en features downloaden en bewerken voor toepassing in waterbeheer"
+readme = "README.md"
+keywords = ["hydrologie", "waterbeheer", "PDOK", "BAG", "BGT", "AHN"]
+authors = [
+    { name = "Daniel Tollenaar", email = "daniel@d2hydro.nl" },
+    { name = "Neeltje Goorden" }
+]
+license = { text = "MIT" }
+
+urls = { "Source" = "https://github.com/d2hydro/waterlagen", "Documentation" = "https://d2hydro.github.io/waterlagen/" }
+
+requires-python = ">=3.11"
+dependencies = [
+    "gdal",
+    "geopandas",
+    "pydantic",
+    "pydantic-settings",
+    "python-dotenv",
+    "rasterio",
+    "pyogrio",
+    "pyproj",
+    "pyarrow",
+    "numpy",
+    "requests",
+    "shapely",
+    "affine",
+    "tqdm"
+]
+dynamic = ["version"]
+
+[project.optional-dependencies]
+tests = ["pytest"]
+
+[tool.hatch.version]
+source = "vcs"
+tag-pattern = '^(?:waterlagen-v|v)?(?P<version>\d{4}\.\d{1,2}\.\d+(?:(?:a|b|rc)\d+)?(?:\.post\d+)?(?:\.dev\d+)?)$'
+
+[tool.hatch.version.raw-options]
+version_scheme = "no-guess-dev"
+root = "../.."
+git_describe_command = "git describe --dirty --tags --long --match [0-9]* --match v[0-9]* --match waterlagen-v[0-9]*"
+
+[tool.hatch.build]
+only-include = [
+  "src/waterlagen/__init__.py",
+  "src/waterlagen/_cli.py",
+  "src/waterlagen/_crs.py",
+  "src/waterlagen/_downloads.py",
+  "src/waterlagen/_filesystem.py",
+  "src/waterlagen/_geopackage.py",
+  "src/waterlagen/_geopandas.py",
+  "src/waterlagen/_geoparquet.py",
+  "src/waterlagen/_http.py",
+  "src/waterlagen/_overpass.py",
+  "src/waterlagen/_production.py",
+  "src/waterlagen/_run_lock.py",
+  "src/waterlagen/_run_logging.py",
+  "src/waterlagen/_sources.py",
+  "src/waterlagen/_styles.py",
+  "src/waterlagen/administratieve_gebieden",
+  "src/waterlagen/ahn",
+  "src/waterlagen/areas.py",
+  "src/waterlagen/bag",
+  "src/waterlagen/bgt",
+  "src/waterlagen/brp",
+  "src/waterlagen/cbs",
+  "src/waterlagen/datastore.py",
+  "src/waterlagen/dijkringen",
+  "src/waterlagen/hydamo",
+  "src/waterlagen/liwo.py",
+  "src/waterlagen/logger.py",
+  "src/waterlagen/osm_drinkwater",
+  "src/waterlagen/osm_waterlopen.py",
+  "src/waterlagen/raster",
+  "src/waterlagen/rijkswateren",
+  "src/waterlagen/settings.py",
+  "src/waterlagen/styles/hwh_waterschapsgrenzenimso_geopackage_IMWA — waterschap.qml",
+  "src/waterlagen/styles/tiles.qml",
+  "src/waterlagen/top10nl",
+  "src/waterlagen/waterketen_damo",
+  "src/waterlagen_paths.py",
+  "src/waterlagen_run_script.py",
+]
+
+[tool.hatch.build.targets.wheel]
+sources = ["src"]
+dev-mode-dirs = ["src"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"CITATION.cff" = "waterlagen/CITATION.cff"
+
+[tool.hatch.build.targets.sdist.force-include]
+"CITATION.cff" = "CITATION.cff"

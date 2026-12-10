@@ -9,6 +9,8 @@ from threading import Lock
 from typing import TYPE_CHECKING, cast
 
 from waterlagen._filesystem import replace_file
+from waterlagen.ahn.dekking import AHNVersion
+from waterlagen.ahn.dekkingsrapport import CoverageReport, read_report, save_report
 from waterlagen.areas import (
     area_file_layers,
     area_from_bounds,
@@ -16,8 +18,6 @@ from waterlagen.areas import (
     parse_authority_codes,
 )
 from waterlagen.datastore import DataStore
-from waterlagen.ahn.dekking import AHNVersion
-from waterlagen.ahn.dekkingsrapport import CoverageReport, read_report, save_report
 from waterlagen.settings import settings
 
 from .ahn_preview import CoveragePreview, summary
@@ -33,6 +33,7 @@ from .waterlagen import (
     _start_code_update,
     _validate,
     _window_commands,
+    available_layers,
 )
 from .waterlagen_options import EXTRA_OPTIONS, OptionValue, validate_option_path
 from .waterlagen_runfile import read_runfile
@@ -166,7 +167,7 @@ class RunApplication:
             )
         return {
             **self.boundaries,
-            "layers": list(LAYERS.items()),
+            "layers": list(available_layers().items()),
             "project": str(self.project),
             "crs": str(settings.crs),
             "run_id": datetime.now().strftime("proef-%Y%m%d-%H%M%S"),
@@ -212,6 +213,10 @@ class RunApplication:
 
     def dispatch(self, action: str, values: dict) -> dict:
         if action.startswith("upstream-"):
+            if "afwateringseenheden" not in available_layers():
+                raise ValueError(
+                    "Afwateringseenheden is niet geïnstalleerd in deze productieomgeving."
+                )
             from .upstream_map import UpstreamMap
 
             with self._upstream_lock:
@@ -303,6 +308,16 @@ class RunApplication:
             return {
                 "path": str(path),
                 "started": process is not None,
+                "logs": [
+                    str(
+                        options.results_directory
+                        / layer
+                        / _scope(options.area_arguments)
+                        / options.run_id
+                        / "productie.log"
+                    )
+                    for layer in options.layers
+                ],
                 "ahn_coverage_report": str(options.ahn_coverage_report)
                 if options.ahn_coverage_report
                 else "",
@@ -356,7 +371,7 @@ class RunApplication:
                 "feature": save_polygon(coordinates, path),
             }
         if action == "classification_summary":
-            from waterlagen.afwateringseenheden.classificatiebron import (
+            from afwateringseenheden.classificatiebron import (
                 lees_classificaties,
             )
 
@@ -402,7 +417,7 @@ class RunApplication:
             try:
                 checked = validate_option_path(option, path)
                 if option.flag == "inlaten-doorlaten":
-                    from waterlagen.afwateringseenheden.classificatiebron import (
+                    from afwateringseenheden.classificatiebron import (
                         puntlagen,
                     )
 

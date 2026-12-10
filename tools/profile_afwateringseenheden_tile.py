@@ -20,14 +20,14 @@ from pathlib import Path
 import numpy as np
 import psutil
 import rasterio
+from afwateringseenheden import pcraster as pc
+from afwateringseenheden import raster as ra
+from afwateringseenheden import tiles
 from rasterio.enums import Resampling
 from rasterio.windows import from_bounds
 from shapely.geometry import box
 
 from waterlagen import datastore
-from waterlagen.afwateringseenheden import pcraster as pc
-from waterlagen.afwateringseenheden import raster as ra
-from waterlagen.afwateringseenheden import tiles
 from waterlagen.raster.grid import RasterGrid
 
 BOUNDS = (168000.0, 358000.0, 182000.0, 372000.0)

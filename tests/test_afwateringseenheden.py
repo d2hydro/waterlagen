@@ -1,4 +1,4 @@
-from waterlagen.afwateringseenheden import require_pcraster
+from afwateringseenheden import require_pcraster
 
 
 def test_afwateringseenheden_package_imports_without_pcraster():

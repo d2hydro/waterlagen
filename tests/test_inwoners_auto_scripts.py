@@ -4,17 +4,17 @@ import geopandas as gpd
 import pytest
 from shapely.geometry import Point, box
 
-from waterlagen import _cbs_production as production
+from wswo_lagen import _cbs_production as production
 from waterlagen.areas import ProductionArea
 from waterlagen.datastore import DataStore
 
 
 @pytest.mark.parametrize("dataset", ["inwoners", "autos"])
 def test_production_prepares_and_reuses_shared_sources(dataset, tmp_path, monkeypatch):
-    import waterlagen.autos
-    import waterlagen.inwoners
-    from waterlagen.autos import productie as autos
-    from waterlagen.inwoners import productie as inwoners
+    import wswo_lagen.autos
+    import wswo_lagen.inwoners
+    from wswo_lagen.autos import productie as autos
+    from wswo_lagen.inwoners import productie as inwoners
 
     store = DataStore(data_dir=tmp_path, _env_file=None)
     area = ProductionArea("nederland", box(0, 0, 10, 10), "EPSG:28992")
@@ -64,8 +64,8 @@ def test_production_prepares_and_reuses_shared_sources(dataset, tmp_path, monkey
         return SimpleNamespace(target_path=kwargs["target_path"])
 
     monkeypatch.setattr(production, "bouw_vbo_buurt", prepare)
-    monkeypatch.setattr(waterlagen.autos, "bouw_autos", build)
-    monkeypatch.setattr(waterlagen.inwoners, "bouw_inwoners", build)
+    monkeypatch.setattr(wswo_lagen.autos, "bouw_autos", build)
+    monkeypatch.setattr(wswo_lagen.inwoners, "bouw_inwoners", build)
     workflow = autos.main if dataset == "autos" else inwoners.main
     result = workflow(store, area=area, run_id="first")
     assert (

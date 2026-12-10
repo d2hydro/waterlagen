@@ -1,0 +1,49 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "wswo-lagen"
+version = "0.1.0"
+description = "WSWO-basislagen produceren met gedeelde brondata"
+readme = "README.md"
+authors = [
+  { name = "Daniel Tollenaar" },
+  { name = "Neeltje Goorden" },
+  { name = "Olivier Hoes" },
+]
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+dependencies = [
+  "waterlagen",
+  "affine",
+  "geopandas",
+  "numpy",
+  "pandas",
+  "pyogrio",
+  "pyproj",
+  "rasterio",
+  "shapely",
+  "tqdm",
+]
+
+[project.urls]
+Source = "https://github.com/d2hydro/waterlagen"
+Documentation = "https://d2hydro.github.io/waterlagen/"
+
+[project.scripts]
+functioneel_landgebruik = "wswo_lagen_entry:functioneel_landgebruik"
+dem = "wswo_lagen_entry:dem"
+inwoners = "wswo_lagen_entry:inwoners"
+autos = "wswo_lagen_entry:autos"
+
+[tool.hatch.build.targets.wheel]
+sources = ["src"]
+only-include = ["src/wswo_lagen", "src/wswo_lagen_entry.py"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"CITATION.cff" = "wswo_lagen/CITATION.cff"
+
+[tool.hatch.build.targets.sdist.force-include]
+"CITATION.cff" = "CITATION.cff"

@@ -7,12 +7,12 @@ import pandas as pd
 import pyarrow.parquet as pq
 from shapely.geometry import Point, box
 
-from waterlagen.inwoners import (
+from wswo_lagen.inwoners import (
     INWONERS_LAYER,
     bereken_inwoners_per_vbo,
     bouw_inwoners,
 )
-from waterlagen.vbo_buurt import BAG_VBO_LAYER, CBS_BUURT_OUTPUT_LAYER
+from wswo_lagen.vbo_buurt import BAG_VBO_LAYER, CBS_BUURT_OUTPUT_LAYER
 
 
 def _bag_vbo() -> gpd.GeoDataFrame:
@@ -60,7 +60,7 @@ def _write_sources(tmp_path: Path) -> tuple[Path, Path]:
 
 
 def test_bereken_inwoners_per_vbo_keeps_two_methods_and_missing_cbs_values(caplog):
-    caplog.set_level(logging.WARNING, logger="waterlagen.inwoners.build")
+    caplog.set_level(logging.WARNING, logger="wswo_lagen.inwoners.build")
 
     result, missing_count, unchecked_buurt_count = bereken_inwoners_per_vbo(
         _bag_vbo(),
@@ -101,7 +101,7 @@ def test_bereken_inwoners_per_vbo_keeps_two_methods_and_missing_cbs_values(caplo
 def test_bereken_inwoners_per_vbo_keeps_zero_denominator_as_missing(caplog):
     cbs_buurten = _cbs_buurten().drop(columns="geometry")
     cbs_buurten.loc[1, "aantal_huishoudens"] = 0
-    caplog.set_level(logging.WARNING, logger="waterlagen.inwoners.build")
+    caplog.set_level(logging.WARNING, logger="wswo_lagen.inwoners.build")
 
     result, missing_count, _ = bereken_inwoners_per_vbo(_bag_vbo(), cbs_buurten)
 

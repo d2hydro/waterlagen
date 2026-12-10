@@ -3,10 +3,9 @@
 import geopandas as gpd
 import pyogrio
 import pytest
+from afwateringseenheden import brandlagen_overzicht as module
+from afwateringseenheden.sources import WatersysteemSources
 from shapely.geometry import LineString, box
-
-from waterlagen.afwateringseenheden import brandlagen_overzicht as module
-from waterlagen.afwateringseenheden.sources import WatersysteemSources
 
 
 def test_overview_preserves_sources_and_removes_stale_layers(tmp_path, monkeypatch):

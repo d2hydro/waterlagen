@@ -10,8 +10,8 @@ Start een [DEM-productie voor een gebied](productie.md#dem). Voor een eigen work
 
 ??? info "DEM-tegels berekenen · `bouw_dem_tiles`"
 
-    ::: waterlagen.dem.bouw_dem_tiles
+    ::: wswo_lagen.dem.bouw_dem_tiles
 
 ??? info "Gebouwhoogten berekenen · `calculate_building_elevations`"
 
-    ::: waterlagen.dem.gebouwen.calculate_building_elevations
+    ::: wswo_lagen.dem.gebouwen.calculate_building_elevations

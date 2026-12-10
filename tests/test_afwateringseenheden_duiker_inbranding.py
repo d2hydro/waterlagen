@@ -6,17 +6,17 @@ import geopandas as gpd
 import numpy as np
 import pytest
 import rasterio
-from shapely.geometry import box
-from test_afwateringseenheden_waternet import cell, grid, line, optional, sources
-
-from waterlagen.afwateringseenheden import prepare_watersysteem_rasters
-from waterlagen.afwateringseenheden._duiker_inbranding import (
+from afwateringseenheden import prepare_watersysteem_rasters
+from afwateringseenheden._duiker_inbranding import (
     TRACE_FILENAME,
     _read_burn_counts,
 )
-from waterlagen.afwateringseenheden._signaalnetwerk import read_used_network
-from waterlagen.afwateringseenheden.config import Brandlaag, BrandlagenConfig
-from waterlagen.afwateringseenheden.waternet import prepare_waternet
+from afwateringseenheden._signaalnetwerk import read_used_network
+from afwateringseenheden.config import Brandlaag, BrandlagenConfig
+from afwateringseenheden.waternet import prepare_waternet
+from shapely.geometry import box
+from test_afwateringseenheden_waternet import cell, grid, line, optional, sources
+
 from waterlagen.settings import settings
 
 

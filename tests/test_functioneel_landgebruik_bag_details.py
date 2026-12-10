@@ -3,7 +3,7 @@ import pytest
 from geopandas.testing import assert_geodataframe_equal
 from shapely.geometry import Point, box
 
-from waterlagen.functioneel_landgebruik.bronnen_voorbereiden import prepare_bag
+from wswo_lagen.functioneel_landgebruik.bronnen_voorbereiden import prepare_bag
 
 
 @pytest.mark.parametrize("empty", [False, True])

@@ -6,9 +6,9 @@ import pytest
 from shapely.geometry import Point
 
 from waterlagen._run_logging import production_logging, run_log
-from waterlagen.functioneel_landgebruik import parallel
-from waterlagen.functioneel_landgebruik.bronnen_voorbereiden import _assign_source_codes
-from waterlagen.functioneel_landgebruik.landgebruik_berekenen import (
+from wswo_lagen.functioneel_landgebruik import parallel
+from wswo_lagen.functioneel_landgebruik.bronnen_voorbereiden import _assign_source_codes
+from wswo_lagen.functioneel_landgebruik.landgebruik_berekenen import (
     FunctioneelLandgebruikLayers,
     FunctioneelLandgebruikSources,
 )
@@ -17,9 +17,10 @@ from waterlagen.raster.config import RasterOutputConfig
 
 @pytest.mark.parametrize("fails", [False, True])
 def test_worker_logs_details_to_file_and_restores_logger(
-    tmp_path, monkeypatch, capsys, fails
+    tmp_path, monkeypatch, capsys, caplog, fails
 ):
     def build(**kwargs):
+        assert parallel.logger.isEnabledFor(logging.INFO)
         data = gpd.GeoDataFrame(
             {"type": ["bouwland", "bouwland", "fruitteelt"]},
             geometry=[Point(0, 0)] * 3,
@@ -44,7 +45,9 @@ def test_worker_logs_details_to_file_and_restores_logger(
         layers=FunctioneelLandgebruikLayers(),
         output_config=RasterOutputConfig(),
     )
-    logger = logging.getLogger("waterlagen")
+    caplog.set_level(logging.WARNING, logger="wswo_lagen")
+    logger = logging.getLogger("wswo_lagen")
+    assert not parallel.logger.isEnabledFor(logging.INFO)
     original = (logger.handlers[:], logger.level, logger.propagate)
     if fails:
         with pytest.raises(ValueError, match="testfout"):
@@ -52,6 +55,7 @@ def test_worker_logs_details_to_file_and_restores_logger(
     else:
         assert parallel._build_tile_worker(job) == job.target_path
     assert (logger.handlers, logger.level, logger.propagate) == original
+    assert not parallel.logger.isEnabledFor(logging.INFO)
     console = capsys.readouterr()
     assert "CSV-indeling" not in console.err + console.out
     log = (tmp_path / "workflow.log").read_text(encoding="utf-8")
@@ -90,7 +94,7 @@ def test_worker_creates_tile_directory_with_central_logging(
         layers=FunctioneelLandgebruikLayers(),
         output_config=RasterOutputConfig(),
     )
-    with production_logging(), run_log(tmp_path / "run"):
+    with production_logging(namespaces=("wswo_lagen",)), run_log(tmp_path / "run"):
         assert not target.parent.exists()
         if fails:
             with pytest.raises(ValueError, match="testfout"):

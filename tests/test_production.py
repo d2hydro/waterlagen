@@ -2,6 +2,7 @@
 
 import json
 import re
+from importlib.metadata import version
 
 import pytest
 
@@ -53,8 +54,31 @@ def test_timestamp_scope_and_metadata(tmp_path):
     assert metadata["status"] == "complete"
     assert metadata["parameters"] == {"year": 2025}
     assert metadata["software_version"]
+    installed = {"name": "waterlagen", "version": version("waterlagen")}
+    assert metadata["packages"] == {"producer": installed, "source_data": installed}
     assert metadata["inputs"] == {"optional": None}
     assert not (run.path / ".run.lock").exists()
+
+
+def test_distinct_source_package_version_is_checked_on_reuse(tmp_path, monkeypatch):
+    packages = {"waterlagen": "1.2", "wswo-lagen": "3.4"}
+    monkeypatch.setattr(_production, "version", packages.__getitem__)
+    options = dict(run_id="test", parameters={}, producer="wswo-lagen")
+    with production_run(tmp_path, "dem", "gebied", **options) as run:
+        pass
+    manifest = run.path / "run.json"
+    original = manifest.read_bytes()
+    assert json.loads(original)["packages"] == {
+        "producer": {"name": "wswo-lagen", "version": "3.4"},
+        "source_data": {"name": "waterlagen", "version": "1.2"},
+    }
+    packages["waterlagen"] = "1.3"
+    with (
+        pytest.raises(ValueError, match="andere instellingen, software"),
+        production_run(tmp_path, "dem", "gebied", overwrite=True, **options),
+    ):
+        pytest.fail("Changed source package accepted")
+    assert manifest.read_bytes() == original
 
 
 @pytest.mark.parametrize(
@@ -163,7 +187,13 @@ def test_changed_inputs_stop_before_output_reuse(tmp_path):
     with production_run(
         tmp_path, "autos", "nederland", run_id="test", parameters={}
     ) as run:
-        run.record_inputs({"source": source})
+        run.record_inputs({"source": source}, local_sources=("source",))
+    metadata = json.loads((run.path / "run.json").read_text(encoding="utf-8"))
+    assert metadata["source_provenance"]["source"] == {
+        "kind": "local",
+        "origin": "unknown",
+        "path": str(source.resolve()),
+    }
     source.write_bytes(b"changed source")
     with (
         pytest.raises(ValueError, match="andere bronbestanden"),

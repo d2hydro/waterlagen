@@ -1,0 +1,220 @@
+"""Directed upstream selection for a completed drainage production."""
+
+import json
+import math
+from collections import defaultdict, deque
+from functools import cached_property
+from pathlib import Path
+
+import geopandas as gpd
+import rasterio
+from shapely import get_coordinates, get_point
+from shapely.geometry import LineString, Point
+from shapely.ops import substring
+
+from waterlagen._geopandas import read_file
+
+from .raster import DEM_FILENAME, has_target_cells
+
+
+class DrainageNetwork:
+    """Reconstruct incoming and outgoing ends using the production's actual nodes."""
+
+    def __init__(
+        self, segments: gpd.GeoDataFrame, connections: gpd.GeoDataFrame
+    ) -> None:
+        self.segments = segments.set_index(
+            "segment_id", drop=False, verify_integrity=True
+        )
+        self.raster_ids = dict(zip(segments.segment_id, segments.index, strict=True))
+        self.connections = connections
+        if (
+            not segments.crs
+            or connections.crs != segments.crs
+            or not segments.crs.is_projected
+        ):
+            raise ValueError(
+                "Netwerk en verbindingen vereisen hetzelfde geprojecteerde CRS."
+            )
+        self.crs = segments.crs
+        self.parents: dict[int, set[int]] = defaultdict(set)
+        self.passages_at_end: dict[
+            tuple[float, float, int], frozenset[tuple[int, int]]
+        ] = {}
+        self.incoming_at_end: dict[tuple[float, float, int], frozenset[int]] = {}
+        self.divide_ends: set[tuple[float, float, int]] = set()
+        starts = get_coordinates(get_point(segments.geometry, 0)).tolist()
+        ends = get_coordinates(get_point(segments.geometry, -1)).tolist()
+        endpoints = dict(
+            zip(segments.segment_id, zip(starts, ends, strict=True), strict=True)
+        )
+        by_node: dict[tuple[float, float], list[tuple[int, int]]] = defaultdict(list)
+        for x, y, a, b in zip(
+            connections.geometry.x,
+            connections.geometry.y,
+            connections.van_segment,
+            connections.naar_segment,
+            strict=True,
+        ):
+            by_node[x, y].append((a, b))
+        # Separate disconnected groups at the same XY (e.g. culvert cuts).
+        for xy, pairs in by_node.items():
+            groups: list[set[int]] = []
+            for a, b in pairs:
+                group = {int(a), int(b)}
+                for other in groups.copy():
+                    if group & other:
+                        group.update(other)
+                        groups.remove(other)
+                groups.append(group)
+            for group in groups:
+                incoming, outgoing = [], []
+                for identifier in group:
+                    start, end = endpoints[identifier]
+                    distance_start = math.dist(start, xy)
+                    distance_end = math.dist(end, xy)
+                    if distance_end <= distance_start:
+                        incoming.append(identifier)
+                    if distance_start <= distance_end:
+                        outgoing.append(identifier)
+                passages = frozenset(
+                    (a, b) for a in incoming for b in outgoing if a != b
+                )
+                for a, b in passages:
+                    self.parents[b].add(a)
+                incoming_here = frozenset(incoming)
+                for segment in group:
+                    end = (*xy, segment)
+                    self.incoming_at_end[end] = incoming_here
+                    self.passages_at_end[end] = passages
+                    if not incoming and len(outgoing) >= 2:
+                        self.divide_ends.add((*xy, segment))
+
+    def select(
+        self, targets: list[int], blocked: set[tuple[int, int]]
+    ) -> dict[int, int | None]:
+        """Map every reachable segment to a next step toward a target."""
+        if not targets or any(i not in self.segments.index for i in targets):
+            raise ValueError("Kies een geldig doelsegment uit deze run.")
+        next_step: dict[int, int | None] = dict.fromkeys(targets)
+        pending = deque(targets)
+        while pending:
+            downstream = pending.popleft()
+            for upstream in sorted(self.parents.get(downstream, ())):
+                if upstream not in next_step and (upstream, downstream) not in blocked:
+                    next_step[upstream] = downstream
+                    pending.append(upstream)
+        return next_step
+
+    def lines(self, selected: dict, limits: dict[int, Point]) -> gpd.GeoDataFrame:
+        lines = self.segments.loc[
+            list(selected), ["segment_id", "bron_id", "geometry"]
+        ].copy()
+        for identifier, cell in limits.items():
+            line = lines.at[identifier, "geometry"]
+            part = substring(line, 0, line.project(cell))
+            if part.geom_type == "Point":
+                part = LineString([part.coords[0], part.coords[0]])
+            lines.at[identifier, "geometry"] = part
+        return lines
+
+
+class CompletedRun:
+    """Read the vector network and raster catalogue belonging to one production."""
+
+    def __init__(self, path: Path, *, allow_running: bool = False) -> None:
+        self.path = path.resolve()
+        if path.is_file() and path.suffix.lower() == ".gpkg":
+            raise ValueError(
+                "Je hebt een GeoPackage gekozen. Kies hier de runmap met run.json. "
+                "Een bestand met inlaten en doorlaten open je bij ‘Inlaten en doorlaten’."
+            )
+        metadata_path = path / "run.json"
+        if not metadata_path.is_file():
+            raise ValueError(
+                "run.json ontbreekt in de runmap. Gebruik de volledige afwateringseenhedenrun."
+            )
+        self.metadata = json.loads(metadata_path.read_text(encoding="utf-8-sig"))
+        if self.metadata.get("dataset") != "afwateringseenheden":
+            raise ValueError("Kies een voltooide afwateringseenhedenrun.")
+        status = self.metadata.get("status")
+        if status == "failed":
+            raise ValueError(
+                "Deze run is mislukt. Hervat de productie voordat je de run opent."
+            )
+        if status == "running" and not allow_running:
+            raise ValueError(
+                "Status van deze run: bezig. Open de run zodra de productie is voltooid."
+            )
+        if status not in {"complete", "running"}:
+            raise ValueError("Kies een voltooide afwateringseenhedenrun.")
+        self.identity = "|".join(
+            self.metadata.get(k, "") for k in ("scope", "run_id", "created")
+        )
+        gpkg = path / "watersysteem.gpkg"
+        if not gpkg.is_file():
+            raise ValueError(f"Het watersysteem ontbreekt: {gpkg}")
+        try:
+            segments = read_file(
+                gpkg,
+                layer="hydroobject_segment",
+                fid_as_index=True,
+                columns=["segment_id", "bron_id", "afwateringsdoel"],
+            )
+            connections = read_file(gpkg, layer="hydroobject_verbinding")
+        except (OSError, RuntimeError) as error:
+            raise ValueError(
+                f"Kan het watersysteem niet lezen: {gpkg}. {error}"
+            ) from error
+        self.network = DrainageNetwork(segments, connections)
+        self.units_path = path / "afwateringseenheden.gpkg"
+        if not self.units_path.is_file():
+            raise ValueError(f"Ontbreekt: {self.units_path}")
+        self.tile_dir = path / "berekening" / "tegels"
+        self.tiles = read_file(self.tile_dir / "tiles.gpkg", layer="tiles").set_index(
+            "tile_id"
+        )
+        recorded = self.metadata.get("tegels_zonder_doelcellen")
+        skipped = set(recorded or [])
+        for tile in self.tiles.index:
+            if tile in skipped:
+                continue
+            folder = self.tile_dir / str(tile)
+            segment, ldd, units = (
+                folder / name
+                for name in ("hydroobject_segment.tif", "ldd.tif", "subcatchments.tif")
+            )
+            if (
+                recorded is None
+                and segment.is_file()
+                and not ldd.is_file()
+                and not units.is_file()
+            ):
+                dem = folder / DEM_FILENAME
+                try:
+                    empty = not has_target_cells(
+                        segment, dem if dem.is_file() else None
+                    )
+                except (OSError, rasterio.errors.RasterioError, ValueError) as error:
+                    raise ValueError(
+                        f"Kan niet controleren of tegel {tile} doelcellen heeft: {error}"
+                    ) from error
+                if empty:
+                    skipped.add(tile)
+                    continue
+            for raster in (segment, ldd, units):
+                if not raster.is_file():
+                    raise ValueError(f"Ontbrekend tegelraster: {raster}")
+        self.tiles = self.tiles.drop(index=list(skipped))
+        if self.tiles.empty or self.tiles.crs != self.network.crs:
+            raise ValueError("Ongeldige tegeldekking of afwijkend CRS.")
+        self.resolution = float(self.metadata["parameters"]["resolution_m"])
+        self.tolerance = math.sqrt(2) * self.resolution
+        self.coverage = self.tiles.geometry.union_all()
+
+    @cached_property
+    def structure_references(self):
+        """Load the available structure layers on first use."""
+        from .upstream_source_check import load_structure_references
+
+        return load_structure_references(self)

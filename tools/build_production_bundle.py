@@ -44,9 +44,6 @@ RUNSCRIPT_FILES = (
     "tools/runscript_maken/map_tiles.py",
     "tools/runscript_maken/native_dialogs.py",
     "tools/runscript_maken/upstream_cli.py",
-    "tools/runscript_maken/qgis_project.py",
-    "tools/runscript_maken/_qgis_project_writer.py",
-    "tools/runscript_maken/upstream_files.py",
     "tools/runscript_maken/upstream_map.py",
     "tools/runscript_maken/web/app.js",
     "tools/runscript_maken/web/classification_options.js",
@@ -62,6 +59,7 @@ RUNSCRIPT_FILES = (
     "tools/runscript_maken/web/index.html",
     "tools/runscript_maken/web/style.css",
     "tools/runscript_maken.py",
+    "tools/runscript_maken/waterlagen_run_script.py",
     "run-maken.bat",
     "tools/runscript_maken/__init__.py",
     "tools/runscript_maken/script.py",
@@ -80,7 +78,9 @@ RUNMAKER_EXE = "tools/runscript_maken/desktop/Waterlagen.Runmaker.exe"
 
 def release_version(tag: str, repository: Path) -> str:
     """Use the same tag pattern as hatch-vcs, rejecting paths and shell input."""
-    project = tomllib.loads((repository / "pyproject.toml").read_text("utf-8"))
+    project = tomllib.loads(
+        (repository / "packages/waterlagen/pyproject.toml").read_text("utf-8")
+    )
     pattern = project["tool"]["hatch"]["version"]["tag-pattern"]
     match = re.fullmatch(pattern, tag)
     if match is None:

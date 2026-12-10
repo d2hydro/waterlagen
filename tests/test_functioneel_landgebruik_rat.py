@@ -10,8 +10,8 @@ import rasterio
 from osgeo import gdal
 from rasterio.transform import from_origin
 
-from waterlagen.functioneel_landgebruik.landgebruikstabel import load_landuse_table
-from waterlagen.functioneel_landgebruik.legenda import (
+from wswo_lagen.functioneel_landgebruik.landgebruikstabel import load_landuse_table
+from wswo_lagen.functioneel_landgebruik.legenda import (
     build_colormap,
     create_landuse_cog,
     write_qgis_style,
@@ -115,7 +115,7 @@ def test_national_cog_rat_survives_reopen_and_copy(tmp_path):
 
 
 def test_dual_rat_upgrade_repair_and_failed_publication(tmp_path, monkeypatch):
-    from waterlagen.functioneel_landgebruik import legenda
+    from wswo_lagen.functioneel_landgebruik import legenda
     from waterlagen.raster.vrt import validate_raster_attribute_table
 
     source = tmp_path / "source.tif"
@@ -163,7 +163,7 @@ def test_dual_rat_upgrade_repair_and_failed_publication(tmp_path, monkeypatch):
 
 
 def test_existing_cog_gets_new_labels_without_changing_pixels(tmp_path):
-    from waterlagen.functioneel_landgebruik import legenda
+    from wswo_lagen.functioneel_landgebruik import legenda
     from waterlagen.raster.vrt import validate_raster_attribute_table
 
     source = tmp_path / "tile.tif"
@@ -206,7 +206,7 @@ def test_existing_cog_gets_new_labels_without_changing_pixels(tmp_path):
 
 
 def test_dual_rat_requires_supported_gdal(tmp_path, monkeypatch):
-    from waterlagen.functioneel_landgebruik import legenda
+    from wswo_lagen.functioneel_landgebruik import legenda
 
     monkeypatch.setattr(legenda.gdal, "VersionInfo", lambda: "3110000")
     with pytest.raises(RuntimeError, match="GDAL >= 3.12"):

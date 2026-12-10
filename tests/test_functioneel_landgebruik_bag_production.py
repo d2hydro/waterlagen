@@ -8,12 +8,12 @@ from geopandas.testing import assert_geodataframe_equal
 from rasterio.transform import from_origin
 from shapely.geometry import Point, box
 
-from waterlagen.functioneel_landgebruik.bag_panden_en_verblijfsobjecten import (
+from wswo_lagen.functioneel_landgebruik.bag_panden_en_verblijfsobjecten import (
     read_bag_source_data,
 )
-from waterlagen.functioneel_landgebruik.bronnen_voorbereiden import prepare_bag
-from waterlagen.functioneel_landgebruik.landgebruikstabel import load_landuse_table
-from waterlagen.functioneel_landgebruik.rasteriseren import rasterize_features
+from wswo_lagen.functioneel_landgebruik.bronnen_voorbereiden import prepare_bag
+from wswo_lagen.functioneel_landgebruik.landgebruikstabel import load_landuse_table
+from wswo_lagen.functioneel_landgebruik.rasteriseren import rasterize_features
 
 
 @pytest.mark.parametrize(
@@ -54,7 +54,7 @@ def test_production_matches_control_and_masks_unresolved_panden(
     script = runpy.run_path(
         str(
             Path(__file__).parents[1]
-            / "src/waterlagen/functioneel_landgebruik/controle.py"
+            / "packages/wswo-lagen/src/wswo_lagen/functioneel_landgebruik/controle.py"
         )
     )
     control = script["_process_area"](source, "test", 5)

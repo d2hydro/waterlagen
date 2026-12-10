@@ -10,11 +10,11 @@ from pathlib import Path
 
 import numpy as np
 import rasterio
+from afwateringseenheden import raster as ra
+from afwateringseenheden._coverage import _source_extent, _vrt_sources
 from shapely.geometry import box
 
 from waterlagen import datastore
-from waterlagen.afwateringseenheden import raster as ra
-from waterlagen.afwateringseenheden._coverage import _source_extent, _vrt_sources
 
 BOUNDS = (168000.0, 358000.0, 182000.0, 372000.0)
 

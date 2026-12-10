@@ -9,7 +9,7 @@ Maak een kopie van de meegeleverde codetabel:
 ```python
 from pathlib import Path
 from shutil import copyfile
-from waterlagen.functioneel_landgebruik.landgebruikstabel import DEFAULT_MAPPING_CSV
+from wswo_lagen.functioneel_landgebruik.landgebruikstabel import DEFAULT_MAPPING_CSV
 
 copyfile(DEFAULT_MAPPING_CSV, Path("mijn_landgebruik.csv"))
 ```

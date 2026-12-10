@@ -24,5 +24,8 @@ jobs:
       - name: Check executable examples without network access
         run: pixi run --locked --environment docs pytest tests/test_python_examples.py
 
+      - name: Check package citations
+        run: pixi run --locked --environment docs pytest tests/test_citations.py
+
       - name: Build documentation
         run: pixi run --locked --environment docs docs-build

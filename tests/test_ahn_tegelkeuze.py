@@ -11,12 +11,14 @@ import rasterio
 from rasterio.transform import from_origin
 from shapely.geometry import box
 
+from waterlagen._production import production_run
 from waterlagen._sources import SourcePreparation
 from waterlagen.ahn import dekking, productie
 from waterlagen.ahn import download as ahn_download
+from waterlagen.ahn.provenance import AHNSelection
 from waterlagen.areas import area_from_bounds
 from waterlagen.datastore import DataStore
-from waterlagen.dem import workflow
+from wswo_lagen.dem import workflow
 
 FIELDS = {4: "url", 5: "AHN5_05M_M", 6: "dtm_05"}
 
@@ -208,6 +210,74 @@ def test_latest_offline_uses_last_publication_and_requires_chosen_local_file(
         )
 
 
+def test_run_keeps_realized_selection_after_publication_changes(tmp_path, monkeypatch):
+    store = DataStore(_env_file=(), data_dir=tmp_path)
+    ahn6, ahn5 = "AHN6_2025_M_0_0", "AHN5_M_1000_0"
+    names = {
+        dekking.Product.AHN6_KM: (ahn6,),
+        dekking.Product.AHN5_KM: (ahn5,),
+    }
+    publish_kilometers(monkeypatch, locations=("0_0", "1000_0"), names=names)
+    first = write_kilometer(store, 6, ahn6, 600)
+    second = write_kilometer(store, 5, ahn5, 500)
+
+    def prepare(run):
+        return productie.prepare_ahn(
+            store,
+            box(0, 0, 2000, 1000),
+            run.path / "ahn.vrt",
+            SourcePreparation(offline=True),
+            versions=productie.LATEST_AHN,
+            include_version_raster=True,
+            run=run,
+        )
+
+    def production(run_id, **options):
+        return production_run(
+            tmp_path, "dem", "gebied", run_id=run_id, parameters={}, **options
+        )
+
+    with production("original") as run:
+        original = prepare(run)
+    metadata_path = original.parent / "run.json"
+    original.unlink()
+    original.with_name("ahn_versie.vrt").unlink()
+    new_ahn6 = "AHN6_2026_M_1000_0"
+    names[dekking.Product.AHN6_KM] = (ahn6, new_ahn6)
+    write_kilometer(store, 6, new_ahn6, 700)
+
+    stored = json.loads(metadata_path.read_text(encoding="utf-8"))
+    selection = AHNSelection.model_validate(stored["source_provenance"]["ahn"])
+    assert {
+        (sheet.location, group.generation): (sheet.name, sheet.path)
+        for group in selection.publications
+        for sheet in group.sheets
+    } == {("0_0", 6): (ahn6, first), ("1000_0", 5): (ahn5, second)}
+    for group in selection.publications:
+        assert group.catalog_checked
+        assert group.catalog_url == group.product.url
+        for sheet in group.sheets:
+            assert (
+                sheet.catalog_download_url
+                == f"https://example.invalid/{sheet.name}.TIF"
+            )
+
+    with production("current") as run:
+        current = prepare(run)
+    with production("original", resume=True) as run:
+        prepare(run)
+    assert read_metres(original)[2000] == 5
+    assert read_metres(current)[2000] == 7
+    assert (
+        json.loads(metadata_path.read_text(encoding="utf-8"))["source_provenance"]
+        == stored["source_provenance"]
+    )
+    second.with_suffix(".tif.msk").touch()
+    with pytest.raises(ValueError, match="AHN-bronbestand gewijzigd"):
+        with production("original", overwrite=True) as run:
+            prepare(run)
+
+
 def test_latest_requires_all_sheets_before_tile_download(tmp_path, monkeypatch):
     locations = tuple(f"{i * 1000}_0" for i in range(10))
     names = {
@@ -274,10 +344,10 @@ def test_unreachable_shared_folder_uses_local_download(tmp_path, monkeypatch):
     write_index(store, 4, {"M_01": (0, 2)})
     local = write_tile(tmp_path / "lokaal" / "AHN4" / "M_01.tif", 0, [1, 2, 3, 4])
     monkeypatch.delenv("WATERLAGEN_INTERACTIVE_DOWNLOAD", raising=False)
-    paths = productie._prepare_version(
+    selection = productie._prepare_version(
         store, box(0, 0, 2, 1), SourcePreparation(offline=True), 4
     )
-    assert paths == [local]
+    assert [sheet.path for sheet in selection.sheets] == [local]
 
 
 def test_centimetre_conversion_rounds_and_rejects_overflow():

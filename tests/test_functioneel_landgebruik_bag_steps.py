@@ -9,7 +9,7 @@ from shapely.geometry import Point, box
 
 from waterlagen import _geopandas as wgpd
 from waterlagen.datastore import DataStore
-from waterlagen.functioneel_landgebruik.bronnen_voorbereiden import select_bag_panden
+from wswo_lagen.functioneel_landgebruik.bronnen_voorbereiden import select_bag_panden
 
 
 @pytest.mark.parametrize("allowed", [True, False])
@@ -42,8 +42,7 @@ def test_combined_control_preserves_sources_and_explains_exclusion(tmp_path, all
     vbo.to_file(path, layer="verblijfsobject", driver="GPKG")
     script = (
         Path(__file__).parents[1]
-        / "src"
-        / "waterlagen"
+        / "packages/wswo-lagen/src/wswo_lagen"
         / "functioneel_landgebruik"
         / "controle.py"
     )

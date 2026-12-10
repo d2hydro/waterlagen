@@ -4,11 +4,11 @@ import pytest
 from geopandas.testing import assert_geodataframe_equal
 from shapely.geometry import box
 
-from waterlagen.functioneel_landgebruik.bag_gebruiksfunctie import (
+from wswo_lagen.functioneel_landgebruik.bag_gebruiksfunctie import (
     determine_bag_functions,
 )
-from waterlagen.functioneel_landgebruik.bag_landgebruik import determine_bag_classes
-from waterlagen.functioneel_landgebruik.bag_verdiepingen import determine_bag_floors
+from wswo_lagen.functioneel_landgebruik.bag_landgebruik import determine_bag_classes
+from wswo_lagen.functioneel_landgebruik.bag_verdiepingen import determine_bag_floors
 
 
 @pytest.mark.parametrize(

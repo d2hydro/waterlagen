@@ -21,21 +21,21 @@ from pathlib import Path
 import numpy as np
 import psutil
 import rasterio
+from afwateringseenheden import (
+    _coverage,
+    tiles,
+)
+from afwateringseenheden import (
+    pcraster as pc,
+)
+from afwateringseenheden import (
+    raster as ra,
+)
 from shapely.geometry import box
 from shapely.ops import unary_union
 
 from waterlagen import _geopandas as wgpd
 from waterlagen import datastore
-from waterlagen.afwateringseenheden import (
-    _coverage,
-    tiles,
-)
-from waterlagen.afwateringseenheden import (
-    pcraster as pc,
-)
-from waterlagen.afwateringseenheden import (
-    raster as ra,
-)
 from waterlagen.raster.grid import RasterGrid
 
 
@@ -127,7 +127,9 @@ def discover(root: Path) -> None:
         },
         "production_hashes": {
             str(p): hashlib.sha256(p.read_bytes()).hexdigest()
-            for p in Path("src/waterlagen/afwateringseenheden").glob("*.py")
+            for p in Path("packages/afwateringseenheden/src/afwateringseenheden").glob(
+                "*.py"
+            )
         },
     }
     save(root / "discovery.json", info)

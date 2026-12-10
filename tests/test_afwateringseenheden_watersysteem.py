@@ -5,9 +5,7 @@ from pathlib import Path
 
 import geopandas as gpd
 import pytest
-from shapely.geometry import LineString, MultiLineString, Point, box
-
-from waterlagen.afwateringseenheden import (
+from afwateringseenheden import (
     prepare_watersysteem,
     read_hydroobjecten,
     read_puntobjecten,
@@ -17,7 +15,9 @@ from waterlagen.afwateringseenheden import (
     workflow,
     write_watersysteem,
 )
-from waterlagen.afwateringseenheden.lines import create_hydroobject_verbindingen
+from afwateringseenheden.lines import create_hydroobject_verbindingen
+from shapely.geometry import LineString, MultiLineString, Point, box
+
 from waterlagen.settings import settings
 
 CRS = settings.crs

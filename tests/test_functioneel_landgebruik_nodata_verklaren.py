@@ -11,11 +11,11 @@ from shapely.geometry import Point, box
 
 from waterlagen.raster.config import RasterOutputConfig
 
-from waterlagen.functioneel_landgebruik import (
+from wswo_lagen.functioneel_landgebruik import (
     FunctioneelLandgebruikSources,
     bouw_functioneel_landgebruik,
 )
-from waterlagen.functioneel_landgebruik.nodata_verklaren import (
+from wswo_lagen.functioneel_landgebruik.nodata_verklaren import (
     LanduseDiagnostics,
     _nodata_polygons,
     _unused_bgt,
@@ -28,8 +28,8 @@ from waterlagen.functioneel_landgebruik.nodata_verklaren import (
 def landgebied(monkeypatch):
     boundary = gpd.GeoDataFrame(geometry=[box(-10000, -10000, 10000, 10000)], crs=28992)
     monkeypatch.setattr(
-        "waterlagen.functioneel_landgebruik.nodata_verklaren.read_landsgrens",
-        lambda: boundary,
+        "wswo_lagen.functioneel_landgebruik.nodata_verklaren.read_landsgrens",
+        lambda *, path=None: boundary,
     )
     return boundary
 

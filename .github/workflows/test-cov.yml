@@ -12,7 +12,7 @@ permissions:
 jobs:
   tests:
     if: ${{ github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
@@ -38,13 +38,50 @@ jobs:
         working-directory: tests/browser
         run: npm ci --ignore-scripts --no-audit --no-fund
 
+      - name: Install and verify QGIS LTR for the offline tests
+        if: matrix.group == 'offline'
+        run: |
+          sudo install -d -m 0755 /etc/apt/keyrings
+          curl --fail --silent --show-error --location \
+            https://download.qgis.org/downloads/qgis-archive-keyring.gpg \
+            --output "$RUNNER_TEMP/qgis-archive-keyring.gpg"
+          sudo install -m 0644 "$RUNNER_TEMP/qgis-archive-keyring.gpg" \
+            /etc/apt/keyrings/qgis-archive-keyring.gpg
+          sudo tee /etc/apt/sources.list.d/qgis.sources >/dev/null <<'EOF'
+          Types: deb
+          URIs: https://qgis.org/ubuntu-ltr
+          Suites: noble
+          Architectures: amd64
+          Components: main
+          Signed-By: /etc/apt/keyrings/qgis-archive-keyring.gpg
+          EOF
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-qgis qgis-providers
+          pixi run --locked --environment afwateringseenheden python - <<'PY'
+          import os
+          import subprocess
+
+          from afwateringseenheden.qgis_project import _qgis_command
+
+          env = os.environ | {"QT_QPA_PLATFORM": "offscreen"}
+          probe = b"""
+          from qgis.core import Qgis, QgsField
+          from qgis.PyQt.QtCore import QMetaType
+
+          print(f"PyQGIS {Qgis.QGIS_VERSION}", flush=True)
+          assert QgsField("test", QMetaType.Type.QString).name() == "test"
+          """
+          subprocess.run(_qgis_command(env), env=env, input=probe, check=True, timeout=30)
+          PY
+          echo "WATERLAGEN_REQUIRE_PYQGIS=1" >> "$GITHUB_ENV"
+
       - name: Run tests with coverage
         run: |
           mkdir -p coverage-data test-results
           xvfb-run -a /usr/bin/time -v -o test-results/resources.txt \
             pixi run --environment afwateringseenheden pytest \
             -m "${{ matrix.marker }}" --strict-markers \
-            --cov=src/waterlagen --cov-report= --cov-fail-under=0 \
+            --cov --cov-report= --cov-fail-under=0 \
             --durations=30 --junitxml=test-results/pytest.xml
 
       - name: Save coverage data

@@ -32,10 +32,12 @@ def read_runfile(path: Path, project: Path) -> RunSettings:
         if words and words[0] == "--locked":
             words = words[1:]
         if words[:1] == ["--environment"]:
-            if len(words) < 3 or words[1:3] != [
-                "afwateringseenheden",
-                "afwateringseenheden",
-            ]:
+            if len(words) < 3 or not (
+                words[1:3] == ["afwateringseenheden", "afwateringseenheden"]
+                or words[1] == "wswo"
+                and words[2] in LAYERS
+                and words[2] != "afwateringseenheden"
+            ):
                 raise ValueError("Onbekende Pixi-omgeving voor deze basislaag.")
             words = words[2:]
         if not words or words[0] not in LAYERS:

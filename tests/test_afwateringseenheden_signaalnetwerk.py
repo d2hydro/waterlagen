@@ -6,10 +6,10 @@ import geopandas as gpd
 import numpy as np
 import pytest
 import rasterio
+from afwateringseenheden._signaalnetwerk import read_used_network
 from rasterio.transform import from_origin
 from shapely.geometry import LineString
 
-from waterlagen.afwateringseenheden._signaalnetwerk import read_used_network
 from waterlagen.settings import settings
 
 

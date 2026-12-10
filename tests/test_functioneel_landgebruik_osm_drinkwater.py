@@ -8,13 +8,13 @@ import pytest
 from shapely.geometry import box
 
 from waterlagen.datastore import DataStore
-from waterlagen.functioneel_landgebruik.kassen_rwzi_drinkwater import (
+from wswo_lagen.functioneel_landgebruik.kassen_rwzi_drinkwater import (
     _match_site_buildings,
 )
-from waterlagen.functioneel_landgebruik.landgebruik_berekenen import (
+from wswo_lagen.functioneel_landgebruik.landgebruik_berekenen import (
     FunctioneelLandgebruikSources,
 )
-from waterlagen.functioneel_landgebruik.osm_drinkwater import (
+from waterlagen.osm_drinkwater.download import (
     BUILDING_LAYER,
     DRINKWATER_LAYER,
     REVIEWS_PATH,
@@ -174,7 +174,7 @@ def test_missing_geometry_does_not_replace_existing_output(tmp_path):
 
 
 def test_multipolygon_hole_stays_out_of_matching():
-    from waterlagen.functioneel_landgebruik.osm_drinkwater import _polygon
+    from waterlagen.osm_drinkwater.download import _polygon
 
     outer = [
         {"lon": x, "lat": y}

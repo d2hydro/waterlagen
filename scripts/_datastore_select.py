@@ -1,15 +1,3 @@
-"""Selecteer het datastorebestand vóór het laden van productiemodules."""
+"""Selecteer het datastorebestand voordat productiemodules worden geladen."""
 
-import argparse
-import os
-from pathlib import Path
-
-
-def select_datastore() -> None:
-    parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
-    parser.add_argument("--datastore", type=Path)
-    options, _ = parser.parse_known_args()
-    if options.datastore is not None:
-        if not options.datastore.is_file():
-            parser.error(f"Datastorebestand ontbreekt: {options.datastore}")
-        os.environ["WATERLAGEN_DATASTORE"] = str(options.datastore.resolve())
+from waterlagen_paths import select_datastore as select_datastore

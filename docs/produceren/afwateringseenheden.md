@@ -8,6 +8,22 @@ editorial_status: ai
 
 Kies **Afwateringseenheden** in de [Run Maker](index.md). De standaardbronnen worden automatisch opgehaald. Wilt u aanvullende lagen inbranden? Zie [extra brandlagen](#test-met-eigen-gebied-en-brandlagen).
 
+## Uitvoeren met de zelfstandige installatie
+
+Installeer beide wheels (`waterlagen` en `afwateringseenheden`) in een omgeving
+met GDAL en PCRaster uit conda-forge. Gebruik een bestaand `.datastore`-profiel
+om dezelfde broncache en resultaatmappen te gebruiken.
+
+```text
+afwateringseenheden --datastore .datastore --area waterschap_38 --run-id eerste-run
+bovenstrooms --bestaande-run "data/processed_data/afwateringseenheden/waterschap_38/eerste-run" --waterdoelen alle-stuwen
+```
+
+Vervang het pad bij `--bestaande-run` als het profiel een andere resultaatmap
+gebruikt. Een voltooide basisrun met het volledige netwerk en de tegelrasters
+kan direct worden geopend voor analyse. Zie de [Python-API](../reference/afwateringseenheden.md)
+voor productie en analyse vanuit Python.
+
 <span id="uitvoer-en-hervatten"></span>
 <span id="controle-in-qgis"></span>
 <span id="brandlagen-controleren-in-qgis"></span>
@@ -36,17 +52,15 @@ Kies **Vorige run openen** om de laatste run opnieuw te gebruiken, of kies **And
 2. Kies een bestaand doel op de kaart of in de lijst. Waterlopen die naar dat doel kunnen afwateren lichten geel op. Klik op een waterloop om één route uit te lichten.
 3. Controleer boven **Analyse starten…** hoeveel doelen, inlaten en doorlaten worden toegepast. Kies **Analyse starten…** of **Runscript opslaan…**. Geef het scenario een naam. Onder de naam staat de uitvoermap. Met het mapicoon kiest u een andere locatie. Bij het starten opent een venster met het Pixi-commando. De voortgangsbalk in het venster en de Runmaker toont de berekende doelen en de verstreken tijd. Na de eerste doelen verschijnt ook een schatting van de resterende tijd. De uitvoer staat ook in `analyse.log`.
 
-Gebruik **Alle stuwen berekenen…** bij **Afwateringsdoelen kiezen** voor één afvoergebied per gekoppelde HyDAMO-stuw. In het startvenster ziet u welke stuwen geen bruikbare aanvoertak of rastercellen hebben. De analyse gebruikt de ingestelde inlaten, doorlaten en uitlaten. Waar mogelijk gebruikt ze binnen dezelfde berekening eerder samengevoegde bovenstroomse deelgebieden opnieuw. Kies na afloop een stuw om het gebied op de kaart te zien.
+Gebruik **Alle stuwen berekenen…** bij **Afwateringsdoelen kiezen** voor één afvoergebied per gekoppelde HyDAMO-stuw. In het startvenster ziet u welke stuwen geen bruikbare aanvoertak of rastercellen hebben. De analyse gebruikt de ingestelde inlaten, doorlaten en uitlaten. Waar mogelijk gebruikt ze binnen dezelfde berekening eerder samengevoegde bovenstroomse deelgebieden opnieuw. Open na afloop het resultaat in QGIS.
 
 De Runmaker bewaart een scenario standaard onder `<basisrun>/bovenstrooms/<scenario>/`. Daar staan `run.bat`, `doelen.gpkg`, eventueel `inlaten-en-doorlaten.gpkg`, `controle.gpkg` en na de berekening `analyse.log` en `afvoergebied.gpkg`. De kaartlaag `overgeslagen_stuwen` in het controlebestand toont de locatie en reden per overgeslagen stuw. Via **Runscript opslaan…** bereidt u een uitvoering voor die u later met `run.bat` kunt starten. Het script bevat de volledige paden naar de invoer en uitvoer. Zodra het resultaat bestaat, vraagt een volgende uitvoering om een nieuwe uitvoermap. Bij een herberekening maakt de Runmaker een map ernaast, bijvoorbeeld `alle-stuwen-2`.
 
-Kies rechtsboven **Scenario openen…** en selecteer de map met het gewenste scenario. Bij oudere scenario’s kunt u ook de genummerde uitvoeringsmap selecteren. Als er nog geen resultaat is, opent de Runmaker de opgeslagen doelen en classificaties. Onder **Extra kaartlagen** kiest u bijdragende waterlopen en deelvlakken. Bij een berekende uitvoering opent de resultaatkaart. Kies daar **Scenario bewerken** om de opgeslagen invoer aan te passen. Geef bij het opslaan of starten een andere naam op om een apart scenario te maken.
+Kies rechtsboven **Scenario openen…** en selecteer de map met het gewenste scenario. Bij oudere scenario’s kunt u ook de genummerde uitvoeringsmap selecteren. De Runmaker opent de opgeslagen doelen en alle classificaties, ook na een berekening. Onder **Extra kaartlagen** kiest u bijdragende waterlopen en deelvlakken. Pas de invoer op de kaart aan; bekijk de berekende gebieden in QGIS. Geef bij het opslaan of starten een andere naam op om een apart scenario te maken. Ook na een berekening voor alle stuwen blijft de heropende doelenselectie vast en bewerkbaar. **Alle stuwen berekenen…** selecteert de stuwen opnieuw uit de basisrun.
 
-U kunt de basiskaart, opgeslagen koppelingen en scenarioresultaten ook openen als het oorspronkelijke HyDAMO-bestand ontbreekt. Dit bestand is nodig om kunstwerken als doel te kiezen, alle stuwen te berekenen of inlaten en doorlaten te wijzigen.
+U kunt de basiskaart en opgeslagen koppelingen ook openen als het oorspronkelijke HyDAMO-bestand ontbreekt. Dit bestand is nodig om kunstwerken als doel te kiezen, alle stuwen te berekenen of inlaten en doorlaten te wijzigen.
 
-Na de berekening opent de resultaatkaart. Bij meerdere doelen toont **Alle doelen** de gebieden samen. Doelpunt en gebiedsrand hebben dezelfde kleur. Kies een doel om in te zoomen en de andere gebieden te vervagen.
-
-Toegepaste inlaten hebben een blauwe markering op de kaart. Klap **Niet toegepaste inlaten** uit voor de code en de reden per punt. Doorlaten en uitlaten met een koppelprobleem staan apart onder **Door- en uitlaten ter controle**. Sluit het resultaat met **×** om terug te keren naar de analyse-instellingen.
+Na de berekening toont de Runmaker het resultaatpad en `analyse.log`. Open `afvoergebied.gpkg` of het aangemaakte QGIS-project om de gebieden te beoordelen.
 
 Als er geen taak actief is, opent een klik op een nieuwe locatie een kaartje met acties. Na het eerste doel of de eerste inlaat of doorlaat kunt u direct meer locaties van hetzelfde soort aanklikken. Klik opnieuw op **Kiezen op kaart** of druk op **Esc** om te stoppen met toevoegen.
 

@@ -2,6 +2,7 @@
 
 import importlib.util
 import os
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -13,18 +14,11 @@ from zipfile import ZipFile
 
 import geopandas as gpd
 import pytest
+from afwateringseenheden import qgis_project
+from afwateringseenheden.classificatiebron import lees_classificaties
 from shapely.geometry import LineString, Point, box
 
 from waterlagen._geopandas import read_file
-from waterlagen.afwateringseenheden.classificatiebron import lees_classificaties
-
-REPOSITORY = Path(__file__).resolve().parents[1]
-spec = importlib.util.spec_from_file_location(
-    "qgis_project_for_tests", REPOSITORY / "tools/runscript_maken/qgis_project.py"
-)
-assert spec is not None and spec.loader is not None
-qgis_project = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(qgis_project)
 
 
 def _write(path: Path, name: str, geometry: list, **columns: list) -> None:
@@ -41,7 +35,9 @@ def test_qgis_timeout_stopt_ook_het_kindproces(tmp_path, monkeypatch):
     monkeypatch.setattr(qgis_project, "_windows_launcher", lambda: launcher)
     monkeypatch.setattr(qgis_project, "_QGIS_TIMEOUT_SECONDS", 1)
     writer = b"""
+import importlib.util
 import os
+import shutil
 from pathlib import Path
 from time import sleep
 
@@ -62,18 +58,79 @@ with (project.parent / "writer-started").open("w"):
     assert not list(tmp_path.glob("*.qgz"))
 
 
+def _record_writer_coverage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Voeg de meting van de externe PyQGIS-interpreter toe aan pytest-cov."""
+    if importlib.util.find_spec("coverage") is None:
+        return
+    import coverage
+
+    active = coverage.Coverage.current()
+    if active is None:
+        return
+
+    writer = Path(qgis_project.__file__).with_name("_qgis_project_writer.py").resolve()
+    library = tmp_path / "trace-library"
+    # De QGIS-interpreter kan een andere Python-versie hebben dan pytest.
+    shutil.copytree(
+        Path(coverage.__file__).parent,
+        library / "coverage",
+        ignore=shutil.ignore_patterns("__pycache__", "*.pyd", "*.so"),
+    )
+    trace_file = tmp_path / ".coverage.qgis"
+    root = Path(__file__).resolve().parents[1]
+    launch = qgis_project._run_qgis
+
+    def trace(
+        command: str | list[str], env: dict[str, str], directory: Path, script: bytes
+    ) -> None:
+        wrapper = f"""
+import sys
+sys.path.insert(0, {str(library)!r})
+from coverage import Coverage
+coverage = Coverage(
+    data_file={str(trace_file)!r},
+    config_file=False,
+    include=[{str(writer)!r}],
+    timid=True,
+    branch={active.config.branch!r},
+)
+coverage.start()
+try:
+    exec(compile({script!r}, {str(writer)!r}, "exec"), {{"__name__": "__main__"}})
+finally:
+    coverage.stop()
+    coverage.save()
+"""
+        launch(command, env, directory, wrapper.encode("utf-8"))
+        qgis_data = coverage.CoverageData(trace_file)
+        qgis_data.read()
+        assert qgis_data.lines(str(writer)), "De QGIS-schrijver is niet gemeten"
+        active.get_data().update(
+            qgis_data, map_path=lambda name: os.path.relpath(name, root)
+        )
+
+    monkeypatch.setattr(qgis_project, "_run_qgis", trace)
+
+
 @pytest.mark.parametrize("multiple_source_layers", [False, True])
 def test_qgis_project_contains_only_linked_structures_and_quiet_basemaps(
     tmp_path, monkeypatch, multiple_source_layers
 ):
     env = os.environ.copy()
+    require_qgis = os.environ.get("WATERLAGEN_REQUIRE_PYQGIS") == "1"
     try:
         command = qgis_project._qgis_command(env)
     except RuntimeError as error:
+        if require_qgis:
+            pytest.fail(str(error))
         pytest.skip(str(error))
     pyqgis = subprocess.run(
         command,
-        input=b"from qgis.core import Qgis, QgsApplication\nfrom qgis.PyQt.QtCore import QMetaType\n",
+        input=(
+            b"from qgis.core import QgsApplication, QgsField\n"
+            b"from qgis.PyQt.QtCore import QMetaType\n"
+            b"QgsField('test', QMetaType.Type.QString)\n"
+        ),
         env=env,
         cwd=tmp_path,
         capture_output=True,
@@ -81,6 +138,8 @@ def test_qgis_project_contains_only_linked_structures_and_quiet_basemaps(
         timeout=15,
     )
     if pyqgis.returncode:
+        if require_qgis:
+            pytest.fail(pyqgis.stderr.decode("utf-8", errors="replace"))
         pytest.skip("Geen bruikbare lokale PyQGIS-installatie.")
 
     start = Point(175_000, 410_000)
@@ -197,6 +256,7 @@ def test_qgis_project_contains_only_linked_structures_and_quiet_basemaps(
         [start],
         classificatie=["Inlaat"],
     )
+    _record_writer_coverage(tmp_path, monkeypatch)
     project = qgis_project.create_qgis_project(source)
     model = scenario / "modelwaterlopen.gpkg"
     structures = read_file(model, layer="kunstwerken").set_index("bron_id")

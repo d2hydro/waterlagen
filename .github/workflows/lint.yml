@@ -21,10 +21,10 @@ jobs:
           cache: true
 
       - name: Ruff lint
-        run: pixi run --locked ruff check src scripts tools tests
+        run: pixi run --locked ruff check packages scripts tools tests
 
       - name: Ruff format
-        run: pixi run --locked ruff format --check src scripts tools tests
+        run: pixi run --locked ruff format --check packages scripts tools tests
 
       - name: Mypy
         run: pixi run --locked mypy

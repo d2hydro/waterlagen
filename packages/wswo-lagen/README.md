@@ -1,0 +1,22 @@
+# WSWO-basislagen
+
+Produceer functioneel landgebruik, HydroDEM, inwoners en personenauto’s met gedeelde brondata uit `waterlagen`. De CLI’s zijn `functioneel_landgebruik`, `dem`, `inwoners` en `autos`. Gebruik een GIS-omgeving met GDAL of de geteste WSWO-productiezip.
+
+Zie de [productiehandleiding](https://d2hydro.github.io/waterlagen/produceren/) voor installatie, datastoreprofielen en voorbeelden.
+
+Ontwikkeld door D2Hydro en Hoes Wateradvies.
+Ontwikkeld voor de Landelijke Voorziening Overstromingsinformatie (LVO) en Hoogheemraadschap Hollands Noorderkwartier.
+
+De software wordt aangeboden onder de MIT-licentie. Rechten, credits en beheer worden vastgelegd in [#131](https://github.com/d2hydro/waterlagen/issues/131).
+
+<!-- citation:start -->
+## Citeren
+
+Citeer de gebruikte release. Het jaar is het releasejaar; de voorbeelden hieronder gebruiken 2026 en leggen geen publicatiedatum vast.
+
+Kort: (LVO, 2026).
+
+Volledig: Landelijke Voorziening Overstromingsinformatie (2026). *wswo-lagen* (versie 0.1.0) [Software]. [Release 0.1.0](https://github.com/d2hydro/waterlagen/releases/tag/wswo-lagen-v0.1.0).
+
+De machineleesbare gegevens staan in `CITATION.cff` bij deze package. Neem voor een andere gebruikte release de bijbehorende versie en het releasejaar over.
+<!-- citation:end -->

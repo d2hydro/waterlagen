@@ -7,16 +7,16 @@ import numpy as np
 import pytest
 import rasterio
 from affine import Affine
-from rasterio.transform import from_origin
-from shapely.geometry import box
-
-from waterlagen.afwateringseenheden import (
+from afwateringseenheden import (
     AfwateringseenhedenTileResult,
     SubcatchmentResult,
     WatersysteemRasters,
     calculate_afwateringseenheden_tiles,
 )
-from waterlagen.afwateringseenheden import tiles as tiles_module
+from afwateringseenheden import tiles as tiles_module
+from rasterio.transform import from_origin
+from shapely.geometry import box
+
 from waterlagen.raster.tiles import Tile
 from waterlagen.settings import settings
 

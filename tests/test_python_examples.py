@@ -64,7 +64,7 @@ DOWNLOADS = {
     ],
     "osm_drinkwater": [
         Call(
-            "waterlagen.functioneel_landgebruik.osm_drinkwater",
+            "waterlagen.osm_drinkwater",
             "download_osm_drinkwater",
         )
     ],
@@ -79,11 +79,11 @@ DOWNLOADS = {
     ],
 }
 PRODUCTS = {
-    "afwateringseenheden": "waterlagen.afwateringseenheden.productie",
-    "autos": "waterlagen.autos.productie",
-    "dem": "waterlagen.dem.workflow",
-    "functioneel_landgebruik": "waterlagen.functioneel_landgebruik.productie",
-    "inwoners": "waterlagen.inwoners.productie",
+    "afwateringseenheden": "afwateringseenheden.productie",
+    "autos": "wswo_lagen.autos.productie",
+    "dem": "wswo_lagen.dem.workflow",
+    "functioneel_landgebruik": "wswo_lagen.functioneel_landgebruik.productie",
+    "inwoners": "wswo_lagen.inwoners.productie",
 }
 
 
@@ -209,7 +209,7 @@ def _run_product(name, tmp_path, replacements=()):
 
 @pytest.mark.parametrize("name", ["autos", "inwoners"])
 def test_vbo_examples_keep_complete_buurten_and_calculate(name, tmp_path, monkeypatch):
-    from waterlagen.vbo_buurt import VboBuurtBuild, sorteer_op_hilbert
+    from wswo_lagen.vbo_buurt import VboBuurtBuild, sorteer_op_hilbert
 
     downloads = _mock_downloads(monkeypatch, tmp_path)
     # The first buurt crosses the area boundary; the second only touches it.
@@ -246,7 +246,7 @@ def test_vbo_examples_keep_complete_buurten_and_calculate(name, tmp_path, monkey
     buurten.to_file(buurt_path, layer="cbs_buurt", driver="GPKG")
     preparation = _mock_api(
         monkeypatch,
-        "waterlagen.vbo_buurt",
+        "wswo_lagen.vbo_buurt",
         "bouw_vbo_buurt",
         VboBuurtBuild(bag_path, buurt_path, 3, 3, 2, False),
     )
@@ -282,7 +282,7 @@ def test_landuse_example_passes_editable_settings_and_all_sources(
     downloads = _mock_downloads(monkeypatch, tmp_path)
     index = _mock_api(
         monkeypatch,
-        "waterlagen.functioneel_landgebruik.gebouwen",
+        "wswo_lagen.functioneel_landgebruik.gebouwen",
         "ensure_building_index",
         tmp_path / "index.sqlite",
     )
@@ -294,7 +294,7 @@ def test_landuse_example_passes_editable_settings_and_all_sources(
     )
     build = _mock_api(
         monkeypatch,
-        "waterlagen.functioneel_landgebruik",
+        "wswo_lagen.functioneel_landgebruik",
         "bouw_functioneel_landgebruik",
         tmp_path / "landuse.tif",
     )
@@ -341,7 +341,7 @@ def test_dem_example_requests_full_building_context_and_passes_config(
 ):
     downloads = _mock_downloads(monkeypatch, tmp_path)
     build = _mock_api(
-        monkeypatch, "waterlagen.dem", "bouw_dem_tiles", tmp_path / "dem.tif"
+        monkeypatch, "wswo_lagen.dem", "bouw_dem_tiles", tmp_path / "dem.tif"
     )
     landuse_dir = (
         tmp_path
@@ -382,14 +382,14 @@ def test_dem_example_requests_full_building_context_and_passes_config(
 def test_afwatering_example_connects_steps_and_passes_settings(
     tmp_path, monkeypatch, source_kind
 ):
-    from waterlagen.afwateringseenheden import (
+    from afwateringseenheden import (
         AfwateringseenhedenTilesResult,
         Brandlaag,
         BrandlagenConfig,
         WatersysteemResult,
         WatersysteemSources,
     )
-    from waterlagen.afwateringseenheden.brand_sources import PreparedBrandSources
+    from afwateringseenheden.brand_sources import PreparedBrandSources
 
     downloads = _mock_downloads(monkeypatch, tmp_path)
     hydro = gpd.GeoDataFrame(
@@ -401,7 +401,7 @@ def test_afwatering_example_connects_steps_and_passes_settings(
         crs="EPSG:28992",
     )
     points = gpd.GeoDataFrame(geometry=[Point(111550, 516000)], crs=hydro.crs)
-    module = "waterlagen.afwateringseenheden"
+    module = "afwateringseenheden"
     read_sources = _mock_api(
         monkeypatch,
         module,

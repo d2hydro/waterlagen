@@ -4,25 +4,26 @@ import geopandas as gpd
 import numpy as np
 import pytest
 import rasterio
-from geopandas.testing import assert_geodataframe_equal
-from rasterio.transform import from_origin
-from shapely.geometry import LineString, box
-
-from waterlagen.afwateringseenheden import (
+from afwateringseenheden import (
     Brandlaag,
     BrandlagenConfig,
     calculate_afwateringseenheden_tiles,
     prepare_watersysteem,
     write_watersysteem,
 )
+from geopandas.testing import assert_geodataframe_equal
+from rasterio.transform import from_origin
+from shapely.geometry import LineString, box
+
 from waterlagen.settings import settings
 
 
 def test_culvert_snapshot_parallel_border_and_cache_invalidation(
     sources, tmp_path, monkeypatch
 ):
+    from afwateringseenheden import tiles
+
     from waterlagen import _geopandas as wgpd
-    from waterlagen.afwateringseenheden import tiles
 
     dem, network_path = sources
     primary = wgpd.read_file(network_path, layer="hydroobject_primair")
@@ -169,8 +170,8 @@ def test_brandlagen_parallel_reuse_changes_and_failed_recalculation(
 ):
     from dataclasses import replace
 
-    from waterlagen.afwateringseenheden import brandlagen as burns
-    from waterlagen.afwateringseenheden import tiles
+    from afwateringseenheden import brandlagen as burns
+    from afwateringseenheden import tiles
 
     pytest.importorskip("pcraster")
     dem, network = sources
@@ -253,7 +254,7 @@ def test_brandlagen_parallel_reuse_changes_and_failed_recalculation(
 def test_dem_method_workers_reuse_and_failed_switch(
     sources, tmp_path, monkeypatch, optional_burn
 ):
-    from waterlagen.afwateringseenheden import tiles
+    from afwateringseenheden import tiles
 
     pytest.importorskip("pcraster")
     dem, network = sources

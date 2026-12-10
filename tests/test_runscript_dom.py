@@ -30,7 +30,8 @@ def _browser_node():
     return node, folder
 
 
-def test_browser_interactions(tmp_path):
+@pytest.mark.parametrize("product", [None, "wswo", "afwateringseenheden"])
+def test_browser_interactions(tmp_path, product):
     node, folder = _browser_node()
     options = importlib.import_module("runscript_tool_tests.waterlagen_options")
     frame = {
@@ -65,10 +66,22 @@ def test_browser_interactions(tmp_path):
         "run_id": "kaartproef",
         "crs": "EPSG:28992",
     }
+    if product is not None:
+        fixture["layers"] = [
+            item
+            for item in fixture["layers"]
+            if (item[0] == "afwateringseenheden") == (product == "afwateringseenheden")
+        ]
     path = tmp_path / "map.json"
     path.write_text(json.dumps(fixture), encoding="utf-8")
     result = subprocess.run(
-        [node, "--experimental-vm-modules", str(folder / "run_maken.cjs"), str(path)],
+        [
+            node,
+            "--experimental-vm-modules",
+            str(folder / "run_maken.cjs"),
+            str(path),
+            *(["--product-only"] if product else []),
+        ],
         cwd=folder,
         capture_output=True,
         text=True,

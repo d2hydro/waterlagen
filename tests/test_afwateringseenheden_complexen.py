@@ -1,27 +1,27 @@
 """Functional tests for parallel route targets and burning."""
 
-from pathlib import Path
-from contextlib import closing
-import sqlite3
 import hashlib
 import json
 import shutil
+import sqlite3
 import xml.etree.ElementTree as ET
+from contextlib import closing
+from pathlib import Path
 
 import geopandas as gpd
-import pandas as pd
 import numpy as np
+import pandas as pd
 import pytest
 import rasterio
-from shapely import force_2d, reverse
-from shapely.geometry import LineString, Point, box
-
-from waterlagen import _geopandas as wgpd
-from waterlagen.afwateringseenheden import (
+from afwateringseenheden import (
     prepare_watersysteem,
     prepare_watersysteem_rasters,
 )
+from shapely import force_2d, reverse
+from shapely.geometry import LineString, Point, box
 from test_afwateringseenheden_duikers import ahn, empty, lines, write
+
+from waterlagen import _geopandas as wgpd
 
 
 def parallel(length=10, count=3):

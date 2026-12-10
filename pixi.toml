@@ -5,7 +5,6 @@ platforms = ["win-64", "linux-64"]
 
 [dependencies]
 python = ">=3.11"
-pillow = "*"
 gdal = "*"
 geopandas = "*"
 pydantic = ">=2"
@@ -22,15 +21,39 @@ tqdm = "*"
 
 [feature.dev.dependencies]
 mypy = "*"
+pillow = "*"
 pip = "*"
 pytest = "*"
 pytest-cov = "*"
+pytest-xdist = "*"
 ruff = "==0.15.0"
+scipy = "*"
+
+[feature.dev.pypi-dependencies]
+pyyaml = "==6.0.3"
+waterlagen = { path = "packages/waterlagen", editable = true }
+afwateringseenheden = { path = "packages/afwateringseenheden", editable = true }
+wswo-lagen = { path = "packages/wswo-lagen", editable = true }
+ipykernel = "*"
+
+[feature.brondata-wheel.dependencies]
+pip = "*"
+
+[feature.wswo-wheel.dependencies]
+pip = "*"
+
+[feature.wswo-wheel.pypi-dependencies]
+pyyaml = "==6.0.3"
+
+[feature.afwateringseenheden-wheel.dependencies]
+pip = "*"
+pcraster = "*"
+scipy = "*"
 
 [feature.dev.tasks]
 controleer = 'python -c "from waterlagen._environment import main; main()"'
 run-maken = "python tools/runscript_maken.py"
-test-cov = "pytest --cov=src/waterlagen --cov-report=term-missing"
+test-cov = "pytest --cov --cov-report=term-missing"
 functioneel_landgebruik = "python scripts/functioneel_landgebruik.py"
 dem = "python scripts/dem.py"
 inwoners = "python scripts/inwoners.py"
@@ -56,11 +79,11 @@ docs-serve = "mkdocs serve --livereload"
 docs-build = "mkdocs build --strict"
 docs-deploy = "mkdocs gh-deploy --force"
 
-[pypi-dependencies]
-waterlagen = { path = ".", editable = true }
-ipykernel = "*"
-
 [environments]
-default = ["dev"]
+default = { features = ["dev"], solve-group = "brondata" }
 docs = ["docs", "dev"]
-afwateringseenheden = ["dev", "afwateringseenheden"]
+afwateringseenheden = { features = ["dev", "afwateringseenheden"], solve-group = "drainage" }
+brondata-wheel = { features = ["brondata-wheel"], solve-group = "brondata" }
+afwateringseenheden-wheel = { features = ["afwateringseenheden-wheel"], solve-group = "drainage" }
+
+wswo-wheel = { features = ["wswo-wheel"], solve-group = "brondata" }

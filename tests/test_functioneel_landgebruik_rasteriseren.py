@@ -4,7 +4,7 @@ import pytest
 from rasterio.transform import from_origin
 from shapely.geometry import Polygon, box
 
-from waterlagen.functioneel_landgebruik.rasteriseren import rasterize_features
+from wswo_lagen.functioneel_landgebruik.rasteriseren import rasterize_features
 
 
 @pytest.mark.parametrize("column", ["code", "landgebruik-code", "code met spaties"])

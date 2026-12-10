@@ -237,8 +237,7 @@ def test_resume_starts_missing_layers_and_resumes_existing(production, options):
     assert "--resume" in calls[1]
     assert all("--resume" not in call for call in calls[2:])
     for layer, command in zip(generator.LAYERS, calls):
-        assert command[0] == sys.executable
-        assert command[1] == str(root / "scripts" / f"{layer}.py")
+        assert command[:4] == ["pixi", "run", "--locked", layer]
         assert ("--workers" in command) == (layer in generator.WORKER_LAYERS)
         assert "--refresh-sources" not in command
 

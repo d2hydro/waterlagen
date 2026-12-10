@@ -17,8 +17,12 @@ Deze module is bedoeld om alle GIS basislagen (rasters en features) te `download
 ## Zelf produceren
 Voor het zelf produceren van waterlagen zie de [documentatie](https://d2hydro.github.io/waterlagen/produceren). Hierin wordt deze module automatisch geinstalleerd.
 
+## Citeren
+
+Kies de citatie bij de gebruikte package en release: [Waterlagen](packages/waterlagen/README.md#citeren), [WSWO-basislagen](packages/wswo-lagen/README.md#citeren) of [Afwateringseenheden](packages/afwateringseenheden/README.md#citeren). Elke package bevat een eigen `CITATION.cff` en voorbeelden met de releaseversie en het releasejaar.
+
 ## Zelf installeren
-Zorg voor een conda (of pixi) met de juiste ondersteunende packages zie [dependencies] in de [pyproject.toml](https://github.com/d2hydro/waterlagen/blob/main/pyproject.toml). Voeg hier waterlagen toe met
+Zorg voor een conda (of pixi) met de juiste ondersteunende packages zie [dependencies] in de [pyproject.toml](https://github.com/d2hydro/waterlagen/blob/main/packages/waterlagen/pyproject.toml). Voeg hier waterlagen toe met
 
 ```
 pip install waterlagen
@@ -54,4 +58,8 @@ De volgende bewerkingen zijn beschikbaar:
 Lees verder in de [documentatie](https://d2hydro.github.io/waterlagen/bewerkte-lagen/)
 
 ## Ontwikkelaars
-Waterlagen wordt ontwikkeld door [D2Hydro](https://d2hydro.nl/) en het [Hoogheemraadschap Hollands Noorderkwartier](https://www.hhnk.nl/) en [Waterschap Aa en Maas](https://www.aaenmaas.nl/) met als doel het gestandaardiseerd downloaden en bewerkingen van features en rasters via Python voor toepassingen in het waterbeheer.
+- **Waterlagen:** ontwikkeld door D2Hydro voor de Landelijke Voorziening Overstromingsinformatie (LVO), Hoogheemraadschap Hollands Noorderkwartier, Waterschap Aa en Maas en Waterschap Brabantse Delta.
+- **WSWO-basislagen:** ontwikkeld door D2Hydro en Hoes Wateradvies voor de Landelijke Voorziening Overstromingsinformatie (LVO) en Hoogheemraadschap Hollands Noorderkwartier.
+- **Afwateringseenheden:** ontwikkeld door D2Hydro voor Waterschap Aa en Maas en Waterschap Brabantse Delta.
+
+De package-LICENSE-bestanden bevatten de vastgestelde MIT-vermeldingen. Rechten, credits en beheer worden vastgelegd in [#131](https://github.com/d2hydro/waterlagen/issues/131).

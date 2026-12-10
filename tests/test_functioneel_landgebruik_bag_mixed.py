@@ -2,7 +2,7 @@ import geopandas as gpd
 import pytest
 from shapely.geometry import Point, box
 
-from waterlagen.functioneel_landgebruik.bag_gebruiksfunctie import (
+from wswo_lagen.functioneel_landgebruik.bag_gebruiksfunctie import (
     determine_bag_functions,
 )
 

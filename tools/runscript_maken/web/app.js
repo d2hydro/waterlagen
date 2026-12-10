@@ -1879,7 +1879,7 @@ async function saveRun(start) {
     }
     showRunNotice(
       result.started ? "Opgeslagen en gestart" : "Opgeslagen",
-      result.path,
+      [result.path, ...(result.logs || []).map(path => "Log: " + path)].join("\n"),
       q(start ? "#rm-start" : "#rm-save"),
     );
   }
@@ -1919,17 +1919,19 @@ function initializeForm() {
   });
   const ahnNotice = q("#rm-ahn-result-notice");
   const ahnResultButton = q("#rm-ahn-result");
-  q("#rm-ahn-result-dismiss").onclick = () => {
-    ahnNotice.hidden = true;
-    ahnResultButton.focus();
-  };
-  ahnResultButton.onclick = () => {
-    ahnNotice.hidden = true;
-    act(ahnResultButton, () => api("ahn_result", runValues()), error => {
-      ahnNotice.hidden = false;
-      q("#rm-ahn-result-error").textContent = error.message;
-    });
-  };
+  if (ahnResultButton) {
+    q("#rm-ahn-result-dismiss").onclick = () => {
+      ahnNotice.hidden = true;
+      ahnResultButton.focus();
+    };
+    ahnResultButton.onclick = () => {
+      ahnNotice.hidden = true;
+      act(ahnResultButton, () => api("ahn_result", runValues()), error => {
+        ahnNotice.hidden = false;
+        q("#rm-ahn-result-error").textContent = error.message;
+      });
+    };
+  }
   q("#rm-output-reset").onclick = () => {
     setOutputRoot("");
     scheduleLandusePreview();

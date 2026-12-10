@@ -4,16 +4,16 @@ import geopandas as gpd
 import numpy as np
 import pytest
 import rasterio
-from rasterio.transform import from_origin
-from shapely.geometry import box
-from test_afwateringseenheden_raster import _write_ahn_vrt, _write_watersysteem
-
-from waterlagen.afwateringseenheden import (
+from afwateringseenheden import (
     WatersysteemRasters,
     calculate_subcatchments,
     prepare_watersysteem_rasters,
 )
-from waterlagen.afwateringseenheden import pcraster as pcraster_module
+from afwateringseenheden import pcraster as pcraster_module
+from rasterio.transform import from_origin
+from shapely.geometry import box
+from test_afwateringseenheden_raster import _write_ahn_vrt, _write_watersysteem
+
 from waterlagen.settings import settings
 
 CRS = settings.crs
