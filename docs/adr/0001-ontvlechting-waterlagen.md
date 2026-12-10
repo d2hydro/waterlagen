@@ -54,6 +54,12 @@ De release biedt twee downloads. `afwateringseenheden-productie.zip` start de Pi
 
 Eén productie-`pixi.lock` legt beide omgevingen vast. Beide zips bevatten dit bestand byte voor byte identiek. Wijzigt de lockfile, dan bouwt de releaseworkflow beide zips opnieuw, ook als alleen de versie van Afwateringseenheden is gewijzigd. De overige packages behouden dan hun versie. [Runmaker (#138)](https://github.com/d2hydro/waterlagen/issues/138) · [Releasecontroles (#139)](https://github.com/d2hydro/waterlagen/issues/139)
 
+Op 10 december 2026 is de levering voor #139 verder vastgelegd. Beide zips krijgen samen één oplopend productierevisienummer, los van de drie packageversies. Zo ziet ook een WSWO-installatie een update van de gedeelde lockfile of Runmaker wanneer alleen Afwateringseenheden een nieuwe packageversie krijgt.
+
+Eén releaseprocedure bouwt en publiceert het gekozen package en bereidt beide productdownloads voor. De release blijft concept totdat beide zips zijn getest en samen met de bijbehorende lockfile en het manifest zijn toegevoegd. Pas dan wordt de complete stabiele release gepubliceerd als `latest`. Bij een mislukte levering blijven de bestaande downloadlinks naar de vorige complete release verwijzen.
+
+De documentatie verwijst per product naar het gelijknamige asset via `releases/latest/download/afwateringseenheden-productie.zip` en `releases/latest/download/wswo-productie.zip`. Beide zijn ook te vinden onder **Assets** op `releases/latest`. Eén updater gebruikt dit kanaal, vergelijkt de productierevisie en kiest de zip voor het geïnstalleerde product. Een expliciete versie verwijst naar de volledige package-releasetag. Gebruikers van de oude gecombineerde zip kiezen eenmalig handmatig hun productzip en kunnen hun bestaande datastore blijven gebruiken.
+
 ## Uitvoering en overdracht
 
 De eerste stap legt een blijvende, versiebeheerde set kleine uitsneden van echte brondata vast. De vijf producties draaien daarmee samen binnen vijf minuten in de ingerichte CI-omgeving, offline. De referentie omvat zowel bewerkte basisdata als productielagen. Zo is bij iedere verhuizing controleerbaar welke rasterwaarden, geometrieën of attributen afwijken.
