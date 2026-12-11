@@ -1,6 +1,7 @@
 """Toets de bronconversie en het aanmaken van waterverdeling in Runmaker."""
 
 import csv
+import importlib
 from contextlib import closing
 from pathlib import Path
 from sqlite3 import connect
@@ -16,6 +17,10 @@ from afwateringseenheden.management_input import managed_input
 from afwateringseenheden.water_distribution import read_water_distribution
 from shapely.geometry import Point
 from test_discharge import DischargeWorkspace
+
+drainage_import = importlib.import_module(
+    f"{DischargeWorkspace.__module__.rsplit('.', 1)[0]}.drainage_import"
+)
 
 
 def test_import_gebruikt_gerichte_regels_en_behoudt_brongegevens(tmp_path):
@@ -90,6 +95,17 @@ def test_import_gebruikt_gerichte_regels_en_behoudt_brongegevens(tmp_path):
         and "Naar ander stroomgebied" in row["reden"]
         for row in negative
     )
+
+    imported = drainage_import.import_input(
+        gdb, tmp_path / "runmaker.gpkg", drainage_import.inspect_input(gdb)
+    )
+    points = {p["code"]: p for p in imported["points"]}
+    assert points["P1"]["aansl"] == ""
+    assert points["P1"]["vals"]["zomer_droog"]["status"] == ""
+    assert points["P1"]["vals"]["zomer"]["status"] == "dicht"
+    assert points["P1"]["vals"]["winter"]["v"] is None
+    assert points["WSD_WK"]["vals"]["zomer"]["status"] == "te beoordelen"
+    assert points["BRON"]["vals"]["zomer_droog"]["v"] == 0.5
 
     with closing(connect(target)) as db, db:
         db.execute("UPDATE scenario SET naam='Gewijzigd' WHERE code='zomer'")

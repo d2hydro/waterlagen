@@ -103,6 +103,7 @@ def render_manifest(
                 for task, module in (
                     ("afvoerkaart", "discharge_cli"),
                     ("waterverdeling", "distribution_cli"),
+                    ("afvoeranalyses", "analysis_plan"),
                     ("afvoerkaart-leveren", "discharge_delivery"),
                     ("import-wateraanvoersysteem", "import_water_supply"),
                 )

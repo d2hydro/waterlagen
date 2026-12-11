@@ -404,3 +404,64 @@ def test_dezelfde_bronwaterloop_vereist_ook_voorwaartse_richting(main_coords, ap
     )
     assert closures == ({(20, 30)} if applied else set())
     assert checks[0]["koppelstatus"] == ("toegepast" if applied else "te beoordelen")
+
+
+def test_lus_7043_voert_alle_aanvoer_via_open_uitgang_af():
+    # Vereenvoudigde topologie van Aa en Maas: de retourtak voert terug naar 7065.
+    segments = gpd.GeoDataFrame(
+        {"segment_id": [7065, 7049, 5796], "bron_id": ["aanloop", "retour", "uitgang"]},
+        geometry=[
+            LineString([(0, 0), (1, 0)]),
+            LineString([(1, 0), (1, 2), (0, 0)]),
+            LineString([(1, 0), (3, 0)]),
+        ],
+        crs=CRS,
+    )
+    edges = [(7065, 7049), (7065, 5796), (7049, 7065)]
+    connections = gpd.GeoDataFrame(
+        {"van_segment": [a for a, _ in edges], "naar_segment": [b for _, b in edges]},
+        geometry=[Point(1, 0), Point(1, 0), Point(0, 0)],
+        crs=CRS,
+    )
+    network = DrainageNetwork(segments, connections)
+    graph = downstream(network)
+    closed, checks = prefer_main_routes(
+        network,
+        graph,
+        set(),
+        {},
+        set(),
+        set(),
+        set(),
+        set(),
+        tolerance=2,
+        prefer_shortest=True,
+    )
+    assert closed == {(7065, 7049)}
+    assert checks[0]["koppelstatus"] == "toegepast"
+    result = route_discharge(
+        graph, {7065: Flow(2), 7049: Flow(0.1)}, closed, {}, set(), set()
+    )
+    assert result.flows[5796].value == pytest.approx(2.1)
+    assert sum(row["q_bekend_m3s"] for row in result.balance_rows) == pytest.approx(2.1)
+
+
+def test_kortste_lusroute_respecteert_regel_en_gesloten_uitgang():
+    network, graph, _, _ = _reconstruct("", "", None)
+    for blocked, rules in [
+        (set(), {(40, 10): Rule("debiet", 0.7)}),
+        ({(20, 50)}, {}),
+    ]:
+        closed, _ = prefer_main_routes(
+            network,
+            graph,
+            blocked,
+            rules,
+            set(),
+            set(),
+            set(),
+            set(),
+            tolerance=2,
+            prefer_shortest=True,
+        )
+        assert not closed

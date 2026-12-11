@@ -9,7 +9,6 @@ import rasterio
 from afwateringseenheden import Brandlaag, BrandlagenConfig
 from afwateringseenheden import productie as production
 from shapely.geometry import LineString, Point, box
-
 from waterlagen.areas import ProductionArea, area_from_bounds
 from waterlagen.datastore import DataStore
 
@@ -23,7 +22,6 @@ def test_small_waternet_workflow_create_resume_and_overwrite(tmp_path):
     from afwateringseenheden.waternet import prepare_waternet
     from test_afwateringseenheden_duikers import ahn
     from test_afwateringseenheden_waternet import line, optional, sources
-
     from waterlagen.raster.grid import RasterGrid
 
     data = sources(
@@ -500,12 +498,12 @@ def test_production_validates_dem_method_before_heavy_work(monkeypatch, method):
 @pytest.mark.parametrize(
     ("conflict", "own_delivery"), [(False, False), (True, False), (False, True)]
 )
-def test_pcraster_productie_schrijft_classificaties_voor_analyse(
-    tmp_path, monkeypatch, conflict, own_delivery
+def test_pcraster_classificaties_horen_bij_de_analyse(
+    tmp_path, monkeypatch, caplog, conflict, own_delivery
 ):
     pytest.importorskip("pcraster")
-    from afwateringseenheden import upstream_classes
-    from afwateringseenheden.upstream import analyze
+    from afwateringseenheden.upstream import analyze, read_analysis_classifications
+    from afwateringseenheden.upstream_network import CompletedRun
 
     store = DataStore(data_dir=tmp_path, _env_file=None)
     area = ProductionArea("waterschap_38", box(2, 2, 46, 22), "EPSG:28992")
@@ -605,23 +603,34 @@ def test_pcraster_productie_schrijft_classificaties_voor_analyse(
         run_id="pcraster",
         offline=True,
         eigen_hydamo=own,
-        inlaten_doorlaten=classifications,
-        classificatielaag="kunstwerken",
-        classificatieveld="functie",
+    )
+    from geopandas.testing import assert_geodataframe_equal
+
+    with_legacy_options = dict(
+        inlaten_doorlaten=tmp_path / "bestaat-niet.gpkg",
+        classificatielaag="oude-laag",
+        classificatieveld="oude-klasse",
     )
     output = production.main(store, **options)
+    other = production.main(
+        store, **(options | {"run_id": "oude-opties"}), **with_legacy_options
+    )
+    assert "Geef ze op bij de analyse" in caplog.text
+    assert_geodataframe_equal(gpd.read_file(output), gpd.read_file(other))
 
     run = output.parent
-    manifest = json.loads((run / "run.json").read_text(encoding="utf-8"))
+    manifest_path = run / "run.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     assert manifest["status"] == "complete"
     assert len(manifest["tegels_zonder_doelcellen"]) == 1
-    assert "beleid" not in manifest["parameters"]["kunstwerkclassificaties"]
-    assert "koppelbeleid" not in manifest["kunstwerkclassificaties"]
-    assert manifest["kunstwerkclassificaties"]["geblokkeerde_passages"] == int(
-        not conflict
+    assert "kunstwerkclassificaties" not in manifest["parameters"]
+    snapshot = run / "inlaten-en-doorlaten.gpkg"
+    assert not snapshot.exists()
+    assert not (other.parent / snapshot.name).exists()
+    assessed, blocked = read_analysis_classifications(
+        CompletedRun(run), classifications, layer="kunstwerken", field="functie"
     )
-    snapshot = run / manifest["kunstwerkclassificaties"]["bestand"]
-    assessed = gpd.read_file(snapshot, layer="kunstwerkclassificaties")
+    assert len(blocked) == int(not conflict)
     if own_delivery:
         assert assessed.nen3610id.tolist() == ["NL.WBHCODE.38.Stuw.S1"]
     if conflict:
@@ -638,26 +647,86 @@ def test_pcraster_productie_schrijft_classificaties_voor_analyse(
         geometry=[None],
         crs=area.crs,
     ).to_file(goals, layer="doelen")
-    inherited = analyze(run, goals)
+    explicit = analyze(
+        run,
+        goals,
+        classifications,
+        classification_layer="kunstwerken",
+        classification_field="functie",
+    )
     open_network = analyze(run, goals, inherit_classifications=False)
     expected = {upstream, downstream} if conflict else {downstream}
-    assert set(gpd.read_file(inherited, layer="waterlopen").segment_id) == expected
+    assert set(gpd.read_file(explicit, layer="waterlopen").segment_id) == expected
     assert set(gpd.read_file(open_network, layer="waterlopen").segment_id) == {
         upstream,
         downstream,
     }
 
-    if not conflict and not own_delivery:
-        manifest["parameters"]["kunstwerkclassificaties"]["beleid"] = (
-            "directe-passages-v1"
+    assessed.to_file(snapshot, layer="kunstwerkclassificaties", index=False)
+    manifest["kunstwerkclassificaties"] = {
+        "bestand": snapshot.name,
+        "laag": "kunstwerkclassificaties",
+    }
+    manifest["parameters"]["kunstwerkclassificaties"] = {
+        "beleid": "directe-passages-v1"
+    }
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    classified_bytes = snapshot.read_bytes()
+    inherited = analyze(run, goals)
+    assert_geodataframe_equal(
+        gpd.read_file(inherited, layer="afvoergebied"),
+        gpd.read_file(explicit, layer="afvoergebied"),
+    )
+    assert read_analysis_classifications(CompletedRun(run), None)[1] == blocked
+    assert production.main(store, resume=True, **options) == output
+    assert (
+        production.main(
+            store,
+            resume=True,
+            **(options | {"run_id": "oude-opties"}),
+            **with_legacy_options,
         )
-        manifest_path = run / "run.json"
-        manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
-        saved_identity = snapshot.stat()
-        monkeypatch.setattr(
-            upstream_classes,
-            "assess",
-            lambda *args: pytest.fail("Een beoordeelde laag is opnieuw gekoppeld."),
+        == other
+    )
+    assert snapshot.read_bytes() == classified_bytes
+    saved = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert "kunstwerkclassificaties" not in saved["parameters"]
+    assert saved["kunstwerkclassificaties"] == manifest["kunstwerkclassificaties"]
+
+    if not conflict:
+        from afwateringseenheden.discharge_cli import (
+            DischargeOptions,
+            analyse_discharge,
         )
-        assert production.main(store, resume=True, **options) == output
-        assert snapshot.stat().st_mtime_ns == saved_identity.st_mtime_ns
+        from afwateringseenheden.management_input import create_management_input
+
+        management = create_management_input(tmp_path / "waterverdeling.gpkg")
+        point = points[["code", "geometry"]].assign(
+            classificatie="Inlaat",
+            functie="inlaten",
+            eenheid="m³/s",
+            zomer=None,
+            winter=None,
+            zomer_droog=None,
+        )
+        point.to_file(management, layer="inlaten_doorlaten", mode="a", index=False)
+        direct_areas = analyze(other.parent, goals, management)
+        assert_geodataframe_equal(
+            gpd.read_file(inherited, layer="afvoergebied"),
+            gpd.read_file(direct_areas, layer="afvoergebied"),
+        )
+        assert (
+            read_analysis_classifications(CompletedRun(other.parent), management)[1]
+            == blocked
+        )
+
+        management_run = analyse_discharge(
+            DischargeOptions(
+                other.parent, constant=2, distribution=management, selected="zomer"
+            )
+        )
+        legacy_run = analyse_discharge(DischargeOptions(run, constant=2))
+        assert management_run.original_blocked == legacy_run.original_blocked == blocked
+        assert management_run.result.flows == legacy_run.result.flows
+        assert management_run.result.passages == legacy_run.result.passages
+        assert management_run.result.balance_rows == legacy_run.result.balance_rows

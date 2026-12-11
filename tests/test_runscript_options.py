@@ -118,6 +118,7 @@ def test_all_layer_cli_options_are_available_and_commands_parse(
         "dem": {"ahn-coverage-report"},
         # These flags belong to the separate upstream analysis workflow.
         "afwateringseenheden": {
+            *options.CLASSIFICATION_FLAGS,  # Compatibele oude CLI-opties.
             "analyse-uitvoer",
             "bestaande-run",
             "bovenstrooms-gebied",

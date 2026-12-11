@@ -23,6 +23,7 @@ NEW_PRODUCT_MODULES = {
     "discharge_project_data.py",
     "discharge_rules.py",
     "discharge_supply.py",
+    "external_intakes.py",
     "distribution_archive.py",
     "distribution_cli.py",
     "import_water_supply.py",

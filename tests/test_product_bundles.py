@@ -66,12 +66,14 @@ def test_product_archives_share_runmaker_manifest_and_lock(
             for task in (
                 "afvoerkaart",
                 "waterverdeling",
+                "afvoeranalyses",
                 "afvoerkaart-leveren",
                 "import-wateraanvoersysteem",
             )
         } == {
             "afvoerkaart": "python -m afwateringseenheden.discharge_cli",
             "waterverdeling": "python -m afwateringseenheden.distribution_cli",
+            "afvoeranalyses": "python -m afwateringseenheden.analysis_plan",
             "afvoerkaart-leveren": "python -m afwateringseenheden.discharge_delivery",
             "import-wateraanvoersysteem": "python -m afwateringseenheden.import_water_supply",
         }

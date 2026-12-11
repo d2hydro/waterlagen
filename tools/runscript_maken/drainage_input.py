@@ -1,0 +1,472 @@
+"""Lees en bewaar de drie beheertabellen voor het kaartformulier."""
+
+import json
+import sqlite3
+from collections import Counter
+from contextlib import closing
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import pandas as pd
+from afwateringseenheden.distribution_archive import checksum, snapshot_package
+from afwateringseenheden.management_input import (
+    GROUP_FIELDS,
+    LINK_FIELDS,
+    POINT_FIELDS,
+    METADATA_URI,
+    OVERRIDES,
+    POINTS,
+    ManagementInput,
+    _read_metadata,
+    _scenario_code,
+    create_management_input,
+    managed_input,
+    text,
+    write_management_metadata,
+)
+from osgeo import ogr
+from pyproj import Transformer
+
+
+def read_input(path: Path) -> dict:
+    data = managed_input(path)
+    if not isinstance(data, ManagementInput):
+        raise ValueError(
+            "Kies een GeoPackage met scenario, inlaten_doorlaten en verdeelgroepen."
+        )
+    to_map = Transformer.from_crs(data.points.crs, 4326, always_xy=True).transform
+    scenarios = [
+        {
+            "code": row.code,
+            "original": row.code,
+            "factor": 100
+            if pd.isna(row.afvoerfactor_pct)
+            else float(row.afvoerfactor_pct),
+            "calc": False,
+            "load": {
+                "type": "vast",
+                "mmd": float(row.get("mm_per_dag") or 0)
+                if pd.notna(row.get("mm_per_dag"))
+                else 2,
+                "raster": "eigen",
+            },
+        }
+        for _, row in data.scenarios.iterrows()
+    ]
+    for item in scenarios:
+        raster = text(data.scenarios.loc[item["code"]].get("rasterpad"))
+        if raster:
+            item["load"].update(
+                type="kaart", file=str((path.parent / raster).resolve())
+            )
+    points = []
+    for i, (code, row) in enumerate(data.points.iterrows()):
+        points.append(
+            {
+                "id": f"P{i}",
+                "original": code,
+                "code": code,
+                "klass": text(row.classificatie).lower(),
+                "functie": text(row.functie),
+                "bronfunctie": text(row.get("bronfunctie")),
+                "eenheid": text(row.eenheid).replace("³", "3"),
+                "aansl": text(row.aansluiting),
+                "van": text(row.van_waterloop),
+                "naar": text(row.naar_waterloop),
+                "waterloop": text(row.waterloop),
+                "workType": text(row.kunstwerktype),
+                "xy": to_map(row.geometry.x, row.geometry.y),
+                "vals": {
+                    s: {
+                        "v": None if pd.isna(row[s]) else float(row[s]),
+                        "status": text(row.get(f"{s}_status")),
+                        **{
+                            field: text(row.get(f"{s}_{field}")).replace("m³/s", "m3/s")
+                            for field in ("functie", "eenheid")
+                            if text(row.get(f"{s}_{field}"))
+                        },
+                    }
+                    for s in data.scenarios.index
+                },
+            }
+        )
+    groups = {}
+    for rule in data.group_rules:
+        group = groups.setdefault(
+            rule.group,
+            {
+                "name": rule.group,
+                "original": rule.group,
+                "id": f"G{len(groups)}",
+                "ins": [],
+                "outs": [],
+                "rules": {},
+                "pos": {},
+                "bindings": {},
+            },
+        )
+        key = rule.code or ("RWS" if rule.boundary == "rws" else rule.label)
+        side = group["ins" if rule.direction == "in" else "outs"]
+        if key not in side:
+            side.append(key)
+        group["bindings"][key] = {
+            "label": rule.label,
+            "code": rule.code,
+            "bestemming": rule.boundary,
+        }
+        entry = group["rules"].setdefault(
+            rule.scenario, {"active": True, "r": {}, "members": []}
+        )
+        entry["members"].append(key)
+        field = "r" if rule.direction == "uit" else "in"
+        kind = {
+            "percentage": "%",
+            "debiet": "m3/s",
+            "maximum": "max",
+            "dicht": "dicht",
+            "restant": "restant",
+            "berekend": "restant" if rule.direction == "uit" else "",
+            "standaard": "",
+        }[rule.kind]
+        if kind:
+            entry.setdefault(field, {})[key] = {
+                "regel": kind,
+                "v": rule.value,
+                "prio": rule.priority,
+            }
+        if rule.anchor:
+            group["pos"][key] = to_map(*rule.anchor)
+    by_code = {p["code"]: p["xy"] for p in points}
+    for name, g in groups.items():
+        anchor = data.group_anchors.get(name)
+        g["xy"] = (
+            to_map(*anchor)
+            if anchor
+            else next((by_code[c] for c in g["ins"] + g["outs"] if c in by_code), None)
+        )
+        g["hasAnchor"] = bool(anchor)
+        g["skip"] = {
+            s: list(set(g["ins"] + g["outs"]) - set(section.pop("members")))
+            for s, section in g["rules"].items()
+        }
+    return {
+        "path": str(path),
+        "points": points,
+        "scenarios": scenarios,
+        "groups": list(groups.values()),
+    }
+
+
+def _point_defaults(point: dict, codes: list[str]) -> tuple[str, str]:
+    current = (point["functie"], point["eenheid"].replace("³", "3"))
+    rules: Counter[tuple[str, str]] = Counter()
+    for code in codes:
+        cell = point["vals"].get(code, {})
+        if cell.get("v") is None and not cell.get("status"):
+            continue
+        function = cell.get("functie") or current[0]
+        unit = (cell.get("eenheid") or current[1]).replace("³", "3")
+        rules[function, unit] += 1
+    if not rules:
+        return current
+    preferred, frequency = rules.most_common(1)[0]
+    return current if rules[current] == frequency else preferred
+
+
+def save_input(
+    target: Path, run: dict, *, expected_checksum: str | None = None
+) -> None:
+    """Valideer vóór publicatie en werk een eigen bestand alleen bij als het gelijk is gebleven."""
+    if target.suffix.lower() != ".gpkg" or (
+        target.exists() and expected_checksum is None
+    ):
+        raise ValueError("Kies een nieuwe bestandsnaam met de extensie .gpkg.")
+    seen = set()
+    for point in run["points"]:
+        code = point["code"].strip().casefold()
+        if not code:
+            raise ValueError("Geef elk punt een code.")
+        if code in seen:
+            raise ValueError(
+                f"Kunstwerkcode {point['code']} staat al in Waterverdeling."
+            )
+        seen.add(code)
+    scenarios = run["scenarios"]
+    codes = [s["code"] for s in scenarios]
+    if len(set(codes)) != len(codes) or not all(_scenario_code(s) for s in codes):
+        raise ValueError("Kies unieke, geldige scenarionamen.")
+    with TemporaryDirectory(dir=target.parent) as temp:
+        path = Path(temp) / "waterverdeling.gpkg"
+        source = run.get("source")
+        if source:
+            snapshot_package(Path(source), path)
+        else:
+            create_management_input(path, scenarios=tuple(codes))
+        with closing(sqlite3.connect(path)) as db:
+            meta = _read_metadata(db)
+        with closing(sqlite3.connect(path)) as db:
+            original_scenarios = dict(db.execute("SELECT scenario, fid FROM scenario"))
+        previous_codes = {
+            s.get("original", s["code"]) if source else s["code"] for s in scenarios
+        }
+        unaffected_codes = set(codes) & previous_codes
+        deleted = original_scenarios.keys() - previous_codes
+        retained_fields = {
+            *unaffected_codes,
+            *(f"{code}_{suffix}" for code in unaffected_codes for suffix in OVERRIDES),
+        }
+        removed_fields = {
+            *deleted,
+            *(f"{code}_{suffix}" for code in deleted for suffix in OVERRIDES),
+        } - retained_fields
+        for field in ("scenarios", "scenarionamen"):
+            for code in deleted:
+                meta.get(field, {}).pop(str(original_scenarios[code]), None)
+        for saved_point in meta.get("punten", {}).values():
+            for code in deleted:
+                saved_point.get("overrides", {}).pop(code, None)
+        original_anchors = meta.get("groepen", {})
+        original_bindings = meta.get("aansluitingen", {})
+        with ogr.Open(str(path), update=1) as dataset:
+            layer = dataset.GetLayerByName(POINTS)
+            project = Transformer.from_crs(
+                4326, layer.GetSpatialRef().ExportToWkt(), always_xy=True
+            ).transform
+            to_map = Transformer.from_crs(
+                layer.GetSpatialRef().ExportToWkt(), 4326, always_xy=True
+            ).transform
+
+            def anchor(xy, original):
+                if original and all(
+                    abs(a - b) < 1e-10
+                    for a, b in zip(to_map(*original), xy, strict=True)
+                ):
+                    return original
+                return project(*xy)
+
+            for field in sorted(removed_fields):
+                index = layer.FindFieldIndex(field, True)
+                if index >= 0 and layer.DeleteField(index) != 0:
+                    raise ValueError(f"Kan scenarioveld {field} niet verwijderen.")
+            ids = {f.GetField("code"): f.GetFID() for f in layer}
+            for code in run.get("removedPointCodes", []):
+                if code not in ids or layer.DeleteFeature(ids.pop(code)) != 0:
+                    raise ValueError(f"Kan punt {code} niet verwijderen uit de kopie.")
+                meta.get("punten", {}).pop(code, None)
+            for field, typ in [(s, ogr.OFTReal) for s in codes] + [
+                (s, ogr.OFTString) for s in (*LINK_FIELDS, *POINT_FIELDS)
+            ]:
+                if layer.FindFieldIndex(field, True) < 0:
+                    layer.CreateField(ogr.FieldDefn(field, typ))
+            point_settings = []
+            override_columns = set()
+            for point in run["points"]:
+                normalize = not point.get("original") or point.get(
+                    "rulesChanged", False
+                )
+                function, unit = (
+                    _point_defaults(point, codes)
+                    if normalize
+                    else (point["functie"], point["eenheid"])
+                )
+                point_settings.append((point, normalize, function, unit))
+                if not normalize:
+                    continue
+                for code in codes:
+                    cell = point["vals"].get(code, {})
+                    if cell.get("v") is None and not cell.get("status"):
+                        continue
+                    if cell.get("functie") and cell["functie"] != function:
+                        override_columns.add(f"{code}_functie")
+                    if (
+                        cell.get("eenheid")
+                        and cell["eenheid"].replace("³", "3") != unit
+                    ):
+                        override_columns.add(f"{code}_eenheid")
+            for column in sorted(override_columns):
+                if layer.FindFieldIndex(column, True) < 0:
+                    if layer.CreateField(ogr.FieldDefn(column, ogr.OFTString)) != 0:
+                        raise ValueError(f"Kan scenarioveld {column} niet maken.")
+            for p, normalize_rules, function, unit in point_settings:
+                old = p.get("original")
+                if old and old not in ids:
+                    raise ValueError(f"{old} ontbreekt in het bronbestand.")
+                f = (
+                    layer.GetFeature(ids[old])
+                    if old
+                    else ogr.Feature(layer.GetLayerDefn())
+                )
+                if not old:
+                    geom = ogr.Geometry(ogr.wkbPoint)
+                    geom.AddPoint_2D(*project(*p["xy"], errcheck=True))
+                    f.SetGeometry(geom)
+                for key, val in {
+                    "code": p["code"],
+                    "classificatie": p["klass"],
+                    "functie": function,
+                    **({"bronfunctie": p["bronfunctie"]} if "bronfunctie" in p else {}),
+                    "eenheid": unit.replace("m3", "m³"),
+                    "aansluiting": p["aansl"],
+                    "van_waterloop": p["van"],
+                    "naar_waterloop": p["naar"],
+                    **({"waterloop": p["waterloop"]} if "waterloop" in p else {}),
+                    **({"kunstwerktype": p["workType"]} if "workType" in p else {}),
+                }.items():
+                    current = text(f.GetField(key)) if old else None
+                    if key == "eenheid" and current is not None:
+                        current = current.replace("m3", "m³")
+                    if val != current:
+                        f.SetField(key, val)
+                saved = meta.setdefault("punten", {}).pop(old, {}) if old else {}
+                for s in codes:
+                    cell = p["vals"].get(s, {})
+                    if cell.get("v") is None:
+                        f.SetFieldNull(s)
+                    else:
+                        f.SetField(s, float(cell["v"]))
+                    old_s = next(
+                        (sc.get("original") for sc in scenarios if sc["code"] == s),
+                        None,
+                    )
+                    overrides = saved.setdefault("overrides", {})
+                    if old_s and old_s != s and old_s in overrides:
+                        overrides[s] = overrides.pop(old_s)
+                    override = overrides.setdefault(s, {})
+                    override.update(waarde=cell.get("v"), status=cell.get("status", ""))
+                    for field, base in (("functie", function), ("eenheid", unit)):
+                        column = f"{s}_{field}"
+                        value = cell.get(field)
+                        if field == "eenheid":
+                            base = base.replace("³", "3")
+                            value = value.replace("³", "3") if value else value
+                        active = cell.get("v") is not None or cell.get("status")
+                        if normalize_rules and (
+                            not active or not value or value == base
+                        ):
+                            override.pop(field, None)
+                            if layer.FindFieldIndex(column, True) >= 0:
+                                f.SetFieldNull(column)
+                        elif value is not None:
+                            if field == "eenheid":
+                                value = value.replace("m3/s", "m³/s")
+                            override[field] = value
+                            if layer.FindFieldIndex(column, True) >= 0:
+                                before = text(f.GetField(column))
+                                if field == "eenheid":
+                                    before = before.replace("m3/s", "m³/s")
+                                if before != value:
+                                    f.SetField(column, value)
+                    status = cell.get("status", "")
+                    if layer.FindFieldIndex(s + "_status", True) >= 0:
+                        if text(f.GetField(s + "_status")) != status:
+                            f.SetField(s + "_status", status)
+                saved.update({k: f.GetField(k) for k in LINK_FIELDS})
+                meta.setdefault("punten", {})[p["code"]] = saved
+                if (layer.SetFeature(f) if old else layer.CreateFeature(f)) != 0:
+                    raise ValueError(f"Opslaan mislukt bij {p['code']}.")
+                f = None
+            layer = None
+        with closing(sqlite3.connect(path)) as db, db:
+            db.executemany(
+                "DELETE FROM scenario WHERE fid=?",
+                ((original_scenarios[code],) for code in deleted),
+            )
+            for s in scenarios:
+                old = s.get("original", s["code"]) if source else s["code"]
+                updated = db.execute(
+                    "UPDATE scenario SET scenario=?, afvoerfactor_pct=? WHERE scenario=?",
+                    (s["code"], s["factor"], old),
+                )
+                if not updated.rowcount:
+                    db.execute(
+                        "INSERT INTO scenario(scenario,afvoerfactor_pct) VALUES(?,?)",
+                        (s["code"], s["factor"]),
+                    )
+            columns = {
+                row[1] for row in db.execute("PRAGMA table_info(verdeelgroepen)")
+            }
+            for field in ("regel", "prioriteit"):
+                if field not in columns:
+                    db.execute(
+                        f"ALTER TABLE verdeelgroepen ADD COLUMN {field} {GROUP_FIELDS[field]}"
+                    )
+            db.execute("DELETE FROM verdeelgroepen")
+            meta["groepen"] = {}
+            meta["aansluitingen"] = {}
+            for g in run["groups"]:
+                if g.get("hasAnchor", True) and g.get("xy"):
+                    meta["groepen"][g["name"]] = anchor(
+                        g["xy"], original_anchors.get(g.get("original"))
+                    )
+                bindings = meta["aansluitingen"].setdefault(g["name"], {})
+                for scenario, section in g["rules"].items():
+                    if scenario not in codes or not section["active"]:
+                        continue
+                    for direction, keys in (("In", g["ins"]), ("Uit", g["outs"])):
+                        for k in keys:
+                            if k in g.get("skip", {}).get(scenario, []):
+                                continue
+                            binding = dict(g.get("bindings", {}).get(k, {}))
+                            label = binding.pop("label", k)
+                            if k in g["pos"]:
+                                binding["anker"] = anchor(
+                                    g["pos"][k],
+                                    original_bindings.get(g.get("original"), {})
+                                    .get(label, {})
+                                    .get("anker"),
+                                )
+                            bindings[label] = binding
+                            rules = "r" if direction == "Uit" else "in"
+                            r = section.get(rules, {}).get(k, {})
+                            kind = {"max": "max m³/s", "m3/s": "m³/s"}.get(
+                                r.get("regel"), r.get("regel")
+                            )
+                            value, priority = r.get("v"), r.get("prio")
+                            if kind == "dicht":
+                                kind, value, priority = "m³/s", 0, None
+                            db.execute(
+                                "INSERT INTO verdeelgroepen(groep,scenario,aansluiting,richting,regel,waarde,prioriteit) VALUES(?,?,?,?,?,?,?)",
+                                (
+                                    g["name"],
+                                    scenario,
+                                    label,
+                                    direction,
+                                    kind,
+                                    value,
+                                    priority,
+                                ),
+                            )
+            if (
+                db.execute(
+                    "SELECT 1 FROM sqlite_master WHERE name='gpkg_metadata'"
+                ).fetchone()
+                and db.execute(
+                    "UPDATE gpkg_metadata SET metadata=? WHERE md_standard_uri=?",
+                    (json.dumps(meta), METADATA_URI),
+                ).rowcount
+            ):
+                pass
+            else:
+                write_management_metadata(db, meta)
+        managed_input(path)
+        publish_input(path, target, expected_checksum)
+
+
+def publish_input(path: Path, target: Path, expected_checksum: str | None) -> None:
+    """Publiceer een nieuw bestand of vervang de bevestigde versie."""
+    if expected_checksum is None:
+        target.hardlink_to(path)
+    else:
+        journal_open = any(
+            target.with_name(target.name + suffix).is_file()
+            for suffix in ("-wal", "-journal")
+        )
+        if (
+            journal_open
+            or not target.is_file()
+            or checksum(target) != expected_checksum
+        ):
+            raise ValueError(
+                "Het bestand is intussen geopend of gewijzigd. Kies Opslaan als… om je wijzigingen te bewaren."
+            )
+        path.replace(target)

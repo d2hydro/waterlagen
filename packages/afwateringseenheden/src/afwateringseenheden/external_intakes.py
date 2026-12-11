@@ -1,0 +1,138 @@
+"""Herken externe inlaten aan de fysieke aanvoerroute van een basisrun."""
+
+from collections import defaultdict
+
+import pandas as pd
+import pyogrio
+from shapely.geometry import Point
+
+
+def _free_end(segments, incoming, outgoing, source, target):
+    seen = set()
+    while source not in seen and outgoing[source] == {target}:
+        seen.add(source)
+        parents = incoming[source]
+        if not parents:
+            line = segments.at[source]
+            start, end = Point(line.coords[0]), Point(line.coords[-1])
+            child = segments.at[target]
+            a, b = start.distance(child), end.distance(child)
+            if abs(a - b) < 1e-6:
+                return None
+            return start if a > b else end
+        if len(parents) != 1:
+            return None
+        target, source = source, next(iter(parents))
+    return None
+
+
+def external_intake_targets(run, links, graph, blocked, rules):
+    """Zoek vaste inlaatvragen aan een onvertakte route naar extern water."""
+    candidates = []
+    for link in links:
+        if link.get("bronrol") != "inname" or link.get("aansluiting") != "passage":
+            continue
+        edge = link["segment_id"], link["naar_segment"]
+        rule = rules.get(edge)
+        if (
+            rule
+            and rule.kind == "debiet"
+            and rule.value > 0
+            and edge not in blocked
+            and graph[edge[0]] == {edge[1]}
+        ):
+            candidates.append((link, edge, rule))
+    if not candidates:
+        return {}
+
+    file = run.path / "watersysteem.gpkg"
+    layers = set(pyogrio.list_layers(file)[:, 0])
+    if (
+        not {"hydroobject_primair", "hydroobject_segment", "hydroobject_verbinding"}
+        <= layers
+    ):
+        return {}
+    layer = "hydroobject_primair"
+    fields = set(pyogrio.read_info(file, layer=layer)["fields"])
+    if "waterbeheercode" not in fields:
+        return {}
+    if (
+        "waterbeheercode"
+        not in pyogrio.read_info(file, layer="hydroobject_segment")["fields"]
+    ):
+        return {}
+    managers = (
+        pyogrio.read_dataframe(
+            file,
+            layer="hydroobject_segment",
+            columns=["waterbeheercode"],
+            read_geometry=False,
+        )
+        .waterbeheercode.dropna()
+        .astype(str)
+        .str.strip()
+    )
+    if managers.empty:
+        return {}
+    refs = pyogrio.read_dataframe(
+        file,
+        layer=layer,
+        columns=sorted(fields & {"waterbeheercode", "naam", "bron_id"}),
+    )
+    codes = refs.waterbeheercode.astype("string").str.strip()
+    refs = refs[codes.notna() & codes.ne("") & ~codes.isin(managers.unique())].to_crs(
+        run.network.crs
+    )
+    if refs.empty:
+        return {}
+
+    # De fysieke verbindingen kunnen ook een aanvoerlijn bevatten die de
+    # rekenroutering wegens de digitaliseerrichting niet als ouder gebruikt.
+    edges = pyogrio.read_dataframe(
+        file,
+        layer="hydroobject_verbinding",
+        columns=["van_segment", "naar_segment"],
+        read_geometry=False,
+    )
+    incoming, outgoing = defaultdict(set), defaultdict(set)
+    for source, target in edges[["van_segment", "naar_segment"]].itertuples(
+        index=False, name=None
+    ):
+        incoming[target].add(source)
+        outgoing[source].add(target)
+    targets = {}
+    for link, edge, rule in candidates:
+        point = _free_end(run.network.segments.geometry, incoming, outgoing, *edge)
+        if point is None:
+            continue
+        positions = refs.sindex.query(
+            point, predicate="dwithin", distance=run.tolerance
+        )
+        names = {}
+        for ref in refs.iloc[positions].itertuples():
+            name = getattr(ref, "naam", None)
+            if pd.isna(name) or not str(name).strip():
+                name = getattr(ref, "bron_id", None)
+            if pd.isna(name) or not str(name).strip():
+                name = f"object {ref.Index}"
+            name = str(name).strip()
+            key = str(ref.waterbeheercode).strip(), name.casefold()
+            distance = point.distance(ref.geometry)
+            if key not in names or distance < names[key][1]:
+                names[key] = (name, distance)
+        if len(names) > 1:
+            options = ", ".join(
+                sorted(f"{name} ({code})" for (code, _), (name, _) in names.items())
+            )
+            link.update(
+                koppelstatus="te beoordelen",
+                reden=f"Meerdere externe bronwaterlopen bij het aanvoeruiteinde: {options}.",
+            )
+        elif names:
+            name, distance = next(iter(names.values()))
+            metres = f"{distance:.2f}".replace(".", ",")
+            link["bronaanname"] = (
+                f"Externe aanvoer uit {name} aangenomen; afstand tot de bronlijn {metres} m."
+            )
+            targets[edge] = rule.value
+    return targets

@@ -166,7 +166,13 @@ def test_afwateringseenheden_uses_environment_only_in_repository(tmp_path):
 
 
 @pytest.mark.skipif(shutil.which("git") is None, reason="Git ontbreekt")
-def test_code_update_git_worktree_fast_forwards_and_protects_local_changes(tmp_path):
+def test_code_update_git_worktree_fast_forwards_and_protects_local_changes(
+    tmp_path, monkeypatch
+):
+    # Exercise run locks in the test datastore, independently of local productions.
+    profile = tmp_path / "test.datastore"
+    profile.write_text(f"DATA_DIR={tmp_path.as_posix()}/data\n", encoding="utf-8")
+    monkeypatch.setenv("WATERLAGEN_DATASTORE", str(profile))
     source = tmp_path / "bron"
     source.mkdir()
 

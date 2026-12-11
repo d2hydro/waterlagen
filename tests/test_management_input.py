@@ -262,6 +262,30 @@ def test_beheer_ongeldige_regels_geven_herstelbare_melding(tmp_path, problem):
         managed_input(path)
 
 
+@pytest.mark.parametrize(
+    ("direction", "connection", "rule", "message"),
+    [
+        ("Uit", "RWS", "Restant", "er is geen aanvoer"),
+        ("In", "Stuw 1", None, "er is geen bestemming"),
+    ],
+)
+def test_verdeelgroep_zonder_aansluiting_noemt_de_ontbrekende_richting(
+    tmp_path, direction, connection, rule, message
+):
+    path = create_management_input(tmp_path / "waterverdeling.gpkg")
+    _write_points(
+        path, [{"code": "Stuw 1", "functie": "verdelen", "geometry": Point(0, 0)}]
+    )
+    with closing(connect(path)) as db, db:
+        db.execute(
+            "INSERT INTO verdeelgroepen (groep, scenario, aansluiting, richting, regel) "
+            "VALUES ('Pand', 'winter', ?, ?, ?)",
+            (connection, direction, rule),
+        )
+    with pytest.raises(ValueError, match=f"Groep Pand, scenario winter: {message}"):
+        managed_input(path)
+
+
 def test_herhaling_gebruikt_bevroren_belasting_en_schaalt_constante_eenmaal(
     tmp_path, completed_run
 ):
@@ -520,6 +544,150 @@ def _dry_group(tmp_path, *, closed, point_value=None):
         ],
     )
     return path
+
+
+@pytest.mark.parametrize(
+    ("physical", "expected_physical", "expected_residue"),
+    [
+        ([], {(10, 20): 2.5, (10, 30): 2.5}, 0),
+        ([(60, 40)], {(10, 20): 3, (10, 30): 2}, 0),
+        ([(0, None)], {(10, 30): 5}, 0),
+        ([(0, 0)], {}, 5),
+    ],
+)
+def test_gedeeltelijke_inname_volgt_fysieke_vervolgroutes(
+    tmp_path, completed_run, physical, expected_physical, expected_residue
+):
+    path = create_management_input(
+        tmp_path / "waterverdeling.gpkg", scenarios=("proef",)
+    )
+    rows = [
+        ("groep", "proef", "Beek", "In", "%", 50),
+        ("groep", "proef", "extern: A", "Uit", "max m³/s", 2),
+        ("groep", "proef", "extern: B", "Uit", "Restant", None),
+    ]
+    with closing(connect(path)) as db, db:
+        db.executemany(
+            "INSERT INTO verdeelgroepen (groep, scenario, aansluiting, richting, regel, waarde) VALUES (?, ?, ?, ?, ?, ?)",
+            rows,
+        )
+    points = [
+        {
+            "code": "Beek",
+            "functie": "verdelen",
+            "eenheid": "%",
+            "van_waterloop": "bron-10",
+            "geometry": Point(2.5, 2.5),
+        }
+    ]
+    for segment, value in zip(
+        (20, 30), physical[0] if physical else (None, None), strict=True
+    ):
+        if value is not None:
+            points.append(
+                points[0]
+                | {
+                    "code": str(segment),
+                    "classificatie": "uitlaat",
+                    "naar_waterloop": f"bron-{segment}",
+                    "proef": value,
+                }
+            )
+    _write_points(path, points)
+    analysis = analyse_discharge(
+        DischargeOptions(
+            completed_run,
+            constant=10 * 86400000 / 3,
+            distribution=path,
+            selected="proef",
+        )
+    )
+    relations = {row.code: row.edge for row in analysis.managed.relations}
+    for code, expected in (("Beek", 5), ("extern: A", 2), ("extern: B", 3)):
+        assert analysis.result.passages[relations[code]].known == pytest.approx(
+            expected
+        )
+    actual_physical = {
+        edge: flow.known
+        for edge, flow in analysis.result.passages.items()
+        if edge in {(10, 20), (10, 30)}
+    }
+    assert actual_physical == pytest.approx(expected_physical)
+    residue = sum(
+        row["q_bekend_m3s"]
+        for row in analysis.result.balance_rows
+        if row["segment_id"] == 10 and row["bestemming"] == "onverdeeld"
+    )
+    assert residue == pytest.approx(expected_residue)
+    assert any("na de groepsinname" in note for note in analysis.warnings) == bool(
+        expected_residue
+    )
+    assert not analysis.rules.external_supply
+    assert sum(
+        row["q_bekend_m3s"] for row in analysis.result.balance_rows
+    ) == pytest.approx(sum(flow.known for flow in analysis.local.flows.values()))
+
+
+@pytest.mark.parametrize(
+    ("available", "exit_rules", "expected", "residue"),
+    [
+        (2, [("m³/s", 2, 4), ("max m³/s", 2, 0)], [2, 0], 0),
+        (2, [("max m³/s", 1, None), ("max m³/s", 3, None)], [0.5, 1.5], 0),
+        (5, [("max m³/s", 2, None)], [2], 3),
+        (5, [(None, None, None)], [5], 0),
+    ],
+)
+def test_volgorde_groepsuitgangen(
+    tmp_path, completed_run, available, exit_rules, expected, residue
+):
+    path = create_management_input(
+        tmp_path / "waterverdeling.gpkg", scenarios=("proef",)
+    )
+    _write_points(
+        path,
+        [
+            {
+                "code": "Beek",
+                "functie": "verdelen",
+                "eenheid": "%",
+                "van_waterloop": "bron-10",
+                "geometry": Point(2.5, 2.5),
+            },
+        ],
+    )
+    names = [f"extern: {label}" for label in ("A", "B")[: len(exit_rules)]]
+    with closing(connect(path)) as db, db:
+        db.executemany(
+            "INSERT INTO verdeelgroepen (groep, scenario, aansluiting, richting, regel, waarde, prioriteit) VALUES ('groep', 'proef', ?, ?, ?, ?, ?)",
+            [
+                ("Beek", "In", None, None, None),
+                *(
+                    (name, "Uit", *rule)
+                    for name, rule in zip(names, exit_rules, strict=True)
+                ),
+            ],
+        )
+    analysis = analyse_discharge(
+        DischargeOptions(
+            completed_run,
+            constant=available * 86400000 / 3,
+            distribution=path,
+            selected="proef",
+        )
+    )
+    (node,) = analysis.managed.groups.values()
+    relations = {row.code: row.edge for row in analysis.managed.relations}
+    assert [
+        analysis.result.passages[relations[name]].known for name in names
+    ] == pytest.approx(expected)
+    assert sum(
+        row["q_bekend_m3s"]
+        for row in analysis.result.balance_rows
+        if row["segment_id"] == node and row["bestemming"] == "onverdeeld"
+    ) == pytest.approx(residue)
+    assert any(
+        "Groep groep, scenario proef:" in note for note in analysis.warnings
+    ) == bool(residue)
 
 
 @pytest.mark.parametrize(
@@ -860,3 +1028,37 @@ def test_migratie_eist_bewuste_vervanging_en_bewaart_de_oude_nulregel(tmp_path):
         rule.code == "B" and rule.value == 12 and rule.priority == 2
         for rule in data.group_rules
     )
+
+
+def test_leeg_scenario_neemt_geen_sluiting_uit_ander_scenario_over(
+    tmp_path, completed_run
+):
+    path = create_management_input(tmp_path / "waterverdeling.gpkg")
+    _write_points(
+        path,
+        [
+            {
+                "code": "S1",
+                "functie": "inlaten",
+                "classificatie": "inlaat",
+                "kunstwerktype": "stuw",
+                "eenheid": "m3/s",
+                "zomer": 0.0,
+                "van_waterloop": "bron-50",
+                "naar_waterloop": "bron-60",
+                "geometry": Point(9.5, 2.5),
+            }
+        ],
+    )
+
+    def scenario(name):
+        return analyse_discharge(
+            DischargeOptions(
+                completed_run, distribution=path, selected=name, constant=2.0
+            )
+        )
+
+    assert scenario("zomer").result.passages[50, 60].known == 0
+    winter = scenario("winter")
+    assert (50, 60) not in winter.blocked
+    assert winter.result.passages[50, 60].known > 0

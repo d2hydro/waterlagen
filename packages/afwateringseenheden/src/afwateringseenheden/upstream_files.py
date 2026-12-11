@@ -21,6 +21,7 @@ def analysis_arguments(
     goals: Path | str,
     classes: Path | None = None,
     *,
+    goal_layer: str | None = None,
     inherit: bool = True,
     include_waterways: bool = False,
     include_parts: bool = False,
@@ -35,6 +36,8 @@ def analysis_arguments(
         "--waterdoelen",
         goals,
     ]
+    if goal_layer:
+        arguments.extend(["--puntenlaag", goal_layer])
     if classes is not None:
         arguments.extend(["--inlaten", classes])
     elif not inherit:

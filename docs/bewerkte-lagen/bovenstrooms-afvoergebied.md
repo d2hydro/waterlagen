@@ -16,10 +16,10 @@ Het resultaat bevat het afvoergebied en de beschikbare doelcellen. Bijdragende w
 
 ## Inlaten en doorlaten
 
-Open **Basislagen maken → Afwateringseenheden → Laagopties**. Kies bij **Inlaten en doorlaten** het GeoPackage en selecteer de puntenlaag en het attribuut met de afvoerklasse. In het beoordeelde bestand van Aa en Maas is dat `classificatie`. De Runmaker herkent `Inlaat`, `Doorlaat` en `Uitlaat`, ongeacht hoofdletters en spaties voor of na de waarde.
+Open in de Runmaker een voltooide basisrun en kies **Analyses → Waterverdeling** om punten te openen of in te voeren.
 
-De basisrun bewaart de punten en hun passages in `inlaten-en-doorlaten.gpkg`. Een punt met een ontbrekende klasse of koppeling krijgt een reden. Als punten dezelfde passage tegelijk open en dicht zetten, blijven de betrokken classificaties buiten de berekening totdat u de klassen hebt gecorrigeerd. De kaart toont welke punten elkaar tegenspreken. De rastercellen behouden hun eerste doelsegment. Bij het openen van de voltooide run verschijnen de punten op de bovenstroomse kaart. U kunt ze per scenario wijzigen.
+De bovenstroomse analyse koppelt de punten aan passages in het netwerk. Een punt met een ontbrekende klasse of koppeling krijgt een reden. Als punten dezelfde passage tegelijk open en dicht zetten, krijgen deze punten een melding. De rastercellen behouden hun eerste doelsegment.
 
-Voeg voor een basisrun in de terminal bijvoorbeeld `--inlaten-doorlaten levering.gpkg --classificatielaag kunstwerkclassificaties --classificatieveld classificatie` toe. Een bovenstroomse analyse gebruikt standaard de punten van de basisrun.
+Geef de punten aan de analyse mee met `--inlaten waterverdeling.gpkg`. Zonder eigen bestand gebruikt de analyse het bestaande `inlaten-en-doorlaten.gpkg` van een oudere basisrun, als dat aanwezig is. Met `--zonder-inlaten` blijven de inlaatblokkades buiten de analyse.
 
 [Bereken een bovenstrooms gebied met de Runmaker of CLI](../produceren/afwateringseenheden.md#potentieel-bovenstrooms-afvoergebied-berekenen).

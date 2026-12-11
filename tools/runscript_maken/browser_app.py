@@ -35,8 +35,13 @@ from .waterlagen import (
     _window_commands,
     available_layers,
 )
-from .waterlagen_options import EXTRA_OPTIONS, OptionValue, validate_option_path
-from .waterlagen_runfile import read_runfile
+from .waterlagen_options import (
+    CLASSIFICATION_FLAGS,
+    EXTRA_OPTIONS,
+    OptionValue,
+    validate_option_path,
+)
+from .waterlagen_runfile import production_commands, runfile_commands
 
 if TYPE_CHECKING:
     from .native_dialogs import NativeDialogs
@@ -87,6 +92,10 @@ def run_settings(values: dict) -> RunSettings:
         OptionValue(**item)
         for item in values.get("extra_options", [])
         if item.get("layer") in layers
+        and not (
+            item["layer"] == "afwateringseenheden"
+            and item["flag"] in CLASSIFICATION_FLAGS
+        )
     )
     options = RunSettings(
         layers,
@@ -157,6 +166,9 @@ class RunApplication:
         self.upstream_map = None
         self.discharge_workspace = None
         self._upstream_lock = Lock()
+        self.waterverdeling_original: Path | None = None
+        self.waterverdeling_writes: dict[Path, str] = {}
+        self.waterverdeling_lock = Lock()
         self._production_roots: set[Path] = set()
         self._production_windows: list[Popen] = []
 
@@ -166,9 +178,22 @@ class RunApplication:
                 {code: name for name, code in AUTHORITIES.items()},
                 self._startup_progress,
             )
+        layers = available_layers()
+        if (
+            os.getenv("PIXI_ENVIRONMENT_NAME") == "afwateringseenheden"
+            and "afwateringseenheden" in layers
+        ):
+            layers = {"afwateringseenheden": layers["afwateringseenheden"]}
+        seasons = ()
+        if "afwateringseenheden" in layers:
+            from afwateringseenheden.management_input import SEASONS
+
+            seasons = SEASONS
         return {
+            "distribution_scenarios": seasons,
+            "default_output_root": str(DataStore().processed_data_dir),
             **self.boundaries,
-            "layers": list(available_layers().items()),
+            "layers": list(layers.items()),
             "project": str(self.project),
             "crs": str(settings.crs),
             "run_id": datetime.now().strftime("proef-%Y%m%d-%H%M%S"),
@@ -213,6 +238,76 @@ class RunApplication:
         return _window_commands(options, self.project)
 
     def dispatch(self, action: str, values: dict) -> dict:
+        if action == "drainage-design-settings":
+            store = DataStore()
+            return {
+                "datastore": os.environ.get("WATERLAGEN_DATASTORE")
+                or str(store.source_data_dir.parent),
+                "results_root": str(store.processed_data_dir),
+            }
+        if action.startswith("drainage-design-"):
+            from .drainage_design import dispatch
+
+            return dispatch(self, action.removeprefix("drainage-design-"), values)
+        if action in {"distribution-points-open", "distribution-points-save"}:
+            if "afwateringseenheden" not in available_layers():
+                raise ValueError("Installeer het product afwateringseenheden.")
+            from .distribution_points import point_file, save_points
+
+            if action == "distribution-points-open":
+                path = self.dialogs.open("Kies waterverdeling.gpkg", "*.gpkg")
+                return point_file(path) if path else {"cancelled": True}
+            source = Path(values["path"]) if values.get("path") else None
+            name = f"{source.stem}-bewerkt.gpkg" if source else "waterverdeling.gpkg"
+            target = self.dialogs.save("Bewaar de waterverdeling", ".gpkg", name)
+            if not target:
+                return {"cancelled": True}
+            return save_points(source, target, values["changes"])
+        if action in {
+            "upstream-run-choose",
+            "upstream-run-preview",
+            "upstream-run-save",
+        }:
+            if "afwateringseenheden" not in available_layers():
+                raise ValueError("Installeer het product afwateringseenheden.")
+            if action == "upstream-run-choose":
+                if values["kind"] == "basis":
+                    from .upstream_run import (
+                        choose_basis_file,
+                        recent_basis,
+                        remember_basis,
+                    )
+
+                    root = DataStore().processed_data_dir
+                    path = choose_basis_file(self.dialogs, root, recent_basis(root))
+                    if path is not None:
+                        remember_basis(root, path)
+                else:
+                    path = self.dialogs.open("Kies een GeoPackage", "*.gpkg")
+                return {"path": str(path)} if path else {"cancelled": True}
+            from .upstream_run import upstream_command
+
+            command = upstream_command(self.project, values)
+            if action == "upstream-run-preview":
+                return {"command": command}
+            path = self.dialogs.save(
+                "Bovenstroomse run opslaan", ".bat", "bovenstrooms.bat"
+            )
+            if path is None:
+                return {"cancelled": True}
+            if path.suffix.lower() != ".bat":
+                raise ValueError("Bewaar de run als .bat.")
+            with self._upstream_lock:
+                process = save_script(
+                    build_batch_script([command], self.project),
+                    path,
+                    self.project,
+                    start=bool(values.get("start")),
+                    replace_file=replace_file,
+                )
+                if process is not None:
+                    self._production_windows.append(process)
+            return {"path": str(path), "started": process is not None}
         if action.startswith("discharge-"):
             if "afwateringseenheden" not in available_layers():
                 raise ValueError(
@@ -341,7 +436,19 @@ class RunApplication:
             path = self.dialogs.open("Run laden", "*.bat *.ps1")
             if path is None:
                 return {"cancelled": True}
-            run = read_runfile(path, self.project)
+            commands = runfile_commands(path)
+            if (
+                len(commands) == 1
+                and commands[0][:2] == ["pixi", "run"]
+                and "bovenstrooms" in commands[0][:6]
+                and "afwateringseenheden" in available_layers()
+            ):
+                from .upstream_run import read_upstream_command
+
+                values = read_upstream_command(commands[0], self.project)
+                if values is not None:
+                    return {"upstream": values, "path": str(path)}
+            run = production_commands(commands, path, self.project)
             if run.datastore_file and str(run.datastore_file) != os.getenv(
                 "WATERLAGEN_DATASTORE"
             ):
@@ -408,6 +515,25 @@ class RunApplication:
                     for reason, count in invalid.items()
                 ],
             }
+        if (
+            action in {"browse", "validate_path"}
+            and values.get("flag") == "inlaten-doorlaten"
+        ):
+            from afwateringseenheden.classificatiebron import puntlagen
+
+            path = (
+                self.dialogs.open(
+                    "Kies het GeoPackage met inlaten en doorlaten", "*.gpkg"
+                )
+                if action == "browse"
+                else Path(values["path"])
+            )
+            if path is None:
+                return {"cancelled": True}
+            try:
+                return {"path": str(path), "layers": puntlagen(path)}
+            except ValueError as error:
+                return {"path": str(path), "error": str(error)}
         if action in {"browse", "validate_path"}:
             option = next(
                 (
@@ -431,12 +557,6 @@ class RunApplication:
                 path = Path(values["path"])
             try:
                 checked = validate_option_path(option, path)
-                if option.flag == "inlaten-doorlaten":
-                    from afwateringseenheden.classificatiebron import (
-                        puntlagen,
-                    )
-
-                    return {"path": str(checked), "layers": puntlagen(checked)}
             except ValueError as error:
                 return {"path": str(path), "error": str(error)}
             return {"path": str(checked)}

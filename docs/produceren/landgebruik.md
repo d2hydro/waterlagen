@@ -4,15 +4,11 @@ editorial_status: ai
 
 # Functioneel landgebruik produceren
 
-Installeer voor zelfstandig gebruik `waterlagen` en `wswo-lagen` in een GIS-omgeving. Afwateringseenheden en PCRaster zijn niet nodig. Start bijvoorbeeld:
+1. Kies **Functioneel landgebruik** in de [Runmaker](index.md).
+2. Kies het gebied en vul de runnaam in.
+3. Kies **Opslaan en starten**. Open daarna `functioneel_landgebruik.tif` in QGIS.
 
-```bash
-functioneel_landgebruik --datastore team.datastore --area alkmaar_centrum --run-id proef
-```
-
-De Python-ingang is `wswo_lagen.functioneel_landgebruik.productie.main`. Bestaande datastoreprofielen, broncache en uitvoermappen blijven bruikbaar. De Pixi-taak `pixi run functioneel_landgebruik` gebruikt dezelfde CLI.
-
-Kies **Functioneel landgebruik** in de [Run Maker](index.md). Ook voor een klein gebied kunnen landelijke bronbestanden nodig zijn. Bij een ingesteld `BAG_FILE` wordt een geldige zoekindex naast de BAG hergebruikt. Zo nodig wordt de index in `source_data/bag_zoekindex/` opgebouwd. De gedeelde BAG-map mag alleen-lezen zijn.
+Ook voor een klein gebied kan Waterlagen landelijke bronbestanden nodig hebben.
 
 ??? info "Een eigen BGT-bestand kiezen of buurpanden meenemen?"
 
@@ -51,3 +47,15 @@ Open `functioneel_landgebruik.tif` in QGIS. U vindt het raster in `data/processe
 <span id="tijdelijk-vergrendelde-uitvoerbestanden"></span>
 
 **Uitvoerbestand vergrendeld?** Sluit het bestand in QGIS en hervat met dezelfde runnaam en invoer.
+
+??? info "Uitvoeren via de terminal of Python"
+
+    Installeer voor zelfstandig gebruik `waterlagen` en `wswo-lagen` in een GIS-omgeving. Afwateringseenheden en PCRaster zijn niet nodig. Start bijvoorbeeld:
+
+    ```bash
+    functioneel_landgebruik --datastore team.datastore --area alkmaar_centrum --run-id proef
+    ```
+
+    De Python-ingang is `wswo_lagen.functioneel_landgebruik.productie.main`. Bestaande datastoreprofielen, broncache en uitvoermappen blijven bruikbaar. De Pixi-taak `pixi run functioneel_landgebruik` gebruikt dezelfde CLI.
+
+    Bij een ingesteld BAG_FILE gebruikt Waterlagen de bestaande zoekindex of bouwt die op in source_data/bag_zoekindex/.

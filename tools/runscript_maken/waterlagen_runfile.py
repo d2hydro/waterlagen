@@ -7,22 +7,33 @@ from pathlib import Path
 
 from .script import read_batch_commands, read_commands
 from .waterlagen import AUTHORITIES, LAYERS, WORKER_LAYERS, RunSettings, _validate
-from .waterlagen_options import EXTRA_OPTIONS, OptionValue
+from .waterlagen_options import CLASSIFICATION_FLAGS, EXTRA_OPTIONS, OptionValue
 
 
-def read_runfile(path: Path, project: Path) -> RunSettings:
-    """Lees een BAT- of PowerShell-runfile en controleer de productieopties."""
+def runfile_commands(path: Path) -> list[list[str]]:
+    """Lees de letterlijke opdrachten uit een BAT- of PowerShell-runfile."""
     if path.suffix.lower() not in {".bat", ".ps1"} or path.stat().st_size > 2_000_000:
         raise ValueError("Kies een runfile (.bat of .ps1) kleiner dan 2 MB.")
     try:
         text = path.read_text(encoding="utf-8-sig")
-        commands = (
+        return (
             read_batch_commands(text)
             if path.suffix.lower() == ".bat"
             else read_commands(text)
         )
     except UnicodeError:
         raise ValueError("Bewaar de runfile als UTF-8 en probeer opnieuw.") from None
+
+
+def read_runfile(path: Path, project: Path) -> RunSettings:
+    """Lees een BAT- of PowerShell-runfile en controleer de productieopties."""
+    return production_commands(runfile_commands(path), path, project)
+
+
+def production_commands(
+    commands: list[list[str]], path: Path, project: Path
+) -> RunSettings:
+    """Lees de productieopties uit de opdrachten in een runfile."""
     runs = []
     worker_counts = set()
     for words in commands:
@@ -65,6 +76,8 @@ def read_runfile(path: Path, project: Path) -> RunSettings:
                 for flag, option in extra.items()
             },
         }
+        if layer == "afwateringseenheden":
+            lengths.update(dict.fromkeys(CLASSIFICATION_FLAGS, 1))
         if layer == "dem":
             lengths["ahn-coverage-report"] = 1
         values = {}

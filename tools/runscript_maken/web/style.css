@@ -2041,6 +2041,16 @@ body {
 }
 #run-map-preview .discharge-file { grid-template-columns: minmax(150px, 30%) minmax(0, 1fr) auto; }
 #run-map-preview .discharge-panel [hidden] { display: none; }
+.drainage-products button { display: block; width: 100%; margin-top: 6px; text-align: left; }
+#production-panel.editing-points > .area-setup, #production-panel.editing-points > .form:not(#point-editor), #production-panel.editing-points .area-popover, #production-panel.editing-points .map-note, #production-panel.editing-points .map-footer .legend { display: none; }
+#production-panel.editing-points .map-pane { grid-row: 1 / -1; }
+#point-editor label { display: grid; grid-template-columns: minmax(7em, 1fr) minmax(0, 1.3fr); gap: 8px; align-items: center; margin: 8px 0; }
+#point-editor input, #point-editor select { min-width: 0; width: 100%; }
+#point-editor #points-source { overflow-wrap: anywhere; }
+.distribution-point { fill: #fff; stroke: #176655; stroke-width: 2; vector-effect: non-scaling-stroke; cursor: pointer; }
+.distribution-point.active { fill: #ffce52; stroke: #102b48; }
+#up-command { white-space: pre-wrap; overflow-wrap: anywhere; }
+#up-run-status { overflow-wrap: anywhere; }
 #discharge-status[data-error] { color: #a43130; }
 #discharge-output { display: block; overflow-wrap: anywhere; margin-bottom: 8px; }
 #discharge-confirmation { width: min(90vw, 710px); }

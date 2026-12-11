@@ -67,7 +67,10 @@ def basis_manifest(path: Path) -> dict[str, str]:
         "berekening/tegels/tiles.gpkg",
     ]
     metadata = json.loads((path / "run.json").read_text(encoding="utf-8-sig"))
-    if metadata.get("kunstwerkclassificaties") is not None:
+    if (
+        metadata.get("kunstwerkclassificaties") is not None
+        or (path / BASIS_BESTAND).is_file()
+    ):
         names.append(BASIS_BESTAND)
     manifest = {}
     for name in names:

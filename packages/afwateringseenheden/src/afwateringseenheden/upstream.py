@@ -18,11 +18,10 @@ from shapely import get_num_coordinates, get_parts, union_all
 from shapely.errors import GEOSException
 from shapely.geometry import MultiPolygon, Point
 from shapely.geometry.base import BaseGeometry
-
 from waterlagen._geopandas import read_file
 from waterlagen.logger import get_logger
 
-from .classificatiebron import CLASS_LAYER, lees_classificaties
+from .classificatiebron import CLASS_LAYER, MANAGEMENT_POINTS_LAYER, lees_classificaties
 from .upstream_classes import (
     assess,
     basisclassificaties,
@@ -38,6 +37,40 @@ logger = get_logger(__name__)
 _MIN_REUSABLE_SEGMENTS = 128
 _MAX_CACHED_AREAS = 64
 _MAX_CACHED_COORDINATES = 4_000_000
+
+
+def goal_layers(path: Path) -> list[str]:
+    """List point layers available for an upstream analysis."""
+    layers = [
+        name
+        for name, kind in list_layers(path)
+        if kind and kind.split()[0] in {"Point", "Unknown"}
+    ]
+    if not layers:
+        raise ValueError(f"{path.name} bevat geen puntenlaag.")
+    return layers
+
+
+def read_goals(path: Path, layer: str | None = None) -> gpd.GeoDataFrame:
+    """Read analysis points and number them when the source has no goal IDs."""
+    layers = goal_layers(path)
+    if layer is None:
+        if "doelen" in layers:
+            layer = "doelen"
+        elif len(layers) == 1:
+            layer = layers[0]
+        else:
+            raise ValueError(
+                f"Kies een puntenlaag met --puntenlaag: {', '.join(layers)}."
+            )
+    if layer not in layers:
+        raise ValueError(f"{layer} is geen puntenlaag in {path.name}.")
+    rows = read_file(path, layer=layer)
+    if not rows.geometry.dropna().geom_type.eq("Point").all():
+        raise ValueError(f"{layer} bevat andere geometrieën dan punten.")
+    if "doel_id" not in rows:
+        rows["doel_id"] = [f"punt-{n}" for n in range(1, len(rows) + 1)]
+    return rows
 
 
 def resolve_goals(run: CompletedRun, goals: gpd.GeoDataFrame) -> gpd.GeoDataFrame:
@@ -352,7 +385,7 @@ def analyze(
         field=classification_field,
     )
     logger.info("Bereid de doelcellen voor.")
-    goals = resolve_goals(run, read_file(goals_path, layer="doelen"))
+    goals = resolve_goals(run, read_goals(goals_path))
     return calculate_areas(
         run,
         goals,
@@ -383,9 +416,17 @@ def read_analysis_classifications(
     blocked: set[tuple[int, int]] = set()
     points = None
     if classifications is not None:
-        layer = CLASS_LAYER if layer is None else layer
+        if not classifications.is_file():
+            raise ValueError(f"Het GeoPackage bestaat niet: {classifications}")
+        if layer is None:
+            available = {
+                name.casefold(): name for name, kind in list_layers(classifications)
+            }
+            layer = available.get(CLASS_LAYER) or available.get(
+                MANAGEMENT_POINTS_LAYER, CLASS_LAYER
+            )
         field = "classificatie" if field is None else field
-        if saved_scenario_input and not custom_classification:
+        if saved_scenario_input and not custom_classification and layer == CLASS_LAYER:
             points, blocked = lees_opgeslagen_classificaties(run, classifications)
         else:
             try:
@@ -394,7 +435,10 @@ def read_analysis_classifications(
                     layer,
                     field,
                     require_recognized=(layer.casefold(), field.casefold())
-                    != (CLASS_LAYER, "classificatie"),
+                    not in {
+                        (CLASS_LAYER, "classificatie"),
+                        (MANAGEMENT_POINTS_LAYER, "classificatie"),
+                    },
                 )
             except ValueError as error:
                 if not isinstance(error.__cause__, DataLayerError):

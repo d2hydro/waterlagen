@@ -63,8 +63,8 @@ Gebruik `write_duiker_signaalkaart(run_dir)` om de signaalkaart van een bestaand
 
 ## Bovenstrooms afvoergebied
 
-Gebruik `analyze` met de map van een voltooide basisrun en een GeoPackage met de
-laag `doelen`. De functie geeft het pad naar het resultaat terug.
+Gebruik `analyze` met de map van een voltooide basisrun en een GeoPackage met een
+puntenlaag. De functie geeft het pad naar het resultaat terug.
 
 ```python
 from pathlib import Path

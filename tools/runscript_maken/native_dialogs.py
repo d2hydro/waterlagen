@@ -10,8 +10,50 @@ from pathlib import Path
 from queue import Empty, Queue
 from tempfile import NamedTemporaryFile
 from threading import Lock
+from tkinter import filedialog, messagebox, simpledialog, ttk
 from typing import Literal
-from tkinter import filedialog, messagebox
+
+
+def _preference_file(key: str) -> Path:
+    identity = sha256(key.encode()).hexdigest()[:20]
+    return (
+        Path(os.getenv("LOCALAPPDATA") or Path.home())
+        / "Waterlagen"
+        / "dialogen"
+        / f"{identity}.txt"
+    )
+
+
+def last_directory(key: str) -> Path | None:
+    """Lees een eerder gekozen map als die nog bestaat."""
+    preference = _preference_file(key)
+    try:
+        remembered = Path(preference.read_text(encoding="utf-8"))
+        if remembered.is_absolute() and remembered.is_dir():
+            return remembered
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def remember_directory(key: str, directory: Path) -> None:
+    """Bewaar een map voor de volgende sessie."""
+    preference = _preference_file(key)
+    temporary = None
+    try:
+        preference.parent.mkdir(parents=True, exist_ok=True)
+        with NamedTemporaryFile(dir=preference.parent, delete=False) as file:
+            temporary = Path(file.name)
+            file.write(str(directory.absolute()).encode("utf-8"))
+        temporary.replace(preference)
+    except OSError:
+        pass
+    finally:
+        if temporary is not None:
+            try:
+                temporary.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def choose_path(
@@ -25,19 +67,8 @@ def choose_path(
     **options: object,
 ) -> str:
     """Onthoud de map van een bevestigde keuze per dialoog."""
-    identity = sha256(f"{kind}:{key or title}".encode()).hexdigest()[:20]
-    preference = (
-        Path(os.getenv("LOCALAPPDATA") or Path.home())
-        / "Waterlagen"
-        / "dialogen"
-        / f"{identity}.txt"
-    )
-    try:
-        remembered = Path(preference.read_text(encoding="utf-8"))
-        if remembered.is_absolute() and remembered.is_dir():
-            initialdir = remembered
-    except (OSError, ValueError):
-        pass
+    identity = f"{kind}:{key or title}"
+    initialdir = last_directory(identity) or initialdir
     if preferred is not None and preferred.is_dir():
         initialdir = preferred
 
@@ -45,21 +76,7 @@ def choose_path(
     if selected:
         path = Path(selected)
         directory = path if kind == "directory" else path.parent
-        temporary = None
-        try:
-            preference.parent.mkdir(parents=True, exist_ok=True)
-            with NamedTemporaryFile(dir=preference.parent, delete=False) as file:
-                temporary = Path(file.name)
-                file.write(str(directory.absolute()).encode("utf-8"))
-            temporary.replace(preference)
-        except OSError:
-            pass
-        finally:
-            if temporary is not None:
-                try:
-                    temporary.unlink(missing_ok=True)
-                except OSError:
-                    pass
+        remember_directory(identity, directory)
     return selected
 
 
@@ -82,6 +99,104 @@ def create_run_window() -> tk.Tk:
 
         root.iconphoto(True, _scaled_image(assets / "favicon.png", 48, root))
     return root
+
+
+class _WaterDistributionPicker(simpledialog.Dialog):
+    """Selecteer een puntenbestand of een FileGDB-map in hetzelfde venster."""
+
+    def __init__(self, parent, title, initialdir):
+        self.folder = Path(initialdir or Path.home())
+        super().__init__(parent, title)
+
+    def body(self, master):
+        master.columnconfigure(0, weight=1)
+        master.rowconfigure(2, weight=1)
+        self.path = ttk.Entry(master, width=70)
+        self.path.grid(row=0, column=0, sticky="ew")
+        ttk.Button(
+            master, text="Map omhoog", command=lambda: self.browse(self.folder.parent)
+        ).grid(row=0, column=1)
+        ttk.Label(
+            master, text="Shapefile (.shp), FileGDB (.gdb) of GeoPackage (.gpkg)"
+        ).grid(row=1, column=0, columnspan=2, sticky="w", pady=6)
+        self.items = ttk.Treeview(
+            master,
+            columns=("type",),
+            show="tree headings",
+            selectmode="browse",
+            height=14,
+        )
+        self.items.heading("#0", text="Naam")
+        self.items.heading("type", text="Type")
+        self.items.column("#0", width=360)
+        self.items.column("type", width=100, stretch=False)
+        self.items.grid(row=2, column=0, columnspan=2, sticky="nsew")
+        scroll = ttk.Scrollbar(master, command=self.items.yview)
+        scroll.grid(row=2, column=2, sticky="ns")
+        self.items.configure(yscrollcommand=scroll.set)
+        self.items.bind("<<TreeviewSelect>>", self.select)
+        self.items.bind("<Double-1>", self.ok)
+        self.browse(self.folder)
+        return self.path
+
+    def buttonbox(self):
+        bar = ttk.Frame(self)
+        bar.pack(fill="x", padx=8, pady=6)
+        ttk.Button(bar, text="Openen", command=self.ok).pack(side="right")
+        ttk.Button(bar, text="Annuleren", command=self.cancel).pack(
+            side="right", padx=6
+        )
+        self.bind("<Return>", self.ok)
+        self.bind("<Escape>", self.cancel)
+
+    def browse(self, folder):
+        try:
+            entries = []
+            for item in folder.iterdir():
+                if item.is_dir():
+                    kind = "FileGDB" if item.suffix.lower() == ".gdb" else "Map"
+                else:
+                    kind = {".shp": "Shapefile", ".gpkg": "GeoPackage"}.get(
+                        item.suffix.lower()
+                    )
+                if kind:
+                    entries.append((kind != "Map", item.name.casefold(), item, kind))
+        except OSError as error:
+            messagebox.showerror("Map openen", str(error), parent=self)
+            return
+        self.folder = folder
+        self.path.delete(0, tk.END)
+        self.path.insert(0, str(folder))
+        self.items.delete(*self.items.get_children())
+        for _, _, item, kind in sorted(entries):
+            self.items.insert("", "end", iid=item.name, text=item.name, values=(kind,))
+
+    def select(self, event):
+        selected = self.items.selection()
+        if selected:
+            self.path.delete(0, tk.END)
+            self.path.insert(0, str(self.folder / selected[0]))
+
+    def validate(self):
+        item = self.folder / Path(self.path.get().strip().strip('"')).expanduser()
+        if item.is_dir():
+            if item.suffix.lower() == ".gdb":
+                return True
+            self.browse(item)
+        elif item.is_file() and item.suffix.lower() in {".shp", ".gpkg"}:
+            return True
+        else:
+            messagebox.showerror(
+                "Bestand kiezen",
+                "Kies een .shp-bestand, een .gdb-map of een .gpkg-bestand.",
+                parent=self,
+            )
+        return False
+
+    def apply(self):
+        self.result = str(
+            self.folder / Path(self.path.get().strip().strip('"')).expanduser()
+        )
 
 
 class NativeDialogs:
@@ -153,8 +268,37 @@ class NativeDialogs:
         )
         return Path(value).resolve() if value else None
 
+    def water_distribution(self) -> Path | None:
+        """Open dezelfde bestandskiezer voor SHP, GDB en GPKG."""
+        if sys.platform == "win32":
+            from .windows_dataset_dialog import choose_dataset
+        else:
+
+            def choose_dataset(**options):
+                return _WaterDistributionPicker(**options).result
+
+        value = self._call(
+            lambda: self._file_dialog(
+                lambda owner: choose_path(
+                    choose_dataset,
+                    "open",
+                    parent=owner,
+                    title="Bestand kiezen",
+                    initialdir=self.project,
+                    key="waterverdeling",
+                )
+            )
+        )
+        return Path(value).resolve() if value else None
+
     def save(
-        self, title: str, suffix: str, name: str, *, confirmoverwrite: bool = True
+        self,
+        title: str,
+        suffix: str,
+        name: str,
+        *,
+        confirmoverwrite: bool = True,
+        initialdir: Path | None = None,
     ) -> Path | None:
         file_type = {
             ".bat": "Batchbestand (*.bat)",
@@ -168,6 +312,7 @@ class NativeDialogs:
                     parent=owner,
                     title=title,
                     initialdir=self.project,
+                    preferred=initialdir,
                     initialfile=name,
                     defaultextension=suffix,
                     filetypes=[(file_type, "*" + suffix)],

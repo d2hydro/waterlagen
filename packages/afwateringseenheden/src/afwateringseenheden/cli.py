@@ -29,16 +29,6 @@ def _config(arguments: dict) -> dict:
         arguments["eigen_hydamo"],
         arguments["met_rijkswateren"],
     )
-    classification_options = (
-        "inlaten_doorlaten",
-        "classificatielaag",
-        "classificatieveld",
-    )
-    provided = [arguments.get(name) is not None for name in classification_options]
-    if any(provided) and not all(provided):
-        raise ValueError(
-            "--inlaten-doorlaten, --classificatielaag en --classificatieveld horen bij elkaar"
-        )
     path = arguments.pop("brandlagen_config")
     if path is not None:
         try:
@@ -105,12 +95,12 @@ def cli() -> None:
     parser.add_argument(
         "--inlaten-doorlaten",
         type=Path,
-        help="Optioneel GeoPackage met classificatiepunten voor de basisproductie",
+        help="Verouderd. Geef het GeoPackage op bij de analyse.",
     )
-    parser.add_argument("--classificatielaag", help="Puntenlaag in --inlaten-doorlaten")
+    parser.add_argument("--classificatielaag", help="Verouderd voor de basisrun.")
     parser.add_argument(
         "--classificatieveld",
-        help="Attribuut met Inlaat, Doorlaat of Uitlaat in de puntenlaag",
+        help="Verouderd voor de basisrun.",
     )
     goal_flags = ("--waterdoelen", "--bovenstrooms-gebied")
     goal_help = "GeoPackage met de laag doelen voor de bovenstroomse analyse"

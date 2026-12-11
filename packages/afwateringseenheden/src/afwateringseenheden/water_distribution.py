@@ -372,7 +372,11 @@ def _routing_rule(row) -> Rule:
         or state == "begrensd"
         and maximum is None
         or priority is not None
-        and (not priority.is_integer() or kind != "debiet")
+        and (
+            not priority.is_integer()
+            or kind != "debiet"
+            and (maximum is None or _text(row.soortverdeelregel))
+        )
     ):
         raise ValueError(error)
     if kind == "percentage":
@@ -382,7 +386,7 @@ def _routing_rule(row) -> Rule:
         assert demand is not None
         return Rule("debiet", demand, maximum, int(priority or 0))
     if maximum is not None and not _text(row.soortverdeelregel):
-        return Rule("maximum", maximum)
+        return Rule("maximum", maximum, priority=int(priority or 0))
     return Rule("rest", 0.0, maximum)
 
 
@@ -415,6 +419,7 @@ class ManagedRouting:
     external_supply: dict[Passage, float]
     virtual_passages: set[Passage]
     external_at_start: dict[int, float]
+    group_intakes: dict[int, int]
 
 
 def _network_end(
@@ -575,6 +580,7 @@ def apply_water_distribution(
     controlled: set[int] = set()
     boundaries: dict[Passage, str] = {}
     diversions: set[int] = set()
+    group_intakes: dict[int, int] = {}
     virtual_edges: set[Passage] = set()
     physical_controls: dict[Passage, tuple[str, Rule, str]] = {}
     physical_links: dict[Passage, dict] = {}
@@ -734,7 +740,6 @@ def apply_water_distribution(
                 controlled.add(group_nodes[group_id])
             if source_segment is not None:
                 source = source_segment
-                diversions.add(source)
                 controlled.add(source)
             else:
                 source = group_nodes[group_id]
@@ -745,6 +750,24 @@ def apply_water_distribution(
             else:
                 target = group_nodes[group_id]
             relation_edge = source, target
+            if source_segment is not None:
+                if (
+                    group_id
+                    and target_segment is None
+                    and not boundary
+                    and relation_rule.kind in {"percentage", "debiet", "maximum"}
+                ):
+                    if source in group_intakes or source in diversions:
+                        raise ValueError(
+                            f"Relatie {relation_id} deelt een andere actieve aanvoerroute."
+                        )
+                    group_intakes[source] = target
+                else:
+                    if source in group_intakes:
+                        raise ValueError(
+                            f"Relatie {relation_id} deelt een andere actieve aanvoerroute."
+                        )
+                    diversions.add(source)
             if relation_edge in virtual_edges:
                 raise ValueError(
                     f"Relatie {relation_id} heeft een dubbele aansluiting."
@@ -956,6 +979,7 @@ def apply_water_distribution(
             percentage_rule.value
             for target in graph[source]
             if (source, target) not in blocked
+            and group_intakes.get(source) != target
             and (percentage_rule := routing_rules.get((source, target))) is not None
             and percentage_rule.kind == "percentage"
         )
@@ -975,4 +999,5 @@ def apply_water_distribution(
         external_supply,
         virtual_edges,
         external_at_start,
+        group_intakes,
     )

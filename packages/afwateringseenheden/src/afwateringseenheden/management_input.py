@@ -590,9 +590,12 @@ def _group_rules(
         used.add(key)
         kind, value = _group_value(row, direction, label)
         priority = _numeric(getattr(row, "prioriteit", None), f"{label}, prioriteit")
-        if priority is not None and (not priority.is_integer() or kind != "debiet"):
+        if priority is not None and (
+            not priority.is_integer()
+            or (kind not in {"debiet", "maximum"} or not value)
+        ):
             raise ValueError(
-                f"{label}: gebruik een gehele prioriteit bij een positieve debietvraag en laat die anders leeg."
+                f"{label}: gebruik een gehele prioriteit bij een positief vast of maximaal debiet en laat die anders leeg."
             )
         rule = GroupRule(
             group,
@@ -610,11 +613,20 @@ def _group_rules(
         per_group.setdefault((group, scenario), []).append(rule)
     for (group, scenario), group_rows in per_group.items():
         label = f"Groep {group}, scenario {scenario}"
-        if {row.direction for row in group_rows} != {"in", "uit"}:
+        directions = {row.direction for row in group_rows}
+        if "in" not in directions:
             raise ValueError(
-                f"{label}: voeg de ontbrekende in- of uitgaande aansluiting toe."
+                f"{label}: er is geen aanvoer (richting In). Kies wat op dit verdeelpunt afwatert."
+            )
+        if "uit" not in directions:
+            raise ValueError(
+                f"{label}: er is geen bestemming (richting Uit). Kies waar het water heen gaat."
             )
         exits = [row for row in group_rows if row.direction == "uit"]
+        if len(exits) != 1 and any(row.kind == "standaard" for row in exits):
+            raise ValueError(
+                f"{label}: kies bij meerdere uitgangen voor elke uitgang een regel."
+            )
         total = fsum(
             row.value
             for row in exits
@@ -624,7 +636,7 @@ def _group_rules(
             raise ValueError(
                 f"{label}: percentages tellen op tot {total:g}%. Verlaag ze tot maximaal 100%."
             )
-        rest = sum(row.kind in {"restant", "berekend"} for row in exits)
+        rest = sum(row.kind in {"restant", "berekend", "standaard"} for row in exits)
         if rest > 1:
             raise ValueError(
                 f"{label}: meerdere bestemmingen voor Restant. Houd één resttak."
@@ -684,24 +696,33 @@ def _group_value(row, direction: str, label: str) -> tuple[str, float | None]:
     if hasattr(row, "regel"):
         rule = text(row.regel).casefold()
         value = _numeric(row.waarde, label, 100 if rule == "%" else None)
-        if direction == "in":
-            if rule or value is not None:
-                raise ValueError(f"{label}: laat regel en waarde bij In leeg.")
-            return "berekend", None
-        if rule == "restant" and value is None:
-            return "restant", None
-        if rule in {"%", "m³/s", "m3/s"} and value is not None:
-            if value == 0:
+        if value is None:
+            if not rule:
+                return ("berekend" if direction == "in" else "standaard"), None
+            if rule == "dicht":
                 return "dicht", None
-            return ("percentage" if rule == "%" else "debiet"), value
+            if rule == "restant" and direction == "uit":
+                return "restant", None
+        kind = {
+            "%": "percentage",
+            "m³/s": "debiet",
+            "m3/s": "debiet",
+            "max m³/s": "maximum",
+            "max m3/s": "maximum",
+        }.get(rule)
+        if kind and value is not None:
+            return kind, value
+        options = "%, m³/s of max m³/s"
+        if direction == "uit":
+            options += ", of Restant zonder waarde"
         raise ValueError(
-            f"{label}: vul %, m³/s of Restant in. Gebruik een getal bij % en m³/s en geen waarde bij Restant."
+            f"{label}: gebruik {options} en vul bij een eenheid een getal in."
         )
     kind, unit = (text(value).casefold() for value in (row.verdeelwijze, row.eenheid))
     value = _numeric(row.waarde, label, 100 if kind == "percentage" else None)
     numeric = kind in {"debiet", "percentage", "maximum"}
     allowed = (
-        {"berekend", "dicht"}
+        {"berekend", "dicht", "debiet", "percentage", "maximum"}
         if direction == "in"
         else {"berekend", "debiet", "percentage", "maximum", "restant", "dicht"}
     )

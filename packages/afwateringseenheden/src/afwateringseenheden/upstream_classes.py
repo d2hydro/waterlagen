@@ -486,12 +486,14 @@ def basisclassificaties(
     run: CompletedRun, objects: gpd.GeoDataFrame | None = None
 ) -> tuple[gpd.GeoDataFrame | None, set[tuple[int, int]]]:
     """Lees de vastgelegde afvoerbeslissingen uit de geopende basisrun."""
+    path = run.path / BASIS_BESTAND
     info = run.metadata.get("kunstwerkclassificaties")
     if info is None:
+        if path.is_file():
+            return lees_opgeslagen_classificaties(run, path, objects)
         return None, set()
     if info.get("bestand") != BASIS_BESTAND or info.get("laag") != CLASS_LAYER:
         raise ValueError("Ongeldige verwijzing naar inlaten en doorlaten in run.json.")
-    path = run.path / BASIS_BESTAND
     if not path.is_file():
         raise ValueError(
             f"Het bestand met inlaten en doorlaten van de basisrun ontbreekt: {path}"

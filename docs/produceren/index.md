@@ -4,42 +4,37 @@ editorial_status: ai
 
 # Zelf produceren
 
-[Installeer het productiepakket](installatie.md){ .md-button .md-button--primary }
+1. [Installeer het productiepakket](installatie.md) voor de kaartlaag die je wilt maken.
+2. Dubbelklik op **run-maken.bat**. Controleer de datastore en klik op **Runmaker openen**.
+3. Kies de instructie voor je kaartlaag.
 
-## Citeren
-
-Gebruik de citatie van de gebruikte package en release. De packageversies van een productie staan in `run.json`; gebruik het releasejaar van die versie.
-
-| Gebruik | Citatie en machineleesbare gegevens |
+| Kaartlaag | Instructie |
 | --- | --- |
-| Functioneel landgebruik, HydroDEM, inwoners en personenauto’s | [WSWO-basislagen](https://github.com/d2hydro/waterlagen/blob/main/packages/wswo-lagen/README.md#citeren) · [CITATION.cff](https://github.com/d2hydro/waterlagen/blob/main/packages/wswo-lagen/CITATION.cff) |
-| Afwateringseenheden en bovenstroomse analyses | [Afwateringseenheden](https://github.com/d2hydro/waterlagen/blob/main/packages/afwateringseenheden/README.md#citeren) · [CITATION.cff](https://github.com/d2hydro/waterlagen/blob/main/packages/afwateringseenheden/CITATION.cff) |
-| Brondatafuncties en gedeelde bewerkingen | [Waterlagen](https://github.com/d2hydro/waterlagen/blob/main/packages/waterlagen/README.md#citeren) · [CITATION.cff](https://github.com/d2hydro/waterlagen/blob/main/packages/waterlagen/CITATION.cff) |
+| Afwateringseenheden | [Maak een basisrun](afwateringseenheden.md) of open een voltooide run voor analyses. |
+| Hoogtemodel | [Kies DEM (hoogte)](dem.md). |
+| Functioneel landgebruik | [Kies Functioneel landgebruik](landgebruik.md). |
+| Inwoners en personenauto’s | [Kies Inwoners of Auto’s](inwoners-personenautos.md). |
 
-Volg voor gebruikte datasets daarnaast de bronvermelding van de bronhouder op de [bronpagina’s](../bronlagen/index.md).
+Vul de runnaam in en start de productie. Open de uitvoer daarna in QGIS. In de runmap staat ook `productie.log`.
 
-## Een productie starten
+[Opslag aanpassen](configuratie.md) · [Rekenen via terminal of Linux](cli.md) · [Installatiehulp](installatie.md#als-een-opdracht-niet-werkt)
 
-1. Dubbelklik op **run-maken.bat**. Controleer de datastore en klik op **Runmaker openen**. Gebruik zo nodig **Andere kiezen…** of klap **Mappen en bestanden** open.
-2. Kies het gebied en vink de gewenste kaartlagen aan. Alleen de lagen van het ge?nstalleerde product zijn beschikbaar. Open rechtsboven via **Runscript openen…** een eerder runscript om de instellingen over te nemen.
-3. Vul de **Runnaam** in. Gebruik zo nodig **Resultatenmap kiezen…** onder **Meer runinstellingen**.
-4. Klik op **Opslaan en starten** om de productie in een apart venster te volgen. Kies **Alleen opslaan** om het `.bat`-bestand later te starten. Het script toont de commando's met de volledige bestandspaden. Direct starten voert dezelfde Pixi-taken uit. De melding noemt het `productie.log` per gekozen laag.
+<span id="citeren"></span>
+<span id="een-productie-starten"></span>
+<span id="bronnen-en-resultaten"></span>
 
-De voortgangsbalk toont hoeveel tegels of stappen zijn afgerond. Tijdens het berekenen van tegels verschijnt een schatting van de resterende tijd voor die tegels. Het samenvoegen en wegschrijven van de resultaten volgt daarna.
+??? info "Bronnen en resultaten terugvinden"
 
-De Runmaker onthoudt per bestands- of mapkeuze de laatst gekozen map, ook na een herstart. Als de huidige run al een resultatenmap heeft, opent de mapkeuze daar.
+    Gedownloade bronnen staan in `source_data/`. Resultaten staan onder `processed_data/<laag>/<gebied>/<runnaam>/`, of onder de resultatenmap die je hebt gekozen. De Runmaker onthoudt de laatst gebruikte bestandsmappen.
 
-Vanuit de terminal: voer in de WSWO-productiezip `pixi run --locked --environment wswo run-maken` uit, of gebruik `--environment afwateringseenheden` in de andere productiezip. Vanuit een Git-checkout blijft `pixi run --locked run-maken` bruikbaar. Laat de terminal open.
+??? info "Waterlagen en de brongegevens citeren"
 
-## Bronnen en resultaten
+    Gebruik de citatie van de gebruikte package en release. De packageversies van een productie staan in `run.json`; gebruik het releasejaar van die versie.
 
-| Map | Inhoud |
-| --- | --- |
-| `source_data/` | Gedownloade bronbestanden voor hergebruik. |
-| `processed_data/<laag>/<gebied>/<runnaam>/` | Resultaten van de run. Bij een eigen resultatenmap komt `<laag>/<gebied>/<runnaam>/` onder die map. |
+    | Gebruik | Citatie en machineleesbare gegevens |
+    | --- | --- |
+    | Functioneel landgebruik, HydroDEM, inwoners en personenauto’s | [WSWO-basislagen](https://github.com/d2hydro/waterlagen/blob/main/packages/wswo-lagen/README.md#citeren) · [CITATION.cff](https://github.com/d2hydro/waterlagen/blob/main/packages/wswo-lagen/CITATION.cff) |
+    | Afwateringseenheden en bovenstroomse analyses | [Afwateringseenheden](https://github.com/d2hydro/waterlagen/blob/main/packages/afwateringseenheden/README.md#citeren) · [CITATION.cff](https://github.com/d2hydro/waterlagen/blob/main/packages/afwateringseenheden/CITATION.cff) |
+    | Brondatafuncties en gedeelde bewerkingen | [Waterlagen](https://github.com/d2hydro/waterlagen/blob/main/packages/waterlagen/README.md#citeren) · [CITATION.cff](https://github.com/d2hydro/waterlagen/blob/main/packages/waterlagen/CITATION.cff) |
 
-Open resultaten in QGIS. De kaart in Runmaker dient voor invoerselectie. Bekijk de uitvoer per laag: [Afwateringseenheden](afwateringseenheden.md), [Functioneel landgebruik](landgebruik.md), [Hoogtemodel (DEM)](dem.md) en [Inwoners en personenauto’s](inwoners-personenautos.md).
-
-## Hulp en naslag
-
-[Opslag instellen](configuratie.md) · [Terminal en Linux](cli.md) · [Installatiehulp](installatie.md#als-een-opdracht-niet-werkt) · [Probleem melden](https://github.com/d2hydro/waterlagen/issues)
+    Volg voor gebruikte datasets daarnaast de bronvermelding van de bronhouder op de [bronpagina’s](../bronlagen/index.md).

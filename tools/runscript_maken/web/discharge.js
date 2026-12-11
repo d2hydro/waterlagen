@@ -27,8 +27,6 @@ function status(message, error = false) {
 
 function showResult(result) {
   one("discharge-output").textContent = result.output;
-  one("discharge-open-result").textContent =
-    result.qgisProject ? "Openen in QGIS" : "Scenariomap openen";
   resultArea.hidden = false;
 }
 
@@ -197,10 +195,3 @@ dialog.addEventListener("close", async () => {
   }
 });
 dialog.addEventListener("cancel", () => { dialog.returnValue = "cancel"; });
-one("discharge-open-result").addEventListener("click", async () => {
-  try {
-    await api("open-result");
-  } catch (error) {
-    status(error.message, true);
-  }
-});

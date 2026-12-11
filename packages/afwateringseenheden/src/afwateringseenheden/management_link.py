@@ -276,7 +276,7 @@ def link_management(
     for group_rule in data.group_rules:
         if group_rule.scenario == scenario.code:
             grouped[group_rule.group].append(group_rule)
-    group_ends: dict[tuple[str, int], str] = {}
+    group_ends: dict[tuple[str, int], GroupRule] = {}
     anchors = gpd.GeoSeries(
         {name: Point(coords) for name, coords in data.group_anchors.items()},
         crs=data.points.crs,
@@ -362,7 +362,7 @@ def link_management(
                         f"Kunstwerk {rule.code}, scenario {scenario.code}: inlaat zonder voedende tak vereist een debiet in m3/s."
                     )
                 if group := group_ends.get(("begin", segment)):
-                    raise group_conflict(rule.code, group, scenario.code)
+                    raise group_conflict(rule.code, group.group, scenario.code)
                 _claim(point_ids, segment, rule.code, scenario.code)
                 if rule.state == "onbekend":
                     uncertain_supply.add(segment)
@@ -424,8 +424,9 @@ def link_management(
             )
             continue
         for source, target in sorted(connected):
-            if group := group_ends.get(("einde", source)):
-                raise group_conflict(rule.code, group, scenario.code)
+            group = group_ends.get(("einde", source))
+            if group and group.kind == "berekend":
+                raise group_conflict(rule.code, group.group, scenario.code)
             _claim(point_ids, (source, target), rule.code, scenario.code)
             if rule.state == "onbekend":
                 (uncertain_supply if external else uncertain).add(
@@ -570,7 +571,7 @@ def _link_group(
     scenario: Scenario,
     points: gpd.GeoDataFrame,
     lookup: _Connections,
-    group_ends: dict[tuple[str, int], str],
+    group_ends: dict[tuple[str, int], GroupRule],
     point_rows: list[dict],
     group_rows: list[dict],
     relation_rows: list[dict],
@@ -619,8 +620,8 @@ def _link_group(
                 raise ValueError(
                     f"{label}: dubbele fysieke aansluiting. Kies per richting één groepsaansluiting."
                 )
-            if row.kind != "dicht":
-                group_ends[end, segment] = name
+            if row.kind != "dicht" and row.value != 0:
+                group_ends[end, segment] = row
         point_rows.append(
             _point(point, key, end, segment, None, "", lookup, row.boundary)
         )
@@ -637,7 +638,7 @@ def _link_group(
                 ),
             }
         )
-        kind = "rest" if row.kind in {"berekend", "restant"} else row.kind
+        kind = "rest" if row.kind in {"berekend", "restant", "standaard"} else row.kind
         rules.append(
             _technical_rule(
                 scenario,
@@ -645,7 +646,7 @@ def _link_group(
                 relation_id,
                 kind,
                 row.value,
-                "dicht" if kind == "dicht" else "open",
+                "dicht" if kind == "dicht" or row.value == 0 else "open",
                 priority=row.priority,
             )
         )

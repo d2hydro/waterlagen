@@ -1172,7 +1172,84 @@ def test_achtergrondtegels_krijgen_coordinaten_in_de_runmakerkaart(
         assert abs(northwest[1] - viewport["bounds"][3]) < 5000
 
 
-def test_runmaker_link_opent_analysekaart(tmp_path):
+def test_bovenstrooms_runformulier_schrijft_heropenbaar_script(completed_run, tmp_path):
+    dialogs = Mock()
+    destination = tmp_path / "bovenstrooms met spaties.bat"
+    dialogs.save.return_value = destination
+    application = app.RunApplication(tmp_path, dialogs)
+    goals = tmp_path / "eigen doelen.gpkg"
+    gpd.GeoDataFrame(
+        {"doel_id": ["stuw"], "segment_id": [50], "heel_segment": [True]},
+        geometry=[None],
+        crs="EPSG:28992",
+    ).to_file(goals, layer="doelen")
+    values = {
+        "basis": str(completed_run),
+        "targets": "file",
+        "goals": str(goals),
+        "inlets": "none",
+        "lines": True,
+        "parts": True,
+        "qgis": False,
+    }
+    saved = application.dispatch("upstream-run-save", values)
+    assert saved == {"path": str(destination), "started": False}
+    dialogs.open.return_value = destination
+    reopened = application.dispatch("run_load", {})["upstream"]
+    assert all(reopened[key] == value for key, value in values.items())
+    module = importlib.import_module("runscript_tool_tests.script")
+    args = module.read_batch_commands(destination.read_text(encoding="utf-8"))[0]
+    assert args[:4] == ["pixi", "run", "--locked", "bovenstrooms"]
+    from afwateringseenheden.upstream_cli import _parser, _run
+
+    output = _run(_parser().parse_args(args[4:]), project=tmp_path)
+    assert output.is_file()
+    assert not gpd.read_file(output, layer="afvoergebied").empty
+    with pytest.raises(ValueError, match="GeoPackage met punten"):
+        application.dispatch("upstream-run-save", values | {"goals": ""})
+
+
+def test_verdeelpunt_maken_en_wijzigen_zonder_bron_te_overschrijven(tmp_path):
+    dialogs = Mock()
+    application = app.RunApplication(tmp_path, dialogs)
+    first, second = tmp_path / "invoer.gpkg", tmp_path / "variant.gpkg"
+    dialogs.save.return_value = first
+    point = {
+        "new": True,
+        "code": "IN1",
+        "kind": "Inlaat",
+        "function": "inlaten",
+        "unit": "m³/s",
+        "xy": [5.65, 51.5],
+        "edits": {"winter": {"value": 0}, "zomer": {"value": 0.5}},
+    }
+    result = application.dispatch("distribution-points-save", {"changes": [point]})
+    row = result["points"][0]
+    assert row["xy"] == pytest.approx(point["xy"], abs=1e-6)
+    assert row["values"]["zomer_droog"]["value"] is None
+    assert row["values"]["winter"]["value"] == 0
+    dialogs.open.return_value = first
+    assert application.dispatch("distribution-points-open", {}) == result
+    dialogs.save.return_value = second
+    update = {
+        "new": False,
+        "code": "IN1",
+        "edits": {"zomer": {"value": 0.7, "original": row["values"]["zomer"]}},
+    }
+    changed = application.dispatch(
+        "distribution-points-save", {"path": str(first), "changes": [update]}
+    )
+    assert changed["points"][0]["values"]["zomer"]["value"] == 0.7
+    assert application.dispatch("distribution-points-open", {}) == result
+    dialogs.save.return_value = tmp_path / "ongeldig.gpkg"
+    with pytest.raises(ValueError, match="bestaat al"):
+        application.dispatch(
+            "distribution-points-save", {"path": str(first), "changes": [point]}
+        )
+    assert not dialogs.save.return_value.exists()
+
+
+def test_runmaker_toont_bovenstrooms_runformulier(tmp_path):
     server = server_module.create_server(lambda action, values: {}, tmp_path)
     thread = Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -1182,7 +1259,9 @@ def test_runmaker_link_opent_analysekaart(tmp_path):
             assert b'id="tab-upstream"' not in start
             assert b'id="tab-production"' not in start
             assert b'<template id="rm-drainage-analysis-control">' in start
-            assert b'id="rm-open-upstream" href="upstream.html"' in start
+            assert b'id="rm-open-upstream"' in start
+            assert b'href="upstream.html"' not in start
+            assert b'id="up-run-form"' in start
             assert b'aria-controls="upstream-panel"' in start
             assert b'id="rm-back-to-layer-options"' in start
             assert b'src="workspace_tabs.js"' in start

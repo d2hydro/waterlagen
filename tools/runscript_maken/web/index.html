@@ -26,7 +26,7 @@
           <button type="button" id="rm-update">Code bijwerken</button>
         </div>
         <div class="tools" id="rm-analysis-tools" hidden>
-          <button type="button" id="rm-back-to-layer-options">Terug naar laagopties</button>
+          <button type="button" id="rm-back-to-layer-options">Terug naar runoverzicht</button>
         </div>
       </header>
       <div class="workspace" id="production-panel" aria-label="Basislagen maken">
@@ -216,6 +216,33 @@
             ><button class="primary" id="rm-start">Opslaan en starten</button>
           </footer>
         </section>
+        <section id="point-editor" class="form" aria-label="Verdeelpunten" hidden>
+          <div class="form-content">
+            <section class="settings-group"><h2>Verdeelpunten</h2>
+              <div class="tools"><button id="points-open">Bestand openen…</button><button id="points-new">Nieuwe invoer</button></div>
+              <small id="points-source"></small>
+            </section>
+            <section class="settings-group" id="points-choices" hidden>
+              <button id="point-add" type="button">Nieuw punt op de kaart</button>
+              <label id="point-search-label">Kies een punt
+                <input id="point-search" list="point-codes" placeholder="Zoek op code"><datalist id="point-codes"></datalist>
+              </label>
+            </section>
+            <section class="settings-group" id="point-values" hidden>
+              <h2 id="point-name"></h2>
+              <div id="point-properties" hidden>
+                <label>Code <input id="point-code" type="text"></label>
+                <label>Soort <select id="point-kind"><option>Inlaat</option><option>Doorlaat</option><option>Uitlaat</option></select></label>
+                <details><summary>Functie aanpassen</summary><label>Regel <select id="point-function"><option value="inlaten">Water inlaten</option><option value="verdelen">Water verdelen</option><option value="begrenzen">Doorvoer begrenzen</option><option value="externe aanvoer">Externe aanvoer</option><option value="rijkswaterinlaat">Water uit Rijkswater inlaten</option></select></label></details>
+                <label>Eenheid <select id="point-unit"><option>m³/s</option><option>%</option></select></label>
+              </div>
+              <div id="point-scenarios"></div>
+              <small>Leeg betekent geen opgave. Vul 0 in voor nul doorvoer.</small>
+            </section>
+            <p id="point-status" role="status"></p>
+          </div>
+          <footer class="footer"><button id="points-back">Terug</button><button id="points-save" class="primary" disabled>Invoer opslaan…</button></footer>
+        </section>
         <section class="extra-panel" id="rm-run-details" role="dialog" aria-labelledby="rm-run-details-title" hidden>
           <header>
             <h3 id="rm-run-details-title">Meer runinstellingen</h3>
@@ -242,8 +269,13 @@
         </section>
         <div class="toast" id="rm-message" aria-live="polite" hidden></div>
         <template id="rm-drainage-analysis-control">
-          <a id="rm-open-upstream" href="upstream.html" aria-controls="upstream-panel">Bovenstrooms afvoergebied berekenen</a>
-          <button type="button" id="rm-open-discharge" aria-controls="discharge-panel">Stationaire afvoerkaart</button>
+          <section class="settings-group drainage-products"><h2>Run op een bestaande basis</h2>
+          <button type="button" id="rm-open-upstream" aria-controls="upstream-panel">Bovenstroomse afvoergebieden berekenen</button>
+          <button type="button" id="rm-open-discharge" aria-controls="discharge-panel">Stationaire afvoerkaart berekenen</button>
+          </section>
+          <section class="settings-group drainage-products"><h2>Waterverdeling voorbereiden</h2>
+            <button type="button" id="rm-open-points">Verdeelpunten</button>
+          </section>
         </template>
         <template id="rm-ahn-result-controls">
           <div class="option-wide">
@@ -255,7 +287,32 @@
           </div>
         </template>
       </div>
-      <section id="upstream-panel" aria-labelledby="rm-workspace-title" hidden></section>
+      <section id="upstream-panel" class="discharge-panel" aria-labelledby="rm-workspace-title" hidden>
+        <form id="up-run-form">
+          <fieldset class="settings-group">
+            <legend>Bovenstroomse run instellen</legend>
+            <div class="discharge-file"><label for="up-basis">Voltooide basisrun</label>
+              <input id="up-basis" name="basis" type="text" required><button type="button" data-up-file="basis">Map kiezen…</button></div>
+            <div class="discharge-row"><label for="up-targets">Afvoergebied bepalen voor</label>
+              <select id="up-targets" name="targets"><option value="all">Alle stuwen</option><option value="file">Doelen uit een GeoPackage</option></select></div>
+            <div class="discharge-file" data-up-target-file hidden><label for="up-goals">GeoPackage met punten</label>
+              <input id="up-goals" name="goals" type="text"><button type="button" data-up-file="goals">Bestand kiezen…</button></div>
+            <div class="discharge-row"><label for="up-inlets">Inlaten en doorlaten</label>
+              <select id="up-inlets" name="inlets"><option value="inherit">Overnemen uit basisrun</option><option value="none">Zonder inlaatblokkades</option><option value="file">Eigen GeoPackage</option></select></div>
+            <div class="discharge-file" data-up-classes hidden><label for="up-classes">Classificatiebestand</label>
+              <input id="up-classes" name="classes" type="text"><button type="button" data-up-file="classes">Bestand kiezen…</button></div>
+            <div class="discharge-row" data-up-classes hidden><label for="up-layer">Puntenlaag</label><input id="up-layer" name="layer" type="text" value="kunstwerkclassificaties"></div>
+            <div class="discharge-row" data-up-classes hidden><label for="up-field">Classificatieveld</label><input id="up-field" name="field" type="text" value="classificatie"></div>
+            <label><input type="checkbox" name="lines" checked> Bovenstroomse waterlopen opslaan</label>
+            <label><input type="checkbox" name="parts"> Bijdragende deelvlakken opslaan</label>
+            <label><input type="checkbox" name="qgis" checked> QGIS-project schrijven</label>
+            <p>De run schrijft de bestanden in een nieuwe map onder <code>bovenstrooms</code> in de gekozen basisrun.</p>
+            <div class="tools"><button type="submit" value="preview">Script bekijken</button>
+              <button type="submit" value="save">Alleen opslaan</button>
+              <button class="primary" type="submit" value="start">Opslaan en starten</button></div>
+          </fieldset>
+          <p id="up-run-status" role="status"></p><pre id="up-command" hidden></pre>
+        </form></section>
 <section id="discharge-panel" class="discharge-panel" aria-labelledby="rm-workspace-title" hidden>
         <form id="discharge-form">
           <fieldset id="discharge-fields" class="settings-group">
@@ -337,7 +394,7 @@
         <p id="discharge-status" role="status"></p>
         <div id="discharge-result" hidden>
           <output id="discharge-output" aria-label="Bestand met segmentdebieten"></output>
-          <button type="button" id="discharge-open-result">Scenariomap openen</button>
+
         </div>
         <dialog id="discharge-confirmation" aria-labelledby="discharge-warning-title">
           <form method="dialog">

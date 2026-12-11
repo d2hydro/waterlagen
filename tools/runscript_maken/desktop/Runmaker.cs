@@ -47,6 +47,39 @@ internal static class Runmaker
                     Environment.SpecialFolder.LocalApplicationData), "Waterlagen", "WebView2")
             };
             window.Controls.Add(view);
+            bool allowClose = false;
+            bool checkingClose = false;
+            window.FormClosing += async (sender, e) => {
+                if (allowClose || e.CloseReason != CloseReason.UserClosing || view.CoreWebView2 == null)
+                    return;
+                e.Cancel = true;
+                if (checkingClose)
+                    return;
+                checkingClose = true;
+                bool unsaved = false;
+                try
+                {
+                    string state = await view.CoreWebView2.ExecuteScriptAsync(
+                        "typeof hasUnsavedRunChanges === 'function' && hasUnsavedRunChanges()");
+                    unsaved = state == "true";
+                }
+                catch (InvalidOperationException)
+                {
+                    if (window.IsDisposed) return;
+                }
+                finally
+                {
+                    checkingClose = false;
+                }
+                if (window.IsDisposed) return;
+                if (unsaved && MessageBox.Show(window,
+                    "Je hebt niet bewaarde wijzigingen. Wil je de Runmaker sluiten?",
+                    "Runmaker sluiten", MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
+                    return;
+                allowClose = true;
+                window.BeginInvoke(new MethodInvoker(window.Close));
+            };
             window.Shown += async (sender, e) => {
                 try
                 {

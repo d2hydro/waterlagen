@@ -62,6 +62,7 @@ afwateringseenheden = "python scripts/afwateringseenheden.py"
 bovenstrooms = "python -m tools.runscript_maken.upstream_cli"
 afvoerkaart = "python -m afwateringseenheden.discharge_cli"
 waterverdeling = "python -m afwateringseenheden.distribution_cli"
+afvoeranalyses = "python -m afwateringseenheden.analysis_plan"
 afvoerkaart-leveren = "python -m afwateringseenheden.discharge_delivery"
 import-wateraanvoersysteem = "python -m afwateringseenheden.import_water_supply"
 

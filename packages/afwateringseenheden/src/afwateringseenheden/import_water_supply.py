@@ -43,6 +43,7 @@ SOURCE_EVIDENCE = (
     "verdeelregelid",
     "brongeometrie_wkt",
     "bronattributen",
+    "bronfunctie",
 )
 
 
@@ -71,7 +72,13 @@ def _text(value: object) -> str:
     return "" if pd.isna(value) else str(value).strip()
 
 
-def convert_water_supply(source: Path, target: Path) -> tuple[Path, Path]:
+def convert_water_supply(
+    source: Path,
+    target: Path,
+    *,
+    classification_field: str = "RIBASIM",
+    function_field: str = "FUNCTIE",
+) -> tuple[Path, Path]:
     """Maak een nieuw GeoPackage en een importcontrole, met stabiele bron-ID’s."""
     source = source.resolve()
     target = target.resolve()
@@ -89,10 +96,10 @@ def convert_water_supply(source: Path, target: Path) -> tuple[Path, Path]:
     required = {
         "OBJECT",
         "CODE_1",
-        "FUNCTIE",
+        function_field,
         "GLOBALID",
         "OPMERKING",
-        "RIBASIM",
+        classification_field,
         *SEASONS,
     }
     if missing := required - set(raw):
@@ -121,12 +128,14 @@ def convert_water_supply(source: Path, target: Path) -> tuple[Path, Path]:
         row = attributes.iloc[position]
         point_id = _identifier("punt", str(identifier))
         code = _text(row.CODE_1)
-        category = _text(row.RIBASIM).casefold()
-        if not code or category not in {"inlaat", "doorlaat", "uitlaat"}:
+        category = _text(row[classification_field]).casefold()
+        if not code:
+            raise ValueError(f"Bronrecord {identifier} heeft geen code.")
+        if category not in {"inlaat", "doorlaat", "uitlaat"}:
             raise ValueError(
-                f"Bronrecord {identifier} vereist een code en bekende classificatie."
+                f"{code}: kolom {classification_field} bevat {category!r}. Kies de kolom met Inlaat, Doorlaat of Uitlaat."
             )
-        function = _text(row.FUNCTIE).casefold()
+        function = _text(row[function_field]).casefold()
         role = {
             "rwzi": "externe bron",
             "overige": "externe bron" if category == "inlaat" else "",
@@ -153,6 +162,7 @@ def convert_water_supply(source: Path, target: Path) -> tuple[Path, Path]:
             "code": code,
             "verdeelpuntid": point_id,
             "brongeometrie_wkt": raw.geometry.iloc[position].wkt,
+            "bronfunctie": _text(row[function_field]),
             "bronattributen": json.dumps(
                 row.where(row.notna(), None).to_dict(), ensure_ascii=False
             ),

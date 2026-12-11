@@ -1,5 +1,5 @@
+import { initializePoints } from "./distribution_points.js";
 import { addFileIcon } from "./file_icon.js";
-import { addClassificationControls, classificationFlags } from "./classification_options.js";
 
 const { extent, geoMercator, geoPath } = window.d3;
 const root = document.getElementById("run-map-preview");
@@ -108,7 +108,7 @@ for (const [key, name] of layers) {
   const check = document.createElement("input");
   check.type = "checkbox";
   check.value = key;
-  check.checked = key === "dem";
+  check.checked = key === "dem" || (key === "afwateringseenheden" && layers.length === 1);
   check.addEventListener("change", render);
   const layerTitle = document.createElement("span");
   layerTitle.className = "layer-title";
@@ -217,6 +217,7 @@ function setZoom(value, center = viewCenter) {
   geo.setAttribute("transform", transform);
   drawing.setAttribute("transform", transform);
   renderDrawingControls();
+  for (const marker of geo.querySelectorAll(".distribution-point")) marker.setAttribute("r", 5 / zoom);
 }
 // Gebruik de volledige kaartbreedte en -hoogte, met een kleine rand.
 function fitCountry() {
@@ -463,7 +464,6 @@ q("#rm-undo").onclick = () => {
 q("#rm-finish").onclick = finishPolygon;
 const optionPanels = new Map([["run", q("#rm-run-details")]]),
   optionButtons = new Map([["run", q("#rm-run-options")]]);
-let classificationControls;
 function addOptionGroup(fields, title, flags) {
   const details = document.createElement("details");
   details.className = "option-group";
@@ -556,8 +556,6 @@ for (const [index, [key, name]] of layers.entries()) {
         choice.textContent = option.flag === "ahn-version" ? (value ? "AHN" + value : "Nieuwste beschikbare AHN") : value;
         input.append(choice);
       }
-    } else if (classificationFlags.slice(1).includes(option.flag)) {
-      input = document.createElement("select");
     } else {
       input = document.createElement("input");
       input.type =
@@ -627,13 +625,16 @@ for (const [index, [key, name]] of layers.entries()) {
   }
   if (key === "afwateringseenheden") {
     addOptionGroup(fields, "HyDAMO en Rijkswateren", ["eigen-hydamo", "met-rijkswateren", "rijkswateren-url"]);
-    const classification = addOptionGroup(fields, "Inlaten en doorlaten", classificationFlags);
-    classificationControls = addClassificationControls(classification, api);
     addOptionGroup(fields, "Afstroming en duikers", [
       "dem-resampling", "duiker-tolerance", "max-aansluitlengte",
       "max-complex-routelengte", "overige-waterschappen",
     ]);
-    fields.append(q("#rm-drainage-analysis-control").content.cloneNode(true));
+    q(".form-content").append(q("#rm-drainage-analysis-control").content.cloneNode(true));
+    if (layers.length === 1) {
+      q("#rm-layers-title").textContent = "Nieuwe basisrun";
+      q("#rm-run-settings-title").parentElement.append(q(".results-folder"));
+      q("#rm-workspace-title").textContent = "Runmaker afwateringseenheden";
+    }
   }
   productionPanel.append(panel);
   button.setAttribute("aria-expanded", "false");
@@ -643,10 +644,6 @@ for (const [index, [key, name]] of layers.entries()) {
   optionButtons.set(key, button);
 }
 productionPanel.addEventListener("runmaker:leave-production", closeOptions);
-productionPanel.addEventListener("runmaker:return-to-drainage-options", () => {
-  toggleOptions("afwateringseenheden");
-  q("#rm-open-upstream").focus();
-});
 document.addEventListener("pointerdown", (event) => {
   if (
     ![...optionPanels.values(), ...optionButtons.values()].some((element) =>
@@ -863,7 +860,7 @@ drawingHint.textContent = "Klik voor punten · sleep om te verschuiven · muiswi
 drawingToolbar.append(drawingHeader, drawingHint, drawingActions);
 q("#rm-custom-editor").append(drawingToolbar);
 function renderDrawingControls() {
-  const editing = mode === "draw" && !q("#rm-custom-editor").hidden && q("#rm-methods").hidden;
+  const editing = q("#point-editor").hidden && mode === "draw" && !q("#rm-custom-editor").hidden && q("#rm-methods").hidden;
   const active = editing && !finished;
   root.classList.toggle("is-drawing", active);
   const saved = drawingIsSaved();
@@ -1366,6 +1363,12 @@ function renderForm() {
   }
 }
 
+if (q("#rm-open-points")) {
+  initializePoints({root, geo, projection, api, fitProjectedBounds, mapPosition, svgElement,
+    zoom: () => zoom, dragged: () => suppressMapClick, closeOptions, renderDrawingControls,
+    scenarios: data.distribution_scenarios});
+}
+
 function fitFeature(feature) {
   fitProjectedBounds(path.bounds(feature));
 }
@@ -1505,9 +1508,6 @@ function addOptionActions(label, input, option, layer) {
   };
   actions.append(input, choose);
   label.append(actions, feedback);
-  if (option.flag === "inlaten-doorlaten") {
-    return;
-  }
   input.addEventListener("input", () => showError());
   input.addEventListener("change", () => {
     const value = input.value;
@@ -1796,6 +1796,10 @@ async function loadRun() {
   if (run.cancelled) {
     return;
   }
+  if (run.upstream) {
+    productionPanel.dispatchEvent(new CustomEvent("runmaker:load-upstream", {detail: run.upstream}));
+    return;
+  }
   mode = run.mode;
   q("#rm-methods").hidden = true;
   selected = new Set(run.authorities);
@@ -1811,7 +1815,6 @@ async function loadRun() {
     input.checked = run.layers.includes(input.value);
   }
   for (const input of root.querySelectorAll("[data-flag]")) {
-    if (classificationFlags.includes(input.dataset.flag)) continue;
     const saved = run.extra_options.find(
       (option) => option.layer === input.dataset.layer && option.flag === input.dataset.flag,
     );
@@ -1822,7 +1825,6 @@ async function loadRun() {
       input.dispatchEvent(new Event("input"));
     }
   }
-  await classificationControls?.restore(run.extra_options);
   if (run.extra_options.some((field) => field.flag === "ahn-vrt" && field.value)) {
     q("#rm-ahn-source").value = "vrt";
   }
@@ -1862,7 +1864,6 @@ function runValues() {
   updateCoverage();
   const values = collectValues();
   if (values.layers.includes("afwateringseenheden")) {
-    classificationControls?.validate();
   }
   if (values.layers.includes("dem") && q("#rm-ahn-source").value === "vrt" && !q('[data-flag="ahn-vrt"]').value.trim()) {
     throw new Error("Kies een VRT-bestand voor de eigen DTM.");
@@ -1887,7 +1888,7 @@ async function saveRun(start) {
 
 function setOutputRoot(path) {
   outputRoot = path;
-  q("#rm-output-path").textContent = path;
+  q("#rm-output-path").textContent = path || data.default_output_root || "";
   q("#rm-output-reset").hidden = !path;
   updateCoverage();
 }

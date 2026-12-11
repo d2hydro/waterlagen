@@ -33,6 +33,8 @@ def migrate_management_input(
     target: Path,
     selection: dict[str, str] | None = None,
     *,
+    source_evidence: list[dict] | None = None,
+    auto_link: bool = False,
     connection_names: dict[str, str] | None = None,
     replace_point_rules: dict[str, str] | None = None,
 ) -> tuple[Path, Path]:
@@ -55,8 +57,10 @@ def migrate_management_input(
             missing = ", ".join(sorted(set(selection) - set(old.scenarios.index)))
             raise ValueError(f"Onbekende historische scenario’s: {missing}.")
         control = _control(snapshot)
+        if source_evidence is not None:
+            control["broncontrole_chris"] = source_evidence
         point_rows, group_rows, replaced = _management_rows(
-            old, selection, control, replace_point_rules or {}
+            old, selection, control, replace_point_rules or {}, auto_link=auto_link
         )
         known_connections = {row["aansluiting"] for row in group_rows}
         names = connection_names or {}
@@ -131,10 +135,15 @@ def _management_rows(
     selection: dict[str, str],
     control: dict[str, list[dict]],
     replace_point_rules: dict[str, str],
+    *,
+    auto_link: bool,
 ) -> tuple[dict[str, dict], list[dict], list[dict]]:
-    source_attributes, source_states = {}, {}
+    source_attributes, source_functions, source_states = {}, {}, {}
     for row in control.get("broncontrole_chris", ()):
         source_attributes[row["code"]] = json.loads(row["bronattributen"])
+        source_functions[row["code"]] = row.get(
+            "bronfunctie", source_attributes[row["code"]].get("FUNCTIE")
+        )
         source_states[row["code"], row["scenario"]] = row
     agreement_reasons = defaultdict(set)
     for row in control.get("afsprakencontrole", ()):
@@ -176,7 +185,17 @@ def _management_rows(
             "rijkswaterinlaat": "rijkswaterinlaat",
             "inname": "inlaten",
         }.get(role, "verdelen")
-        connection = text(primary.aansluiting) or "te beoordelen"
+        # Een nieuwe broninvoer krijgt haar netwerkkoppeling tijdens de analyse.
+        # Bewaar expliciete beoordelingen bij migratie van een bestaand model.
+        known_function = text(source_functions.get(code)).casefold() in {
+            "inlaten",
+            "verdelen",
+            "rwzi",
+            "overige",
+        }
+        connection = text(primary.aansluiting)
+        if not connection and not (auto_link and known_function):
+            connection = "te beoordelen"
         if len(candidates) > 1:
             connection = "passage"
         original[code] = {
@@ -188,7 +207,7 @@ def _management_rows(
             or attributes.get("RIBASIM"),
             "eenheid": None,
             "opmerkingen": text(primary.toelichting) or attributes.get("OPMERKING"),
-            "bronfunctie": attributes.get("FUNCTIE"),
+            "bronfunctie": source_functions.get(code),
             "aansluiting": connection,
             "van_waterloop": _join(candidates, "bron_id"),
             "naar_waterloop": _join(candidates, "uit_bron_id"),
@@ -251,7 +270,12 @@ def _management_rows(
                     f"Punt {code}, scenario {after}: neem een grensbestemming op als groepsaansluiting."
                 )
             point = original[code]
-            _point_values(point, candidates, after)
+            _point_values(
+                point,
+                candidates,
+                after,
+                auto_link=auto_link and not point["aansluiting"],
+            )
             if point.get(f"{after}_status") == "te beoordelen":
                 reasons = []
                 for item, rule in candidates:
@@ -310,7 +334,9 @@ def _original_point_rule(row) -> dict:
     }
 
 
-def _point_values(point: dict, candidates: list[tuple], scenario: str) -> None:
+def _point_values(
+    point: dict, candidates: list[tuple], scenario: str, *, auto_link: bool
+) -> None:
     values = set()
     for source, rule in candidates:
         kind = text(rule.soortverdeelregel)
@@ -348,7 +374,7 @@ def _point_values(point: dict, candidates: list[tuple], scenario: str) -> None:
         point["eenheid"] = unit
     elif point["eenheid"] != unit:
         point[f"{scenario}_eenheid"] = unit
-    if not any(text(source.aansluiting) for source, _ in candidates):
+    if not auto_link and not any(text(source.aansluiting) for source, _ in candidates):
         point[f"{scenario}_status"] = "te beoordelen"
     elif state == "dicht":
         point[f"{scenario}_status"] = "dicht"

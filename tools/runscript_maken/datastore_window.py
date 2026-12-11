@@ -3,17 +3,15 @@
 import os
 import tempfile
 import threading
+import tkinter as tk
 from pathlib import Path
 from queue import Empty, Queue
-import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
+from dotenv import dotenv_values, set_key, unset_key
 from waterlagen_paths import ahn_tile_directory, profile_path, resolve_profile_values
 
-from dotenv import dotenv_values, set_key, unset_key
-
 from .native_dialogs import choose_path, create_run_window
-
 
 SOURCES = {
     "BAG": "bag",
@@ -28,6 +26,7 @@ SOURCES = {
     "OSM": "osm",
     "LIWO": "liwo",
     "Brandlagen": "brandlagen",
+    "Waterverdeling": "waterverdeling",
 }
 LABELS = {
     "DATA_DIR": "Basismap",
@@ -150,20 +149,29 @@ def choose_profile(project: Path) -> Path | None:
 
     style = ttk.Style(root)
     style.theme_use("clam")
-    ink, heading, action = "#3a4f66", "#192a3d", "#26668b"
-    paper, soft, line = "#ffffff", "#f4f7f9", "#dbe4ea"
+    # Gebruik hetzelfde palet als in web/drainage_design.css.
+    ink, muted, action = "#20242a", "#5d6672", "#2458a6"
+    paper, soft, line = "#ffffff", "#f2f4f7", "#dde1e6"
+    control_border, action_hover = "#c8ced6", "#1c4685"
+    button_padding = (12, 6)
     style.configure(".", font=("Segoe UI", 10), background=paper, foreground=ink)
-    style.configure("Title.TLabel", font=("Segoe UI", 17, "bold"), foreground=heading)
-    style.configure("Group.TLabel", font=("Segoe UI", 11, "bold"), foreground=heading)
-    style.configure("TButton", padding=(10, 4), borderwidth=1, bordercolor=line)
+    style.configure("Title.TLabel", font=("Segoe UI", 17, "bold"), foreground=ink)
+    style.configure("Group.TLabel", font=("Segoe UI", 11, "bold"), foreground=ink)
+    style.configure(
+        "TButton", padding=button_padding, borderwidth=1, bordercolor=control_border
+    )
     style.map("TButton", background=[("active", soft)])
     style.configure("Folder.TButton", padding=(6, 3), background=soft)
     style.configure(
-        "Primary.TButton", background=action, foreground=paper, padding=(15, 7)
+        "Primary.TButton",
+        background=action,
+        foreground=paper,
+        padding=button_padding,
+        bordercolor=action,
     )
     style.map(
         "Primary.TButton",
-        background=[("active", "#1b5374")],
+        background=[("active", action_hover)],
         foreground=[("active", paper)],
     )
     style.configure("Path.TEntry", bordercolor=line, padding=(5, 3))
@@ -231,7 +239,7 @@ def choose_profile(project: Path) -> Path | None:
     buttons = ttk.Frame(card)
     buttons.grid(row=5, sticky="ew")
     buttons.columnconfigure(0, weight=1)
-    ttk.Label(buttons, textvariable=info, wraplength=360).grid(
+    ttk.Label(buttons, textvariable=info, wraplength=360, foreground=muted).grid(
         row=0, column=0, sticky="w"
     )
     status_widgets = {}

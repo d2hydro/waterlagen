@@ -70,6 +70,8 @@ class DischargeResult:
     notices: list[RoutingNotice] = field(default_factory=list)
     balance_rows: list[dict] = field(default_factory=list)
 
+    external_topups: dict[Passage, float] = field(default_factory=dict)
+
     def account(self, category: str, segment: int, flow: Flow) -> None:
         self.balance_rows.append(
             {
@@ -226,7 +228,7 @@ def _managed_allocation(
 ) -> Allocation:
     assigned: dict[int, float] = {}
     remaining = amount
-    requests: dict[int, dict[int, float]] = defaultdict(dict)
+    requests: dict[tuple[int, int], dict[int, float]] = defaultdict(dict)
     rest: dict[int, float] = {}
     percentages = {
         target: rule for target, rule in rules.items() if rule.kind == "percentage"
@@ -255,7 +257,9 @@ def _managed_allocation(
             continue
         maximum = rule.maximum if rule.maximum is not None else inf
         if rule.kind in {"debiet", "maximum"}:
-            requests[rule.priority][target] = min(rule.value, maximum)
+            # Een groep vult eerst vaste vragen en daarna maximale debieten.
+            category = int(explicit_group and rule.kind == "maximum")
+            requests[category, rule.priority][target] = min(rule.value, maximum)
         elif rule.kind == "rest":
             rest[target] = maximum
     for priority in sorted(requests):
@@ -401,6 +405,8 @@ def route_discharge(
     explicit_groups: set[int] | None = None,
     boundaries: dict[Passage, str] | None = None,
     virtual_passages: set[Passage] | None = None,
+    group_intakes: dict[int, int] | None = None,
+    external_targets: dict[Passage, float] | None = None,
 ) -> DischargeResult:
     """Bereken de segmentdebieten en boek alleen bestemmingen in de gebiedsbalans.
 
@@ -420,9 +426,11 @@ def route_discharge(
         explicit_groups,
         boundaries or {},
         virtual_passages or set(),
+        group_intakes or {},
+        external_targets or {},
     )
     intake_segments = (intake_remainders or set()).difference(
-        group[0] for group in result.loops
+        (group[0] for group in result.loops), group_intakes or {}
     )
     for row in result.balance_rows:
         if row["bestemming"] == "onverdeeld" and row["segment_id"] in intake_segments:
@@ -491,6 +499,8 @@ def _route(
     explicit_groups: set[int],
     boundaries: dict[Passage, str],
     virtual_passages: set[Passage],
+    group_intakes: dict[int, int],
+    external_targets: dict[Passage, float],
 ) -> DischargeResult:
     outlets = outlets | boundaries.keys()
     open_graph = {
@@ -604,9 +614,36 @@ def _route(
         segment = group[0]
         flow = local.get(segment, Flow()) + incoming[segment]
         result.flows[segment] = flow
-        targets = tuple(sorted(open_graph[segment]))
+        physical_targets = open_graph[segment]
+        group_target = group_intakes.get(segment)
+        if group_target is not None and group_target in physical_targets:
+            # Neem de groepsaanvoer uit het totaal vóór verdeling over de fysieke takken.
+            rule = rules[segment, group_target]
+            intake = _managed_allocation(
+                flow.known, (group_target,), {group_target: rule}
+            )
+            amount = intake.assigned[group_target]
+            potential = (
+                _managed_allocation(inf, (group_target,), {group_target: rule})
+                if flow.unknown
+                else intake
+            )
+            group_flow = Flow(
+                amount,
+                flow.unknown and potential.assigned[group_target] > amount,
+                flow.assumed,
+            )
+            incoming[group_target] += group_flow
+            result.passages[segment, group_target] = group_flow
+            flow = Flow(
+                max(0.0, flow.known - amount),
+                flow.unknown and potential.residual_can_grow,
+                flow.assumed,
+            )
+            physical_targets = physical_targets - {group_target}
+        targets = tuple(sorted(physical_targets))
         if not targets:
-            if segment in terminal_outlets:
+            if segment in terminal_outlets and group_target is None:
                 category = "uitlaat"
             elif graph[segment] or segment in managed:
                 category = "onverdeeld"
@@ -640,7 +677,12 @@ def _route(
             explicit_group=segment in explicit_groups,
         )
         for target, branch_flow in branch_incoming.items():
-            result.passages[segment, target] = branch_flow
+            edge = segment, target
+            if edge in external_targets and not branch_flow.unknown:
+                addition = max(0.0, external_targets[edge] - branch_flow.known)
+                result.external_topups[edge] = addition
+                branch_flow += Flow(addition)
+            result.passages[edge] = branch_flow
             if (segment, target) in outlets:
                 result.account(
                     boundaries.get((segment, target), "uitlaat"), segment, branch_flow

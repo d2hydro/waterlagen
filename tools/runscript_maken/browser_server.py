@@ -2,6 +2,7 @@
 
 import json
 import mimetypes
+import os
 import re
 import secrets
 import subprocess
@@ -20,7 +21,7 @@ ASSETS = Path(__file__).with_name("web")
 
 
 def create_server(
-    dispatch: Callable[[str, dict], dict], cache: Path
+    dispatch: Callable[[str, dict], dict], cache: Path, *, entry: str = "index.html"
 ) -> ThreadingHTTPServer:
     """Bind uitsluitend localhost; ieder venster heeft een eigen geheime URL."""
     token = secrets.token_urlsafe(32)
@@ -62,7 +63,7 @@ def create_server(
                 return
             relative = urlsplit(self.path).path[len(token) + 2 :]
             match = re.fullmatch(
-                r"tiles/(streets|aerial)/(\d{1,2})/(\d+)/(\d+)", relative
+                r"tiles/(streets|aerial|brt|grijs)/(\d{1,2})/(\d+)/(\d+)", relative
             )
             if match:
                 try:
@@ -72,7 +73,7 @@ def create_server(
                 except Exception:
                     self.send_error(502, "Kaarttegel niet beschikbaar")
                 return
-            target = ASSETS / (relative or "index.html")
+            target = ASSETS / (relative or self.server.entry)
             if (
                 not target.resolve().is_relative_to(ASSETS.resolve())
                 or not target.is_file()
@@ -135,6 +136,7 @@ def create_server(
             pass
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    server.entry = entry
     server.daemon_threads = True
     server.url = f"http://127.0.0.1:{server.server_port}/{token}/"
     server.last_seen = time.monotonic()
@@ -154,8 +156,11 @@ def open_browser(project: Path) -> None:
     dialogs = NativeDialogs(root, project)
     application = RunApplication(project, dialogs)
     server = create_server(
-        application.dispatch, DataStore().source_data_dir / "kaartachtergronden"
+        application.dispatch,
+        DataStore().source_data_dir / "kaartachtergronden",
     )
+    if os.environ.get("PIXI_ENVIRONMENT_NAME") == "afwateringseenheden":
+        server.entry = "drainage_design.html"
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     print(f"Run maken: {server.url}", flush=True)

@@ -33,12 +33,26 @@ nav:
       - Installatie: produceren/installatie.md
       - Overstappen: produceren/overstappen.md
       - Per kaartlaag:
-          - Afwateringseenheden: produceren/afwateringseenheden.md
+          - Afwateringseenheden:
+              - Starten: produceren/afwateringseenheden.md
+              - Basisinstellingen: produceren/afwateringseenheden-instellen.md
+              - Basisrun controleren: produceren/afwateringseenheden-qgis.md
+              - Waterverdeling: produceren/waterverdeling.md
+              - Locaties importeren: produceren/waterverdeling-importeren.md
+              - Afstroomgebieden: produceren/afstroomgebieden.md
+              - Afvoerkaarten: produceren/afvoerkaarten.md
+              - Afvoer in QGIS: produceren/afvoerkaarten-qgis.md
           - Functioneel landgebruik: produceren/landgebruik.md
-          - Hoogtemodel (DEM): produceren/dem.md
+          - Hoogtemodel (DEM):
+              - Starten: produceren/dem.md
+              - Bronnen kiezen: produceren/dem-bronnen.md
+              - Uitvoer controleren: produceren/dem-controleren.md
           - Inwoners en personenauto’s: produceren/inwoners-personenautos.md
       - Hulp en naslag:
           - Terminal: produceren/cli.md
+          - Gebied en terminalopties: produceren/cli-opties.md
+          - Afwateringseenheden in de terminal: produceren/afwateringseenheden-terminal.md
+          - Waterverdelingsbestand: produceren/waterverdeling-bestand.md
           - Opslag: produceren/configuratie.md
           - BGT-vlakken voor QGIS: produceren/bgt-vlakken.md
           - Waterketen DAMO downloaden: produceren/waterketen-damo.md

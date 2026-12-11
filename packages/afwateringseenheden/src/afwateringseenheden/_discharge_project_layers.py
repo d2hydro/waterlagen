@@ -522,6 +522,12 @@ def supply_layers(project, attached, prefix, scenario, crs, excluded, report=Non
             else (None, None, None)
         )
         _set_point_delivery(row, through, external, origin, candidates, loops)
+        if (
+            len(candidates) == 1
+            and external is not None
+            and candidates[0].get("bronaanname")
+        ):
+            row["debietbron"] = candidates[0]["bronaanname"]
 
         needs_check = (
             row["koppelstatus"] in {"te beoordelen", "onbekend"}
@@ -700,7 +706,27 @@ def _style_supply_points(discharge, source):
             "scale_linear(@map_scale, 26000, 250000, 0.55, 0.28)"
         ),
     )
-    discharge.setRenderer(QgsSingleSymbolRenderer(circle))
+    renderer = QgsRuleBasedRenderer(circle)
+    normal = renderer.rootRule().children()[0]
+    normal.setLabel("Regionale doorvoer")
+    normal.setFilterExpression('"q_uitwisseling_m3s" IS NULL')
+    external = normal.clone()
+    external.setLabel("Aanvoer van buiten het model")
+    external.setFilterExpression('"q_uitwisseling_m3s" IS NOT NULL')
+    arrow = QgsMarkerSymbol.createSimple(
+        {
+            "name": "filled_arrowhead",
+            "angle": "90",
+            "color": "#6525a5",
+            "outline_color": "white",
+            "outline_width": "0.2",
+            "offset": "-2.4,0",
+            "size": "3.2",
+        }
+    )
+    external.symbol().appendSymbolLayer(arrow.symbolLayer(0).clone())
+    renderer.rootRule().appendChild(external)
+    discharge.setRenderer(renderer)
     style_feature_details(
         discharge,
         """if("q_berekend_m3s" IS NOT NULL,

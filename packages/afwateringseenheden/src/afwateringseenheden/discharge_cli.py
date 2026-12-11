@@ -23,7 +23,11 @@ from waterlagen._run_logging import production_logging, run_log
 from waterlagen.logger import get_logger
 from waterlagen_run_script import build_batch_script, format_command
 
-from afwateringseenheden.classificatiebron import BASIS_BESTAND, CLASS_LAYER
+from afwateringseenheden.classificatiebron import (
+    BASIS_BESTAND,
+    CLASS_LAYER,
+    MANAGEMENT_POINTS_LAYER,
+)
 from afwateringseenheden.discharge_rules import (
     POINTS_LAYER,
     RULES_TABLE,
@@ -45,6 +49,7 @@ from afwateringseenheden.distribution_archive import (
 from afwateringseenheden.distribution_archive import (
     checksum as _checksum,
 )
+from afwateringseenheden.external_intakes import external_intake_targets
 from afwateringseenheden.loop_routing import (
     CONTROL_LAYER as LOOP_CONTROL_LAYER,
 )
@@ -69,9 +74,9 @@ from afwateringseenheden.specific_discharge import (
     downstream,
     route_discharge,
 )
+from afwateringseenheden.upstream import read_analysis_classifications
 from afwateringseenheden.upstream_classes import (
     basisclassificaties,
-    lees_opgeslagen_classificaties,
 )
 from afwateringseenheden.upstream_network import CompletedRun
 from afwateringseenheden.upstream_scenario import (
@@ -120,6 +125,7 @@ class DischargeOptions:
     expected_software: dict[str, str] | None = None
     distribution_origin: Path | None = None
     prefer_loop_main_route: bool = True
+    prefer_shortest_loop_route: bool = True
     loop_culvert_codes: dict[str, str] | None = None
 
 
@@ -255,19 +261,36 @@ def analyse_discharge(options: DischargeOptions) -> DischargeAnalysis:
         )
     if options.season is not None and options.season not in SEASONS:
         raise ValueError("Ongeldig seizoen. Kies zomer, droge-zomer of winter.")
-    if options.classifications is None:
+    source_path = options.classifications
+    if source_path is not None:
+        classes, original_blocked = read_analysis_classifications(
+            run, source_path, saved_scenario_input=True
+        )
+        bypass_source = source_path
+    elif capture is not None and isinstance(capture.input, ManagementInput):
+        classes, original_blocked = read_analysis_classifications(
+            run, capture.package, layer=MANAGEMENT_POINTS_LAYER
+        )
+        # Een bestand met alleen classificaties volgt de historische basisrun.
+        # Zodra er scenarioregels zijn, bepaalt het gekozen scenario de sluitingen.
+        management = capture.input
+        if (management.point_rules or management.group_rules) and not any(
+            rule.scenario == capture.scenario.code for rule in management.point_rules
+        ):
+            original_blocked = set()
+        # Het beheerbestand wordt al als aparte scenario-invoer bewaard.
+        bypass_source = capture.package
+    else:
         classes, original_blocked = basisclassificaties(run)
         source_path = run.path / BASIS_BESTAND if classes is not None else None
-    else:
-        source_path = options.classifications
-        classes, original_blocked = lees_opgeslagen_classificaties(run, source_path)
+        bypass_source = source_path
     if classes is None:
         classes = gpd.GeoDataFrame({"punt_id": []}, geometry=[], crs=run.network.crs)
     blocked = original_blocked
     bypasses = gpd.GeoDataFrame(geometry=[], crs=run.network.crs)
     effective_classes = classes
-    if options.apply_bypasses and source_path is not None:
-        saved = read_omwegen(source_path)
+    if options.apply_bypasses and bypass_source is not None:
+        saved = read_omwegen(bypass_source)
         effective_classes, blocked, bypasses = assess_omwegen(
             run, classes, blocked, saved
         )
@@ -355,6 +378,7 @@ def analyse_discharge(options: DischargeOptions) -> DischargeAnalysis:
             managed.virtual_passages if managed is not None else set(),
             tolerance=run.tolerance,
             managed_controls=managed.controlled if managed is not None else None,
+            prefer_shortest=options.prefer_shortest_loop_route,
         )
         blocked = blocked | loop_closures
     loop_codes = options.loop_culvert_codes
@@ -379,6 +403,15 @@ def analyse_discharge(options: DischargeOptions) -> DischargeAnalysis:
             segment: supply.get(segment, Flow()) + Flow(unknown=True)
             for segment in water_from_unknown_sources
         }
+    external_targets = {}
+    if (
+        capture is not None
+        and isinstance(capture.input, ManagementInput)
+        and managed is not None
+    ):
+        external_targets = external_intake_targets(
+            run, managed.links, graph, blocked, rules.rules
+        )
     result = route_discharge(
         graph,
         supply,
@@ -392,7 +425,10 @@ def analyse_discharge(options: DischargeOptions) -> DischargeAnalysis:
         explicit_groups=set(managed.groups.values()) if managed is not None else None,
         boundaries=managed.boundaries if managed is not None else None,
         virtual_passages=managed.virtual_passages if managed is not None else None,
+        group_intakes=managed.group_intakes if managed is not None else None,
+        external_targets=external_targets,
     )
+    rules.external_supply.update(result.external_topups)
     warnings = list(rules.warnings)
     if managed is not None:
         assert capture is not None
@@ -410,6 +446,13 @@ def analyse_discharge(options: DischargeOptions) -> DischargeAnalysis:
         for link in managed.links:
             if link.get("aansluiting") == "passage" and "naar_segment" in link:
                 edge = link["segment_id"], link["naar_segment"]
+                if edge in result.external_topups:
+                    link["q_aanvoer_extern_m3s"] = result.external_topups[edge]
+                elif edge in external_targets:
+                    link.update(
+                        koppelstatus="te beoordelen",
+                        reden="De regionale bijdrage is onbekend; externe aanvulling kon niet worden bepaald.",
+                    )
                 passage = result.passages.get(edge)
                 if edge in blocked:
                     link["q_kunstwerk_m3s"] = 0.0
@@ -450,6 +493,17 @@ def analyse_discharge(options: DischargeOptions) -> DischargeAnalysis:
                     f"Groep {groups_by_segment[segment]}, scenario {capture.scenario.code}: "
                     f"aanvoer {_flow_for_warning(supplied)}, verdeeld {_flow_for_warning(delivered)}, "
                     f"onverdeeld {_flow_for_warning(residue)}. Afvoer blijft onverdeeld."
+                )
+            elif segment in managed.group_intakes:
+                intake = managed.group_intakes[segment]
+                reason = "Er is geen open fysieke vervolgtak."
+                if any(
+                    target != intake and (segment, target) not in blocked
+                    for target in graph[segment]
+                ):
+                    reason = "De regels op de open vervolgtakken laten dit restant niet door."
+                warnings.append(
+                    f"Segment {segment}: {_flow_for_warning(residue)} blijft onverdeeld na de groepsinname. {reason}"
                 )
             elif segment in managed.controlled:
                 warnings.append(
@@ -1112,7 +1166,7 @@ def _write_managed_controls(control: Path, analysis: DischargeAnalysis) -> None:
                 if rule is not None and rule.kind == "percentage"
                 else None,
                 "prioriteit": rule.priority
-                if rule is not None and rule.kind == "debiet"
+                if rule is not None and rule.kind in {"debiet", "maximum"}
                 else None,
                 "q_m3s": delivery.value,
                 "q_bekend_m3s": delivery.known,
@@ -1348,6 +1402,7 @@ def read_discharge_scenario(directory: Path) -> DischargeOptions:
         qgis_project=settings["qgis_project"],
         apply_bypasses=settings["omwegen"],
         prefer_loop_main_route=settings.get("doorgaande_lusroute", False),
+        prefer_shortest_loop_route=settings.get("kortste_lusroute", False),
         loop_culvert_codes=settings.get("lus_kunstwerkcodes"),
         expected_run=settings["bronrun"],
         raster_percentage=settings.get("rasterpercentage", 100.0),
@@ -1531,6 +1586,7 @@ def write_discharge_scenario(
                 "qgis_project": options.qgis_project,
                 "omwegen": options.apply_bypasses,
                 "doorgaande_lusroute": options.prefer_loop_main_route,
+                "kortste_lusroute": options.prefer_shortest_loop_route,
                 "lus_kunstwerkcodes": analysis.loop_culvert_codes,
                 "meldingen_bevestigd": confirmed,
                 "aantal_meldingen": len(analysis.warnings),
@@ -1594,7 +1650,13 @@ def _parser() -> argparse.ArgumentParser:
         "--waterverdeling", type=Path, help="GeoPackage met beheerscenario's."
     )
     parser.add_argument(
-        "--kies-scenario", help="Code of blijvend ID van het beheerscenario."
+        "--kies-scenario",
+        help="Code of blijvend ID van het beheerscenario (standaard: --scenario).",
+    )
+    parser.add_argument(
+        "--zonder-kortste-lusroute",
+        action="store_true",
+        help="Gebruik bij onbesliste lussen geen kortste route.",
     )
     parser.add_argument("--verdeelpunten", type=Path)
     parser.add_argument("--inlaten", type=Path)
@@ -1617,6 +1679,8 @@ def main() -> None:
     """Start de opdracht en vraag zo nodig in de terminal om bevestiging."""
     parser = _parser()
     args = parser.parse_args()
+    if args.waterverdeling is not None and args.kies_scenario is None:
+        args.kies_scenario = args.scenario
     try:
         if args.opnieuw is not None:
             if (
@@ -1636,13 +1700,16 @@ def main() -> None:
                     )
                 )
                 or args.qgis_project
+                or args.zonder_kortste_lusroute
             ):
                 parser.error("--opnieuw gebruikt de opgeslagen scenario-invoer.")
             options = read_discharge_scenario(args.opnieuw.resolve())
         else:
             if args.waterverdeling is not None or args.kies_scenario is not None:
                 if args.waterverdeling is None or args.kies_scenario is None:
-                    parser.error("gebruik --waterverdeling samen met --kies-scenario")
+                    parser.error(
+                        "gebruik --waterverdeling met --scenario of --kies-scenario"
+                    )
                 if any(
                     value is not None
                     for value in (
@@ -1670,6 +1737,7 @@ def main() -> None:
                 raster_percentage=100.0
                 if args.rasterpercentage is None
                 else args.rasterpercentage,
+                prefer_shortest_loop_route=not args.zonder_kortste_lusroute,
                 distribution=args.waterverdeling,
                 selected=args.kies_scenario,
             )

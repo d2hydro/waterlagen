@@ -180,7 +180,11 @@ assert result[0]["bronmelding"].count("A · 1 m³/s") == result[0]["bronmelding"
 source, = project.mapLayersByName("Opgegeven debieten en percentages")
 results, = project.mapLayersByName("Aanvoer en doorvoer bij opgegeven punten (m³/s)")
 from qgis.core import QgsExpressionContext, QgsExpressionContextScope, QgsSymbolLayer
-ring = results.renderer().symbol()
+normal, external = results.renderer().rootRule().children()
+assert external.label() == "Aanvoer van buiten het model"
+assert external.filterExpression() == '"q_uitwisseling_m3s" IS NOT NULL'
+assert external.symbol().symbolLayer(1).properties()["name"] == "filled_arrowhead"
+ring = normal.symbol()
 for scale, expected_size, expected_width in (
     (10000, 6.4, 0.55), (138000, 4.8, 0.415), (400000, 3.2, 0.28)
 ):
@@ -220,7 +224,9 @@ for active_layers, expect_diamond in (([source], True), ([results, source], Fals
     job.renderSynchronously()
     painter.end()
     has_diamond = any(image.pixelColor(x, y).name() == "#703388" for x in range(60, 90) for y in range(60, 90))
-    assert has_diamond == expect_diamond
+    assert has_diamond == expect_diamond, ("invoerruit", has_diamond, expect_diamond)
+    has_arrow = any(image.pixelColor(x, y).name() == "#6525a5" for x in range(40, 100) for y in range(55, 95))
+    assert has_arrow == (results in active_layers), ("externe bronpijl", has_arrow, active_layers)
 from qgis.core import QgsVectorLayer
 center, = project.mapLayersByName("Locatie Grote Pand")
 stored_groups = QgsVectorLayer(os.environ["TEST_CONTROL"] + "|layername=verdeelgroepen", "", "ogr")

@@ -2,7 +2,8 @@
 
 import json
 from collections import defaultdict
-from math import hypot
+from heapq import heappop, heappush
+from math import hypot, isclose, isfinite
 from pathlib import Path
 
 import geopandas as gpd
@@ -203,6 +204,53 @@ def _main_path(
     return " → ".join(map(str, (*reversed(path), main)))
 
 
+def _shortest_route_choices(
+    members: set[int],
+    physical: dict[int, set[int]],
+    incoming: dict[int, set[int]],
+    segments: gpd.GeoDataFrame,
+) -> list[tuple[int, int, int]]:
+    """Kies per splitsing de kortste gerichte route naar de enige lusuitgang."""
+    exits = [
+        (source, target) for source in members for target in physical[source] - members
+    ]
+    if len(exits) != 1:
+        return []
+    exit_source, exit_target = exits[0]
+    lengths = segments.loc[list(members), "geometry"].length
+    if not all(isfinite(length) and length > 0 for length in lengths):
+        return []
+
+    # Reken vanaf de uitgang terug. De uitgaande tak is voor alle routes gelijk.
+    distances = {exit_source: 0.0}
+    queue = [(0.0, exit_source)]
+    while queue:
+        distance, target = heappop(queue)
+        if distance != distances[target]:
+            continue
+        candidate = distance + lengths[target]
+        for source in incoming[target] & members:
+            if candidate < distances.get(source, float("inf")):
+                distances[source] = candidate
+                heappush(queue, (candidate, source))
+
+    choices = []
+    for source in sorted(members):
+        costs = {
+            target: lengths[target] + distances[target]
+            for target in sorted(physical[source] & members)
+        }
+        if source == exit_source:
+            costs[exit_target] = 0.0
+        best = min(costs, key=costs.__getitem__)
+        choices.extend(
+            (source, best, target)
+            for target, cost in costs.items()
+            if not isclose(cost, costs[best], rel_tol=0.0, abs_tol=1e-8)
+        )
+    return choices
+
+
 def prefer_main_routes(
     network: DrainageNetwork,
     graph: dict[int, set[int]],
@@ -215,9 +263,14 @@ def prefer_main_routes(
     *,
     tolerance: float,
     managed_controls: set[int] | None = None,
+    prefer_shortest: bool = False,
 ) -> tuple[set[Passage], list[dict]]:
     """Kies hoogstens één aantoonbare doorgaande route per fysieke lus."""
     protected_nodes = uncertain | (managed_controls or set())
+    shortest_protected = protected_nodes | {source for source, _ in routing_rules}
+    shortest_protected |= {
+        node for passage in outlets | boundary_routes | virtual for node in passage
+    }
     disabled = blocked | virtual
     boundary = outlets | boundary_routes
     physical = {
@@ -334,6 +387,33 @@ def prefer_main_routes(
                 check.update(
                     koppelstatus="te beoordelen",
                     reden="De lus heeft meer dan één aannemelijke doorgaande uitgang.",
+                )
+        elif prefer_shortest and members.isdisjoint(shortest_protected):
+            choices = _shortest_route_choices(members, physical, incoming, segments)
+            by_passage = {
+                (check["splitsing_segment_id"], check["retour_segment_id"]): check
+                for check in checks
+            }
+            for source, main, side in choices:
+                closed.add((source, side))
+                check = by_passage.get((source, side))
+                if check is None:
+                    check = {
+                        "lusgroep": min(component),
+                        "splitsing_segment_id": source,
+                        "hoofdtak_segment_id": main,
+                        "retour_segment_id": side,
+                        "kunstwerk_id": None,
+                        "bewijs": None,
+                        "hoofdrichting": f"{source} -> {main}",
+                        "retourrichting": f"{source} -> {side}",
+                        "geometry": Point(segments.at[source, "geometry"].coords[-1]),
+                    }
+                    checks.append(check)
+                check.update(
+                    koppelstatus="toegepast",
+                    bron="segmentlengtes in basisrun",
+                    reden="Afvoer volgt de kortste open route naar de enige lusuitgang.",
                 )
         findings.extend(checks)
     return closed, findings

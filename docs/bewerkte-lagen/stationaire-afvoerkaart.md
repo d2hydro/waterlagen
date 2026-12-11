@@ -20,7 +20,11 @@ Een kort verbindingsstuk bij een gemaal of stuw blijft doorstromen als de lijnen
 
 De verdeling wordt per inkomende waterloop berekend. Percentage, opgegeven debiet en maximumdebiet hebben elk een eigen betekenis. Bij een tekort worden opgegeven debieten of maxima naar verhouding begrensd. Zonder verdeelregel krijgt elke open tak een gelijk aandeel: bij drie takken elk ⅓, bij vier elk ¼. Zijn er al regels voor enkele takken, dan delen de overige open takken het restant. De aanname staat in de controlelaag. Bij andere onzekere splitsingen blijft het betrokken debiet onbekend en staat de bekende bijdrage eenmaal in de waterbalans.
 
-Een expliciete verdeelgroep verdeelt eerst de percentages. Bij debietvragen gaat de laagste `prioriteit` voor. Een leeg veld telt als 0. Bij gelijke prioriteit wordt een tekort naar verhouding verdeeld. Alleen een `Restant`-tak ontvangt het overschot. Zonder resttak blijft het overgebleven deel onverdeeld. Bij 10 m³/s, een tak op 40% en twee takken met een vaste vraag van 1 en 2 m³/s gaan 4, 1 en 2 m³/s naar de takken en blijft 3 m³/s onverdeeld.
+Een verdeelpunt neemt standaard alle aanvoer van een aansluiting in. Bij een percentage, vast debiet of maximum gaat het overschot via open fysieke vervolgtakken volgens de regels die daar gelden. Als de vervolgtakken het overschot niet kunnen afvoeren, blijft die afvoer onverdeeld op het voedende segment.
+
+Binnen een verdeelgroep worden eerst percentages verdeeld, daarna vaste debieten en vervolgens maxima. Per soort gaat de laagste `prioriteit` voor. Een leeg veld telt als 0. Bij gelijke prioriteit wordt een tekort naar verhouding verdeeld. Een `Restant`-tak krijgt wat overblijft. Bij één uitgang zonder eigen regel is die uitgang de resttak. Als een expliciet begrensde uitgang geen resttak naast zich heeft, blijft het overschot in de groep onverdeeld.
+
+Bij een beek met 10 m³/s gaat bij 50% groepsinname 5 m³/s naar het verdeelpunt en 5 m³/s via open vervolgtakken. Binnen de groep krijgt een uitgang met een maximum van 2 m³/s die 2 m³/s. De resttak ontvangt 3 m³/s.
 
 Bij de functies `Inlaten` en `Verdelen` volgt Waterlagen elke aanvoertak terug tot de eerste splitsing. Komen alle takken vóór het kunstwerk weer samen, dan telt die splitsing als aanvoer en zoekt Waterlagen verder bovenstrooms.
 
@@ -36,7 +40,9 @@ Ook inname uit rijkswater telt mee in `q_aanvoer_extern_m3s`. In een run zonder 
 
 Eenduidige bronregels krijgen de status `toegepast`. In `verdeelpunten` staat bij `q_kunstwerk_m3s` de berekende doorvoer op het kunstwerk. Een parallelle omweg gaat alleen dicht als een opgeslagen keuze of de brongegevens dat voldoende onderbouwen. Expliciete doorlaten en uitlaten houden hun passage beschikbaar. Bij een doorlaat is een expliciete nul een opgegeven debiet. Een leeg seizoensveld laat de netwerkberekening de afvoer bepalen.
 
-In een lus blijft het interne debiet onbekend. Bij één open uitgang krijgt die tak de nettoaanvoer uit lokale en bovenstroomse bronnen eenmaal door. Bij meerdere open uitgangen zonder verdeelregel krijgt elke uitgaande waterloop een gelijk deel van de nettoaanvoer. De aanname staat in `meldingen`. Bij een lokale kunstwerkregel die geen verdeling voor de hele lus vastlegt, blijft de nettoaanvoer apart in de waterbalans.
+Open `lusafvoer` in `controle.gpkg` om te zien welke route Waterlagen door een lus koos. Bij een enkele open uitgang volgt de afvoer de kortste gerichte route volgens de segmentlengtes. Een bestaande onderbouwde routekeuze of actieve sturing gaat voor. Lokale afvoer op een retourtak blijft meetellen.
+
+Blijft een lus onopgelost, dan blijft het interne debiet onbekend. Bij één open uitgang krijgt die tak de nettoaanvoer uit lokale en bovenstroomse bronnen eenmaal door. Bij meerdere open uitgangen zonder verdeelregel krijgt elke uitgaande waterloop een gelijk deel van de nettoaanvoer. De aanname staat in `meldingen`. Bij een lokale kunstwerkregel die geen verdeling voor de hele lus vastlegt, blijft de nettoaanvoer apart in de waterbalans.
 
 ## Uitvoer
 
