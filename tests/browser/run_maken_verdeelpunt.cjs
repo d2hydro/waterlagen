@@ -102,6 +102,7 @@ async function run() {
     const scenarioSelect = page.locator("#map-scenario");
     const save = page.locator("#foot [data-act=savewv]");
     const heading = panel.getByRole("heading", {level: 2});
+    assert.ok(await page.locator("#map-scenario").isVisible());
     const row = destination => table.locator('tr[data-connection="' + destination + '"]');
     const cell = (destination, scenario = "zomer") =>
       row(destination).locator('[data-vp-cell][data-scenario="' + scenario + '"]');
@@ -447,6 +448,7 @@ async function run() {
     const listMap = await page.locator("#mapwrap").boundingBox();
     assert.equal(listMap.x, mapBox.x, "De kaart blijft links bij teruggaan naar de puntenlijst.");
     const listPanel = await page.locator("#panel").boundingBox();
+    assert.equal(await page.locator("#map-scenario").isVisible(), false);
     assert.ok(Math.abs(listPanel.width - panelBox.width) <= 1, "De puntenlijst en het verdeelpunt gebruiken dezelfde paneelbreedte.");
     await page.evaluate(() => {
       const scenario = S.run.scenarios[0];

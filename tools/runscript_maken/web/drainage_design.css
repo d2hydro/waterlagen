@@ -9,10 +9,11 @@ header h1{font-size:20px;margin:0;font-weight:600}
 .ds{font-size:13px;color:var(--muted);border:1px solid var(--line);border-radius:8px;padding:5px 10px;background:#fff;cursor:pointer}
 .ds b{color:var(--ink);font-weight:600}
 select,input[type=text],input[type=number]{font:inherit;color:inherit;border:1px solid var(--control-border);border-radius:7px;padding:6px 9px;background:#fff}
-main{flex:1;display:grid;grid-template-columns:minmax(0,1fr) clamp(380px,55%,60rem);margin:0 12px 12px;background:#fff;border-radius:0 0 10px 10px;min-height:0}
+main{flex:1;display:grid;grid-template-columns:minmax(0,1fr) clamp(380px,60%,60rem);margin:0 12px 12px;background:#fff;border-radius:0 0 10px 10px;min-height:0}
 #mapwrap{position:relative;border-right:1px solid var(--line);min-height:0;display:flex;flex-direction:column}
-.maptools{display:flex;flex-wrap:wrap;gap:4px 12px;align-items:center;padding:8px 14px;border-bottom:1px solid var(--line);font-size:13px}
-.maptools label{display:flex;gap:5px;align-items:center}
+.maptools{display:flex;min-height:44px;gap:4px 12px;align-items:center;padding:8px 14px;border-bottom:1px solid var(--line);font-size:13px}
+#maptitle{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.maptools label:not([hidden]){display:flex;gap:5px;align-items:center;white-space:nowrap}
 #map{flex:1;min-height:0;background:#eef3ef;position:relative;overflow:hidden;touch-action:none;user-select:none}
 #tiles{position:absolute;inset:0;pointer-events:none}
 #tiles img{position:absolute;max-width:none}
@@ -221,7 +222,7 @@ body{padding-top:12px}
 
 #attribute-group :is(button,b,strong,summary,th){font-weight:500}
 .vp-heading h2{font-size:24px;line-height:1.2;min-width:0;overflow-wrap:anywhere}
-.vp-table input.vp-connection-name{display:block;width:100%;height:28px;padding:2px 4px;border-color:transparent;background:transparent}
+.vp-table input.vp-connection-name{display:block;width:100%;height:28px;padding:2px 2px;font-size:14px;text-overflow:ellipsis;border-color:transparent;background:transparent}
 .vp-table input.vp-connection-name:is(:hover,:focus){border-color:var(--control-border);background:white}
 .vp-table tr:not(.vp-selected) .vp-include{display:none}
 .vp-heading form{flex:1;min-width:0}
@@ -233,7 +234,7 @@ body{padding-top:12px}
 .vp-remove{width:26px;height:26px;border:0;border-radius:6px;background:transparent;color:var(--muted);font-size:18px;cursor:pointer}
 .vp-remove:hover{color:var(--bad);background:var(--badbg)}
 .vp-overview{width:100%}
-.vp-overview table[aria-label="Verdeelregels"]{min-width:calc(16rem + var(--vp-scenarios) * 7.6rem + 2.7rem)}
+.vp-overview table[aria-label="Verdeelregels"]{min-width:calc(16rem + var(--vp-scenarios) * 8.5rem + var(--vp-priorities) * 3.7rem + 2.7rem)}
 .vp-table :is(td,th).vp-function{width:4.4rem;text-align:left}
 .vp-table .vp-empty{padding-block:8px;color:var(--muted)}
 .vp-table-scroll{overflow-x:auto;padding-bottom:2px}
@@ -241,21 +242,22 @@ body{padding-top:12px}
 .vp-table thead th:first-child{width:clamp(8rem,26%,16rem);text-align:left}
 .vp-table th,.vp-table td{border:0;padding:1px 5px;line-height:1.35;overflow-wrap:anywhere}
 .vp-table thead th{vertical-align:bottom;text-align:right}
-.vp-table thead .vp-toggle{display:inline-flex;align-items:center;gap:5px;min-height:32px;text-align:left}
+.vp-table thead .vp-toggle{display:inline-flex;align-items:center;gap:5px;min-height:32px;text-align:left;max-width:100%}
+.vp-toggle span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .vp-table input[type=checkbox]{margin:0;vertical-align:middle}
 .vp-table :is(td,th).vp-remove-cell{width:42px;text-align:center;padding-inline:3px}
 .vp-table tbody th[scope=row]{text-align:left;overflow-wrap:normal}
 .vp-connection{text-align:left}
-.vp-table thead th.vp-route-column{width:clamp(5.5rem,15%,9rem);text-align:left}
+.vp-table thead th.vp-route-column{width:6.8rem;text-align:left}
 .vp-table :is(td,th).vp-route-group{color:var(--muted);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.vp-route-point button.vp-connection{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.vp-route-point button.vp-connection{vertical-align:middle;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .vp-table td.vp-number{text-align:right;font-variant-numeric:tabular-nums}
 .vp-table tr[data-connection]:nth-child(odd):not(.vp-selected){background:#f7f8fa}
 .vp-placement{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin:0 0 8px}
 .vp-placement .btn.small{min-height:40px;padding:6px 12px;font-size:15px}
 .vp-placement .btn[data-linkstep]:hover{border-color:var(--accent)}
 .vp-toggle{cursor:pointer}
-.vp-toggle input{width:16px;height:16px}
+.vp-toggle input{flex:0 0 16px;width:16px;height:16px}
 
 .vp-inactive,.vp-off-heading{background:repeating-linear-gradient(135deg,#f3f4f2 0 5px,#fff 5px 10px)}
 .vp-off-heading,.vp-muted,.vp-priority{color:var(--muted)}
@@ -265,7 +267,7 @@ body{padding-top:12px}
 .vp-selected.vp-source>th{box-shadow:inset 3px 0 #1d6b3a}
 .vp-link{border:0;border-radius:4px;background:none;color:inherit;cursor:pointer;font:inherit;padding:2px 3px;text-align:inherit}
 .vp-link:hover{background:#eef1f1}
-.vp-tag{padding-inline:4px}
+.vp-tag{padding-inline:4px;vertical-align:middle}
 .vp-invalid,.vp-bad{color:var(--bad)}
 .vp-invalid{background:var(--badbg)}
 .vp-ok{color:var(--ok)}
@@ -306,11 +308,11 @@ body{padding-top:12px}
 .vp-delete-group:hover{background:var(--badbg);border-color:var(--bad);color:var(--bad)}
 .vp-rule-fields{display:flex;justify-content:flex-end;align-items:center;gap:3px;min-height:31px}
 .vp-rule-fields :is(input,select),input.vp-priority{box-sizing:border-box;height:28px;padding:2px 4px;font-size:13px}
-.vp-rule-fields select{min-width:0;max-width:100%;field-sizing:content}
-.vp-rule-fields input{width:3.4rem;min-width:2.6rem;text-align:right;font-variant-numeric:tabular-nums}
+.vp-rule-fields select{min-width:0;max-width:100%;field-sizing:content;flex:0 0 auto}
+.vp-rule-fields input{width:3.15rem;min-width:2.6rem;text-align:right;font-variant-numeric:tabular-nums}
 .vp-rule-fields input[aria-invalid=true],.vp-priority[aria-invalid=true]{border-color:var(--bad)}
-.vp-table :is(td,th).vp-priority-col{width:4rem;padding-inline:3px;text-align:center}
-.vp-table th.vp-priority-col{font-size:11.5px;vertical-align:middle}
+.vp-table :is(td,th).vp-priority-col{width:3.7rem;padding-inline:3px;text-align:center}
+.vp-table th.vp-priority-col{font-size:11.5px;vertical-align:middle;white-space:nowrap}
 input.vp-priority{width:100%;max-width:3rem;text-align:right}
 .vp-edit-feedback{color:var(--bad);font-size:12px;text-align:left}
 #panel :is(button,input,select,summary):focus-visible,#map-scenario:focus-visible{outline:2px solid var(--accent);outline-offset:1px}

@@ -364,7 +364,8 @@ function drawMap(){
   else tb.hidden=true;
   if(!pickText())tb.className="drawbar";
   $("map").style.cursor=drawing()&&!a.closed||rectMode()||S.placing||S.pickFor||S.exitPick||S.linkStep==="spot"?"crosshair":M.drag&&M.moved?"grabbing":"grab";
-  $("maptitle").textContent=!r?"Gebied":(r.status==="voltooid"?"Basisrun · "+r.name:r.area.label);
+  const mapTitle=$("maptitle");
+  mapTitle.title=mapTitle.textContent=!r?"Gebied":(r.status==="voltooid"?"Basisrun · "+r.name:r.area.label);
   const h=$("maphint");
   h.hidden=drawing()||rectMode()||!!pickText();
   h.className="maphint"+(S.placing||S.pickFor?" act":"");
@@ -1224,9 +1225,9 @@ function connectionRow(g,code,cells){
   const tag=external?`<button class="vp-link vp-tag" data-destination="${esc(code)}"
     aria-label="Wijzig soort, naam of plek van ${esc(accessibleName)}">▾</button>`:"";
   const endpoint=point&&!external
-    ?`<input type="text" class="vp-connection vp-connection-name" aria-label="Naam aansluiting ${esc(code)}" value="${esc(name)}">
+    ?`<input type="text" class="vp-connection vp-connection-name" aria-label="Naam aansluiting ${esc(code)}" title="${esc(name)}" value="${esc(name)}">
       ${point.aansl==="te beoordelen"?'<button type="button" class="vp-include btn small">Toch meenemen</button>':""}`
-    :`<button type="button" class="vp-link vp-connection" aria-pressed="${selected}">${esc(name)}</button>${tag}`;
+    :`<button type="button" class="vp-link vp-connection" aria-pressed="${selected}" title="${esc(name)}">${esc(name)}</button>${tag}`;
   const groupCell=`<td class="vp-route-group" title="${esc(g.name)}">${esc(g.name)}</td>`;
   const pointCell=`<th scope="row" class="vp-route-point">${endpoint}</th>`;
   return `<tr data-connection="${esc(code)}" data-group-side="${source?"in":"out"}" class="${selected?"vp-selected":""}${source?" vp-source":""}">
@@ -1353,7 +1354,7 @@ function exampleValue(value){
 }
 function groupScenarioToggle(g,scenario){
   return `<label class="vp-toggle"><input type="checkbox" data-ca="${esc(scenario)}" ${g.rules[scenario].active?"checked":""}
-    aria-label="${esc(scenario)}: verdeelpunt gebruiken"> ${esc(scenario)}</label>`;
+    aria-label="${esc(scenario)}: verdeelpunt gebruiken"><span title="${esc(scenario)}">${esc(scenario)}</span></label>`;
 }
 function showPriorityColumn(g,scenario){
   return g.rules[scenario]?.active&&groupDestinations(g,scenario).some(code=>
@@ -1371,7 +1372,7 @@ function distributionOverview(g){
     const side=g.ins.includes(code)?"in":"r";
     return connectionRow(g,code,scenarios.map(s=>groupCell(g,code,s.code,side)).join(""));
   });
-  return `<div class="vp-overview" style="--vp-scenarios:${scenarios.length}">
+  return `<div class="vp-overview" style="--vp-scenarios:${scenarios.length};--vp-priorities:${scenarios.filter(s=>showPriorityColumn(g,s.code)).length}">
     <div class="vp-placement" role="group" aria-labelledby="placement-title">
       ${placementLabel()}
       ${groupPickButton("in","＋ Inlaat")}
@@ -1611,6 +1612,8 @@ function bindDistributionCell(group,cell,ruleCells){
         column.hidden=!showColumn;
       }
     }
+    const priorityColumns=cell.closest("table").querySelectorAll("th.vp-priority-col:not([hidden])");
+    cell.closest(".vp-overview").style.setProperty("--vp-priorities",priorityColumns.length);
     $("vp-validation").innerHTML=distributionValidation(group);
     refreshDistributionExample(group);
     updatePointSaveState();
