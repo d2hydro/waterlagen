@@ -19,9 +19,11 @@ Kies onder **DEM → Laagopties → Hoogtebron**:
 - **Vaste AHN-versie** (`--ahn-version 4`, `5` of `6`). Klik op **Controleer dekking** om te zien hoeveel bladen beschikbaar zijn en welke ontbreken. Sla het script op om de getoonde dekking te accepteren en bewaar `ahn-dekking-*.json` naast het script. Meldt de productie een nieuw ontbrekend blad, open dan hetzelfde script via **Runscript openen…**, controleer opnieuw en sla het script opnieuw op.
 - **Eigen DTM (.vrt)**. Gebruik één rasterband met hoogtes in meters boven NAP en hetzelfde coördinatenstelsel, dezelfde celgrootte en celuitlijning als het landgebruik. Zorg voor dekking van de volledige tegels en de zoekruimte eromheen.
 
-**Controleer dekking** vraagt online de actuele publicatielijst op. Een gewone productie ververst de lijst na 24 uur. Met **Offline werken** of bij een storing gebruikt de productie de laatst geldige lijst.
+??? info "Tegelcache en ontbrekende AHN-bladen"
 
-De AHN-tegels staan standaard onder `source_data/ahn/` in `dtm_05/` voor AHN4, `ahn5/dtm_05/` voor AHN5 en `ahn6/dtm_05/` voor AHN6. [Gedeelde tegelmappen instellen](configuratie.md)
+    **Controleer dekking** vraagt online de actuele publicatielijst op. Een gewone productie ververst de lijst na 24 uur. Met **Offline werken** of bij een storing gebruikt de productie de laatst geldige lijst.
+
+    De AHN-tegels staan standaard onder `source_data/ahn/` in `dtm_05/` voor AHN4, `ahn5/dtm_05/` voor AHN5 en `ahn6/dtm_05/` voor AHN6. [Gedeelde tegelmappen instellen](configuratie.md)
 
 ## Instellingen en workers
 
