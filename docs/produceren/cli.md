@@ -4,7 +4,7 @@ editorial_status: ai
 
 # Via de terminal produceren
 
-Open een terminal in de projectmap. Kies één opdracht voor een proef met Alkmaar-centrum.
+Open een terminal in de uitgepakte productiemap. Kies één opdracht voor een proef met Alkmaar-centrum.
 
 ```console
 pixi run --locked --environment afwateringseenheden afwateringseenheden --area alkmaar_centrum
@@ -14,7 +14,7 @@ pixi run --locked --environment wswo inwoners --area alkmaar_centrum
 pixi run --locked --environment wswo autos --area alkmaar_centrum
 ```
 
-Voeg `--help` toe om de opties van een kaartlaag te zien. De Runmaker kiest de productieomgeving automatisch.
+Voeg `--help` toe om de opties van een kaartlaag te zien. Gebruik je een Git-checkout? Laat bij de vier WSWO-opdrachten --environment wswo weg.
 
 <span id="eigen-hydamo-gebruiken"></span>
 <span id="gebieden"></span>
