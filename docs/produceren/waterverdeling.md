@@ -19,4 +19,6 @@ Een lege cel krijgt geen regel. Een expliciete nul sluit de passage. Met **Te be
 
 Een vaste vraag krijgt hoogstens het beschikbare water. **Restant** krijgt wat overblijft. Geef bij concurrerende uitlaten een **Volgorde** op. Houd de puntregel voor hetzelfde kunstwerk in dat scenario leeg als het verdeelpunt de verdeling bepaalt.
 
+Gebruik je hetzelfde bestand op een andere basisrun? Koppel een aansluiting opnieuw als **Controleren** meldt dat de gekozen waterloop ontbreekt. Controleer daarna de regel.
+
 [Zelf een GeoPackage invullen of migreren](waterverdeling-bestand.md)

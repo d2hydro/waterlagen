@@ -530,10 +530,35 @@ window.addEventListener("beforeunload",event=>{
   }
 });
 
+function missingGroupWaterways(run){
+  const scenarios=run.scenarios.filter(s=>s.calc);
+  if(!run.basis||!LINES.length||!scenarios.length)return [];
+  const sources=new Set();
+  for(const line of LINES){
+    const id=String(line.source).trim().toLowerCase();
+    sources.add(id);
+    sources.add(id.replace(/^hydroobject:/,""));
+  }
+  const points=new Map(run.points.map(point=>[point.code,point]));
+  const errors=new Set();
+  for(const group of run.groups)for(const [direction,codes] of [["in",group.ins],["out",group.outs]])for(const code of codes){
+    if(!scenarios.some(s=>group.rules[s.code]?.active&&!skipped(group,s.code,code)))continue;
+    const point=points.get(code);
+    if(direction==="out"&&(!point||group.bindings?.[code]?.bestemming)&&externalDestination(group,code))continue;
+    const selector=direction==="in"?(point?.van||point?.naar):(point?.naar||point?.van);
+    const references=(selector||"").split(";").map(id=>id.trim().toLowerCase()).filter(Boolean);
+    if(references.length&&!references.some(id=>sources.has(id))){
+      errors.add(`Koppel ${connectionName(group,code)} bij ${group.name} opnieuw aan een waterloop in deze basisrun.`);
+    }
+  }
+  return [...errors];
+}
+
 function runReviewErrors(run){
   const issues=[];
   const scenarioErrors=run.scenarios.flatMap(s=>scenErrors(s).map(message=>`Scenario ${s.code}: ${message}`));
   const distributionErrors=allErrors().filter(message=>!scenarioErrors.includes(message));
+  distributionErrors.push(...missingGroupWaterways(run));
   if(scenarioErrors.length)issues.push({target:"scenarios",messages:scenarioErrors});
   if(distributionErrors.length)issues.push({target:"points",messages:distributionErrors});
   if(willRunBasis(run)){

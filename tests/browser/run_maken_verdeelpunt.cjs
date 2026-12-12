@@ -562,6 +562,42 @@ async function run() {
         assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth),view);
       }
     }
+    const sourceChange=await page.evaluate(()=>{
+      const run=freshRun("new");
+      run.basis="D:/testbasis";
+      run.scenarios=[{code:"zomer",calc:true}];
+      run.points=[{code:"EX121",van:"hydroobject:38.Hydroobject.889"}];
+      const group={name:"Grote Pand",ins:["EX121"],outs:[],bindings:{EX121:{label:"Vossenbeemd"}},
+        rules:{zomer:{active:true}}};
+      run.groups=[group];
+      LINES=[{source:" hydroobject:38.Hydroobject.2010450 "}];
+      const missing=missingGroupWaterways(run);
+      run.points[0].van="38.Hydroobject.889; 38.Hydroobject.2010450";
+      const matched=missingGroupWaterways(run);
+      group.ins=[];
+      group.outs=["EX121"];
+      group.rules.zomer.r={EX121:{regel:"m3/s",v:0}};
+      run.points[0].naar="hydroobject:38.Hydroobject.889";
+      const closed=missingGroupWaterways(run);
+      group.skip={zomer:["EX121"]};
+      const skipped=missingGroupWaterways(run);
+      group.skip={};
+      group.bindings.EX121.bestemming="rws";
+      const external=missingGroupWaterways(run);
+      group.outs=["RWS"];
+      run.points[0].code="RWS";
+      const physicalRws=missingGroupWaterways(run);
+      run.scenarios[0].calc=false;
+      return {missing,matched,closed,skipped,external,physicalRws,unchecked:missingGroupWaterways(run)};
+    });
+    assert.equal(sourceChange.missing.length,1);
+    assert.match(sourceChange.missing[0],/Grote Pand.*basisrun/);
+    assert.deepEqual(sourceChange.matched,[]);
+    assert.equal(sourceChange.closed.length,1);
+    assert.deepEqual(sourceChange.skipped,[]);
+    assert.deepEqual(sourceChange.external,[]);
+    assert.equal(sourceChange.physicalRws.length,1);
+    assert.deepEqual(sourceChange.unchecked,[]);
     assert.deepEqual(errors, []);
     console.log("Schermkoppen en hulplinks zijn gelijk uitgelijnd op 1280 en 1600 px.");
     console.log("Verdeelpunt: vernieuwde bediening, F6 en kaartselectie in Edge op 1280 × 640 geslaagd.");
