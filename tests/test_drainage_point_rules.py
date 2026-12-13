@@ -70,6 +70,69 @@ def test_three_point_rules_are_stored_as_default_and_overrides(tmp_path):
     }
 
 
+def test_scenario_kettinghernoeming_bewaart_identiteit_en_regels(tmp_path):
+    import json
+    from afwateringseenheden.management_input import METADATA_URI, _read_metadata
+
+    source, target = tmp_path / "bron.gpkg", tmp_path / "bewerkt.gpkg"
+    drainage_input.save_input(
+        source,
+        {
+            "scenarios": [{"code": "a", "factor": 10}, {"code": "b", "factor": 20}],
+            "points": [
+                point(
+                    "ST1",
+                    "verdelen",
+                    {
+                        "a": {"v": 40, "functie": "verdelen", "eenheid": "%"},
+                        "b": {"v": 2, "functie": "begrenzen", "eenheid": "m3/s"},
+                    },
+                )
+            ],
+            "groups": [],
+        },
+    )
+    with closing(sqlite3.connect(source)) as db, db:
+        meta = _read_metadata(db)
+        rows = dict(db.execute("SELECT scenario, fid FROM scenario"))
+        meta["scenarionamen"] = {str(fid): code for code, fid in rows.items()}
+        meta["scenarionamen"][str(rows["b"])] = "oude_b"
+        for code in rows:
+            meta["punten"]["ST1"]["overrides"][code]["bronregel"] = "bron-" + code
+        db.execute(
+            "UPDATE gpkg_metadata SET metadata=? WHERE md_standard_uri=?",
+            (json.dumps(meta), METADATA_URI),
+        )
+    source_bytes = source.read_bytes()
+    source_ids = drainage_input.managed_input(source).scenarios.scenarioid.to_dict()
+    run = drainage_input.read_input(source) | {"source": str(source)}
+    names = {"a": "b", "b": "c"}
+    for scenario in run["scenarios"]:
+        scenario["code"] = names[scenario["original"]]
+    cells = run["points"][0]["vals"]
+    run["points"][0]["vals"] = {names[code]: cell for code, cell in cells.items()}
+    drainage_input.save_input(target, run)
+    reopened = drainage_input.read_input(target)
+    assert [(s["code"], s["factor"]) for s in reopened["scenarios"]] == [
+        ("b", 10),
+        ("c", 20),
+    ]
+    assert reopened["points"][0]["vals"] == run["points"][0]["vals"]
+    assert drainage_input.managed_input(target).scenarios.scenarioid.to_dict() == {
+        names[code]: identifier for code, identifier in source_ids.items()
+    }
+    with closing(sqlite3.connect(target)) as db:
+        columns = {row[1] for row in db.execute("PRAGMA table_info(inlaten_doorlaten)")}
+        assert not {"a", "a_functie", "a_eenheid", "b_functie", "b_eenheid"} & columns
+        assert {"b", "c", "c_functie", "c_eenheid"} <= columns
+        overrides = _read_metadata(db)["punten"]["ST1"]["overrides"]
+        assert {k: v["bronregel"] for k, v in overrides.items()} == {
+            "b": "bron-a",
+            "c": "bron-b",
+        }
+    assert source.read_bytes() == source_bytes
+
+
 def test_existing_rijkswaterinlaat_remains_identical_without_a_rule_edit(tmp_path):
     source = tmp_path / "bron.gpkg"
     target = tmp_path / "bewerkt.gpkg"

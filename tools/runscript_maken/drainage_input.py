@@ -213,6 +213,27 @@ def _point_defaults(point: dict, codes: list[str]) -> tuple[str, str]:
     return current if rules[current] == frequency else preferred
 
 
+def _rename_scenario_fields(layer, renames):
+    staged = []
+    for old, new in renames.items():
+        for suffix in ("", *(f"_{field}" for field in OVERRIDES)):
+            field = old + suffix
+            index = layer.FindFieldIndex(field, True)
+            if index < 0:
+                continue
+            temporary = f"__scenario_{index}"
+            while layer.FindFieldIndex(temporary, True) >= 0:
+                temporary += "_"
+            if layer.AlterFieldDefn(
+                index, ogr.FieldDefn(temporary), ogr.ALTER_NAME_FLAG
+            ):
+                raise ValueError(f"Kan scenarioveld {field} niet hernoemen.")
+            staged.append((index, new + suffix))
+    for index, field in staged:
+        if layer.AlterFieldDefn(index, ogr.FieldDefn(field), ogr.ALTER_NAME_FLAG):
+            raise ValueError(f"Kan scenarioveld {field} niet hernoemen.")
+
+
 def save_input(
     target: Path, run: dict, *, expected_checksum: str | None = None
 ) -> None:
@@ -246,25 +267,41 @@ def save_input(
             meta = _read_metadata(db)
         with closing(sqlite3.connect(path)) as db:
             original_scenarios = dict(db.execute("SELECT scenario, fid FROM scenario"))
-        previous_codes = {
-            s.get("original", s["code"]) if source else s["code"] for s in scenarios
+        previous_by_code = {
+            s["code"]: s.get("original", s["code"]) if source else s["code"]
+            for s in scenarios
         }
-        unaffected_codes = set(codes) & previous_codes
-        deleted = original_scenarios.keys() - previous_codes
-        retained_fields = {
-            *unaffected_codes,
-            *(f"{code}_{suffix}" for code in unaffected_codes for suffix in OVERRIDES),
+        deleted = original_scenarios.keys() - set(previous_by_code.values())
+        renames = {
+            old: code
+            for code, old in previous_by_code.items()
+            if old in original_scenarios and old != code
         }
         removed_fields = {
             *deleted,
             *(f"{code}_{suffix}" for code in deleted for suffix in OVERRIDES),
-        } - retained_fields
+        }
+        original_names = meta.get("scenarionamen", {})
+        current_names = {
+            original_names.get(str(fid), code): code
+            for code, fid in original_scenarios.items()
+        }
+        for saved_point in meta.get("punten", {}).values():
+            overrides = {
+                current_names.get(key, key): value
+                for key, value in saved_point.get("overrides", {}).items()
+            }
+            saved_point["overrides"] = {
+                code: overrides[old]
+                for code, old in previous_by_code.items()
+                if old in overrides
+            }
         for field in ("scenarios", "scenarionamen"):
             for code in deleted:
                 meta.get(field, {}).pop(str(original_scenarios[code]), None)
-        for saved_point in meta.get("punten", {}).values():
-            for code in deleted:
-                saved_point.get("overrides", {}).pop(code, None)
+        for code, fid in original_scenarios.items():
+            if str(fid) in original_names:
+                original_names[str(fid)] = renames.get(code, code)
         original_anchors = meta.get("groepen", {})
         original_bindings = meta.get("aansluitingen", {})
         with ogr.Open(str(path), update=1) as dataset:
@@ -288,6 +325,7 @@ def save_input(
                 index = layer.FindFieldIndex(field, True)
                 if index >= 0 and layer.DeleteField(index) != 0:
                     raise ValueError(f"Kan scenarioveld {field} niet verwijderen.")
+            _rename_scenario_fields(layer, renames)
             code_index = layer.FindFieldIndex("code", True)
             if layer.GetLayerDefn().GetFieldDefn(code_index).GetType() != ogr.OFTString:
                 if (
@@ -379,14 +417,7 @@ def save_input(
                         f.SetFieldNull(s)
                     else:
                         f.SetField(s, float(cell["v"]))
-                    old_s = next(
-                        (sc.get("original") for sc in scenarios if sc["code"] == s),
-                        None,
-                    )
-                    overrides = saved.setdefault("overrides", {})
-                    if old_s and old_s != s and old_s in overrides:
-                        overrides[s] = overrides.pop(old_s)
-                    override = overrides.setdefault(s, {})
+                    override = saved.setdefault("overrides", {}).setdefault(s, {})
                     override.update(waarde=cell.get("v"), status=cell.get("status", ""))
                     for field, base in (("functie", function), ("eenheid", unit)):
                         column = f"{s}_{field}"
@@ -426,13 +457,21 @@ def save_input(
                 "DELETE FROM scenario WHERE fid=?",
                 ((original_scenarios[code],) for code in deleted),
             )
+            db.executemany(
+                "UPDATE scenario SET scenario=? WHERE fid=?",
+                (
+                    (f"__scenario_{original_scenarios[old]}", original_scenarios[old])
+                    for old in renames
+                ),
+            )
             for s in scenarios:
-                old = s.get("original", s["code"]) if source else s["code"]
-                updated = db.execute(
-                    "UPDATE scenario SET scenario=?, afvoerfactor_pct=? WHERE scenario=?",
-                    (s["code"], s["factor"], old),
-                )
-                if not updated.rowcount:
+                old = previous_by_code[s["code"]]
+                if old in original_scenarios:
+                    db.execute(
+                        "UPDATE scenario SET scenario=?, afvoerfactor_pct=? WHERE fid=?",
+                        (s["code"], s["factor"], original_scenarios[old]),
+                    )
+                else:
                     db.execute(
                         "INSERT INTO scenario(scenario,afvoerfactor_pct) VALUES(?,?)",
                         (s["code"], s["factor"]),
