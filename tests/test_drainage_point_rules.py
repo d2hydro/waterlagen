@@ -223,3 +223,38 @@ def test_inactieve_verdeelregels_bewaard_tot_herinschakelen(tmp_path, both_off):
         ("in", "percentage", 0),
         ("uit", "maximum", 2),
     ]
+
+
+def test_aansluiting_alleen_in_uitgezet_seizoen_blijft_weg_in_actief_seizoen(tmp_path):
+    source, target = tmp_path / "bron.gpkg", tmp_path / "kopie.gpkg"
+    group = {
+        "name": "Beek",
+        "ins": ["IN"],
+        "outs": ["RWS", "UIT"],
+        "pos": {},
+        "xy": [5.5, 51.5],
+        "rules": {
+            "zomer": {"active": False, "r": {"UIT": {"regel": "m3/s", "v": 1}}},
+            "winter": {"active": True, "r": {"RWS": {"regel": "restant"}}},
+        },
+        "skip": {"winter": ["UIT"]},
+        "bindings": {"RWS": {"bestemming": "rws"}},
+    }
+    drainage_input.save_input(
+        source,
+        {
+            "scenarios": [{"code": s, "factor": 100} for s in ("zomer", "winter")],
+            "groups": [group],
+            "points": [
+                point("IN", "inlaten", {}, kind="inlaat"),
+                point("UIT", "inlaten", {}, kind="uitlaat"),
+            ],
+        },
+    )
+    run = drainage_input.read_input(source) | {"source": str(source)}
+    assert run["groups"][0]["skip"]["winter"] == ["UIT"]
+    drainage_input.save_input(target, run)
+    assert (
+        drainage_input.managed_input(target).group_rules
+        == drainage_input.managed_input(source).group_rules
+    )

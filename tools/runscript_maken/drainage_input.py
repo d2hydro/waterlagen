@@ -181,6 +181,11 @@ def read_input(path: Path) -> dict:
                 for key in draft[side]:
                     if key not in group[side]:
                         group[side].append(key)
+                        for active_scenario, rules in group["rules"].items():
+                            if rules["active"]:
+                                group["skip"].setdefault(active_scenario, []).append(
+                                    key
+                                )
                         for field in ("pos", "bindings"):
                             if key in draft.get(field, {}):
                                 group[field][key] = draft[field][key]
