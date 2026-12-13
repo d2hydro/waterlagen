@@ -22,8 +22,6 @@ Bekijk het [bronlagenoverzicht](https://d2hydro.github.io/waterlagen/bronlagen/)
 
 Ontwikkeld door [D2Hydro](https://d2hydro.nl/) voor de Landelijke Voorziening Overstromingsinformatie (LVO), Hoogheemraadschap Hollands Noorderkwartier, Waterschap Aa en Maas en Waterschap Brabantse Delta.
 
-Mail vragen over deze software naar [daniel@d2hydro.nl](mailto:daniel@d2hydro.nl).
-
 ## Licentie
 
 Deze software is beschikbaar onder de [MIT-licentie](https://github.com/d2hydro/waterlagen/blob/main/packages/waterlagen/LICENSE).
