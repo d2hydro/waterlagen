@@ -92,7 +92,9 @@ def _commands(
     production = values["production"]
     args = ["pixi", "run", "--locked", *_drainage_environment(app.project)]
     commands = []
-    if r.get("basis") and values["when"] == "analyse":
+    if r.get("basis"):
+        if values["when"] != "analyse":
+            raise ValueError("Gebruik een voltooide basisrun alleen voor analyses.")
         basis = Path(r["basis"]).resolve()
         basis_metadata(basis)
     else:
@@ -149,7 +151,9 @@ def _commands(
             if not goals.is_file():
                 raise ValueError("Kies een GeoPackage met punten.")
 
-    def upstream(mode, purpose, *, explicit):
+    own_points = a["upstream"] and selected_goals != ALL_WEIRS
+
+    def upstream(mode, purpose, targets, *, explicit, inherit=False):
         directory = (
             _free_path(output_root / f"{purpose}-inlaten-{mode}", planned)
             if explicit
@@ -158,12 +162,12 @@ def _commands(
         output = directory / "afvoergebied.gpkg" if directory is not None else None
         words = analysis_arguments(
             basis,
-            goals,
-            source if mode == "dicht" else None,
+            targets,
+            source if mode == "dicht" and not inherit else None,
             goal_layer=a.get("goalLayer")
-            if a["upstream"] and selected_goals not in ("punten", ALL_WEIRS)
+            if own_points and targets != ALL_WEIRS and selected_goals != "punten"
             else None,
-            inherit=False,
+            inherit=inherit,
             include_waterways=a["withLines"]
             if purpose == "afstroomgebieden"
             else False,
@@ -171,7 +175,7 @@ def _commands(
             qgis_project=purpose == "afstroomgebieden",
             command=(*args, "bovenstrooms"),
         )
-        if mode == "dicht":
+        if mode == "dicht" and source is not None and not inherit:
             words.extend(["--classificatielaag", "inlaten_doorlaten"])
         if output is not None:
             words.extend(["--uitvoer", output])
@@ -179,25 +183,39 @@ def _commands(
         commands.append(format_command(words))
         return output
 
-    references = bool(scenarios and r["points"] and discharge.get("references", True))
+    references = bool(
+        scenarios and r["points"] and discharge.get("references", not own_points)
+    )
     has_inlets = source is not None and any(
         p.get("klass") == "inlaat" for p in r["points"]
     )
-    reference_outputs = {}
+    upstream_outputs = {}
+    inherits_inlets = a.get("inlets") == "inherit"
     if a["upstream"]:
         mode = a.get("inlets") or ("open" if a.get("noInlets") else "dicht")
-        if not has_inlets:
+        if inherits_inlets:
+            mode = "dicht"
+        elif not has_inlets:
             mode = "open"
         for state in ("dicht", "open") if mode == "allebei" else (mode,):
-            reference_outputs[state] = upstream(
-                state, "afstroomgebieden", explicit=mode == "allebei" or references
+            upstream_outputs[state] = upstream(
+                state,
+                "afstroomgebieden",
+                goals,
+                explicit=mode == "allebei"
+                or references
+                or bool(scenarios and own_points),
+                inherit=inherits_inlets,
             )
+    reference_outputs = {}
     if references:
-        if not all(reference_outputs.get(state) for state in ("open", "dicht")):
-            reference_outputs = {}
+        if not own_points and not inherits_inlets:
+            reference_outputs.update(upstream_outputs)
         for state in ("open", "dicht"):
             if not reference_outputs.get(state):
-                reference_outputs[state] = upstream(state, "referentie", explicit=True)
+                reference_outputs[state] = upstream(
+                    state, "referentie", ALL_WEIRS, explicit=True
+                )
 
     scenario_outputs = []
     for s in scenarios:
@@ -260,6 +278,9 @@ def _commands(
         words = [*args, "afvoerkaart-leveren", output, *scenario_outputs]
         if source is not None:
             words.extend(["--invoer", source])
+        if own_points:
+            for state, path in upstream_outputs.items():
+                words.extend([f"--afstroomgebieden-{state}", path])
         if references:
             for state in ("open", "dicht"):
                 words.extend([f"--inlaten-{state}", reference_outputs[state]])
@@ -394,6 +415,21 @@ def _network(path: Path) -> dict:
         "path": str(path),
         "name": meta.get("run_id") or path.name,
         "scope": meta.get("scope") or path.parent.name,
+        "basis_inlets": class_file.is_file(),
+        "basis_settings": {
+            name: meta.get("parameters", {})[name]
+            for name in (
+                "eigen_hydamo",
+                "waterbeheercode",
+                "met_rijkswateren",
+                "overige_waterschappen",
+                "brandlagen",
+                "dem_resampling",
+                "resolution_m",
+                "duiker_tolerance",
+            )
+            if name in meta.get("parameters", {})
+        },
         "lines": json.loads(lines.to_crs(4326).to_json(na="null", drop_id=True)),
         "works": [row + [classes_by_code.get(row[1].casefold(), "")] for row in works],
         "previous": [
@@ -515,6 +551,52 @@ def _preview_commands(app, values: dict, outputs: AnalysisOutputs) -> list[str]:
             for command in commands
         ]
     return commands
+
+
+def _brand_input(path: Path) -> dict:
+    config = read_brandlagen_config(path)
+    return {
+        "path": str(path),
+        "config": {
+            "lagen": [
+                {
+                    **(
+                        {"bron": layer.bron}
+                        if layer.bron
+                        else {"path": str(layer.required_path), "layer": layer.layer}
+                    ),
+                    "brandwaarde": layer.brandwaarde,
+                    "prioriteit": layer.prioriteit,
+                }
+                for layer in config.lagen
+            ],
+            "defaults": {
+                "brandwaarde": config.brandwaarde,
+                "prioriteit": config.prioriteit,
+            },
+            "geisoleerde_branddiepte_m": config.geisoleerde_branddiepte_m,
+        },
+    }
+
+
+def _reopened_distribution(app, run: dict) -> dict:
+    source = Path(run["source"]).resolve()
+    if not source.is_file():
+        raise ValueError(f"Het waterverdelingsbestand uit het runscript ontbreekt: {source}")
+    with app.waterverdeling_lock:
+        data = drainage_input.read_input(source)
+        app.waterverdeling_original = source
+    previous = {scenario["code"]: scenario for scenario in run["scenarios"]}
+    for scenario in data["scenarios"]:
+        saved = previous.pop(scenario["code"], None)
+        if saved is not None:
+            scenario.update(calc=saved["calc"], load=saved["load"])
+    return {
+        "waterverdeling": data,
+        "verwijderde_scenarios": [
+            code for code, scenario in previous.items() if scenario["calc"]
+        ],
+    }
 
 
 def dispatch(app, action: str, values: dict) -> dict:
@@ -653,8 +735,7 @@ def dispatch(app, action: str, values: dict) -> dict:
                 raise ValueError("Open dit script vanuit de bijbehorende datastore.")
             run = form.get("run") or {}
             if run.get("source"):
-                with app.waterverdeling_lock:
-                    app.waterverdeling_original = Path(run["source"]).resolve()
+                form.update(_reopened_distribution(app, run))
             return form
         from .browser_app import form_values
         from .waterlagen_runfile import production_commands, runfile_commands
@@ -674,7 +755,18 @@ def dispatch(app, action: str, values: dict) -> dict:
             "WATERLAGEN_DATASTORE"
         ):
             raise ValueError(f"Open dit script met datastore {options.datastore_file}.")
-        return {"production": form_values(options)}
+        result = {"production": form_values(options)}
+        brand = next(
+            (
+                option.value
+                for option in options.extra_options
+                if option.flag == "brandlagen-config"
+            ),
+            None,
+        )
+        if brand:
+            result["brand"] = _brand_input(Path(brand))
+        return result
     if action == "goal-propose":
         basis = Path(values["path"]).resolve()
         picked = _upstream_targets(app, basis, [values["pick"]])
@@ -765,28 +857,9 @@ def dispatch(app, action: str, values: dict) -> dict:
         path = app.dialogs.open("Bestand kiezen", patterns[kind])
         if not path:
             return {"cancelled": True}
-        result = {"path": str(path)}
         if kind == "brand":
-            config = read_brandlagen_config(path)
-            result["config"] = {
-                "lagen": [
-                    {
-                        **(
-                            {"bron": layer.bron}
-                            if layer.bron
-                            else {"path": str(layer.required_path), "layer": layer.layer}
-                        ),
-                        "brandwaarde": layer.brandwaarde,
-                        "prioriteit": layer.prioriteit,
-                    }
-                    for layer in config.lagen
-                ],
-                "defaults": {
-                    "brandwaarde": config.brandwaarde,
-                    "prioriteit": config.prioriteit,
-                },
-                "geisoleerde_branddiepte_m": config.geisoleerde_branddiepte_m,
-            }
+            return _brand_input(path)
+        result = {"path": str(path)}
         if kind == "goals":
             result["layers"] = goal_layers(path)
         if kind == "own":

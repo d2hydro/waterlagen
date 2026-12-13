@@ -191,10 +191,28 @@ def main() -> None:
     parser.add_argument(
         "--inlaten-dicht", type=Path, help="Referentiegebieden met inlaten dicht"
     )
+    parser.add_argument(
+        "--afstroomgebieden-open",
+        type=Path,
+        help="Berekende gebieden bij eigen punten met inlaten open",
+    )
+    parser.add_argument(
+        "--afstroomgebieden-dicht",
+        type=Path,
+        help="Berekende gebieden bij eigen punten met inlaten dicht",
+    )
     parser.add_argument("--zip", type=Path, help="Nieuw ZIP-bestand voor de ontvanger")
     args = parser.parse_args()
     if args.zip and args.zip.exists():
         parser.error(f"Het pakket bestaat al: {args.zip}")
+    point_areas = {
+        state: path
+        for state, path in (
+            ("open", args.afstroomgebieden_open),
+            ("dicht", args.afstroomgebieden_dicht),
+        )
+        if path is not None
+    }
     if args.afvoerkaarten:
         create_discharge_overview(
             args.afvoerkaarten,
@@ -203,9 +221,12 @@ def main() -> None:
             distribution=args.invoer,
             open_areas=args.inlaten_open,
             closed_areas=args.inlaten_dicht,
+            point_areas=point_areas,
         )
-    elif not args.zip or any(
-        (args.kaartbasis, args.invoer, args.inlaten_open, args.inlaten_dicht)
+    elif (
+        not args.zip
+        or point_areas
+        or any((args.kaartbasis, args.invoer, args.inlaten_open, args.inlaten_dicht))
     ):
         parser.error(
             "Geef afvoerkaarten op, of verpak een bestaand project met alleen --zip."

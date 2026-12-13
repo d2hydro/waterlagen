@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 import zlib
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from xml.etree import ElementTree
 from zipfile import BadZipFile, ZipFile
@@ -169,6 +169,7 @@ def create_discharge_overview(
     open_areas: Path | None = None,
     attribution: str | None = None,
     map_base: Path | None = None,
+    point_areas: Mapping[str, Path] | None = None,
 ) -> Path:
     """Schrijf een QGIS-project met één of meer opgeslagen afvoerscenario’s."""
     from .discharge_project_data import (
@@ -199,6 +200,10 @@ def create_discharge_overview(
         ("opened", open_areas),
     ):
         data[name] = str(path.resolve(strict=True)) if path is not None else None
+    data["point_areas"] = {
+        state: str(path.resolve(strict=True))
+        for state, path in (point_areas or {}).items()
+    }
     # Reserve one source directory per project edition. Its name is independent
     # of the QGZ name, so Save As or a rename keeps the same relative source.
     source_dir = Path(tempfile.mkdtemp(prefix="kaartlagen-", dir=project.parent))

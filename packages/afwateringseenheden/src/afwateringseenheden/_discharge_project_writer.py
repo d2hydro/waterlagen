@@ -46,6 +46,7 @@ from _discharge_project_selection import (  # noqa: E402
     comparison_result,
     configure_selector,
     membership_layer,
+    point_area_layers,
     scenario_results,
     selector_layer,
 )
@@ -391,6 +392,49 @@ def _validate_field(layer, field, expression, text):
         layer.setFieldConstraint(index, QgsFieldConstraints.ConstraintExpression)
 
 
+def _configure_group_rules(layer, scenarios):
+    direction = """lower(trim(coalesce("richting", '')))"""
+    rule = """lower(trim(coalesce("regel", '')))"""
+    discharge_units = "('m³/s', 'm3/s', 'max m³/s', 'max m3/s')"
+    has_discharge = f"{rule} IN {discharge_units}"
+    _field_value_map(layer, "scenario", scenarios)
+    _field_value_map(layer, "richting", [("In", "In"), ("Uit", "Uit")])
+    _field_value_map(
+        layer,
+        "regel",
+        [
+            ("Percentage (%)", "%"),
+            ("Debiet (m³/s)", "m³/s"),
+            ("Maximumdebiet (m³/s)", "max m³/s"),
+            ("Restant", "restant"),
+            ("Dicht", "dicht"),
+        ],
+    )
+    _validate_field(
+        layer,
+        "regel",
+        f"({rule} IN ('', '%', 'dicht') OR {has_discharge} OR "
+        f"({direction} = 'uit' AND {rule} = 'restant'))",
+        "Kies een percentage, debiet, maximum of Dicht. Restant kan alleen bij Uit.",
+    )
+    _validate_field(
+        layer,
+        "waarde",
+        f"""CASE WHEN {rule} = '%' OR {has_discharge}
+        THEN coalesce("waarde" >= 0 AND ({rule} <> '%' OR "waarde" <= 100), false)
+        ELSE "waarde" IS NULL END""",
+        "Vul een getal vanaf nul in bij een percentage, debiet of maximum. Een percentage is maximaal 100.",
+    )
+    _validate_field(
+        layer,
+        "prioriteit",
+        f""""prioriteit" IS NULL OR coalesce(
+        ({direction} = 'uit' AND {has_discharge} AND "waarde" > 0
+        AND "prioriteit" >= 0 AND "prioriteit" = floor("prioriteit")), false)""",
+        "Vul alleen bij een positief debiet of maximum voor Uit een geheel getal vanaf 0 in.",
+    )
+
+
 def _add_input(project, distribution, scenarios, class_source, known_functions):
     if distribution is None:
         return
@@ -474,39 +518,7 @@ def _add_input(project, distribution, scenarios, class_source, known_functions):
                 "Vul een positieve specifieke afvoer of nul in.",
             )
         if table == "verdeelgroepen":
-            _validate_field(
-                layer,
-                "prioriteit",
-                """"prioriteit" IS NULL OR coalesce(("richting" = 'Uit' AND "regel" IN ('m³/s','m3/s')
-                AND "waarde" > 0 AND "prioriteit" >= 0 AND "prioriteit" = floor("prioriteit")), false)""",
-                "Vul alleen bij een positieve debietvraag een geheel getal vanaf 0 in.",
-            )
-            _field_value_map(layer, "scenario", names)
-            _field_value_map(layer, "richting", [("In", "In"), ("Uit", "Uit")])
-            _field_value_map(
-                layer,
-                "regel",
-                [
-                    ("Percentage (%)", "%"),
-                    ("Debiet (m³/s)", "m³/s"),
-                    ("Restant", "Restant"),
-                ],
-            )
-            _validate_field(
-                layer,
-                "regel",
-                """CASE WHEN "richting" = 'In' THEN "regel" IS NULL
-                ELSE "regel" IN ('%', 'm³/s', 'Restant') END""",
-                "Kies bij Uit een percentage, debiet of Restant. Laat de regel bij In leeg.",
-            )
-            _validate_field(
-                layer,
-                "waarde",
-                """CASE WHEN "richting" = 'Uit' AND "regel" IN ('%', 'm³/s')
-                THEN "waarde" IS NOT NULL AND "waarde" >= 0 AND
-                ("regel" <> '%' OR "waarde" <= 100) ELSE "waarde" IS NULL END""",
-                "Vul alleen bij een percentage of debiet een getal in. Nul m³/s betekent dicht.",
-            )
+            _configure_group_rules(layer, names)
         _field_value_map(layer, "eenheid", basic_units)
         add_layer(project, group, layer, f"invoer-{table}", checked=False)
 
@@ -717,6 +729,22 @@ def _comparison(project, selector, closed, opened):
         group.setItemVisibilityChecked(False)
 
 
+def _point_areas(project, point_areas):
+    if not point_areas:
+        return
+    root = project.layerTreeRoot()
+    group = root.addGroup("Afstroomgebieden bij eigen punten")
+    for state, path in point_areas.items():
+        branch = group.addGroup(f"Inlaten {state}")
+        selector, layers = point_area_layers(Path(path))
+        add_layer(project, branch, selector, "afstroomdoelen")
+        for role, layer in layers:
+            add_layer(project, branch, layer, role)
+            bind_result(layer, selector)
+    group.setItemVisibilityChecked(False)
+    group.setExpanded(False)
+
+
 def _classification_source(base: Path, closed: Path | None) -> QgsVectorLayer | None:
     table = load(
         base / "inlaten-en-doorlaten.gpkg",
@@ -753,6 +781,7 @@ def _draw_points_in_front(root):
             in {
                 "kunstwerken",
                 "stuwselectie",
+                "afstroomdoelen",
                 "externe-aanvoer",
                 "kunstwerkdebieten",
                 "opgaven",
@@ -845,6 +874,7 @@ def main():
         if first_flow is None:
             first_flow = flow
     _comparison(project, selector, closed, opened)
+    _point_areas(project, data.get("point_areas", {}))
     if selector is not None:
         configure_selector(selector, scenario_nodes, project)
     project.setCrs(first_flow.crs())

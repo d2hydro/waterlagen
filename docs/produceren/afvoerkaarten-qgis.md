@@ -12,6 +12,8 @@ editorial_status: ai
 
 De kaart opent met de afwateringseenheden op OpenStreetMap. Zoom in om de vulling en grenzen geleidelijk donkerder te zien worden.
 
+Heb je afstroomgebieden bij eigen punten berekend? Open **Afstroomgebieden bij eigen punten**, zet de gewenste inlaatstand aan en selecteer één afwateringsdoel. Je ziet het bijbehorende gebied en, als je ze hebt aangevraagd, de bijdragende waterlopen en afwateringseenheden.
+
 Pak voor overdracht de ZIP in één map uit. Houd de QGZ en de bijbehorende kaartlagen bij elkaar.
 
 [Velden en balansposten](../bewerkte-lagen/stationaire-afvoerkaart.md)

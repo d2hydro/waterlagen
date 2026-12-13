@@ -140,17 +140,19 @@ def _membership_filter(selector, column):
     return _selection_filter(selector, f"strpos({field}, ',' || {token} || ',') > 0")
 
 
-def _renderer(layer, symbol, expression):
+def _renderer(layer, symbol, expression, *, label="Voor de gekozen stuw"):
     renderer = QgsRuleBasedRenderer(symbol)
     rule = renderer.rootRule().children()[0]
     rule.setFilterExpression(expression)
-    rule.setLabel("Voor de gekozen stuw")
+    rule.setLabel(label)
     layer.setRenderer(renderer)
 
 
 def _set_dependency(layer, selector):
     if not layer.setDependencies({QgsMapLayerDependency(selector.id())}):
-        raise ValueError(f"Kan {layer.name()} niet laten volgen op de stuwselectie.")
+        raise ValueError(
+            f"Kan {layer.name()} niet laten volgen op de selectie in {selector.name()}."
+        )
 
 
 def _label_anchors(membership, unit_centres, targets):
@@ -403,6 +405,77 @@ def comparison_result(source_path, selector, state):
     return layer
 
 
+def point_area_layers(path):
+    """Toon de opgeslagen resultaten voor het gekozen eigen doel."""
+    selector = load(path, "doelen", "Selecteer een afwateringsdoel")
+    area = load(path, "afvoergebied", "Afvoergebied bij gekozen doel")
+    for layer in (selector, area):
+        if layer is None or "doel_id" not in layer.fields().names():
+            raise ValueError(
+                f"{path}: doelen en afvoergebied met doel_id zijn vereist."
+            )
+
+    selector.setReadOnly(True)
+    selector.setDisplayExpression('"doel_id"')
+    selector.setRenderer(
+        QgsSingleSymbolRenderer(
+            QgsMarkerSymbol.createSimple(
+                {
+                    "name": "circle",
+                    "color": "#245885",
+                    "outline_color": "white",
+                    "size": "4",
+                }
+            )
+        )
+    )
+    _add_selection_field(selector)
+    key = f"attribute({_selected_feature(selector)}, 'doel_id')"
+    predicate = _selection_filter(selector, f'to_string("doel_id") = to_string({key})')
+    layers = []
+    for table, layer, title, symbol in (
+        (
+            "afvoergebied",
+            area,
+            area.name(),
+            QgsFillSymbol.createSimple(
+                {
+                    "color": "74,147,192,76",
+                    "outline_color": "#1a5987",
+                    "outline_width": "0.55",
+                }
+            ),
+        ),
+        (
+            "waterlopen",
+            None,
+            "Waterlopen bij gekozen doel",
+            QgsLineSymbol.createSimple({"line_color": "#176678", "line_width": "0.9"}),
+        ),
+        (
+            "bijdragen",
+            None,
+            "Afwateringseenheden bij gekozen doel",
+            QgsFillSymbol.createSimple(
+                {
+                    "color": "106,156,182,32",
+                    "outline_color": "#436879",
+                    "outline_width": "0.2",
+                }
+            ),
+        ),
+    ):
+        result = layer if layer is not None else load(path, table, title)
+        if result is None:
+            continue
+        if "doel_id" not in result.fields().names():
+            raise ValueError(f"{path}/{table}: veld doel_id ontbreekt.")
+        result.setReadOnly(True)
+        _renderer(result, symbol, predicate, label="Voor het gekozen doel")
+        layers.append((f"afstroom-{table}", result))
+    return selector, layers
+
+
 def bind_result(layer, selector):
     """Invalidate the result cache whenever the shared selector repaints."""
     _set_dependency(layer, selector)
@@ -434,11 +507,9 @@ def configure_selector(selector, groups, project):
     cases = []
     result_ids = []
     for group in groups:
-        code = group.customProperty("waterlagen/scenario")
+        name = QgsExpression.quotedString(group.name())
         nodes = [n for n in group.findLayers() if n.layerId() != selector.id()]
-        cases.append(
-            f"WHEN {_visible_layers(n.layerId() for n in nodes)} THEN {QgsExpression.quotedString(code)}"
-        )
+        cases.append(f"WHEN {_visible_layers(n.layerId() for n in nodes)} THEN {name}")
         result_ids.extend(
             n.layerId()
             for n in nodes

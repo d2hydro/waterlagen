@@ -17,6 +17,8 @@ Een doel op een waterloop rekent tot de aangeklikte rastercel. Bij een kunstwerk
 2. Selecteer de laag **Afwateringsdoelen**. Kies in de QGIS-werkbalk de objectactie **Toon afvoergebied** en klik op een doel.
 3. Zet **Afwateringseenheden (hele gebied)** aan om ook de basiskaart te zien.
 
+De objectactie filtert ook de bijdragende waterlopen en afwateringseenheden als je die hebt aangevraagd.
+
 Ontbreekt het QGIS-project? Lees `analyse.log` en open de GeoPackages rechtstreeks.
 
 [Betekenis van de lagen](../bewerkte-lagen/bovenstrooms-afvoergebied.md) · [Berekenen via de terminal](afwateringseenheden-terminal.md#dezelfde-analyse-in-de-terminal-uitvoeren)

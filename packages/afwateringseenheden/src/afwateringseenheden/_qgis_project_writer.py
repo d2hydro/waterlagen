@@ -60,10 +60,16 @@ def show_area():
         return
     project = QgsProject.instance()
     layer = project.mapLayer("__AREAS_LAYER__")
-    if layer is None or not layer.setSubsetString('"doel_id" = ' + "'" + goal.replace("'", "''") + "'"):
+    where = '"doel_id" = ' + "'" + goal.replace("'", "''") + "'"
+    if layer is None or not layer.setSubsetString(where):
         return
-    node = project.layerTreeRoot().findLayer(layer.id())
+    root = project.layerTreeRoot()
+    node = root.findLayer(layer.id())
     node.setItemVisibilityCheckedParentRecursive(True)
+    for result_id in __DETAIL_LAYER_IDS__:
+        result = project.mapLayer(result_id)
+        if result is not None:
+            result.setSubsetString(where)
     name = fields.get("name", [goal])[0]
     layer.setName(f"Afvoergebied bij {name}")
     feature = next(layer.getFeatures(), None)
@@ -467,15 +473,20 @@ def organize_analysis_layers(
     root.setHasCustomLayerOrder(True)
 
 
-def set_show_area_action(goals: QgsVectorLayer, areas: QgsVectorLayer) -> None:
-    """Toon alleen het bovenstroomse vlak dat bij het aangeklikte doel hoort."""
+def set_show_area_action(
+    goals: QgsVectorLayer, areas: QgsVectorLayer, details: list[QgsVectorLayer]
+) -> None:
+    """Filter het gebied en de detailresultaten op het aangeklikte doel."""
+    script = _ACTION.replace("__AREAS_LAYER__", areas.id()).replace(
+        "__DETAIL_LAYER_IDS__", repr([layer.id() for layer in details])
+    )
     previous = goals.actions().defaultAction("Canvas")
     if previous.name() == "Toon afvoergebied":
         goals.actions().removeAction(previous.id())
     action = QgsAction(
         QgsAction.GenericPython,
         "Toon afvoergebied",
-        _ACTION.replace("__AREAS_LAYER__", areas.id()),
+        script,
     )
     action.setActionScopes({"Canvas", "Feature"})
     goals.actions().addAction(action)
@@ -1066,7 +1077,41 @@ def main() -> None:
     goals.setLabelsEnabled(True)
     project.addMapLayer(goals)
     organize_analysis_layers(project, base, goals, areas)
-    set_show_area_action(goals, areas)
+    root = project.layerTreeRoot()
+    group = root.findLayer(areas.id()).parent()
+    order = root.customLayerOrder()
+    details = []
+    for table, title, symbol in (
+        (
+            "waterlopen",
+            "Waterlopen bij gekozen doel",
+            QgsLineSymbol.createSimple({"line_color": "#176678", "line_width": "0.9"}),
+        ),
+        (
+            "bijdragen",
+            "Afwateringseenheden bij gekozen doel",
+            QgsFillSymbol.createSimple(
+                {
+                    "color": "106,156,182,32",
+                    "outline_color": "#436879",
+                    "outline_width": "0.2",
+                }
+            ),
+        ),
+    ):
+        layer = _optional_layer(source, table)
+        if layer is not None and "doel_id" in layer.fields().names():
+            layer.setName(title)
+            layer.setReadOnly(True)
+            if not layer.setSubsetString("1 = 0"):
+                raise ValueError(f"{title} kunnen niet worden gefilterd.")
+            layer.renderer().setSymbol(symbol)
+            project.addMapLayer(layer, False)
+            group.addLayer(layer)
+            details.append(layer)
+    index = order.index(areas)
+    root.setCustomLayerOrder([*order[:index], *details, *order[index:]])
+    set_show_area_action(goals, areas, details)
 
     project.setFileName(str(destination))
     if not project.write():
