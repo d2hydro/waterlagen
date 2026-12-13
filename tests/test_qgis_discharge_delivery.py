@@ -47,6 +47,9 @@ def test_klantkaart_behoudt_geselecteerde_waterlopen_en_referentiegebieden(
     )
     table = "hydroobject_secundair"
     waterways.to_file(waters, layer=table, index=False)
+    waterways.iloc[[0, 3]].to_file(
+        waters, layer="hydroobject_secundair_niet_verbonden", index=False
+    )
 
     references = {}
     for state, xmax in (("open", 7), ("dicht", 3)):
@@ -87,6 +90,8 @@ def test_klantkaart_behoudt_geselecteerde_waterlopen_en_referentiegebieden(
         "PYTHONUTF8": "1",
         "TEST_PROJECT": str(destination / project.name),
         "TEST_LOCAL_SOURCE_GROUP": Path(windows_source).name,
+        "TEST_SOURCE_FOLDER": str(completed_run),
+        "WATERLAGEN_QGIS_WRITER_DIR": str(Path(qgis_project.__file__).resolve().parent),
     }
     for key in (
         "PYTHONHOME",
@@ -106,7 +111,9 @@ def test_klantkaart_behoudt_geselecteerde_waterlopen_en_referentiegebieden(
 
 _CHECK = r"""
 import os
-from qgis.core import QgsApplication, QgsProject
+import sys
+from pathlib import Path
+from qgis.core import QgsApplication, QgsProject, QgsVectorLayer
 
 app = QgsApplication([], False)
 app.initQgis()
@@ -115,7 +122,8 @@ assert project.read(os.environ["TEST_PROJECT"])
 root = project.layerTreeRoot()
 waterways = root.findGroup("Waterlopen")
 assert waterways is not None
-assert waterways.findGroup("GKW HyDAMO").findGroup("Secundaire waterlopen")
+gkw = waterways.findGroup("GKW HyDAMO").findGroup("Secundaire waterlopen")
+assert {node.name() for node in gkw.findLayers()} == {"Verbonden", "Niet verbonden"}
 assert waterways.findGroup(os.environ["TEST_LOCAL_SOURCE_GROUP"]).findGroup("Secundaire waterlopen")
 assert waterways.findGroup("Bron onbekend").findGroup("Secundaire waterlopen")
 connected = project.mapLayersByName("Verbonden")
@@ -130,5 +138,31 @@ for state, area in (("open", 7.0), ("dicht", 3.0)):
     assert feature.geometry().area() == area
     assert feature["waterlagen_doelsleutel"] == "38.stuw.1"
 
+# Reproduce the empty provider answer seen for the populated, filtered layer.
+sys.path.insert(0, os.environ["WATERLAGEN_QGIS_WRITER_DIR"])
+from _discharge_project_writer import _group_waterways, _secondary_waterways
+
+project.clear()
+source_folder = Path(os.environ["TEST_SOURCE_FOLDER"])
+unique_values = QgsVectorLayer.uniqueValues
+def incomplete_waterway_sources(layer, index, limit=-1):
+    if layer.name() == "Niet verbonden":
+        return set()
+    if layer.name() == "Verbonden":
+        return {str(source_folder / "hydamo.gpkg")}
+    return unique_values(layer, index, limit)
+QgsVectorLayer.uniqueValues = incomplete_waterway_sources
+
+run = {"inputs": {"hydamo": {"path": str(source_folder / "hydamo.gpkg")}}}
+layers = _secondary_waterways(source_folder, {"waterbeheercode": 38})
+system = project.layerTreeRoot().addGroup("Watersysteem")
+_group_waterways(project, system, run, None, layers)
+waterways = system.findGroup("Waterlopen")
+gkw = waterways.findGroup("GKW HyDAMO").findGroup("Secundaire waterlopen")
+assert {node.name() for node in gkw.findLayers()} == {"Verbonden", "Niet verbonden"}
+disconnected, = project.mapLayersByName("Niet verbonden")
+assert {f["bron_id"] for f in disconnected.getFeatures()} == {"west"}
+connected = project.mapLayersByName("Verbonden")
+assert {f["bron_id"] for layer in connected for f in layer.getFeatures()} == {"west", "oost", "onbekend"}
 os._exit(0)
 """

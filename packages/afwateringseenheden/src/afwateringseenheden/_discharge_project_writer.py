@@ -11,6 +11,7 @@ from qgis.core import (
     QgsBookmark,
     QgsEditorWidgetSetup,
     QgsExpression,
+    QgsFeatureRequest,
     QgsVariantUtils,
     QgsFieldConstraints,
     QgsFillSymbol,
@@ -603,6 +604,26 @@ def _secondary_waterways(base, params):
     return layers
 
 
+def _waterway_sources(layer):
+    index = layer.fields().indexFromName("bronbestand")
+    if index < 0:
+        return set()
+
+    # Scan only provenance attributes from the filtered layer. The provider's
+    # distinct-value query can miss values even when the features are readable.
+    request = QgsFeatureRequest().setFlags(Qgis.FeatureRequestFlag.NoGeometry)
+    request.setSubsetOfAttributes([index])
+    sources = set()
+    count = 0
+    for feature in layer.getFeatures(request):
+        sources.add(feature[index])
+        count += 1
+    expected = layer.featureCount()
+    if count < expected or (not count and expected < 0):
+        raise RuntimeError(f"Kan niet alle bronbestanden voor {layer.name()} uitlezen.")
+    return sources
+
+
 def _group_waterways(project, system, run, primary, secondary):
     group = system.addGroup("Waterlopen")
     inputs = run.get("inputs", {})
@@ -618,8 +639,7 @@ def _group_waterways(project, system, run, primary, secondary):
     for layer in (primary, *secondary):
         if layer is None:
             continue
-        index = layer.fields().indexFromName("bronbestand")
-        sources = layer.uniqueValues(index) if index >= 0 else set()
+        sources = _waterway_sources(layer)
         for source in sorted(sources or [None], key=str):
             title = "Bron onbekend"
             if not QgsVariantUtils.isNull(source) and source:
