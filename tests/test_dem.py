@@ -1253,7 +1253,7 @@ def test_checked_fixed_script_can_be_resaved_after_a_new_buffer_gap(
     from tools.runscript_maken.script import read_commands
     from tools.runscript_maken.waterlagen import _commands
     from tools.runscript_maken.waterlagen_runfile import read_runfile
-    from waterlagen.ahn import dekking, productie
+    from waterlagen.ahn import dekking, download as ahn_download
     from waterlagen.ahn.dekkingsrapport import read_report
     from waterlagen.areas import area_from_bounds
     from waterlagen.datastore import DataStore
@@ -1301,7 +1301,7 @@ def test_checked_fixed_script_can_be_resaved_after_a_new_buffer_gap(
         ),
     )
     monkeypatch.setattr(
-        productie, "download_ahn", lambda **_: pytest.fail("unexpected download")
+        ahn_download, "http_get", lambda *_, **__: pytest.fail("unexpected download")
     )
 
     def write_tile(name):
