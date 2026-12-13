@@ -31,13 +31,22 @@ def profile_path(profile: Path, value: str) -> Path:
 
 
 def ahn_tile_directory(sources: Path, version: int, root: Path | None = None) -> Path:
-    """Return the default tile directory for an AHN generation."""
+    """Return the legacy tile directory for an AHN generation."""
     if root is not None:
         return root / f"AHN{version}"
     ahn = sources / "ahn"
     if version != 4:
         ahn = ahn / f"ahn{version}"
     return ahn / "dtm_05"
+
+
+def ahn_generation_directory(sources: Path, version: int, root: Path | None) -> Path:
+    """Return the generation root, respecting an existing shared AHN layout."""
+    if root is None:
+        return sources / "ahn" / f"ahn{version}"
+    canonical = root / f"ahn{version}"
+    legacy = root / f"AHN{version}"
+    return legacy if not canonical.is_dir() and legacy.is_dir() else canonical
 
 
 def select_datastore() -> None:

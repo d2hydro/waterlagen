@@ -1,6 +1,7 @@
 import io
 import math
 import os
+import shutil
 import tempfile
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
@@ -25,9 +26,11 @@ from shapely.geometry.base import BaseGeometry
 from waterlagen import datastore, settings
 from waterlagen._crs import same_crs
 from waterlagen._http import get as http_get
-from waterlagen.ahn import dekking
+from waterlagen._sources import SourcePreparation
+from waterlagen.ahn import dekking, storage as ahn_storage
 from waterlagen.ahn._download_limits import MAX_DOWNLOAD_WORKERS, DownloadBatch
 from waterlagen.ahn.api_config import DEFAULT_HTTP_TIMEOUT, AHNService
+from waterlagen.ahn.storage import TileStorage
 from waterlagen.logger import get_logger
 from waterlagen.raster import vrt as raster_vrt
 
@@ -529,7 +532,7 @@ def _download_tile(
 
 def _download_index_tiles(
     index: gpd.GeoDataFrame,
-    destination: Path,
+    paths: list[Path],
     url_field: str,
     *,
     kilometer: bool,
@@ -542,9 +545,9 @@ def _download_index_tiles(
         return
     expected = index.geometry if kilometer else [None] * len(index)
     downloads = [
-        _TileDownload(str(name), url, destination / f"{name}.tif", geometry)
-        for name, url, geometry in zip(
-            index.index, index[url_field], expected, strict=True
+        _TileDownload(str(name), url, path, geometry)
+        for name, url, path, geometry in zip(
+            index.index, index[url_field], paths, expected, strict=True
         )
     ]
 
@@ -598,6 +601,142 @@ def _download_index_tiles(
     )
 
 
+def _find_local_tile(
+    directories: tuple[Path, ...],
+    name: str,
+    expected: BaseGeometry | None,
+    *,
+    offline: bool,
+) -> Path | None:
+    wrong_grid: ValueError | None = None
+    for directory in directories:
+        path = directory / f"{name}.tif"
+        if not path.is_file() or not _is_reusable_ahn_tile(path):
+            continue
+        if expected is not None:
+            try:
+                _validate_kilometer(path, expected)
+            except ValueError as error:
+                wrong_grid = error
+                continue
+        return path
+    if offline and wrong_grid is not None:
+        raise ValueError(
+            f"Ongeldige AHN-tegel in offline modus. {wrong_grid}"
+        ) from wrong_grid
+    return None
+
+
+def _prepare_cached_tiles(
+    index: gpd.GeoDataFrame,
+    storage: TileStorage,
+    preparation: SourcePreparation,
+    url_field: str,
+    *,
+    kilometer: bool,
+    retries: int = DEFAULT_ATTEMPTS,
+    timeout: float = DEFAULT_HTTP_TIMEOUT,
+) -> list[Path]:
+    """Resolve selected tiles across caches, then fetch the pending batch."""
+    if index.empty:
+        return []
+    directories = storage.directories()
+    primary = storage.primary
+    expected = index.geometry if kilometer else [None] * len(index)
+    local_tiles = [
+        _find_local_tile(directories, str(name), geometry, offline=preparation.offline)
+        for name, geometry in zip(index.index, expected, strict=True)
+    ]
+    pending = [
+        position
+        for position, path in enumerate(local_tiles)
+        if path is None
+        or (preparation.refresh and path.resolve() not in preparation.prepared)
+    ]
+    paths = [
+        path or primary / f"{name}.tif"
+        for name, path in zip(index.index, local_tiles, strict=True)
+    ]
+    if pending and preparation.offline:
+        raise FileNotFoundError(
+            f"Geldige AHN-tegel ontbreekt in offline modus: {paths[pending[0]]}"
+        )
+
+    writable_folders: dict[Path, bool] = {}
+    destination = None
+    supplement = None
+    for position in pending:
+        found = local_tiles[position]
+        name = f"{index.index[position]}.tif"
+        if found is not None:
+            if found.parent not in writable_folders:
+                writable_folders[found.parent] = ahn_storage.writable(found.parent)
+            if writable_folders[found.parent]:
+                continue
+            if supplement is None:
+                supplement = storage.download_target(len(pending), local_only=True)
+            paths[position] = supplement / name
+        else:
+            if destination is None:
+                destination = storage.download_target(len(pending))
+            paths[position] = destination / name
+
+    reused = len(paths) - len(pending)
+    if reused:
+        logger.info(
+            "AHN%s %s/%s: %s gevalideerde tegels hergebruikt",
+            storage.version,
+            storage.product,
+            storage.layout,
+            reused,
+        )
+    if pending:
+        _download_index_tiles(
+            index.iloc[pending],
+            [paths[position] for position in pending],
+            url_field,
+            kilometer=kilometer,
+            missing_only=not preparation.refresh,
+            retries=retries,
+            timeout=timeout,
+        )
+    preparation.prepared.update(path.resolve() for path in paths)
+    return paths
+
+
+def _tiles_in_one_folder(paths: list[Path], storage: TileStorage) -> Path:
+    """Return a folder containing all selected tiles for the directory API."""
+    parents = {path.parent for path in paths}
+    if len(parents) == 1:
+        return paths[0].parent
+    if not parents:
+        return storage.primary
+
+    destination = storage.download_target(len(paths), local_only=True)
+    for source in paths:
+        target = destination / source.name
+        if source.resolve() == target.resolve():
+            continue
+        # Materialize only for callers that request a single directory. A copy
+        # remains independent of later edits to files in the shared source.
+        for item, output in (
+            *(
+                (source.with_suffix(suffix), target.with_suffix(suffix))
+                for suffix in (".tif.msk", ".tif.aux.xml", ".tif.ovr")
+            ),
+            (source, target),
+        ):
+            if not item.is_file():
+                continue
+            temporary = _temporary_tile_path(output)
+            try:
+                shutil.copyfile(item, temporary)
+                temporary.replace(output)
+            finally:
+                temporary.unlink(missing_ok=True)
+    return destination
+
+
 def download_ahn(
     ahn_dir: Path | None = None,
     poly_mask: Polygon | None = None,
@@ -630,8 +769,8 @@ def download_ahn(
     Parameters
     ----------
     ahn_dir : Path, optional
-        Parent directory for an explicit destination. The standard terrain
-        product defaults to the configured AHN generation directory.
+        Parent directory for an explicit destination. Otherwise the datastore
+        resolves a product and sheet type, with reuse from legacy folders.
     poly_mask : Polygon | None, optional
         Mask to select ahn-tiles, by default None
     select_indices : list[str] | None, optional
@@ -653,6 +792,8 @@ def download_ahn(
     tile_index : geopandas.GeoDataFrame, optional
         Prepared index with tile identifiers and service download URLs. Avoids
         an index network request; source data and CRS must match the service.
+    tile_directory : Path, optional
+        Explicit destination directory, taking precedence over ``ahn_dir``.
     retries : int, optional
         Maximum total download attempts for each tile, by default 10. Set to 0
         to make every requested tile fail without an HTTP request.
@@ -664,7 +805,11 @@ def download_ahn(
     Returns
     -------
     Path
-        Bij create_vrt=True het pad naar het VRT-mozaïek, anders de map met de gedownloade tegels.
+        Path to the VRT, or a folder containing the selected tiles if
+        ``create_vrt=False``. Tiles from multiple folders are copied locally
+        when a single folder is requested. The standard DTM 0.5 m VRT reuses a
+        common height encoding. For mixed encodings, it uses centimetres by
+        default and Float32 metres with ``M_TO_CM=false``.
     """
 
     _validate_retries(retries)
@@ -695,46 +840,70 @@ def download_ahn(
             timeout=timeout,
         )
 
-    # make download dir if not existing
-    if tile_directory is not None:
-        download_dir = tile_directory
-    elif ahn_dir is not None:
-        download_dir = Path(ahn_dir) / f"{model}_{cell_size}"
-    elif model == "dtm" and cell_size == "05":
-        download_dir = datastore.ahn_tiles(ahn_version)
-    elif ahn_version == 4:
-        download_dir = datastore.ahn_dir / f"{model}_{cell_size}"
-    else:
-        download_dir = create_download_dir(
-            datastore.ahn_dir, model, cell_size, ahn_version
-        )
-    download_dir.mkdir(exist_ok=True, parents=True)
-
-    # save index tiles
-    if save_tiles_index:
-        tiles_gdf.to_file(download_dir / f"{download_dir.name}.gpkg")
-
-    _download_index_tiles(
-        tiles_gdf,
-        download_dir,
-        ahn_service.download_url_field(
-            model=model, cell_size=cell_size, ahn_version=ahn_version
-        ),
-        kilometer=kilometer,
-        missing_only=missing_only,
-        retries=retries,
-        timeout=timeout,
+    product = f"{model}_{cell_size}"
+    url_field = ahn_service.download_url_field(
+        model=model, cell_size=cell_size, ahn_version=ahn_version
     )
+    explicit = tile_directory
+    if explicit is None and ahn_dir is not None:
+        explicit = Path(ahn_dir) / product
+    if explicit is not None:
+        tiles = [explicit / f"{name}.tif" for name in tiles_gdf.index]
+        if tiles:
+            explicit.mkdir(exist_ok=True, parents=True)
+        _download_index_tiles(
+            tiles_gdf,
+            tiles,
+            url_field,
+            kilometer=kilometer,
+            missing_only=missing_only,
+            retries=retries,
+            timeout=timeout,
+        )
+        download_dir, basename = explicit, explicit.name
+    else:
+        storage = TileStorage(
+            datastore, ahn_version, product, "km" if ahn_version == 6 else "top"
+        )
+        tiles = _prepare_cached_tiles(
+            tiles_gdf,
+            storage,
+            SourcePreparation(refresh=not missing_only),
+            url_field,
+            kilometer=kilometer,
+            retries=retries,
+            timeout=timeout,
+        )
+        if not create_vrt:
+            download_dir = _tiles_in_one_folder(tiles, storage)
+        else:
+            download_dir = (
+                storage.download_target(len(tiles), require_source=False)
+                if tiles
+                else storage.primary
+            )
+        basename = product
+
+    if save_tiles_index and tiles:
+        if explicit is None and not ahn_storage.writable(download_dir):
+            index_dir = storage.download_target(len(tiles), local_only=True)
+        else:
+            index_dir = download_dir
+        tiles_gdf.to_file(index_dir / f"{basename}.gpkg")
     if create_vrt:
-        tiles = [download_dir / f"{name}.tif" for name in tiles_gdf.index]
         if not tiles:
             raise FileNotFoundError(f"Geen AHN-tegels voor een VRT in {download_dir}")
+        if explicit is None and product == "dtm_05" and ahn_version != 3:
+            from waterlagen.ahn.productie import _normalize_sources
+
+            tiles = list(
+                _normalize_sources(datastore, dict.fromkeys(tiles, ahn_version))
+            )
         return raster_vrt.create_vrt_file(
-            download_dir / f"{download_dir.name}.vrt",
+            download_dir / f"{basename}.vrt",
             files=tiles,
         )
-    else:
-        return download_dir
+    return download_dir
 
 
 def get_ahn_rasters(*args, **kwargs) -> Path:

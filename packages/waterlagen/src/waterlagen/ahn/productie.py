@@ -29,14 +29,12 @@ from waterlagen.ahn import AHNService, dekking, get_tiles_features
 from waterlagen.ahn.dekking import AHNVersion as AHNVersion
 from waterlagen.ahn.download import (
     CM_NODATA,
-    _download_index_tiles,
-    _is_reusable_ahn_tile,
+    _prepare_cached_tiles,
     _temporary_tile_path,
-    _validate_kilometer,
     array_float_m_to_cm_int,
 )
 from waterlagen.ahn.provenance import AHNPublicationSelection, AHNSelection, AHNSheet
-from waterlagen.ahn.storage import download_target, reachable_source
+from waterlagen.ahn.storage import TileStorage
 from waterlagen.datastore import DataStore
 from waterlagen.logger import get_logger
 from waterlagen.raster.vrt import create_cog_file, create_vrt_file
@@ -114,38 +112,6 @@ def _select_latest(
     return chosen
 
 
-def _find_local_tile(
-    store: DataStore,
-    directory: Path,
-    version: AHNVersion,
-    name: str,
-    expected: BaseGeometry | None,
-    *,
-    offline: bool,
-) -> Path | None:
-    """Return a reusable tile from the source folder or the local download folder."""
-    candidates = (
-        directory / f"{name}.tif",
-        store.ahn_download_directory / f"AHN{version}" / f"{name}.tif",
-    )
-    wrong_grid: ValueError | None = None
-    for path in candidates:
-        if not _is_reusable_ahn_tile(path):
-            continue
-        if expected is not None:
-            try:
-                _validate_kilometer(path, expected)
-            except ValueError as error:
-                wrong_grid = error
-                continue
-        return path
-    if offline and wrong_grid is not None:
-        raise ValueError(
-            f"Ongeldige AHN-tegel in offline modus. {wrong_grid}"
-        ) from wrong_grid
-    return None
-
-
 def _prepare_tiles(
     store: DataStore,
     preparation: SourcePreparation,
@@ -154,75 +120,18 @@ def _prepare_tiles(
     *,
     kilometer: bool = False,
 ) -> list[Path]:
-    """Return reusable tile paths for one generation, downloading missing tiles.
-
-    Local tiles are looked up first, including the local download folder. A
-    shared source folder only has to be reachable when tiles are still missing.
-    """
-    if selected.empty:
-        return []
-    directory = store.ahn_tiles(version)
-    custom = bool(store.ahn_data_dir or getattr(store, f"ahn{version}_data_dir"))
-
-    paths: dict[str, Path] = {}
-    pending = []
-    expected = selected.geometry if kilometer else [None] * len(selected)
-    for name, geometry in zip(selected.index, expected, strict=True):
-        found = _find_local_tile(
-            store, directory, version, name, geometry, offline=preparation.offline
-        )
-        paths[name] = found or directory / f"{name}.tif"
-        refresh = (
-            preparation.refresh and paths[name].resolve() not in preparation.prepared
-        )
-        if found is None or refresh:
-            pending.append(name)
-
-    if pending:
-        if preparation.offline:
-            raise FileNotFoundError(
-                f"Geldige AHN-tegel ontbreekt in offline modus: {paths[pending[0]]}"
-            )
-        destination = _download_directory(store, directory, version, custom, pending)
-        for name in pending:
-            paths[name] = destination / f"{name}.tif"
-        service = AHNService(
-            service="ahn_pdok" if version == 4 and not kilometer else "ahn_nl"
-        )
-        _download_index_tiles(
-            selected.loc[pending],
-            destination,
-            service.download_url_field(ahn_version=version),
-            kilometer=kilometer,
-            missing_only=not preparation.refresh,
-        )
-    preparation.prepared.update(path.resolve() for path in paths.values())
-    return list(paths.values())
-
-
-def _download_directory(
-    store: DataStore,
-    directory: Path,
-    version: AHNVersion,
-    custom: bool,
-    pending: list[str],
-) -> Path:
-    """Choose where missing tiles are written; shared folders must be reachable."""
-    if not custom:
-        try:
-            directory.mkdir(parents=True, exist_ok=True)
-        except PermissionError:
-            pass
-        return download_target(store, directory, version, len(pending))
-    override = getattr(store, f"ahn{version}_data_dir")
-    if store.ahn_data_dir and store.ahn_data_dir.is_dir() and not override:
-        try:
-            directory.mkdir(exist_ok=True)
-        except PermissionError:
-            return download_target(store, directory, version, len(pending))
-    if not directory.is_dir():
-        directory = reachable_source(directory, version)
-    return download_target(store, directory, version, len(pending))
+    """Prepare selected sheets in the shared DTM cache."""
+    storage = TileStorage(store, version, "dtm_05", "km" if kilometer else "top")
+    service = AHNService(
+        service="ahn_pdok" if version == 4 and not kilometer else "ahn_nl"
+    )
+    return _prepare_cached_tiles(
+        selected,
+        storage,
+        preparation,
+        service.download_url_field(ahn_version=version),
+        kilometer=kilometer,
+    )
 
 
 def _prepare_version(

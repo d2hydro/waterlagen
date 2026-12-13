@@ -49,6 +49,10 @@ def test_original_cache_and_cancel(tmp_path, monkeypatch):
     store = DataStore(data_dir=tmp_path)
     assert store.ahn_tiles(4) == store.source_data_dir / "ahn/dtm_05"
     assert store.ahn_tiles(5) == store.source_data_dir / "ahn/ahn5/dtm_05"
+    paths = datastore_window.profile_paths(tmp_path / ".datastore", {"DATA_DIR": "."})
+    assert paths["AHN4_DATA_DIR"] == paths["AHN_DATA_DIR"] / "ahn4"
+    assert paths["AHN_DOWNLOAD_DIR"] == paths["AHN_DATA_DIR"]
+    assert not paths["AHN_DATA_DIR"].exists()
 
 
 def test_save_profile_preserves_comments_and_unrelated_settings(tmp_path, monkeypatch):
@@ -106,17 +110,21 @@ def test_shared_ahn_download_map_from_datastore_and_override(tmp_path, monkeypat
     profile.write_text("AHN_DOWNLOAD_DIR=./downloads\n", encoding="utf-8")
     monkeypatch.setenv("AHN_DOWNLOAD_DIR", str(tmp_path / "unrelated"))
     monkeypatch.delenv("WATERLAGEN_INTERACTIVE_DOWNLOAD", raising=False)
-    monkeypatch.setattr(
-        storage, "writable", lambda path: path != source and path.is_dir()
-    )
 
     store = DataStore(_env_file=profile)
     assert store.ahn_download_directory == tmp_path / "downloads"
-    assert storage.download_target(store, source, 6, 3) == tmp_path / "downloads/AHN6"
+    tile_storage = storage.TileStorage(store, 6, "dtm_05", "km")
+    assert (
+        tile_storage.download_target(3, local_only=True)
+        == tmp_path / "downloads/ahn6/dtm_05/km"
+    )
 
     override = tmp_path / "run"
     run_store = DataStore(_env_file=profile, ahn_download_dir=override)
-    assert storage.download_target(run_store, source, 6, 3) == override / "AHN6"
+    tile_storage = storage.TileStorage(run_store, 6, "dtm_05", "km")
+    assert (
+        tile_storage.download_target(3, local_only=True) == override / "ahn6/dtm_05/km"
+    )
     assert list(source.iterdir()) == []
 
 

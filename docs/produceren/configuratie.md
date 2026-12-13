@@ -18,11 +18,15 @@ SOURCE_DATA_DIR=${DATA_DIR}/source_data
 FUNCTIONEEL_LANDGEBRUIK_DATA_DIR=//server/archief/functioneel_landgebruik
 AHN_DATA_DIR=E:/Hoogtedata/AHN
 AHN4_DATA_DIR=P:/Archief/AHN4/dtm_05
-AHN_DOWNLOAD_DIR=./data/source_data/ahn_downloads
+AHN_DOWNLOAD_DIR=./data/source_data/ahn_aanvullingen
 TOP10NL_FILE=P:/Basisdata/mijn_top10nl.gpkg
 ```
 
-`AHN_DATA_DIR` verwijst naar een map met de submappen `AHN4`, `AHN5` en `AHN6`. `AHN4_DATA_DIR` tot en met `AHN6_DATA_DIR` verwijzen direct naar de tegels van één generatie. Bij een alleen-lezen bronmap bewaart Waterlagen ontbrekende tegels standaard in `ahn_downloads` onder de brongegevensmap. Klap **AHN** open in de datastore om **AHN-downloadmap** te wijzigen (`AHN_DOWNLOAD_DIR`). De tegels komen in submappen `AHN4`, `AHN5` en `AHN6`.
+AHN-tegels staan standaard onder `source_data/ahn/ahn<generatie>/<product>/<bladtype>/`. Producten zijn `dtm_05`, `dtm_5`, `dsm_05` en `dsm_5`. Het bladtype is `top` voor TOP-bladen of `km` voor kilometerbladen. Alleen gebruikte mappen worden aangemaakt.
+
+Met `AHN_DATA_DIR` kies je een gedeelde hoofdmap. Met `AHN4_DATA_DIR` tot en met `AHN6_DATA_DIR` kies je een map voor één generatie. Bestaande bronmappen en eerder gedownloade tegels blijven bruikbaar. Bij een alleen-lezen bronmap worden ontbrekende tegels lokaal aangevuld onder `source_data/ahn/`. Klap **AHN** open in de datastore om **AHN-downloadmap** te wijzigen (`AHN_DOWNLOAD_DIR`). Daar krijgen aanvullingen dezelfde indeling per generatie, product en bladtype.
+
+Nieuwe downloads worden standaard opgeslagen als Int16-centimeters met schaal 0,01 m. Zet `M_TO_CM=false` in `.env` om nieuwe downloads als Float32-meters op te slaan. Geldige bestaande tegels blijven beschikbaar in hun oorspronkelijke opslagformaat.
 
 Paden kunnen ook als omgevingsvariabele worden gezet, bijvoorbeeld `AHN_DATA_DIR`. Een relatief pad geldt dan vanaf de werkmap. Met een gekozen datastorebestand gelden alleen de paden uit dat bestand.
 

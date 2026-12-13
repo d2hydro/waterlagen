@@ -33,7 +33,7 @@ Kies onder **DEM → Laagopties → Hoogtebron**:
 
 **Controleer dekking** vraagt online de actuele publicatielijst op. Een gewone productie ververst de lijst na 24 uur. Met **Offline werken** of bij een storing gebruikt de productie de laatst geldige lijst.
 
-De AHN-tegels staan standaard onder `source_data/ahn/` in `dtm_05/` voor AHN4, `ahn5/dtm_05/` voor AHN5 en `ahn6/dtm_05/` voor AHN6. [Gedeelde tegelmappen instellen](configuratie.md)
+De productie hergebruikt de beschikbare tegels uit de AHN-broncache. Een vaste AHN4- of AHN5-keuze gebruikt TOP-bladen. AHN6 en `latest` gebruiken kilometerbladen. [Indeling en instellingen van de broncache](configuratie.md#gegevens-ergens-anders-bewaren)
 
 ## Integer- en floatuitvoer
 

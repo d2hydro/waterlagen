@@ -108,6 +108,9 @@ def write_kilometer(store, version, name, height, *, masked=False, scale=0.01, s
             nodata=nodata,
             transform=from_origin(left + shift, top, 0.5, 0.5),
             compress="deflate",
+            tiled=True,
+            blockxsize=256,
+            blockysize=256,
         ) as raster:
             raster.write(values, 1)
             raster.scales = (scale,)
@@ -208,6 +211,81 @@ def test_latest_offline_uses_last_publication_and_requires_chosen_local_file(
         productie.prepare_ahn(
             *args, versions=productie.LATEST_AHN, include_version_raster=True
         )
+
+
+def test_fixed_ahn5_and_latest_use_different_sheets_and_only_fetch_the_missing_km(
+    tmp_path, monkeypatch
+):
+    from requests import Response
+
+    store = DataStore(_env_file=(), data_dir=tmp_path)
+    area = box(0, 0, 2000, 1000)
+    first, missing = "AHN5_M_0_0", "AHN5_M_1000_0"
+    names = {dekking.Product.AHN5_KM: (first, missing)}
+    publish_kilometers(monkeypatch, locations=("0_0", "1000_0"), names=names)
+    # Keep one KM file in canonical storage and the other only in a mock HTTP response.
+    km = store.ahn_cache() / "ahn5/dtm_05/km"
+    km.mkdir(parents=True)
+    cached = write_kilometer(store, 5, first, 500).rename(km / f"{first}.tif")
+    original = cached.read_bytes()
+    old_mtime = cached.stat().st_mtime_ns
+    fixture_store = DataStore(_env_file=(), data_dir=tmp_path / "http-fixture")
+    payload = write_kilometer(fixture_store, 5, missing, 400).read_bytes()
+    calls = []
+
+    def http_get(url, **kwargs):
+        calls.append(url)
+        assert url == f"https://example.invalid/{missing}.TIF"
+        response = Response()
+        response.status_code = 200
+        response._content = payload
+        return response
+
+    monkeypatch.setattr(ahn_download, "http_get", http_get)
+    monkeypatch.setattr(
+        dekking,
+        "refresh",
+        lambda cache, _, *, product, **kw: dekking.publication(cache, product),
+    )
+    top = write_tile(store.ahn_cache() / "ahn5/dtm_05/top/M_01AA1.tif", 0, [123])
+    top_name, top_location = "2025_M_01AA1", "0_0_2000_1000"
+    publication = dekking.Publication(
+        dekking.time.time(),
+        "",
+        dekking.Product.AHN5_TOP,
+        {top_name: f"https://example.invalid/{top_name}.TIF"},
+        {top_name: top_location},
+    )
+    fixed_coverage = dekking.SheetCoverage({top_location: "M_01AA1"}, publication)
+
+    fixed = productie.prepare_ahn_selection(
+        store,
+        area,
+        SourcePreparation(offline=True),
+        versions=(5,),
+        fixed_coverage=fixed_coverage,
+    )
+    assert [(sheet.name, sheet.path) for sheet in fixed.publications[0].sheets] == [
+        (top_name, top)
+    ]
+    assert calls == []
+
+    latest = productie.prepare_ahn_selection(
+        store, area, SourcePreparation(), versions=productie.LATEST_AHN
+    )
+    assert [group.product for group in latest.publications] == [dekking.Product.AHN5_KM]
+    assert [sheet.path for sheet in latest.publications[0].sheets] == [
+        cached,
+        km / f"{missing}.tif",
+    ]
+    assert calls == [f"https://example.invalid/{missing}.TIF"]
+    assert cached.read_bytes() == original
+    assert cached.stat().st_mtime_ns == old_mtime
+    offline = productie.prepare_ahn_selection(
+        store, area, SourcePreparation(offline=True), versions=productie.LATEST_AHN
+    )
+    assert offline.publications[0].sheets == latest.publications[0].sheets
+    assert len(calls) == 1
 
 
 def test_run_keeps_realized_selection_after_publication_changes(tmp_path, monkeypatch):

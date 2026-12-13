@@ -72,7 +72,9 @@ def _no_retry_wait(monkeypatch):
     return pauses
 
 
-def _tiff_bytes(*, value: float = 1.25, resolution: float = 1.0) -> bytes:
+def _tiff_bytes(
+    *, value: float = 1.25, resolution: float = 1.0, left: float = 0
+) -> bytes:
     data = np.full((32, 32), value, dtype=np.float32)
     profile = {
         "driver": "GTiff",
@@ -81,7 +83,7 @@ def _tiff_bytes(*, value: float = 1.25, resolution: float = 1.0) -> bytes:
         "count": 1,
         "dtype": data.dtype,
         "crs": "EPSG:28992",
-        "transform": from_origin(0, 32 * resolution, resolution, resolution),
+        "transform": from_origin(left, 32 * resolution, resolution, resolution),
         "nodata": -9999.0,
     }
     with MemoryFile() as memory_file:
@@ -312,7 +314,7 @@ def test_kilometer_downloads_share_cooldown_and_reduce_concurrency(
     if production:
         store = DataStore(_env_file=(), data_dir=tmp_path)
         tiles["dtm_05"] = tiles["download_url"]
-        result = store.ahn_tiles(6)
+        result = store.ahn_cache() / "ahn6/dtm_05/km"
         prepared = productie._prepare_tiles(
             store, SourcePreparation(), 6, tiles, kilometer=True
         )
@@ -742,3 +744,105 @@ def test_standard_download_uses_datastore_and_mosaics_only_selected_tiles(
     assert target == store.ahn_vrt()
     with rasterio.open(target) as raster:
         assert {Path(path).name for path in raster.files} == {target.name, "M_01.tif"}
+
+
+@pytest.mark.parametrize(
+    ("version", "model", "cell_size", "layout"),
+    [
+        (5, "dtm", "05", "top"),
+        (5, "dtm", "5", "top"),
+        (5, "dsm", "05", "top"),
+        (5, "dsm", "5", "top"),
+        (6, "dsm", "5", "km"),
+    ],
+)
+def test_default_download_writes_only_the_selected_product(
+    tmp_path,
+    monkeypatch,
+    version,
+    model,
+    cell_size,
+    layout,
+):
+    store = DataStore(_env_file=(), data_dir=tmp_path)
+    _configure_download(monkeypatch, _tiles("M_01"))
+    monkeypatch.setattr(ahn_download, "datastore", store)
+    calls = []
+
+    def get(url, **kwargs):
+        calls.append(url)
+        return FakeResponse(_tiff_bytes())
+
+    monkeypatch.setattr(ahn_download, "http_get", get)
+    options = dict(
+        ahn_version=version,
+        model=model,
+        cell_size=cell_size,
+        service="ahn_nl",
+        create_vrt=False,
+    )
+    expected = store.ahn_cache() / f"ahn{version}/{model}_{cell_size}/{layout}"
+    assert ahn_download.download_ahn(**options) == expected
+    assert ahn_download.download_ahn(**options) == expected
+    assert calls == ["https://example.com/M_01.tif"]
+    assert [path.name for path in expected.iterdir()] == ["M_01.tif"]
+    assert list(store.ahn_cache().rglob("*.gpkg")) == []
+    assert {path for path in store.ahn_cache().rglob("*") if path.is_dir()} == {
+        expected,
+        expected.parent,
+        expected.parent.parent,
+    }
+
+
+@pytest.mark.parametrize("m_to_cm", [False, True])
+def test_standard_download_combines_local_and_legacy_sheets(
+    tmp_path,
+    monkeypatch,
+    m_to_cm,
+):
+    from waterlagen.ahn import storage
+
+    shared = tmp_path / "archive"
+    shared.mkdir()
+    store = DataStore(_env_file=(), data_dir=tmp_path, ahn4_data_dir=shared)
+    old = shared / "M_01.tif"
+    old.write_bytes(_tiff_bytes(value=2.75, resolution=0.5))
+    monkeypatch.setattr(ahn_download, "datastore", store)
+    monkeypatch.setattr(ahn_download.settings, "m_to_cm", m_to_cm)
+    mkdir = Path.mkdir
+
+    def readonly(path, *args, **kwargs):
+        if shared in path.parents:
+            raise PermissionError(path)
+        return mkdir(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "mkdir", readonly)
+    monkeypatch.setattr(
+        storage, "writable", lambda path: path != shared and path.is_dir()
+    )
+    _configure_download(monkeypatch, _tiles("M_01", "M_02"))
+    requests = []
+
+    def get(url, **kwargs):
+        requests.append(url)
+        return FakeResponse(_tiff_bytes(value=8.5, resolution=0.5, left=16))
+
+    monkeypatch.setattr(ahn_download, "http_get", get)
+    original = old.read_bytes()
+    vrt = ahn_download.download_ahn(retries=1)
+    assert vrt == store.ahn_vrt(4)
+    with rasterio.open(vrt) as dataset:
+        assert dataset.dtypes == (("int16" if m_to_cm else "float32"),)
+        assert dataset.scales == ((0.01 if m_to_cm else 1.0),)
+        np.testing.assert_allclose(
+            dataset.read(1)[0, (0, 32)] * dataset.scales[0], [2.75, 8.5]
+        )
+
+    output = ahn_download.download_ahn(retries=1, create_vrt=False)
+    assert {path.name for path in output.glob("*.tif")} == {"M_01.tif", "M_02.tif"}
+    assert (output / "M_01.tif").read_bytes() == original
+    with rasterio.open(output / "M_02.tif") as supplement:
+        assert supplement.dtypes == (("int16" if m_to_cm else "float32"),)
+    assert requests == ["https://example.com/M_02.tif"]
+    assert {path.name for path in shared.iterdir()} == {old.name}
+    assert old.read_bytes() == original
