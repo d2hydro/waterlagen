@@ -87,7 +87,12 @@ def test_pypi_credits_contact_and_license(package):
         *({"name": name} for name in developers),
         {"email": "daniel@d2hydro.nl"},
     ]
-    assert "Ontwikkeld door " + " en ".join(developers) + " voor " in readme
+    for text in (readme, (ROOT / "README.md").read_text("utf-8")):
+        assert "[D2Hydro](https://d2hydro.nl/)" in text
+        if package == "wswo-lagen":
+            assert (
+                "[Hoes Wateradvies](https://www.tudelft.nl/en/staff/o.a.c.hoes/" in text
+            )
     assert "mailto:daniel@d2hydro.nl" in readme
     license_url = (
         f"https://github.com/d2hydro/waterlagen/blob/main/packages/{package}/LICENSE"

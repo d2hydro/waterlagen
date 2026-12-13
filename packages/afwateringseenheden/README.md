@@ -12,8 +12,9 @@ Zie de [productiehandleiding](https://d2hydro.github.io/waterlagen/produceren/af
 
 ## Ontwikkelaars
 
-Ontwikkeld door D2Hydro voor Waterschap Aa en Maas en Waterschap Brabantse Delta.
-Voor vragen kun je [D2Hydro mailen](mailto:daniel@d2hydro.nl).
+Ontwikkeld door [D2Hydro](https://d2hydro.nl/) voor Waterschap Aa en Maas en Waterschap Brabantse Delta.
+
+Mail vragen over deze software naar [daniel@d2hydro.nl](mailto:daniel@d2hydro.nl).
 
 ## Licentie
 

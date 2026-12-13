@@ -12,8 +12,9 @@ Zie de [productiehandleiding](https://d2hydro.github.io/waterlagen/produceren/) 
 
 ## Ontwikkelaars
 
-Ontwikkeld door D2Hydro en Hoes Wateradvies voor de Landelijke Voorziening Overstromingsinformatie (LVO) en Hoogheemraadschap Hollands Noorderkwartier.
-Voor vragen kun je [D2Hydro mailen](mailto:daniel@d2hydro.nl).
+Ontwikkeld door [D2Hydro](https://d2hydro.nl/) en [Hoes Wateradvies](https://www.tudelft.nl/en/staff/o.a.c.hoes/ "Profiel van Olivier Hoes bij TU Delft") voor de Landelijke Voorziening Overstromingsinformatie (LVO) en Hoogheemraadschap Hollands Noorderkwartier.
+
+Mail vragen over deze software naar [daniel@d2hydro.nl](mailto:daniel@d2hydro.nl).
 
 ## Licentie
 

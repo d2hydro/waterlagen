@@ -36,9 +36,9 @@ Kies de citatie bij de gebruikte package en release: [Waterlagen](packages/water
 
 ## Ontwikkelaars
 
-- **Waterlagen:** ontwikkeld door D2Hydro voor de Landelijke Voorziening Overstromingsinformatie (LVO), Hoogheemraadschap Hollands Noorderkwartier, Waterschap Aa en Maas en Waterschap Brabantse Delta.
-- **WSWO-basislagen:** ontwikkeld door D2Hydro en Hoes Wateradvies voor de Landelijke Voorziening Overstromingsinformatie (LVO) en Hoogheemraadschap Hollands Noorderkwartier.
-- **Afwateringseenheden:** ontwikkeld door D2Hydro voor Waterschap Aa en Maas en Waterschap Brabantse Delta.
+- **Waterlagen:** ontwikkeld door [D2Hydro](https://d2hydro.nl/) voor de Landelijke Voorziening Overstromingsinformatie (LVO), Hoogheemraadschap Hollands Noorderkwartier, Waterschap Aa en Maas en Waterschap Brabantse Delta.
+- **WSWO-basislagen:** ontwikkeld door [D2Hydro](https://d2hydro.nl/) en [Hoes Wateradvies](https://www.tudelft.nl/en/staff/o.a.c.hoes/ "Profiel van Olivier Hoes bij TU Delft") voor de Landelijke Voorziening Overstromingsinformatie (LVO) en Hoogheemraadschap Hollands Noorderkwartier.
+- **Afwateringseenheden:** ontwikkeld door [D2Hydro](https://d2hydro.nl/) voor Waterschap Aa en Maas en Waterschap Brabantse Delta.
 
 ## Licentie
 
