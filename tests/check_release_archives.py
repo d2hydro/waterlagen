@@ -15,6 +15,31 @@ from zipfile import ZipFile
 
 from check_runmaker_bundles import REPOSITORY, _probe_environment
 
+CHECKOUT_TEXT_SUFFIXES = {
+    ".cmd",
+    ".cs",
+    ".css",
+    ".html",
+    ".js",
+    ".json",
+    ".manifest",
+    ".py",
+    ".txt",
+}
+
+
+def _check_checkout_sources(files: dict[str, bytes], repository: Path) -> None:
+    """Compare bundled tools with their checkout, ignoring text line-ending changes."""
+    for name, bundled in files.items():
+        suffix = Path(name).suffix
+        if suffix == ".exe":
+            continue
+        checked_out = (repository / name).read_bytes()
+        if suffix in CHECKOUT_TEXT_SUFFIXES:
+            bundled = bundled.replace(b"\r\n", b"\n")
+            checked_out = checked_out.replace(b"\r\n", b"\n")
+        assert bundled == checked_out, name
+
 
 def probe_windows_host(project: Path) -> None:
     loaded = Event()
@@ -69,6 +94,8 @@ def main() -> None:
     pixi = Path(shutil.which("pixi")).resolve()
     clean = _probe_environment(pixi)
     manifest = json.loads((args.asset_dir / "production-manifest.json").read_bytes())
+    updater = (args.asset_dir / "code_bijwerken.py").read_bytes()
+    assert hashlib.sha256(updater).hexdigest() == manifest["updater_sha256"]
     locks = []
     runmaker_files = None
     for product in ("wswo", "afwateringseenheden"):
@@ -79,6 +106,9 @@ def main() -> None:
         )
         project = (args.output_dir / product).resolve()
         with ZipFile(path) as archive:
+            assert archive.read("tools/code_bijwerken.py") == updater
+            launcher = archive.read("run-maken.sh")
+            assert launcher.endswith(b"\n") and b"\r" not in launcher
             current_files = {
                 name: archive.read(name)
                 for name in archive.namelist()
@@ -91,9 +121,7 @@ def main() -> None:
             locks.append(archive.read("pixi.lock"))
             assert locks[-1] == (args.asset_dir / "pixi.lock").read_bytes()
             assert hashlib.sha256(locks[-1]).hexdigest() == manifest["lock_sha256"]
-            for name in archive.namelist():
-                if name.startswith("tools/") and not name.endswith(".exe"):
-                    assert archive.read(name) == (REPOSITORY / name).read_bytes(), name
+            _check_checkout_sources(current_files, REPOSITORY)
             archive.extractall(project)
         metadata = json.loads((project / "productiepakket.json").read_bytes())
         assert metadata["revision"] == manifest["revision"]

@@ -1,4 +1,4 @@
-"""Verify local preparation and read-only rejection of stale release tags."""
+"""Verify local rehearsals and tag-driven metadata in publication build copies."""
 
 import importlib
 import shutil
@@ -60,6 +60,48 @@ def test_one_preparation_command_needs_no_separate_citation_step(
         ]["year"]
         == 2034
     )
+
+
+@pytest.mark.parametrize("package", PACKAGES)
+@pytest.mark.parametrize("version", ["2032.1.3", "2032.1.3rc1", "2032.1.3.dev1"])
+def test_publication_build_generates_metadata_without_changing_source(
+    repository, monkeypatch, package, version
+):
+    before = snapshot(repository)
+    package_dir = repository / "packages" / package
+    tag = f"{package}-v{version}"
+    original_citation = yaml.safe_load(
+        (package_dir / "CITATION.cff").read_text("utf-8")
+    )
+    original_project = tomllib.loads(
+        (package_dir / "pyproject.toml").read_text("utf-8")
+    )
+
+    def build(command, *, check):
+        source = Path(command[3])
+        assert check is True
+        assert source != package_dir
+        citations.validate_citation(source, version)
+        metadata = yaml.safe_load((source / "CITATION.cff").read_text("utf-8"))
+        assert metadata["preferred-citation"]["year"] == 2032
+        assert metadata["url"].endswith(tag)
+        for key in ("authors", "contact", "license"):
+            assert metadata.get(key) == original_citation.get(key)
+        project = tomllib.loads((source / "pyproject.toml").read_text("utf-8"))
+        assert project["project"]["authors"] == original_project["project"]["authors"]
+        assert project["project"]["version"] == version
+
+    def verify(output, selected_package, selected_version, *, publication, repository):
+        assert selected_package == package
+        assert selected_version == version
+        assert publication is True
+        citations.validate_citation(repository / "packages" / package, version)
+
+    monkeypatch.setattr(builder, "ROOT", repository)
+    monkeypatch.setattr(builder.subprocess, "run", build)
+    monkeypatch.setattr(builder, "verify_distributions", verify)
+    builder.build_distribution(tag, repository / "dist", publication=True)
+    assert snapshot(repository) == before
 
 
 @pytest.mark.parametrize(
@@ -137,7 +179,7 @@ def test_prepare_one_package_and_repeat_in_later_year(
 
 
 @pytest.mark.parametrize("stale", ["name", "version", "link", "readme"])
-def test_stale_tag_is_rejected_before_build_without_writes(
+def test_stale_rehearsal_tag_is_rejected_before_build_without_writes(
     repository, monkeypatch, stale
 ):
     prepare.prepare_release("wswo-lagen", "0.2.0", year=2031, repository=repository)
@@ -167,9 +209,7 @@ def test_stale_tag_is_rejected_before_build_without_writes(
         lambda *args, **kwargs: pytest.fail("Stale tag must not build"),
     )
     with pytest.raises(ValueError, match="[Cc]itation"):
-        builder.build_distribution(
-            "wswo-lagen-v0.2.0", repository / "dist", publication=True
-        )
+        builder.build_distribution("wswo-lagen-v0.2.0", repository / "dist")
     assert snapshot(repository) == before
     assert not (repository / "dist").exists()
 
