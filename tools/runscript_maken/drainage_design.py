@@ -10,7 +10,6 @@ from tempfile import TemporaryDirectory
 
 import pandas as pd
 import pyogrio
-import tomllib
 from afwateringseenheden.config import read_brandlagen_config
 from afwateringseenheden.upstream import goal_layers
 from afwateringseenheden.upstream_classes import MissingHydamoSource, structures
@@ -768,8 +767,26 @@ def dispatch(app, action: str, values: dict) -> dict:
             return {"cancelled": True}
         result = {"path": str(path)}
         if kind == "brand":
-            read_brandlagen_config(path)
-            result["config"] = tomllib.loads(path.read_text(encoding="utf8"))
+            config = read_brandlagen_config(path)
+            result["config"] = {
+                "lagen": [
+                    {
+                        **(
+                            {"bron": layer.bron}
+                            if layer.bron
+                            else {"path": str(layer.required_path), "layer": layer.layer}
+                        ),
+                        "brandwaarde": layer.brandwaarde,
+                        "prioriteit": layer.prioriteit,
+                    }
+                    for layer in config.lagen
+                ],
+                "defaults": {
+                    "brandwaarde": config.brandwaarde,
+                    "prioriteit": config.prioriteit,
+                },
+                "geisoleerde_branddiepte_m": config.geisoleerde_branddiepte_m,
+            }
         if kind == "goals":
             result["layers"] = goal_layers(path)
         if kind == "own":

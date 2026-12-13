@@ -1199,3 +1199,70 @@ def test_runmaker_bewaart_lijndoel_en_gekoppeld_kunstwerk(tmp_path, request):
     assert "doelen-basis-2.gpkg" in dialogs.save.return_value.read_text(
         encoding="utf-8"
     )
+
+
+def test_eigen_duikers_blijven_bruikbaar_na_opslaan_in_andere_map(tmp_path):
+    import json
+    import subprocess
+
+    import geopandas as gpd
+    import pyogrio
+    from afwateringseenheden.config import read_brandlagen_config
+    from shapely.geometry import LineString
+    from test_runscript_dom import _browser_node
+
+    node, folder = _browser_node()
+    source = tmp_path / "Eigen duikers.gpkg"
+    layer = 'Duikers "beheer"'
+    frame = gpd.GeoDataFrame(
+        {"brandwaarde": [-2.75], "prioriteit": [2]},
+        geometry=[LineString([(150000, 400000), (150010, 400010)])],
+        crs=28992,
+    )
+    pyogrio.write_dataframe(frame, source, layer=layer)
+    original = tmp_path / "bron.toml"
+    original.write_text(
+        f"[[lagen]]\npath = '{source.name}'\nlayer = '{layer}'\n"
+        f"[[lagen]]\npath = '{source.name}'\nlayer = '{layer}'\nbrandwaarde = -1.235\nprioriteit = 0\n",
+        encoding="utf-8",
+    )
+    dialogs = Mock()
+    browser = app.RunApplication(tmp_path, dialogs)
+    dialogs.open.return_value = source
+    assert drainage_design.dispatch(browser, "choose", {"kind": "own"})["layers"] == [
+        layer
+    ]
+    dialogs.open.return_value = original
+    opened = drainage_design.dispatch(browser, "choose", {"kind": "brand"})
+    fixture = tmp_path / "browser.json"
+    fixture.write_text(
+        json.dumps(
+            {"run_id": "duikers", "authorities": {"features": []}, "brand": opened}
+        ),
+        encoding="utf-8",
+    )
+    preview = tmp_path / "voorbeeld.toml"
+    subprocess.run(
+        [
+            node,
+            str(folder / "run_maken.cjs"),
+            str(fixture),
+            "--brandlagen",
+            str(preview),
+        ],
+        cwd=folder,
+        check=True,
+        timeout=30,
+    )
+    other = tmp_path / "andere map" / "bewerkt.toml"
+    other.parent.mkdir()
+    dialogs.save.return_value = other
+    drainage_design.dispatch(
+        browser, "save-brand", {"toml": preview.read_text("utf-8")}
+    )
+    actual = read_brandlagen_config(other)
+    assert actual == read_brandlagen_config(original)
+    assert actual.lagen[0].required_path == source
+    assert pyogrio.read_dataframe(
+        actual.lagen[0].required_path, layer=actual.lagen[0].layer
+    ).brandwaarde.tolist() == [-2.75]

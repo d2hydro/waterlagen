@@ -162,7 +162,7 @@ ACT.pickbrand=attempt(async()=>{
   const b=S.run.brand;b.file=d.path;b.layers=brandDefaults().map(l=>({...l,on:false}));b.own=[];
   for(const entry of d.config.lagen||[]){
     const val=entry.brandwaarde??d.config.defaults?.brandwaarde;
-    const prio=entry.prioriteit??d.config.defaults?.prioriteit??0;
+    const prio=entry.prioriteit??d.config.defaults?.prioriteit??null;
     if(entry.bron){const item=b.layers.find(l=>l.bron===entry.bron);if(!item)throw Error("Onbekende bron: "+entry.bron);Object.assign(item,{value:val,prio,on:true});}
     else b.own.push({path:entry.path,layer:entry.layer,value:val,prio,on:true});
   }

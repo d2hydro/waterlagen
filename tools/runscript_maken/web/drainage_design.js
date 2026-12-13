@@ -880,8 +880,8 @@ V.brand=()=>{
   const b=S.run.brand;
   const layerRow=(l,i,own)=>`<tr${l.on?"":' style="opacity:.55"'}>
     <td><label><input type="checkbox" data-bon="${own?"o":"p"}${i}" ${l.on?"checked":""}> ${esc(own?l.layer+" · "+l.path.split("\\").pop():l.label)}</label>${own?"":`<div class="h" style="font-size:12px;color:var(--muted)">${l.note}</div>`}</td>
-    <td style="white-space:nowrap"><input type="number" step="0.5" style="width:70px" data-bval="${own?"o":"p"}${i}" value="${l.value}"> m</td>
-    <td><input type="number" min="0" max="9" style="width:52px" data-bprio="${own?"o":"p"}${i}" value="${l.prio}"></td>
+    <td style="white-space:nowrap"><input type="number" step="0.5" style="width:70px" data-bval="${own?"o":"p"}${i}" value="${l.value??""}"> m</td>
+    <td><input type="number" min="0" max="9" style="width:52px" data-bprio="${own?"o":"p"}${i}" value="${l.prio??""}"></td>
     ${own?`<td><button class="btn small" data-bdel="${i}">✕</button></td>`:"<td></td>"}</tr>`;
   const groups=[["Basisregistratie (BGT)","bgt"],["TOP10NL","top10"],["OpenStreetMap","osm"]];
   const n=b.layers.filter(l=>l.on).length+b.own.filter(l=>l.on).length;
@@ -919,9 +919,14 @@ const BRAND_STD=[
  ["osm_streams","OSM – beken","osm",-5,1,""]];
 function brandDefaults(){return BRAND_STD.map(([bron,label,group,value,prio,note,on])=>({bron,label,group,value,prio,note,on:on!==false}));}
 function brandToml(){
-  const b=S.run.brand, L=["# Aanvullende lagen die de berekende afstroming sturen.","# Negatief verlaagt en positief verhoogt.",`geisoleerde_branddiepte_m = ${b.iso.toFixed(1)}`];
-  b.layers.filter(l=>l.on).forEach(l=>L.push("","[[lagen]]",`bron = "${l.bron}"`,`brandwaarde = ${l.value.toFixed(1)}`,`prioriteit = ${l.prio}`));
-  b.own.filter(l=>l.on).forEach(l=>L.push("","[[lagen]]",`path = "${l.path.replace(/\\/g,"/")}"`,`layer = "${l.layer}"`,`brandwaarde = ${l.value.toFixed(1)}`,`prioriteit = ${l.prio}`));
+  const b=S.run.brand, L=["# Aanvullende lagen die de berekende afstroming sturen.","# Negatief verlaagt en positief verhoogt.",`geisoleerde_branddiepte_m = ${b.iso}`];
+  for(const l of [...b.layers,...b.own].filter(layer=>layer.on)){
+    L.push("", "[[lagen]]");
+    if(l.bron)L.push(`bron = ${JSON.stringify(l.bron)}`);
+    else L.push(`path = ${JSON.stringify(l.path)}`, `layer = ${JSON.stringify(l.layer)}`);
+    if(l.value!=null)L.push(`brandwaarde = ${l.value}`);
+    if(l.prio!=null)L.push(`prioriteit = ${l.prio}`);
+  }
   return L.join("\n");
 }
 function brandSummary(b){const n=b.layers.filter(l=>l.on).length, o=b.own.filter(l=>l.on).length;
@@ -1896,7 +1901,7 @@ V.scenarios=()=>{
   ${r.scenarios.some(s=>s.calc)?`<p class="sub">Je krijgt één QGIS-kaart met alle scenario’s: <b>${esc(r.name)}-scenarios.qgz</b>. Per stuw zie je welk gebied er in elk scenario op afwatert${d.references!==false&&r.points.length?", en ter vergelijking met inlaten open en dicht":""}.</p>`:""}
   <button class="btn small" data-act="addscen" style="margin-top:8px">＋ Scenario</button>
   <details style="margin-top:16px"><summary style="cursor:pointer;font-weight:600">Meer opties</summary>
-   <div class="field"><label><input type="checkbox" id="dr" ${d.references!==false?"checked":""}> Afstroomgebieden bij inlaten open en dicht in de QGIS-kaart</label><div class="h">Uit is sneller.</div></div>
+   <div class="field"><label><input type="checkbox" id="dr" ${d.references!==false?"checked":""}> Vergelijk stuwgebieden met inlaten open en dicht</label><div class="h">Deze vergelijking vraagt twee berekeningen. Gekozen eigen punten staan apart in de kaart.</div></div>
    <div class="field"><label><input type="checkbox" id="shortestLoop" ${d.shortestLoopRoute!==false?"checked":""}> Bij een onbesliste lus de kortste route gebruiken</label></div>
    <div class="field"><label><input type="checkbox" id="dz" ${d.zip?"checked":""}> QGIS-kaart ook als ZIP om te versturen</label></div>
    <div class="field"><label><input type="checkbox" id="dq" ${d.qgis?"checked":""}> Ook een los QGIS-project per scenario</label></div>
@@ -2048,8 +2053,8 @@ document.addEventListener("change",e=>{
   }
   const bl=k=>{const b=r.brand;return k[0]==="o"?b.own[+k.slice(1)]:b.layers[+k.slice(1)];};
   if(t.dataset.bon){bl(t.dataset.bon).on=t.checked;r.brand.saved=false;render();return;}
-  if(t.dataset.bval){bl(t.dataset.bval).value=+t.value;r.brand.saved=false;render();return;}
-  if(t.dataset.bprio){bl(t.dataset.bprio).prio=Math.max(0,Math.round(+t.value));r.brand.saved=false;render();return;}
+  if(t.dataset.bval){bl(t.dataset.bval).value=t.value===""?null:+t.value;r.brand.saved=false;render();return;}
+  if(t.dataset.bprio){bl(t.dataset.bprio).prio=t.value===""?null:Math.max(0,Math.round(+t.value));r.brand.saved=false;render();return;}
 });
 document.addEventListener("keydown",e=>{if(e.key==="Escape"&&S.goalPick){ACT.goalpick();e.stopImmediatePropagation();}},true);
 document.addEventListener("keydown",e=>{if(e.key==="Escape"&&(M.pop?.candidate||M.pop?.exit)){M.pop=null;drawMap();e.stopImmediatePropagation();return;}if(e.key==="Escape"&&S.exitPick){S.exitPick=null;render();e.stopImmediatePropagation();return;}},true);

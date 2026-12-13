@@ -5,7 +5,7 @@ const {SourceTextModule}=require('node:vm');
 const {JSDOM,VirtualConsole}=require('jsdom');
 const acorn=require('acorn');
 const directory=path.resolve(__dirname,'../../tools/runscript_maken/web');
-if(process.argv.includes('--waterverdeling')){
+if(process.argv.includes('--waterverdeling') || process.argv.includes('--brandlagen')){
  runWaterverdeling().catch(error=>{console.error(error);process.exitCode=1;});
  return;
 }
@@ -623,7 +623,7 @@ async function runWaterverdeling(){
     layers:[{name:'Intakes',count:1,columns:['Code','Soort','Taken','Qwin'],examples:{Code:['DL-001'],Soort:['Doorlaat'],Taken:['Verdelen'],Qwin:['1.5']}}]},
    'drainage-design-import-input':{path:'D:/locaties-waterverdeling.gpkg',owned:true,scenarios:[],groups:[],
     points:[{id:'P0',code:'DL-001',xy:[5.49,51.57],klass:'doorlaat',aansl:'',van:'',naar:'',vals:{}}]},
-   'drainage-design-choose':{path:'D:/eigen.gpkg',layers:['meetlocaties','innamepunten']},
+   'drainage-design-choose':values.kind==='brand'?fixture.brand:{path:'D:/eigen.gpkg',layers:['meetlocaties','innamepunten']},
    'drainage-design-preview':{script:'pixi run --locked bovenstrooms --bestaande-run "D:\\basis"'},
   }[action]||{};
   return {ok:true,json:async()=>result};
@@ -637,6 +637,16 @@ async function runWaterverdeling(){
   }
   await settle();
   $('[data-act=new]').click();
+  if(process.argv.includes('--brandlagen')){
+    run("go('brand')");
+    $('[data-act=pickbrand]').click();
+    await settle();
+    assert.equal($('[data-bval=o0]').value, '');
+    assert.equal($('[data-bprio=o0]').value, '');
+    assert.equal($('[data-bval=o1]').value, '-1.235');
+    fs.writeFileSync(process.argv[4], run("brandToml()"));
+    return;
+  }
   assert.equal($('#foot [data-go=area]').textContent,'Gebied kiezen');
   assert.equal(run('hasUnsavedRunChanges()'),false);
   $('#foot [data-go=area]').click();await settle();
