@@ -22,7 +22,7 @@ jobs:
           - group: online
             marker: online
     env:
-      COVERAGE_FILE: coverage-data/.coverage.${{ matrix.group }}
+      COVERAGE_FILE: ${{ github.workspace }}/coverage-data/.coverage.${{ matrix.group }}
     steps:
       - uses: actions/checkout@v6
 

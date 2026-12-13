@@ -1,52 +1,28 @@
 """Controleer native stuwselectie met een echte QGIS-canvas en rendercache."""
 
 import os
-import subprocess
 from pathlib import Path
 
 import afwateringseenheden
-import pytest
-from afwateringseenheden.qgis_project import _qgis_command
+from afwateringseenheden import qgis_project
 
 _WRITER_DIR = Path(afwateringseenheden.__file__).resolve().parent
 
 
-def test_native_stuwselectie_ververst_de_lagen_en_blijft_bij_wisselen(tmp_path):
+def test_native_stuwselectie_ververst_de_lagen_en_blijft_bij_wisselen(tmp_path, pyqgis):
     env = os.environ.copy()
     env["QT_QPA_PLATFORM"] = "offscreen"
     env["WATERLAGEN_QGIS_WRITER_DIR"] = str(_WRITER_DIR)
-    try:
-        command = _qgis_command(env)
-    except RuntimeError as error:
-        pytest.skip(str(error))
-    probe = subprocess.run(
-        command,
-        input=b"from qgis.core import QgsApplication\n",
-        env=env,
-        cwd=tmp_path,
-        capture_output=True,
-        check=False,
-        timeout=15,
+    qgis_project._run_qgis(
+        qgis_project._qgis_command(env), env, tmp_path, _CHECK.encode("utf-8")
     )
-    if probe.returncode:
-        pytest.skip("Geen bruikbare lokale PyQGIS-installatie.")
-
-    result = subprocess.run(
-        command,
-        input=_CHECK.encode("utf-8"),
-        env=env,
-        cwd=tmp_path,
-        capture_output=True,
-        check=False,
-        timeout=35,
-    )
-    assert result.returncode == 0, result.stderr.decode("utf-8", errors="replace")
-    assert b"NATIVE PASS" in result.stdout
+    assert (tmp_path / "native-pass").is_file()
 
 
 _CHECK = r"""
 import os
 import sys
+from pathlib import Path
 from qgis.core import (
     QgsApplication, QgsCoordinateReferenceSystem, QgsFeature, QgsFillSymbol,
     QgsGeometry, QgsLineSymbol, QgsMarkerSymbol, QgsPointXY,
@@ -193,6 +169,6 @@ selector.selectByIds([ids[1], ids[2]])
 assert not painted(25) and not painted(75)
 selector.removeSelection()
 assert not painted(25) and not painted(75)
-print("NATIVE PASS", flush=True)
+Path("native-pass").touch()
 os._exit(0)
 """

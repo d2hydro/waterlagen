@@ -7,13 +7,11 @@ import afwateringseenheden
 import geopandas as gpd
 import pandas as pd
 import pyogrio
-import pytest
-from afwateringseenheden.qgis_project import _qgis_command, _run_qgis
+from afwateringseenheden import qgis_project
 from shapely.geometry import LineString, Point
 
 
-@pytest.mark.skipif(os.name != "nt", reason="Toets de lokale PyQGIS-installatie")
-def test_kaart_behoudt_bijdragen_en_volgt_alleen_onzekere_aanvoer(tmp_path):
+def test_kaart_behoudt_bijdragen_en_volgt_alleen_onzekere_aanvoer(tmp_path, pyqgis):
     area = tmp_path / "afvoerkaart.gpkg"
     control = tmp_path / "controle.gpkg"
     # Lus 1 is via segment 10 bereikbaar, lus 2 via 20. Alleen 10 draagt
@@ -127,11 +125,9 @@ def test_kaart_behoudt_bijdragen_en_volgt_alleen_onzekere_aanvoer(tmp_path):
         PYTHONUTF8="1",
         WATERLAGEN_QGIS_WRITER_DIR=str(writers),
     )
-    try:
-        command = _qgis_command(env)
-    except RuntimeError as error:
-        pytest.skip(str(error))
-    _run_qgis(command, env, tmp_path, _CHECK.encode("utf-8"))
+    qgis_project._run_qgis(
+        qgis_project._qgis_command(env), env, tmp_path, _CHECK.encode("utf-8")
+    )
 
 
 _CHECK = r"""

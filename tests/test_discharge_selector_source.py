@@ -29,16 +29,9 @@ def _project_selector(project):
     return (project.parent / uri.partition("|")[0]).resolve()
 
 
-@pytest.mark.skipif(
-    os.name != "nt", reason="Toets de lokale Windows-installatie van PyQGIS"
-)
 def test_heropenen_andere_naam_en_hergenereren_behouden_blijvende_selector(
-    tmp_path, completed_run, monkeypatch
+    tmp_path, completed_run, monkeypatch, pyqgis
 ):
-    try:
-        qgis_project._qgis_command({})
-    except RuntimeError as error:
-        pytest.skip(str(error))
     # Houd het project buiten de Qt-tempmap, ook wanneer pytest zijn eigen map
     # op een tijdelijke schijf plaatst. Dat is dezelfde scheiding als productie.
     runtime = tmp_path / "qgis-runtime"

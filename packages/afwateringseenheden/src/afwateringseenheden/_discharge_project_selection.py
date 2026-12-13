@@ -1,8 +1,10 @@
 """Build native QGIS selection and the dependent upstream overlays."""
 
 import json
+import sqlite3
 from base64 import b64encode
 from collections import defaultdict
+from contextlib import closing
 
 from _discharge_project_layers import load, records, write_layer
 from _discharge_project_styles import style_feature_details
@@ -13,7 +15,6 @@ from qgis.core import (
     QgsExpression,
     QgsField,
     QgsFillSymbol,
-    QgsGeometry,
     QgsLineSymbol,
     QgsMapLayerDependency,
     QgsMarkerSymbol,
@@ -127,10 +128,16 @@ def _selected_feature(selector):
     return f"get_feature({source}, 'enige_selectie', true)"
 
 
+def _selection_filter(selector, predicate):
+    source = QgsExpression.quotedString(selector.id())
+    # QGIS can skip the overlay when no single target needs to be drawn.
+    return f"CASE WHEN num_selected({source}) = 1 THEN ({predicate}) ELSE false END"
+
+
 def _membership_filter(selector, column):
     field = QgsExpression.quotedColumnRef(column)
     token = f"attribute({_selected_feature(selector)}, 'selectie_id')"
-    return f"strpos({field}, ',' || {token} || ',') > 0"
+    return _selection_filter(selector, f"strpos({field}, ',' || {token} || ',') > 0")
 
 
 def _renderer(layer, symbol, expression):
@@ -171,9 +178,8 @@ def _label_anchors(membership, unit_centres, targets):
 
 def membership_layer(project, attached, scenarios, selector, units):
     """Attach the compact per-segment memberships without copying geometries."""
-    fields = {"segment_id": QMetaType.Type.LongLong}
     aliases = {}
-    anchor_tokens = {}
+    memberships = []
     segment_ids = set()
     unit_centres = {
         str(row["segment_id"]): (centre.x(), centre.y())
@@ -188,42 +194,71 @@ def membership_layer(project, attached, scenarios, selector, units):
         for point in (geometry.asPoint(),)
     }
     for index, (code, scenario) in enumerate(scenarios.items()):
-        field, label = f"scenario_{index}", f"label_{index}"
-        aliases[code] = field, label
-        fields[field] = QMetaType.Type.QString
-        fields[label] = QMetaType.Type.QString
-        segment_ids.update(scenario["membership"])
-        anchor_tokens[code] = _label_anchors(
-            scenario["membership"], unit_centres, targets
+        aliases[code] = f"scenario_{index}", f"label_{index}"
+        membership = scenario["membership"]
+        segment_ids.update(membership)
+        memberships.extend(
+            (membership, _label_anchors(membership, unit_centres, targets))
         )
 
-    def rows():
-        for segment in sorted(segment_ids, key=int):
-            values = {
-                aliases[code][0]: scenario["membership"].get(segment)
-                for code, scenario in scenarios.items()
-            }
-            values.update(
-                {
-                    aliases[code][1]: tokens.get(segment)
-                    for code, tokens in anchor_tokens.items()
-                }
-            )
-            yield {"segment_id": int(segment), **values}, QgsGeometry()
+    fields = [field for pair in aliases.values() for field in pair]
+    combinations = {}
+    segment_links = []
+    for segment in sorted(segment_ids, key=int):
+        values = tuple(membership.get(segment) for membership in memberships)
+        combination_id = combinations.setdefault(values, len(combinations) + 1)
+        segment_links.append((int(segment), combination_id))
 
-    layer = write_layer(
-        project,
-        attached,
-        "stuwselectie_segmenten",
-        "Stuwselectie",
-        selector.crs(),
-        rows(),
-        Qgis.WkbType.NoGeometry,
-        fields,
-    )
+    _write_memberships(attached, fields, combinations, segment_links)
+    layer = load(attached, "stuwselectie_segmenten", "Stuwselectie")
+    layer.setReadOnly(True)
     # This relation is read by the overlays and has no node in the layer panel.
     project.addMapLayer(layer, False)
     return layer, aliases
+
+
+def _write_memberships(path, fields, combinations, segment_links):
+    column_types = "".join(f", {field} TEXT" for field in fields)
+    select_columns = "".join(f", combinatie.{field}" for field in fields)
+    placeholders = ", ".join("?" for _ in range(len(fields) + 1))
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("PRAGMA foreign_keys = ON")
+        db.execute("BEGIN")
+        db.execute(
+            f"""CREATE TABLE stuwselectie_combinaties (
+                combinatie_id INTEGER PRIMARY KEY{column_types}
+            )"""
+        )
+        db.execute(
+            """CREATE TABLE stuwselectie_segment_koppeling (
+                fid INTEGER PRIMARY KEY,
+                segment_id INTEGER NOT NULL UNIQUE,
+                combinatie_id INTEGER NOT NULL REFERENCES stuwselectie_combinaties
+            )"""
+        )
+        db.executemany(
+            f"INSERT INTO stuwselectie_combinaties VALUES ({placeholders})",
+            (
+                (combination_id, *values)
+                for values, combination_id in combinations.items()
+            ),
+        )
+        db.executemany(
+            """INSERT INTO stuwselectie_segment_koppeling (segment_id, combinatie_id)
+               VALUES (?, ?)""",
+            segment_links,
+        )
+        # Keep the OGR layer name and fields used by the QGIS project joins.
+        db.execute(
+            f"""CREATE VIEW stuwselectie_segmenten AS
+                SELECT segment.fid, segment.segment_id{select_columns}
+                FROM stuwselectie_segment_koppeling AS segment
+                JOIN stuwselectie_combinaties AS combinatie USING (combinatie_id)"""
+        )
+        db.execute(
+            """INSERT INTO gpkg_contents (table_name, data_type, identifier)
+               VALUES ('stuwselectie_segmenten', 'attributes', 'stuwselectie_segmenten')"""
+        )
 
 
 def _member_overlay(source, name, table, columns):
@@ -298,7 +333,10 @@ def _label_area(layer, selector, scenario, label_column):
     )
     label_settings = layer.labeling().settings()
     label_settings.geometryGeneratorEnabled = True
-    label_settings.geometryGenerator = f"geometry({selected})"
+    # Generate the label point only for the anchor, before QGIS places labels.
+    label_settings.geometryGenerator = (
+        f"CASE WHEN ({anchor}) THEN geometry({selected}) END"
+    )
     label_settings.geometryGeneratorType = Qgis.GeometryType.Point
     label_settings.placement = Qgis.LabelPlacement.OrderedPositionsAroundPoint
     label_settings.dist = 4
@@ -339,7 +377,7 @@ def comparison_result(source_path, selector, state):
         "outline_style": "solid" if closed else "dash",
     }
     key = f"attribute({_selected_feature(selector)}, 'doelsleutel')"
-    predicate = f'"waterlagen_doelsleutel" = {key}'
+    predicate = _selection_filter(selector, f'"waterlagen_doelsleutel" = {key}')
     _renderer(layer, QgsFillSymbol.createSimple(style), predicate)
     code = (
         '"kunstwerkcode"' if "kunstwerkcode" in columns else '"waterlagen_doelsleutel"'

@@ -1,4 +1,9 @@
+import importlib.util
 import os
+import shutil
+import subprocess
+from functools import partial
+from itertools import count
 from pathlib import Path
 
 import pytest
@@ -23,6 +28,119 @@ def bag_dir(tmp_path_factory):
     """Temporary directory for BAG-data."""
     d = tmp_path_factory.mktemp("bag")
     return d
+
+
+@pytest.fixture(scope="session")
+def _available_pyqgis(tmp_path_factory):
+    from afwateringseenheden import qgis_project
+
+    env = os.environ | {"QT_QPA_PLATFORM": "offscreen", "PYTHONUTF8": "1"}
+    for key in ("PYTHONHOME", "PYTHONPATH", "QGIS_PREFIX_PATH", "QT_PLUGIN_PATH"):
+        env.pop(key, None)
+    probe = b"""
+from qgis.core import QgsField
+from qgis.PyQt.QtCore import QMetaType
+
+assert QgsField("test", QMetaType.Type.QString).name() == "test"
+"""
+    try:
+        command = qgis_project._qgis_command(env)
+        subprocess.run(
+            command,
+            env=env,
+            cwd=tmp_path_factory.mktemp("pyqgis-probe"),
+            input=probe,
+            capture_output=True,
+            check=True,
+            timeout=30,
+        )
+    except subprocess.CalledProcessError as error:
+        return error.stderr.decode("utf-8", errors="replace")
+    except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
+        return str(error)
+    return None
+
+
+@pytest.fixture(scope="session")
+def _pyqgis_coverage(tmp_path_factory):
+    if importlib.util.find_spec("coverage") is None:
+        return None
+    import coverage
+
+    active = coverage.Coverage.current()
+    if active is None:
+        return None
+    library = tmp_path_factory.mktemp("pyqgis-coverage")
+    # PyQGIS gebruikt een eigen Python-versie en kan de Pixi-extensie niet laden.
+    shutil.copytree(
+        Path(coverage.__file__).parent,
+        library / "coverage",
+        ignore=shutil.ignore_patterns("__pycache__", "*.pyd", "*.so"),
+    )
+    return coverage, active, library
+
+
+@pytest.fixture
+def pyqgis(_available_pyqgis, _pyqgis_coverage, tmp_path, monkeypatch, pytestconfig):
+    from afwateringseenheden import qgis_project
+
+    if _available_pyqgis is not None:
+        if os.environ.get("WATERLAGEN_REQUIRE_PYQGIS") == "1":
+            pytest.fail(_available_pyqgis)
+        pytest.skip(_available_pyqgis)
+    if _pyqgis_coverage is None:
+        return
+
+    coverage, active, library = _pyqgis_coverage
+    writers = Path(qgis_project.__file__).resolve().parent
+    writer_sources = {
+        path.read_bytes(): path
+        for path in (
+            writers / "_qgis_project_writer.py",
+            writers / "_discharge_project_writer.py",
+        )
+    }
+    launch = qgis_project._run_qgis
+    invocation = count()
+
+    def trace(
+        command: str | list[str], env: dict[str, str], directory: Path, script: bytes
+    ) -> None:
+        writer = writer_sources.get(script)
+        filename = str(writer) if writer else "<test PyQGIS>"
+        trace_file = tmp_path / f".coverage.qgis.{next(invocation)}"
+        wrapper = f"""
+import sys
+
+sys.path.insert(0, {str(library)!r})
+from coverage import Coverage
+
+measurement = Coverage(
+    data_file={str(trace_file)!r},
+    config_file=False,
+    include=[{str(writers / "*.py")!r}],
+    timid=True,
+    branch={active.get_option("run:branch")!r},
+)
+measurement.set_option("run:patch", ["_exit"])
+measurement.start()
+try:
+    exec(compile({script!r}, {filename!r}, "exec"), {{"__name__": "__main__"}})
+finally:
+    measurement.stop()
+    measurement.save()
+"""
+        launch(command, env, directory, wrapper.encode("utf-8"))
+        qgis_data = coverage.CoverageData(trace_file)
+        qgis_data.read()
+        if writer is not None:
+            assert qgis_data.lines(str(writer)), f"{writer.name} is niet gemeten"
+        map_path = None
+        if active.get_option("run:relative_files"):
+            map_path = partial(os.path.relpath, start=pytestconfig.rootpath)
+        active.get_data().update(qgis_data, map_path=map_path)
+
+    monkeypatch.setattr(qgis_project, "_run_qgis", trace)
 
 
 def _select_temp_root() -> Path:

@@ -1770,23 +1770,27 @@ def group_layers(project, attached, prefix, scenario, crs):
         style_feature_details(scheme, '"label"', tip, through_scale=65000)
         center = None
         if not location.isEmpty():
-            center = write_layer(
-                project,
-                attached,
-                f"{slug}_locatie",
-                f"Locatie {name}",
-                crs,
-                [({"naam": name}, location)],
-                Qgis.WkbType.Point,
-                ["naam"],
+            center = load(control, "verdeelgroepen", f"Locatie {name}")
+            group_filter = QgsExpression.createFieldEqualityExpression(
+                "verdeelgroepid", identifier
             )
+            if not center.setSubsetString(group_filter):
+                raise ValueError(
+                    f"Kan de locatie van verdeelgroep {name} niet selecteren."
+                )
+            caption = QgsExpression.quotedString(name)
+            if "naam" not in center.fields().names():
+                center.addExpressionField(
+                    caption, QgsField("naam", QMetaType.Type.QString)
+                )
+            center.setReadOnly(True)
             style_point(
                 center,
                 "diamond",
                 "#00a846",
                 5.0,
-                '"naam"',
-                '[% "naam" %]',
+                caption,
+                "[% " + caption + " %]",
                 through_scale=None,
                 important=True,
             )

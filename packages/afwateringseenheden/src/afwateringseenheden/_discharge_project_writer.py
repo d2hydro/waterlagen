@@ -9,10 +9,9 @@ from qgis.core import (
     Qgis,
     QgsApplication,
     QgsBookmark,
-    QgsCategorizedSymbolRenderer,
-    QgsRendererCategory,
     QgsEditorWidgetSetup,
     QgsExpression,
+    QgsVariantUtils,
     QgsFieldConstraints,
     QgsFillSymbol,
     QgsLayerTreeModel,
@@ -546,64 +545,50 @@ def _add_input(project, distribution, scenarios, class_source, known_functions):
         root.removeChildNode(group)
 
 
-def _secondary_waterways(project, attached, base, params):
+def _secondary_waterways(base, params):
     authorities = [
         c.strip()
         for c in str(params.get("waterbeheercode") or "").split(",")
         if c.strip()
     ]
-    states = (
+    layers = []
+    for table, state, stroke in (
         ("hydroobject_secundair", "Verbonden", "solid"),
         ("hydroobject_secundair_niet_verbonden", "Niet verbonden", "dot"),
-    )
-    features = []
-    categories = []
-    for table, state, stroke in states:
-        source = load(base / "watersysteem.gpkg", table)
-        if source is None or not source.isValid():
+    ):
+        source = load(base / "watersysteem.gpkg", table, state)
+        if source is None:
             continue
+        geometry = QgsExpression.quotedColumnRef(
+            source.dataProvider().geometryColumnName()
+        )
+        filters = [f"{geometry} IS NOT NULL AND NOT ST_IsEmpty({geometry})"]
         if authorities:
-            codes = ", ".join(QgsExpression.quotedString(c) for c in authorities)
             if "waterbeheercode" not in source.fields().names():
                 continue
-            if not source.setSubsetString(f'"waterbeheercode" IN ({codes})'):
-                raise ValueError(f"Kan de waterbeheerder voor {table} niet selecteren.")
-        before = len(features)
-        for row, geometry in records(source):
-            if geometry.isEmpty():
-                continue
-            geometry.convertToMultiType()
-            row["verbinding"] = state
-            features.append((row, geometry))
-        if before < len(features):
-            crs = source.crs()
-            pen = QgsLineSymbol.createSimple(
-                {"line_color": "#257b89", "line_width": "0.50", "line_style": stroke}
+            codes = ", ".join(QgsExpression.quotedString(c) for c in authorities)
+            filters.append(f'"waterbeheercode" IN ({codes})')
+        if not source.setSubsetString(" AND ".join(filters)):
+            raise ValueError(
+                f"Kan de secundaire waterlopen uit {table} niet selecteren."
             )
-            categories.append(QgsRendererCategory(state, pen, state))
-    if not features:
-        return None
-    layer = write_layer(
-        project,
-        attached,
-        "secundaire_waterlopen",
-        "Secundaire waterlopen",
-        crs,
-        features,
-        Qgis.WkbType.MultiLineString,
-        (
-            "code",
-            "naam",
-            "nen3610id",
-            "bron_id",
-            "waterbeheercode",
-            "verbinding",
-            "bronbestand",
-        ),
-    )
-    layer.setRenderer(QgsCategorizedSymbolRenderer("verbinding", categories))
-    layer.setDisplayExpression("""coalesce("naam", "code", "bron_id")""")
-    return layer
+        if not source.featureCount():
+            continue
+        source.setReadOnly(True)
+        source.setRenderer(
+            QgsSingleSymbolRenderer(
+                QgsLineSymbol.createSimple(
+                    {
+                        "line_color": "#257b89",
+                        "line_width": "0.50",
+                        "line_style": stroke,
+                    }
+                )
+            )
+        )
+        source.setDisplayExpression("""coalesce("naam", "code", "bron_id")""")
+        layers.append(source)
+    return layers
 
 
 def _group_waterways(project, system, run, primary, secondary):
@@ -618,14 +603,14 @@ def _group_waterways(project, system, run, primary, secondary):
         path = (inputs.get(key) or {}).get("path")
         if path:
             source_names[Path(path)] = title
-    for layer, role in ((primary, "waterlopen"), (secondary, "secundaire-waterlopen")):
+    for layer in (primary, *secondary):
         if layer is None:
             continue
         index = layer.fields().indexFromName("bronbestand")
         sources = layer.uniqueValues(index) if index >= 0 else set()
         for source in sorted(sources or [None], key=str):
             title = "Bron onbekend"
-            if source:
+            if not QgsVariantUtils.isNull(source) and source:
                 path = Path(str(source))
                 title = source_names.get(path, path.name)
             branch = group.findGroup(title) or group.addGroup(title)
@@ -633,12 +618,23 @@ def _group_waterways(project, system, run, primary, secondary):
             if len(sources) > 1:
                 item = layer.clone()
                 item.setName(layer.name())
-                condition = QgsExpression.createFieldEqualityExpression(
-                    "bronbestand", source
-                )
+                condition = '"bronbestand" IS NULL'
+                if not QgsVariantUtils.isNull(source):
+                    # An OGR subset uses SQL literals, including literal Windows backslashes.
+                    literal = str(source).replace("'", "''")
+                    condition = f"bronbestand = '{literal}'"
+                if layer.subsetString():
+                    condition = f"({layer.subsetString()}) AND ({condition})"
                 if not item.setSubsetString(condition):
                     raise ValueError(f"Kan waterlopen uit {title} niet selecteren.")
-            add_layer(project, branch, item, role, checked=layer is primary)
+            if layer is primary:
+                add_layer(project, branch, item, "waterlopen")
+            else:
+                subgroup = branch.findGroup("Secundaire waterlopen")
+                if subgroup is None:
+                    subgroup = branch.addGroup("Secundaire waterlopen")
+                    subgroup.setItemVisibilityChecked(False)
+                add_layer(project, subgroup, item, "secundaire-waterlopen")
     group.setItemVisibilityChecked(False)
 
 
@@ -670,8 +666,8 @@ def _base(project, attached, base, closed, excluded):
         if run_file.exists()
         else {}
     )
-    secondary = _secondary_waterways(project, attached, base, run.get("parameters", {}))
-    if ways is not None or secondary is not None:
+    secondary = _secondary_waterways(base, run.get("parameters", {}))
+    if ways is not None or secondary:
         _group_waterways(project, system, run, ways, secondary)
     units = load(
         base / "afwateringseenheden.gpkg",

@@ -8,7 +8,6 @@ from xml.etree import ElementTree
 from zipfile import ZipFile
 
 import pyogrio
-import pytest
 import test_afwateringseenheden_upstream
 from afwateringseenheden import discharge_cli, qgis_project
 from shapely.geometry import Point
@@ -34,16 +33,9 @@ def _edition(completed_run, destination, distribution=None):
     return discharge_cli.write_discharge_scenario(analysis, destination, confirmed=True)
 
 
-@pytest.mark.skipif(
-    os.name != "nt", reason="Toets de lokale Windows-installatie van PyQGIS"
-)
 def test_aanvoerkaart_toont_invoer_en_resultaten_apart_en_rws_alleen_in_legenda(
-    tmp_path, completed_run
+    tmp_path, completed_run, pyqgis
 ):
-    try:
-        qgis_project._qgis_command({})
-    except RuntimeError as error:
-        pytest.skip(str(error))
     package = _dry_group(tmp_path, closed=False)
     points = pyogrio.read_dataframe(package, layer="inlaten_doorlaten")
     locations = {
@@ -187,7 +179,7 @@ for path in ("a.gpkg", "b.gpkg"):
     feature.setGeometry(QgsGeometry.fromWkt("LINESTRING(1 1, 2 2)"))
     assert mixed.dataProvider().addFeatures([feature])[0]
 probe = project.layerTreeRoot().addGroup("Toets bronindeling")
-_group_waterways(project, probe, {"inputs": {"eigen_hydamo": {"path": "b.gpkg"}, "hydamo": {"path": "a.gpkg"}}}, mixed, None)
+_group_waterways(project, probe, {"inputs": {"eigen_hydamo": {"path": "b.gpkg"}, "hydamo": {"path": "a.gpkg"}}}, mixed, [])
 waterways = probe.findGroup("Waterlopen")
 assert not waterways.itemVisibilityChecked()
 for title, path in (("GKW HyDAMO", "a.gpkg"), ("Eigen HyDAMO", "b.gpkg")):
@@ -362,6 +354,7 @@ for active_layers, expect_diamond, expect_arrow in (
 from qgis.core import QgsVectorLayer
 center, = project.mapLayersByName("Locatie Grote Pand")
 stored_groups = QgsVectorLayer(os.environ["TEST_CONTROL"] + "|layername=verdeelgroepen", "", "ogr")
+assert "|layername=verdeelgroepen" in center.source(), center.source()
 stored, = stored_groups.getFeatures()
 site, = center.getFeatures()
 assert site["naam"] == "Grote Pand" and site.geometry().equals(stored.geometry())

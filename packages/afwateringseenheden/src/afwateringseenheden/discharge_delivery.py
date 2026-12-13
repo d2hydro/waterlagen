@@ -16,7 +16,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 from .qgis_project import create_discharge_overview
 
 
-def _copy_layers(source: Path, target: Path, tables: set[str]) -> None:
+def _copy_layers(source: Path, target: Path, tables: dict[str, set[str]]) -> None:
     """Kopieer de gebruikte kaartlagen met hun oorspronkelijke objectnummers."""
     from osgeo import gdal
 
@@ -27,30 +27,47 @@ def _copy_layers(source: Path, target: Path, tables: set[str]) -> None:
             if sidecar.exists():
                 shutil.copyfile(sidecar, str(target) + suffix)
         return
-    if {"scenario", "inlaten_doorlaten", "verdeelgroepen"} <= tables:
-        # Bewaar ook beheermetadata, constraints en de opgeslagen QGIS-stijlen.
-        with closing(
-            sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)
-        ) as original:
+    with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)) as original:
+        editable = {"scenario", "inlaten_doorlaten", "verdeelgroepen"} <= tables.keys()
+        # GDAL expands SQL views. Preserve the normalized lookup and its keys.
+        selection_view = (
+            "stuwselectie_segmenten" in tables
+            and original.execute(
+                "SELECT 1 FROM sqlite_schema WHERE name='stuwselectie_segmenten' AND type='view'"
+            ).fetchone()
+        )
+        contents = {
+            r[0] for r in original.execute("SELECT table_name FROM gpkg_contents")
+        }
+        if editable or (selection_view and contents == tables.keys()):
             with closing(sqlite3.connect(target)) as copy:
                 original.backup(copy)
-        return
+            return
     with gdal.ExceptionMgr():
         src = gdal.OpenEx(str(source), gdal.OF_VECTOR)
-        dst = gdal.VectorTranslate(
-            str(target),
-            src,
-            format="GPKG",
-            layers=sorted(tables),
-            options=["-preserve_fid", "-nomd"],
-        )
-        for name in tables:
-            if (
-                dst.GetLayerByName(name).GetFeatureCount()
-                != src.GetLayerByName(name).GetFeatureCount()
-            ):
+        for name, filters in sorted(tables.items()):
+            # A layer with no restriction requires the entire table for that map.
+            where = (
+                " OR ".join(f"({f})" for f in sorted(filters)) if all(filters) else None
+            )
+            dst = gdal.VectorTranslate(
+                str(target),
+                src,
+                format="GPKG",
+                layers=[name],
+                where=where,
+                accessMode="update" if target.exists() else None,
+                options=["-preserve_fid", "-nomd"],
+            )
+            layer = src.GetLayerByName(name)
+            if where:
+                layer.SetAttributeFilter(where)
+            if dst.GetLayerByName(name).GetFeatureCount() != layer.GetFeatureCount():
                 raise ValueError(f"Objecten ontbreken in {source.name}/{name}.")
-        dst = src = None
+            if where:
+                layer.SetAttributeFilter(None)
+            dst = None
+        src = None
 
 
 def package_project(project: Path, destination: Path) -> Path:
@@ -72,7 +89,7 @@ def package_project(project: Path, destination: Path) -> Path:
         pack.mkdir()
         (definition,) = [name for name in original.namelist() if name.endswith(".qgs")]
         xml = original.read(definition).decode("utf-8")
-        sources = defaultdict(set)
+        sources: dict[Path, dict[str, set[str]]] = defaultdict(dict)
         paths: dict[Path, str] = {}
         replacements = {}
         for layer in ElementTree.fromstring(xml).findall("./projectlayers/maplayer"):
@@ -100,7 +117,20 @@ def package_project(project: Path, destination: Path) -> Path:
                         db = gdal.OpenEx(str(source), gdal.OF_VECTOR)
                         value = db.GetLayer(int(value)).GetName()
                         db = None
-                sources[source].add(value)
+                restriction = ""
+                if value in {
+                    "hydroobject_secundair",
+                    "hydroobject_secundair_niet_verbonden",
+                }:
+                    restriction = next(
+                        (
+                            opt.removeprefix("subset=")
+                            for opt in options
+                            if opt.startswith("subset=")
+                        ),
+                        "",
+                    )
+                sources[source].setdefault(value, set()).add(restriction)
                 options = [opt for opt in options if opt != table_option]
                 options.insert(0, f"layername={value}")
             elif provider != "gdal" or source.suffix.lower() != ".tif":

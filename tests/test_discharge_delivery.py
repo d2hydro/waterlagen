@@ -99,3 +99,41 @@ def test_klantzip_verplaatst_bronnen_en_behoudt_feature_ids(tmp_path):
         assert frame.loc[41, "q"] == i
     with pytest.raises(FileExistsError):
         package_project(qgz, output)
+
+
+def test_klantzip_levert_alleen_geselecteerde_secundaire_waterlopen(tmp_path):
+    source = tmp_path / "watersysteem.gpkg"
+    name = "hydroobject_secundair"
+    frame = gpd.GeoDataFrame(
+        {
+            "fid": [21, 33, 54],
+            "waterbeheercode": ["38", "38", "9"],
+            "bronbestand": ["a", "b", "a"],
+        },
+        geometry=[Point(1, 1), Point(2, 1), Point(3, 1)],
+        crs="EPSG:28992",
+    )
+    frame.to_file(source, layer=name)
+    frame.to_file(source, layer="overig")
+    root = ET.Element("qgis")
+    layers = ET.SubElement(root, "projectlayers")
+    for filename in ("a", "b"):
+        layer = ET.SubElement(layers, "maplayer")
+        subset = f"""("waterbeheercode" IN ('38')) AND ("bronbestand" = '{filename}')"""
+        ET.SubElement(
+            layer, "datasource"
+        ).text = f"./watersysteem.gpkg|layername={name}|subset={subset}"
+        ET.SubElement(layer, "provider").text = "ogr"
+    project = tmp_path / "kaart.qgz"
+    with ZipFile(project, "w") as archive:
+        archive.writestr("kaart.qgs", ET.tostring(root, encoding="utf-8"))
+    package = package_project(project, tmp_path / "pakket.zip")
+    with ZipFile(package) as archive:
+        archive.extractall(tmp_path / "klant")
+    (packed,) = (tmp_path / "klant").rglob(source.name)
+    assert list(pyogrio.list_layers(packed)[:, 0]) == [name]
+    assert set(pyogrio.read_dataframe(packed, layer=name, fid_as_index=True).index) == {
+        21,
+        33,
+    }
+    assert len(pyogrio.read_dataframe(source, layer=name)) == 3
