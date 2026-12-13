@@ -2,9 +2,10 @@ import io
 import math
 import os
 import tempfile
-import time
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Literal
 
@@ -19,10 +20,13 @@ from rasterio.io import MemoryFile
 from rasterio.windows import Window
 from requests.models import Response
 from shapely.geometry import Polygon
+from shapely.geometry.base import BaseGeometry
 
 from waterlagen import datastore, settings
+from waterlagen._crs import same_crs
 from waterlagen._http import get as http_get
 from waterlagen.ahn import dekking
+from waterlagen.ahn._download_limits import MAX_DOWNLOAD_WORKERS, DownloadBatch
 from waterlagen.ahn.api_config import DEFAULT_HTTP_TIMEOUT, AHNService
 from waterlagen.logger import get_logger
 from waterlagen.raster import vrt as raster_vrt
@@ -33,6 +37,7 @@ gdal.UseExceptions()
 # Seconds to wait after the first failed attempt; later waits grow linearly.
 RETRY_DELAY_S = 2.0
 MAX_RETRY_DELAY_S = 30.0
+DEFAULT_ATTEMPTS = 10
 CM_NODATA = np.iinfo(np.int16).min
 _CONVERSION_ROWS = 1024
 
@@ -55,6 +60,20 @@ class _TileFailure:
     tile_index: str
     url: str
     reason: str
+
+
+@dataclass(frozen=True)
+class _TileDownload:
+    name: str
+    url: str
+    path: Path
+    expected_geometry: BaseGeometry | None
+
+
+@dataclass(frozen=True)
+class _TileResult:
+    retried: bool = False
+    failure: _TileFailure | None = None
 
 
 def _validate_retries(retries: int) -> None:
@@ -86,7 +105,9 @@ def _is_valid_ahn_tile(path: Path) -> bool:
     return True
 
 
-def _is_reusable_ahn_tile(path: Path) -> bool:
+def _is_reusable_ahn_tile(
+    path: Path, expected_geometry: BaseGeometry | None = None
+) -> bool:
     """Return whether an existing tile can be reused without decoding all cells.
 
     Tiles are only published after a complete validation, so reuse checks the
@@ -102,6 +123,8 @@ def _is_reusable_ahn_tile(path: Path) -> bool:
                 return False
             if src.crs is None or src.transform is None or not src.dtypes[0]:
                 return False
+            if expected_geometry is not None:
+                _check_kilometer_grid(src, expected_geometry)
             block_height, block_width = src.block_shapes[0]
             height = min(block_height, src.height)
             width = min(block_width, src.width)
@@ -114,6 +137,30 @@ def _is_reusable_ahn_tile(path: Path) -> bool:
         logger.debug("AHN TIFF cannot be reused %s: %s", path, exc)
         return False
     return True
+
+
+def _check_kilometer_grid(
+    raster: rasterio.DatasetReader, expected: BaseGeometry
+) -> None:
+    is_rd = same_crs(raster.crs, "EPSG:28992") or (
+        raster.crs is not None and raster.crs.to_epsg() == 7415
+    )
+    transform = raster.transform
+    if (
+        not is_rd
+        or raster.count != 1
+        or (transform.a, transform.b, transform.d, transform.e) != (0.5, 0, 0, -0.5)
+        or tuple(raster.bounds) != expected.bounds
+    ):
+        raise ValueError(
+            "AHN-tegel heeft onjuiste RD-kilometergrenzen of rasterindeling: "
+            f"{raster.name}"
+        )
+
+
+def _validate_kilometer(path: Path, expected: BaseGeometry) -> None:
+    with rasterio.open(path) as raster:
+        _check_kilometer_grid(raster, expected)
 
 
 def _temporary_tile_path(file_path: Path) -> Path:
@@ -323,14 +370,16 @@ def create_download_dir(
 
 
 def _download_with_retries(
-    url: str, file_path: Path, tile_index: str, retries: int, timeout: float
+    tile: _TileDownload, retries: int, timeout: float, batch: DownloadBatch
 ) -> tuple[int, Exception | None]:
     """Download, convert and validate one tile, replacing it only when valid.
 
     Return the number of attempts and the final error, if any.
     """
+    tile_index, url, file_path = tile.name, tile.url, tile.path
     last_error: Exception | None = None
     for attempt in range(1, retries + 1):
+        delay = min(RETRY_DELAY_S * attempt, MAX_RETRY_DELAY_S)
         temporary_path: Path | None = None
         logger.info(
             "Downloading AHN tile %s, attempt %s/%s, from %s to %s",
@@ -342,14 +391,17 @@ def _download_with_retries(
         )
         try:
             temporary_path = _temporary_tile_path(file_path)
-            response = http_get(url, timeout=timeout)
-            response.raise_for_status()
+            with batch.request_slot(url, retry_delay=delay):
+                response = http_get(url, timeout=timeout)
+                response.raise_for_status()
             data_bytes = _tif_bytes_from_response(response, tile_index=tile_index)
             _write_ahn_tile(temporary_path, data_bytes)
             if not _is_valid_ahn_tile(temporary_path):
                 raise ValueError(
                     f"Temporary AHN TIFF validation failed: {temporary_path}"
                 )
+            if tile.expected_geometry is not None:
+                _validate_kilometer(temporary_path, tile.expected_geometry)
             logger.info(
                 "Validated temporary AHN tile %s at %s", tile_index, temporary_path
             )
@@ -362,7 +414,7 @@ def _download_with_retries(
             if isinstance(exc, requests.exceptions.SSLError):
                 raise
             last_error = exc
-            if isinstance(exc, AHNHeightRangeError):
+            if isinstance(exc, (AHNHeightRangeError, InterruptedError)):
                 return attempt, exc
             if attempt < retries:
                 logger.warning(
@@ -395,8 +447,7 @@ def _download_with_retries(
                         cleanup_error,
                     )
         if attempt < retries:
-            # Give a busy server time to recover before the next attempt.
-            time.sleep(min(RETRY_DELAY_S * attempt, MAX_RETRY_DELAY_S))
+            batch.wait_before_retry(delay)
     return retries, last_error
 
 
@@ -424,6 +475,129 @@ def _published_ahn6_index(
     return dekking.tile_index(publication, locations, 6)
 
 
+def _download_tile(
+    tile: _TileDownload,
+    *,
+    missing_only: bool,
+    retries: int,
+    timeout: float,
+    batch: DownloadBatch,
+) -> _TileResult:
+    """Reuse a valid local tile or download its replacement."""
+    name, url, path = tile.name, tile.url, tile.path
+    invalid_existing_tile = False
+    if path.exists():
+        if _is_reusable_ahn_tile(path, tile.expected_geometry):
+            if missing_only:
+                logger.info("Reusing valid AHN tile %s from %s at %s", name, url, path)
+                return _TileResult()
+        else:
+            invalid_existing_tile = True
+            logger.warning(
+                "Existing AHN tile %s at %s is invalid or incomplete; "
+                "removing it before download from %s",
+                name,
+                path,
+                url,
+            )
+            try:
+                path.unlink()
+            except OSError as exc:
+                reason = f"could not remove invalid existing tile: {exc}"
+                logger.error(
+                    "Failed AHN tile %s from %s to %s: %s", name, url, path, reason
+                )
+                return _TileResult(failure=_TileFailure(name, url, reason))
+
+    attempt, error = _download_with_retries(tile, retries, timeout, batch)
+    if error is None and attempt:
+        return _TileResult(retried=invalid_existing_tile or attempt > 1)
+
+    reason = (
+        str(error) if error else f"no download attempts configured (retries={retries})"
+    )
+    logger.error(
+        "Failed AHN tile %s from %s to %s after %s attempts: %s",
+        name,
+        url,
+        path,
+        attempt,
+        reason,
+    )
+    return _TileResult(failure=_TileFailure(name, url, reason))
+
+
+def _download_index_tiles(
+    index: gpd.GeoDataFrame,
+    destination: Path,
+    url_field: str,
+    *,
+    kilometer: bool,
+    missing_only: bool,
+    retries: int = DEFAULT_ATTEMPTS,
+    timeout: float = DEFAULT_HTTP_TIMEOUT,
+) -> None:
+    """Fetch selected tiles and report all tiles that could not be completed."""
+    if index.empty:
+        return
+    expected = index.geometry if kilometer else [None] * len(index)
+    downloads = [
+        _TileDownload(str(name), url, destination / f"{name}.tif", geometry)
+        for name, url, geometry in zip(
+            index.index, index[url_field], expected, strict=True
+        )
+    ]
+
+    # TOP rasters are much larger than kilometer sheets. Duplicate target
+    # names also need serial execution to retain their index order.
+    workers = (
+        min(MAX_DOWNLOAD_WORKERS, len(downloads))
+        if kilometer and index.index.is_unique
+        else 1
+    )
+    batch = DownloadBatch(workers)
+    download = partial(
+        _download_tile,
+        missing_only=missing_only,
+        retries=retries,
+        timeout=timeout,
+        batch=batch,
+    )
+    if workers == 1:
+        results = [download(tile) for tile in downloads]
+    else:
+        pool = ThreadPoolExecutor(
+            max_workers=workers, thread_name_prefix="ahn-download"
+        )
+        try:
+            results = list(pool.map(download, downloads))
+        finally:
+            batch.stop()
+            pool.shutdown(cancel_futures=True)
+
+    failures = [result.failure for result in results if result.failure is not None]
+    valid_tiles = len(results) - len(failures)
+    retried_tiles = sum(result.retried for result in results)
+    if failures:
+        logger.error(
+            "AHN download failed: %s valid, %s retried, %s failed",
+            valid_tiles,
+            retried_tiles,
+            len(failures),
+        )
+        details = "; ".join(
+            f"{failure.tile_index} ({failure.url}): {failure.reason}"
+            for failure in failures
+        )
+        raise RuntimeError(f"AHN download failed for tiles: {details}")
+
+    logger.info(
+        "AHN download completed: %s valid, %s retried, 0 failed",
+        valid_tiles,
+        retried_tiles,
+    )
+
+
 def download_ahn(
     ahn_dir: Path | None = None,
     poly_mask: Polygon | None = None,
@@ -438,7 +612,7 @@ def download_ahn(
     *,
     tile_index: gpd.GeoDataFrame | None = None,
     tile_directory: Path | None = None,
-    retries: int = 10,
+    retries: int = DEFAULT_ATTEMPTS,
     timeout: float = DEFAULT_HTTP_TIMEOUT,
 ) -> Path:
     """Download AHN rasters with validated, atomic tile replacement.
@@ -448,6 +622,10 @@ def download_ahn(
     closed, reopened, and validated before it atomically replaces the final
     tile. A valid existing tile is reused with ``missing_only=True``. An
     invalid existing tile is removed and downloaded again.
+
+    The standard AHN6 DTM download uses up to four kilometer sheets at once.
+    On temporary server overload, requests to that server pause for at least
+    the requested ``Retry-After`` delay and resume with fewer parallel requests.
 
     Parameters
     ----------
@@ -498,10 +676,13 @@ def download_ahn(
     # init service
     ahn_service = AHNService(service=service)
     ahn_service._validate_inputs(cell_size=cell_size, ahn_version=ahn_version)
-    # get AHN tiles as gdf
+    # The bundled AHN6 publication provides exact kilometer sheet boundaries.
+    kilometer = (
+        tile_index is None and ahn_version == 6 and model == "dtm" and cell_size == "05"
+    )
     if tile_index is not None:
         tiles_gdf = tile_index.copy()
-    elif ahn_version == 6 and model == "dtm" and cell_size == "05":
+    elif kilometer:
         tiles_gdf = _published_ahn6_index(poly_mask, select_indices)
     else:
         tiles_gdf = get_tiles_features(
@@ -533,113 +714,16 @@ def download_ahn(
     if save_tiles_index:
         tiles_gdf.to_file(download_dir / f"{download_dir.name}.gpkg")
 
-    valid_tiles = 0
-    retried_tiles = 0
-    failed_tiles: list[_TileFailure] = []
-
-    # Iteratively download AHN tiles. Failures are collected so the caller gets
-    # every failed tile instead of an incomplete dataset without an exception.
-    with rasterio.Env():
-        for row in tiles_gdf.itertuples():
-            tile_index = row.Index
-            file_path = download_dir / f"{tile_index}.tif"
-            url = getattr(
-                row,
-                ahn_service.download_url_field(
-                    model=model,
-                    cell_size=cell_size,
-                    ahn_version=ahn_version,
-                ),
-            )
-            existing_tile_is_valid = False
-            invalid_existing_tile = False
-
-            if file_path.exists():
-                existing_tile_is_valid = _is_reusable_ahn_tile(file_path)
-                if existing_tile_is_valid and missing_only:
-                    logger.info(
-                        "Reusing valid AHN tile %s from %s at %s",
-                        tile_index,
-                        url,
-                        file_path,
-                    )
-                    valid_tiles += 1
-                    continue
-                if not existing_tile_is_valid:
-                    invalid_existing_tile = True
-                    logger.warning(
-                        "Existing AHN tile %s at %s is invalid or incomplete; "
-                        "removing it before download from %s",
-                        tile_index,
-                        file_path,
-                        url,
-                    )
-                    try:
-                        file_path.unlink()
-                    except OSError as exc:
-                        reason = f"could not remove invalid existing tile: {exc}"
-                        logger.error(
-                            "Failed AHN tile %s from %s to %s: %s",
-                            tile_index,
-                            url,
-                            file_path,
-                            reason,
-                        )
-                        failed_tiles.append(
-                            _TileFailure(
-                                tile_index=str(tile_index),
-                                url=str(url),
-                                reason=reason,
-                            )
-                        )
-                        continue
-
-            attempt, last_error = _download_with_retries(
-                url, file_path, str(tile_index), retries, timeout
-            )
-            if last_error is None and attempt:
-                valid_tiles += 1
-                if invalid_existing_tile or attempt > 1:
-                    retried_tiles += 1
-                continue
-
-            if last_error is None:
-                reason = f"no download attempts configured (retries={retries})"
-            else:
-                reason = str(last_error)
-            logger.error(
-                "Failed AHN tile %s from %s to %s after %s attempts: %s",
-                tile_index,
-                url,
-                file_path,
-                attempt,
-                reason,
-            )
-            failed_tiles.append(
-                _TileFailure(
-                    tile_index=str(tile_index),
-                    url=str(url),
-                    reason=reason,
-                )
-            )
-
-    if failed_tiles:
-        logger.error(
-            "AHN download failed: %s valid, %s retried, %s failed",
-            valid_tiles,
-            retried_tiles,
-            len(failed_tiles),
-        )
-        failures = "; ".join(
-            f"{failure.tile_index} ({failure.url}): {failure.reason}"
-            for failure in failed_tiles
-        )
-        raise RuntimeError(f"AHN download failed for tiles: {failures}")
-
-    logger.info(
-        "AHN download completed: %s valid, %s retried, 0 failed",
-        valid_tiles,
-        retried_tiles,
+    _download_index_tiles(
+        tiles_gdf,
+        download_dir,
+        ahn_service.download_url_field(
+            model=model, cell_size=cell_size, ahn_version=ahn_version
+        ),
+        kilometer=kilometer,
+        missing_only=missing_only,
+        retries=retries,
+        timeout=timeout,
     )
     if create_vrt:
         tiles = [download_dir / f"{name}.tif" for name in tiles_gdf.index]

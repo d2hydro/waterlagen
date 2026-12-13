@@ -1,8 +1,13 @@
 import io
 import logging
+import os
+import time
 import zipfile
+from collections import Counter
 from pathlib import Path
+from threading import Barrier, Event, Lock
 
+import geopandas as gpd
 import numpy as np
 import pandas as pd
 import pytest
@@ -10,9 +15,15 @@ import rasterio
 import requests
 from rasterio.io import MemoryFile
 from rasterio.transform import from_origin
+from shapely.geometry import box
 
 import waterlagen.ahn.download as ahn_download
+from waterlagen._downloads import overload_retry_delay
+from waterlagen._sources import SourcePreparation
+from waterlagen.ahn import productie
+from waterlagen.ahn._download_limits import DownloadBatch
 from waterlagen.ahn.api_config import AHNService
+from waterlagen.datastore import DataStore
 
 
 class FakeResponse:
@@ -55,11 +66,13 @@ class FakeAHNService:
 def _no_retry_wait(monkeypatch):
     """Record retry pauses instead of sleeping."""
     pauses: list[float] = []
-    monkeypatch.setattr(ahn_download.time, "sleep", pauses.append)
+    monkeypatch.setattr(
+        DownloadBatch, "wait_before_retry", lambda _, delay: pauses.append(delay)
+    )
     return pauses
 
 
-def _tiff_bytes(*, value: float = 1.25) -> bytes:
+def _tiff_bytes(*, value: float = 1.25, resolution: float = 1.0) -> bytes:
     data = np.full((32, 32), value, dtype=np.float32)
     profile = {
         "driver": "GTiff",
@@ -68,7 +81,7 @@ def _tiff_bytes(*, value: float = 1.25) -> bytes:
         "count": 1,
         "dtype": data.dtype,
         "crs": "EPSG:28992",
-        "transform": from_origin(0, 32, 1, 1),
+        "transform": from_origin(0, 32 * resolution, resolution, resolution),
         "nodata": -9999.0,
     }
     with MemoryFile() as memory_file:
@@ -227,6 +240,156 @@ def test_http_timeout_retries_and_uses_configured_limit(monkeypatch, tmp_path):
     assert timeouts == [12.5, 12.5]
     assert ahn_download._is_valid_ahn_tile(_tile_path(tmp_path))
     assert _temporary_tiles(_tile_path(tmp_path)) == []
+
+
+@pytest.mark.parametrize("production", [False, True])
+def test_kilometer_downloads_share_cooldown_and_reduce_concurrency(
+    monkeypatch, tmp_path, production
+):
+    names = [f"tile_{i}" for i in range(8)]
+    tiles = gpd.GeoDataFrame(
+        _tiles(*names), geometry=[box(0, 0, 16, 16)] * len(names), crs=28992
+    )
+    _configure_download(monkeypatch, tiles)
+    monkeypatch.setattr(ahn_download, "_published_ahn6_index", lambda *_: tiles)
+    monkeypatch.setattr(os, "cpu_count", lambda: 128)
+    if hasattr(os, "process_cpu_count"):
+        monkeypatch.setattr(os, "process_cpu_count", lambda: 128)
+    monkeypatch.setattr(ahn_download, "RETRY_DELAY_S", 0.05)
+
+    calls = Counter()
+    guard = Lock()
+    first_wave = Barrier(4)
+    first_retries = Barrier(2)
+    first_overload = Event()
+    second_overload = Event()
+    active = Counter()
+    peak = Counter()
+    starts = []
+    cooldowns = []
+    payload = _tiff_bytes(resolution=0.5)
+
+    back_off = DownloadBatch._back_off
+
+    def record_cooldown(self, host, delay):
+        back_off(self, host, delay)
+        cooldowns.append(self._server_ready_at[host])
+        (first_overload if len(cooldowns) == 1 else second_overload).set()
+
+    def get(url, *, timeout):
+        name = Path(url).stem
+        with guard:
+            calls[name] += 1
+            number = len(starts) + 1
+            phase = "before" if number <= 4 else "after"
+            starts.append(time.monotonic())
+            active[phase] += 1
+            peak[phase] = max(peak[phase], active[phase])
+        try:
+            if phase == "before":
+                first_wave.wait(timeout=10)
+                if name in {"tile_0", "tile_1"}:
+                    if name == "tile_1":
+                        assert first_overload.wait(timeout=10)
+                    response = requests.Response()
+                    response.status_code = 429 if name == "tile_0" else 503
+                    response.headers["Retry-After"] = "1" if name == "tile_0" else "2"
+                    response.url = url
+                    return response
+                assert second_overload.wait(timeout=10)
+            else:
+                if number in {5, 6}:
+                    first_retries.wait(timeout=10)
+                # Keep requests concurrent long enough to measure the reduced limit.
+                time.sleep(0.03)
+            return FakeResponse(payload, url=url)
+        finally:
+            with guard:
+                active[phase] -= 1
+
+    monkeypatch.setattr(DownloadBatch, "_back_off", record_cooldown)
+    monkeypatch.setattr(ahn_download, "http_get", get)
+    if production:
+        store = DataStore(_env_file=(), data_dir=tmp_path)
+        tiles["dtm_05"] = tiles["download_url"]
+        result = store.ahn_tiles(6)
+        prepared = productie._prepare_tiles(
+            store, SourcePreparation(), 6, tiles, kilometer=True
+        )
+        assert prepared == [result / f"{name}.tif" for name in names]
+    else:
+        result = ahn_download.download_ahn(
+            tile_directory=tmp_path,
+            ahn_version=6,
+            service="ahn_nl",
+            create_vrt=False,
+            retries=2,
+        )
+
+    assert peak["before"] == 4
+    assert peak["after"] == 2
+    assert cooldowns[1] > cooldowns[0]
+    assert min(starts[4:]) >= cooldowns[1]
+    assert calls == {name: 2 if name in {"tile_0", "tile_1"} else 1 for name in names}
+    assert {path.stem for path in result.glob("*.tif")} == set(names)
+
+
+@pytest.mark.parametrize(
+    ("header", "expected_delay"),
+    [
+        ("12", 12),
+        ("Thu, 01 Jan 1970 00:00:00 GMT", 2),
+        ("invalid", 2),
+    ],
+)
+def test_overload_delay_respects_retry_after_or_falls_back(header, expected_delay):
+    response = requests.Response()
+    response.status_code = 429
+    response.headers["Retry-After"] = header
+    error = requests.HTTPError(response=response)
+    assert overload_retry_delay(error, fallback=2) == expected_delay
+
+
+def test_future_http_date_delays_overload_retry():
+    response = requests.Response()
+    response.status_code = 503
+    response.headers["Retry-After"] = "Sat, 31 Dec 2090 00:00:00 GMT"
+    assert overload_retry_delay(requests.HTTPError(response=response), fallback=2) > 60
+
+
+def test_exhausted_http_retries_keep_validated_tiles_for_the_next_download(
+    monkeypatch, tmp_path
+):
+    _configure_download(monkeypatch, _tiles("tile_1", "tile_2"))
+    monkeypatch.setattr(ahn_download, "RETRY_DELAY_S", 0.01)
+    calls = []
+    payload = _tiff_bytes()
+
+    def get(url, *, timeout):
+        name = Path(url).stem
+        calls.append(name)
+        if name == "tile_2":
+            response = requests.Response()
+            response.status_code = 503
+            response.url = url
+            return response
+        return FakeResponse(payload, url=url)
+
+    monkeypatch.setattr(ahn_download, "http_get", get)
+    options = dict(tile_directory=tmp_path, create_vrt=False, retries=2)
+    with pytest.raises(RuntimeError, match="tile_2.*503"):
+        ahn_download.download_ahn(**options)
+    assert calls == ["tile_1", "tile_2", "tile_2"]
+    assert {path.name for path in tmp_path.iterdir()} == {"tile_1.tif"}
+
+    def recover(url, *, timeout):
+        calls.append(Path(url).stem)
+        return FakeResponse(payload, url=url)
+
+    monkeypatch.setattr(ahn_download, "http_get", recover)
+    ahn_download.download_ahn(**options)
+    assert calls == ["tile_1", "tile_2", "tile_2", "tile_2"]
+    assert {path.name for path in tmp_path.iterdir()} == {"tile_1.tif", "tile_2.tif"}
 
 
 def test_tile_index_request_uses_configured_timeout(monkeypatch):

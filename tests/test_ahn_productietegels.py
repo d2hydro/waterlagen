@@ -1,6 +1,7 @@
 """Controleer de publicatiekeuze en de opslag van AHN-tegels."""
 
 from importlib import import_module
+from pathlib import Path
 from unittest.mock import patch
 
 import geopandas as gpd
@@ -11,7 +12,8 @@ import requests
 from rasterio.transform import from_origin
 from shapely.geometry import box
 
-from waterlagen._sources import SourcePreparation
+from waterlagen._cli import production_parser
+from waterlagen._sources import SourcePreparation, source_options
 from waterlagen.ahn import dekking, productie, storage
 from waterlagen.datastore import DataStore
 
@@ -159,6 +161,93 @@ def test_offline_shared_source_reuses_local_tile(tmp_path, monkeypatch, tile):
         prepare_version_paths(store, area, SourcePreparation(offline=True), 4)
 
 
+def test_refresh_sources_replaces_a_valid_kilometer_tile_once(
+    tmp_path, monkeypatch, tile
+):
+    store = DataStore(_env_file=(), data_dir=tmp_path)
+    bounds = (12000, 377000, 12016, 377016)
+    url = "https://example.invalid/M_01.tif"
+    selected = gpd.GeoDataFrame(
+        {"dtm_05": [url]}, geometry=[box(*bounds)], index=["M_01"], crs=28992
+    )
+    cached = store.ahn_tiles(6) / "M_01.tif"
+    cached.parent.mkdir(parents=True)
+    cached.write_bytes(tile.read_bytes())
+    with rasterio.open(tile, "r+") as data:
+        data.write(np.full((32, 32), 2, dtype=np.float32), 1)
+
+    parser = production_parser("AHN-bronproef")
+
+    def prepare(*flags):
+        opts = parser.parse_args(flags)
+        return source_options(
+            None,
+            refresh_sources=opts.refresh_sources,
+            offline=opts.offline,
+            resume=opts.resume,
+            overwrite=opts.overwrite,
+        )
+
+    serve_tile(monkeypatch, url, tile)
+    download = import_module("waterlagen.ahn.download")
+    with patch.object(download, "http_get", wraps=download.http_get) as get:
+        assert productie._prepare_tiles(
+            store, prepare("--offline"), 6, selected, kilometer=True
+        ) == [cached]
+        get.assert_not_called()
+        refresh = prepare("--refresh-sources")
+        for _ in range(2):
+            assert productie._prepare_tiles(
+                store, refresh, 6, selected, kilometer=True
+            ) == [cached]
+        assert get.call_count == 1
+        assert get.call_args.args == (url,)
+
+    with rasterio.open(cached) as refreshed:
+        assert refreshed.read(1)[0, 0] * refreshed.scales[0] == 2
+
+
+def test_wrong_kilometer_bounds_cannot_replace_or_reuse_a_cached_tile(
+    tmp_path, monkeypatch, tile
+):
+    store = DataStore(
+        _env_file=(), data_dir=tmp_path, ahn_download_dir=tmp_path / "local"
+    )
+    bounds = (12000, 377000, 12016, 377016)
+    url = "https://example.invalid/M_01.tif"
+    selected = gpd.GeoDataFrame(
+        {"dtm_05": [url]}, geometry=[box(*bounds)], index=["M_01"], crs=28992
+    )
+    cached = store.ahn_tiles(6) / "M_01.tif"
+    cached.parent.mkdir(parents=True)
+    correct = tile.read_bytes()
+    cached.write_bytes(correct)
+    with rasterio.open(tile, "r+") as wrong:
+        wrong.transform = from_origin(12016, 377016, 0.5, 0.5)
+
+    serve_tile(monkeypatch, url, tile)
+    download = import_module("waterlagen.ahn.download")
+    monkeypatch.setattr(download, "RETRY_DELAY_S", 0)
+    with pytest.raises(RuntimeError, match="onjuiste RD-kilometergrenzen"):
+        productie._prepare_tiles(
+            store, SourcePreparation(refresh=True), 6, selected, kilometer=True
+        )
+    assert cached.read_bytes() == correct
+    assert list(cached.parent.iterdir()) == [cached]
+
+    cached.write_bytes(tile.read_bytes())
+    local = store.ahn_download_directory / "AHN6/M_01.tif"
+    local.parent.mkdir(parents=True)
+    local.write_bytes(correct)
+    offline = SourcePreparation(offline=True)
+    assert productie._prepare_tiles(store, offline, 6, selected, kilometer=True) == [
+        local
+    ]
+    local.unlink()
+    with pytest.raises(ValueError, match="offline.*onjuiste RD-kilometergrenzen"):
+        productie._prepare_tiles(store, offline, 6, selected, kilometer=True)
+
+
 def test_readonly_inferred_ahn_source_uses_the_default_download_map(
     tmp_path, monkeypatch, tile
 ):
@@ -190,8 +279,6 @@ def test_readonly_shared_root_uses_local_download_if_generation_folder_is_absent
     url = "https://example.invalid/M_01.tif"
     area = select_tile(monkeypatch, "url", url)
     serve_tile(monkeypatch, url, tile)
-    from pathlib import Path
-
     mkdir = Path.mkdir
 
     def readonly(path, *args, **kwargs):

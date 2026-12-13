@@ -5,8 +5,6 @@ import time
 from collections import Counter
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
-from datetime import UTC, datetime
-from email.utils import parsedate_to_datetime
 from pathlib import Path
 from random import Random
 from threading import Event, Thread
@@ -18,15 +16,16 @@ import rasterio
 import requests
 from shapely.geometry import box
 
-from waterlagen._downloads import stream_download_to_temp
+from waterlagen._downloads import overload_retry_delay, stream_download_to_temp
 from waterlagen.ahn import dekking
 from waterlagen.ahn.download import (
     CM_NODATA,
     _is_reusable_ahn_tile,
     _temporary_tile_path,
+    _validate_kilometer,
     _write_ahn_tile,
 )
-from waterlagen.ahn.productie import _encoding, _validate_kilometer
+from waterlagen.ahn.productie import _encoding
 from waterlagen.datastore import DataStore
 
 LOG = logging.getLogger(__name__)
@@ -215,29 +214,6 @@ def _download_phase(
     return result, errors
 
 
-def _overload_wait(error: Exception) -> float | None:
-    if isinstance(
-        error, (requests.Timeout, requests.ConnectionError)
-    ) and not isinstance(error, requests.exceptions.SSLError):
-        return 30
-    if not isinstance(error, requests.HTTPError) or error.response is None:
-        return None
-    if error.response.status_code not in {429, 500, 502, 503, 504}:
-        return None
-    retry_after = error.response.headers.get("Retry-After", "").strip()
-    if retry_after.isdecimal():
-        return max(30, int(retry_after))
-    if retry_after:
-        try:
-            delay = (
-                parsedate_to_datetime(retry_after) - datetime.now(UTC)
-            ).total_seconds()
-            return max(30, delay)
-        except (ValueError, TypeError, OverflowError):
-            pass
-    return 30
-
-
 def _balanced_groups(sheets: list[Sheet], levels: tuple[int, ...]) -> list[list[Sheet]]:
     """Assign equal, seeded samples from each generation without replacement."""
     by_generation = [
@@ -306,7 +282,7 @@ def _recover(
     workers: int,
     errors: list[Exception],
 ) -> tuple[int, list[DownloadPhase], None, bool]:
-    delays = [_overload_wait(error) for error in errors]
+    delays = [overload_retry_delay(error, fallback=30) for error in errors]
     longer = [delay for delay in delays if delay is not None and delay > 120]
     if longer:
         LOG.error(

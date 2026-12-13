@@ -5,7 +5,6 @@ a published tile, older generations only fill the remaining area. Within a
 chosen tile, older generations are never used, also not beneath NoData.
 """
 
-from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from hashlib import sha256
 from math import isclose, isnan
@@ -26,12 +25,14 @@ from waterlagen._geopackage import write_geopackage_layer_atomically
 from waterlagen._geopandas import read_file
 from waterlagen._production import ProductionRun
 from waterlagen._sources import SourcePreparation, prepare_cached
-from waterlagen.ahn import AHNService, dekking, download_ahn, get_tiles_features
+from waterlagen.ahn import AHNService, dekking, get_tiles_features
 from waterlagen.ahn.dekking import AHNVersion as AHNVersion
 from waterlagen.ahn.download import (
     CM_NODATA,
+    _download_index_tiles,
     _is_reusable_ahn_tile,
     _temporary_tile_path,
+    _validate_kilometer,
     array_float_m_to_cm_int,
 )
 from waterlagen.ahn.provenance import AHNPublicationSelection, AHNSelection, AHNSheet
@@ -57,14 +58,6 @@ def _overlapping(index: gpd.GeoDataFrame, geometry: BaseGeometry) -> gpd.GeoData
     candidates = index.loc[index.intersects(geometry)]
     overlap = candidates.geometry.intersection(geometry).area
     return candidates.loc[overlap > MIN_OVERLAP_M2].copy()
-
-
-def _version_cache(store: DataStore, version: AHNVersion) -> Path:
-    """Return the metadata cache for one generation."""
-    cache = store.ahn_cache()
-    if version != 4:
-        cache = cache / f"ahn{version}"
-    return cache
 
 
 def _pdok_tiles(
@@ -122,16 +115,34 @@ def _select_latest(
 
 
 def _find_local_tile(
-    store: DataStore, directory: Path, version: AHNVersion, name: str
+    store: DataStore,
+    directory: Path,
+    version: AHNVersion,
+    name: str,
+    expected: BaseGeometry | None,
+    *,
+    offline: bool,
 ) -> Path | None:
     """Return a reusable tile from the source folder or the local download folder."""
     candidates = (
         directory / f"{name}.tif",
         store.ahn_download_directory / f"AHN{version}" / f"{name}.tif",
     )
+    wrong_grid: ValueError | None = None
     for path in candidates:
-        if _is_reusable_ahn_tile(path):
-            return path
+        if not _is_reusable_ahn_tile(path):
+            continue
+        if expected is not None:
+            try:
+                _validate_kilometer(path, expected)
+            except ValueError as error:
+                wrong_grid = error
+                continue
+        return path
+    if offline and wrong_grid is not None:
+        raise ValueError(
+            f"Ongeldige AHN-tegel in offline modus. {wrong_grid}"
+        ) from wrong_grid
     return None
 
 
@@ -155,8 +166,11 @@ def _prepare_tiles(
 
     paths: dict[str, Path] = {}
     pending = []
-    for name in selected.index:
-        found = _find_local_tile(store, directory, version, name)
+    expected = selected.geometry if kilometer else [None] * len(selected)
+    for name, geometry in zip(selected.index, expected, strict=True):
+        found = _find_local_tile(
+            store, directory, version, name, geometry, offline=preparation.offline
+        )
         paths[name] = found or directory / f"{name}.tif"
         refresh = (
             preparation.refresh and paths[name].resolve() not in preparation.prepared
@@ -172,13 +186,15 @@ def _prepare_tiles(
         destination = _download_directory(store, directory, version, custom, pending)
         for name in pending:
             paths[name] = destination / f"{name}.tif"
-        _download_tiles(
-            store,
-            version,
+        service = AHNService(
+            service="ahn_pdok" if version == 4 and not kilometer else "ahn_nl"
+        )
+        _download_index_tiles(
             selected.loc[pending],
             destination,
-            preparation,
+            service.download_url_field(ahn_version=version),
             kilometer=kilometer,
+            missing_only=not preparation.refresh,
         )
     preparation.prepared.update(path.resolve() for path in paths.values())
     return list(paths.values())
@@ -207,37 +223,6 @@ def _download_directory(
     if not directory.is_dir():
         directory = reachable_source(directory, version)
     return download_target(store, directory, version, len(pending))
-
-
-def _download_tiles(
-    store: DataStore,
-    version: AHNVersion,
-    tiles: gpd.GeoDataFrame,
-    destination: Path,
-    preparation: SourcePreparation,
-    *,
-    kilometer: bool,
-) -> None:
-    """Download tiles; AHN6 sheets are small and fetched in parallel."""
-
-    def download_batch(names: list[str]) -> None:
-        download_ahn(
-            ahn_dir=_version_cache(store, version),
-            ahn_version=version,
-            service="ahn_pdok" if version == 4 and not kilometer else "ahn_nl",
-            tile_index=tiles.loc[names],
-            tile_directory=destination,
-            missing_only=not preparation.refresh,
-            create_vrt=False,
-        )
-
-    names = list(tiles.index)
-    if kilometer and len(names) > 1:
-        with ThreadPoolExecutor(max_workers=8) as pool:
-            batches = [names[start::8] for start in range(min(8, len(names)))]
-            list(pool.map(download_batch, batches))
-    else:
-        download_batch(names)
 
 
 def _prepare_version(
@@ -277,9 +262,7 @@ def _prepare_published_sheets(
         store, preparation, version, tiles, kilometer=publication.product.kilometer
     )
     sheets = []
-    for location, path, expected in zip(locations, paths, tiles.geometry, strict=True):
-        if publication.product.kilometer:
-            _validate_kilometer(path, expected)
+    for location, path in zip(locations, paths, strict=True):
         name = publication.by_location[location]
         sheets.append(
             AHNSheet.from_file(
@@ -563,25 +546,6 @@ def _mosaic(target: Path, sources: dict[Path, AHNVersion]) -> None:
         temporary.replace(target.with_name("ahn_versie.vrt"))
     finally:
         temporary.unlink(missing_ok=True)
-
-
-def _validate_kilometer(path: Path, expected: BaseGeometry) -> None:
-    with rasterio.open(path) as raster:
-        is_rd = same_crs(raster.crs, "EPSG:28992") or (
-            raster.crs is not None and raster.crs.to_epsg() == 7415
-        )
-        if (
-            not is_rd
-            or raster.count != 1
-            or raster.transform.a != 0.5
-            or raster.transform.e != -0.5
-            or raster.transform.b
-            or raster.transform.d
-            or tuple(raster.bounds) != expected.bounds
-        ):
-            raise ValueError(
-                f"AHN-tegel heeft onjuiste RD-kilometergrenzen of rasterindeling: {path}"
-            )
 
 
 def prepare_ahn_selection(
