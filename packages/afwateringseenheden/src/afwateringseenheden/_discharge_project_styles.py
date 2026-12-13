@@ -11,7 +11,6 @@ from qgis.core import (
     QgsMarkerSymbol,
     QgsPalLayerSettings,
     QgsProperty,
-    QgsPropertyCollection,
     QgsRendererCategory,
     QgsRuleBasedRenderer,
     QgsSimpleLineCallout,
@@ -142,23 +141,24 @@ def style_discharge(layer: QgsVectorLayer) -> None:
 
 
 def style_flow_direction(layer: QgsVectorLayer) -> None:
-    """Show positive-flow arrows at a density that follows the map scale."""
+    """Show network direction for all discharge classes at readable map scales."""
     _discharge_fields(layer)
     arrow = QgsMarkerLineSymbolLayer(True)
     arrow.setPlacements(Qgis.MarkerLinePlacement.CentralPoint)
     symbol = marker("filled_arrowhead", "#15375c", 2.5, outline_width="0.18")
     symbol.setDataDefinedSize(
         QgsProperty.fromExpression(
-            "scale_linear(clamp(25000,@map_scale,250000),25000,250000,2.7,1.9)"
+            "scale_linear(clamp(25000,@map_scale,250000),25000,250000,2.4,1.7)"
         )
     )
     arrow.setSubSymbol(symbol)
     renderer = QgsRuleBasedRenderer(QgsLineSymbol([arrow]))
     rule = renderer.rootRule().children()[0]
-    rule.setLabel("Richting bij bekende positieve afvoer")
+    rule.setLabel("Richting van de waterloop")
     rule.setFilterExpression(
-        '"q_m3s" > 0 AND length($geometry) >= min(300,@map_scale * 0.003) '
-        'AND (@map_scale <= 100000 OR "q_m3s" >= 1)'
+        "length($geometry) >= min(300,@map_scale * 0.003) AND "
+        '(@map_scale <= 100000 OR coalesce("q_m3s", 0) >= 1 '
+        'OR (coalesce("q_m3s", 0) = 0 AND length($geometry) >= @map_scale * 0.006))'
     )
     layer.setRenderer(renderer)
 
@@ -175,6 +175,22 @@ def marker(shape, color, size, *, outline_width="0.55"):
     )
 
 
+def style_group_label(settings):
+    """Keep group and connection names readable over waterways and aerial imagery."""
+    text_format = settings.format()
+    font = text_format.font()
+    font.setBold(True)
+    text_format.setFont(font)
+    text_format.setColor(QColor("#162a23"))
+    halo = text_format.buffer()
+    halo.setEnabled(True)
+    halo.setColor(QColor("white"))
+    halo.setSize(0.65)
+    halo.setOpacity(0.9)
+    text_format.setBuffer(halo)
+    settings.setFormat(text_format)
+
+
 def style_feature_details(
     layer,
     label,
@@ -183,6 +199,7 @@ def style_feature_details(
     through_scale=26000,
     important=False,
     separate_directions=False,
+    symbol_clearance=False,
 ):
     """Show detail labels and a map tip containing the source finding."""
     settings = QgsPalLayerSettings()
@@ -191,18 +208,20 @@ def style_feature_details(
     if important:
         settings.priority = 10
         settings.displayAll = True
+    if symbol_clearance or separate_directions:
+        settings.placement = Qgis.LabelPlacement.OrderedPositionsAroundPoint
+        settings.offsetType = Qgis.LabelOffsetType.FromSymbolBounds
+        settings.dist = 1.2
     if separate_directions:
-        settings.placement = Qgis.LabelPlacement.OverPoint
-        properties = QgsPropertyCollection()
-        properties.setProperty(
-            QgsPalLayerSettings.OffsetQuad,
-            QgsProperty.fromExpression("""if("richting" = 'In', 2, 0)"""),
+        pos = Qgis.LabelPredefinedPointPosition
+        right = [pos.MiddleRight, pos.TopRight, pos.BottomRight]
+        left = [pos.MiddleLeft, pos.TopLeft, pos.BottomLeft]
+        point = settings.pointSettings()
+        point.setPredefinedPositionOrder(
+            right + left if separate_directions == "In" else left + right
         )
-        properties.setProperty(
-            QgsPalLayerSettings.OffsetXY,
-            QgsProperty.fromExpression("""if("richting" = 'In', '4,1', '-4,1')"""),
-        )
-        settings.setDataDefinedProperties(properties)
+        settings.setPointSettings(point)
+        settings.displayAll = False
         callout = QgsSimpleLineCallout()
         callout.setEnabled(True)
         settings.setCallout(callout)
@@ -219,6 +238,9 @@ def style_feature_details(
     buffer.setColor(QColor("white"))
     font.setBuffer(buffer)
     settings.setFormat(font)
+    if separate_directions:
+        style_group_label(settings)
+        settings.zIndex = 95
     layer.setLabeling(QgsVectorLayerSimpleLabeling(settings))
     layer.setLabelsEnabled(True)
     layer.setDisplayExpression(label)

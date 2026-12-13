@@ -251,6 +251,19 @@ def _shortest_route_choices(
     return choices
 
 
+def _returns_to_split(source, side, physical, protected):
+    """Toets of de zijtak ongestuurd naar dezelfde splitsing terugloopt."""
+    if source in protected:
+        return False
+    seen = set()
+    while side != source:
+        if side in protected or side in seen or len(physical[side]) != 1:
+            return False
+        seen.add(side)
+        side = next(iter(physical[side]))
+    return True
+
+
 def prefer_main_routes(
     network: DrainageNetwork,
     graph: dict[int, set[int]],
@@ -388,13 +401,18 @@ def prefer_main_routes(
                     koppelstatus="te beoordelen",
                     reden="De lus heeft meer dan één aannemelijke doorgaande uitgang.",
                 )
-        elif prefer_shortest and members.isdisjoint(shortest_protected):
+        elif prefer_shortest:
             choices = _shortest_route_choices(members, physical, incoming, segments)
             by_passage = {
                 (check["splitsing_segment_id"], check["retour_segment_id"]): check
                 for check in checks
             }
+            regulated = not members.isdisjoint(shortest_protected)
             for source, main, side in choices:
+                if regulated and not _returns_to_split(
+                    source, side, physical, shortest_protected
+                ):
+                    continue
                 closed.add((source, side))
                 check = by_passage.get((source, side))
                 if check is None:
@@ -413,7 +431,11 @@ def prefer_main_routes(
                 check.update(
                     koppelstatus="toegepast",
                     bron="segmentlengtes in basisrun",
-                    reden="Afvoer volgt de kortste open route naar de enige lusuitgang.",
+                    reden=(
+                        "De ongeregelde zijtak komt terug op dezelfde splitsing; de geregelde lusroute blijft open."
+                        if regulated
+                        else "Afvoer volgt de kortste open route naar de enige lusuitgang."
+                    ),
                 )
         findings.extend(checks)
     return closed, findings

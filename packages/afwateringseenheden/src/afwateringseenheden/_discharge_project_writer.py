@@ -9,6 +9,8 @@ from qgis.core import (
     Qgis,
     QgsApplication,
     QgsBookmark,
+    QgsCategorizedSymbolRenderer,
+    QgsRendererCategory,
     QgsEditorWidgetSetup,
     QgsExpression,
     QgsFieldConstraints,
@@ -17,6 +19,8 @@ from qgis.core import (
     QgsLineSymbol,
     QgsMapThemeCollection,
     QgsProject,
+    QgsProperty,
+    QgsSymbolLayer,
     QgsRasterLayer,
     QgsRectangle,
     QgsReferencedRectangle,
@@ -285,8 +289,15 @@ def _scenario_tree(
                 checked=role != "opgaven",
                 scenario=code,
             )
-        for group_id, name, center, incoming, outgoing, scheme in calculated_groups:
-            division = supply_group.addGroup(name)
+        for index_group, (
+            group_id,
+            name,
+            center,
+            incoming,
+            outgoing,
+            scheme,
+        ) in enumerate(calculated_groups):
+            division = supply_group.insertGroup(index_group, name)
             division.setCustomProperty("waterlagen/rol", f"groep/{group_id}")
             division.setExpanded(False)
             if center is not None:
@@ -385,7 +396,7 @@ def _add_input(project, distribution, scenarios, class_source, known_functions):
     if distribution is None:
         return
     root = project.layerTreeRoot()
-    group = root.addGroup("05 Invoer voor volgende berekening")
+    group = root.addGroup("05 Invoer voor waterverdeling")
     group.setExpanded(False)
     names = [
         (row["scenario"], row["scenario"])
@@ -402,7 +413,7 @@ def _add_input(project, distribution, scenarios, class_source, known_functions):
         ),
         (
             "inlaten_doorlaten",
-            "Inlaten en doorlaten",
+            "Inlaten, doorlaten en uitlaten",
             {
                 "code": "Kunstwerkcode",
                 "kunstwerktype": "Type kunstwerk",
@@ -535,6 +546,102 @@ def _add_input(project, distribution, scenarios, class_source, known_functions):
         root.removeChildNode(group)
 
 
+def _secondary_waterways(project, attached, base, params):
+    authorities = [
+        c.strip()
+        for c in str(params.get("waterbeheercode") or "").split(",")
+        if c.strip()
+    ]
+    states = (
+        ("hydroobject_secundair", "Verbonden", "solid"),
+        ("hydroobject_secundair_niet_verbonden", "Niet verbonden", "dot"),
+    )
+    features = []
+    categories = []
+    for table, state, stroke in states:
+        source = load(base / "watersysteem.gpkg", table)
+        if source is None or not source.isValid():
+            continue
+        if authorities:
+            codes = ", ".join(QgsExpression.quotedString(c) for c in authorities)
+            if "waterbeheercode" not in source.fields().names():
+                continue
+            if not source.setSubsetString(f'"waterbeheercode" IN ({codes})'):
+                raise ValueError(f"Kan de waterbeheerder voor {table} niet selecteren.")
+        before = len(features)
+        for row, geometry in records(source):
+            if geometry.isEmpty():
+                continue
+            geometry.convertToMultiType()
+            row["verbinding"] = state
+            features.append((row, geometry))
+        if before < len(features):
+            crs = source.crs()
+            pen = QgsLineSymbol.createSimple(
+                {"line_color": "#257b89", "line_width": "0.50", "line_style": stroke}
+            )
+            categories.append(QgsRendererCategory(state, pen, state))
+    if not features:
+        return None
+    layer = write_layer(
+        project,
+        attached,
+        "secundaire_waterlopen",
+        "Secundaire waterlopen",
+        crs,
+        features,
+        Qgis.WkbType.MultiLineString,
+        (
+            "code",
+            "naam",
+            "nen3610id",
+            "bron_id",
+            "waterbeheercode",
+            "verbinding",
+            "bronbestand",
+        ),
+    )
+    layer.setRenderer(QgsCategorizedSymbolRenderer("verbinding", categories))
+    layer.setDisplayExpression("""coalesce("naam", "code", "bron_id")""")
+    return layer
+
+
+def _group_waterways(project, system, run, primary, secondary):
+    group = system.addGroup("Waterlopen")
+    inputs = run.get("inputs", {})
+    source_names = {}
+    for key, title in (
+        ("hydamo", "GKW HyDAMO"),
+        ("rijkswateren", "Rijkswateren"),
+        ("eigen_hydamo", "Eigen HyDAMO"),
+    ):
+        path = (inputs.get(key) or {}).get("path")
+        if path:
+            source_names[Path(path)] = title
+    for layer, role in ((primary, "waterlopen"), (secondary, "secundaire-waterlopen")):
+        if layer is None:
+            continue
+        index = layer.fields().indexFromName("bronbestand")
+        sources = layer.uniqueValues(index) if index >= 0 else set()
+        for source in sorted(sources or [None], key=str):
+            title = "Bron onbekend"
+            if source:
+                path = Path(str(source))
+                title = source_names.get(path, path.name)
+            branch = group.findGroup(title) or group.addGroup(title)
+            item = layer
+            if len(sources) > 1:
+                item = layer.clone()
+                item.setName(layer.name())
+                condition = QgsExpression.createFieldEqualityExpression(
+                    "bronbestand", source
+                )
+                if not item.setSubsetString(condition):
+                    raise ValueError(f"Kan waterlopen uit {title} niet selecteren.")
+            add_layer(project, branch, item, role, checked=layer is primary)
+    group.setItemVisibilityChecked(False)
+
+
 def _base(project, attached, base, closed, excluded):
     root = project.layerTreeRoot()
     system = root.addGroup("02 Watersysteem")
@@ -542,19 +649,30 @@ def _base(project, attached, base, closed, excluded):
     ways = load(base / "watersysteem.gpkg", "hydroobject_segment", "Waterlopen")
     structures = None
     if ways is not None:
+        category = ways.fields().indexFromName("brandcategorie")
+        if category >= 0 and ways.uniqueValues(category) == {"primair"}:
+            ways.setName("Primaire waterlopen")
         ways.setReadOnly(True)
         ways.setLabelsEnabled(False)
         ways.setRenderer(
             QgsSingleSymbolRenderer(
                 QgsLineSymbol.createSimple(
-                    {"line_color": "#91aeba", "line_width": "0.19"}
+                    {"line_color": "#176678", "line_width": "1.15"}
                 )
             )
         )
         structures = _structure_layer(project, attached, base, ways, closed, excluded)
         if structures is not None:
-            add_layer(project, system, structures, "kunstwerken")
-        add_layer(project, system, ways, "waterlopen")
+            add_layer(project, system, structures, "kunstwerken", checked=False)
+    run_file = base / "run.json"
+    run = (
+        json.loads(run_file.read_text(encoding="utf-8-sig"))
+        if run_file.exists()
+        else {}
+    )
+    secondary = _secondary_waterways(project, attached, base, run.get("parameters", {}))
+    if ways is not None or secondary is not None:
+        _group_waterways(project, system, run, ways, secondary)
     units = load(
         base / "afwateringseenheden.gpkg",
         "afvoergebiedaanvoergebied",
@@ -562,12 +680,24 @@ def _base(project, attached, base, closed, excluded):
     )
     if units is not None:
         units.setReadOnly(True)
-        units.setRenderer(
-            QgsSingleSymbolRenderer(
-                _polygon("182,205,220,55", "150,176,194,160", "0.12")
-            )
-        )
-        add_layer(project, system, units, "afwateringseenheden", checked=False)
+        symbol = _polygon("135,165,148,3", "70,94,86,24", "0.09")
+        edge = symbol.symbolLayer(0)
+        # Keep regional boundaries quiet. Increase contrast mostly at detail scales.
+        zoom = "log10(250000 / clamp(5000, @map_scale, 250000)), 0, log10(50)"
+        for prop, expression in (
+            (QgsSymbolLayer.PropertyStrokeWidth, f"scale_exp({zoom}, 0.09, 0.23, 1.8)"),
+            (
+                QgsSymbolLayer.PropertyStrokeColor,
+                f"color_rgba(70, 94, 86, scale_exp({zoom}, 24, 155, 1.8))",
+            ),
+            (
+                QgsSymbolLayer.PropertyFillColor,
+                f"color_rgba(135, 165, 148, scale_exp({zoom}, 3, 32, 1.8))",
+            ),
+        ):
+            edge.setDataDefinedProperty(prop, QgsProperty.fromExpression(expression))
+        units.setRenderer(QgsSingleSymbolRenderer(symbol))
+        add_layer(project, system, units, "afwateringseenheden", checked=True)
     if not system.children():
         root.removeChildNode(system)
     return structures
@@ -623,7 +753,14 @@ def _draw_points_in_front(root):
             continue
         role = layer.customProperty("waterlagen/rol", "")
         if layer.geometryType() == Qgis.GeometryType.Point and (
-            role in {"kunstwerken", "stuwselectie", "kunstwerkdebieten", "opgaven"}
+            role
+            in {
+                "kunstwerken",
+                "stuwselectie",
+                "externe-aanvoer",
+                "kunstwerkdebieten",
+                "opgaven",
+            }
             or role.startswith(("opgaven-", "groep/"))
         ):
             layer.setCustomProperty("rendering/renderAboveLabels", True)

@@ -427,7 +427,20 @@ def analyse_discharge(options: DischargeOptions) -> DischargeAnalysis:
         virtual_passages=managed.virtual_passages if managed is not None else None,
         group_intakes=managed.group_intakes if managed is not None else None,
         external_targets=external_targets,
+        loop_lengths=run.network.segments.geometry.length.to_dict()
+        if options.prefer_loop_main_route and options.prefer_shortest_loop_route
+        else None,
     )
+    blocked = blocked | result.unused_loop_passages
+    for check in loop_route_checks:
+        if (
+            check["lusgroep"] in result.resolved_multi_loops
+            and check["koppelstatus"] == "te beoordelen"
+        ):
+            check.update(
+                koppelstatus="aangenomen",
+                reden="De lusbijdrage volgt de kortste routes naar de afzonderlijke doorgaande takken of uitlaten.",
+            )
     rules.external_supply.update(result.external_topups)
     warnings = list(rules.warnings)
     if managed is not None:
@@ -444,23 +457,7 @@ def analyse_discharge(options: DischargeOptions) -> DischargeAnalysis:
                 group,
             )
         for link in managed.links:
-            if link.get("aansluiting") == "passage" and "naar_segment" in link:
-                edge = link["segment_id"], link["naar_segment"]
-                if edge in result.external_topups:
-                    link["q_aanvoer_extern_m3s"] = result.external_topups[edge]
-                elif edge in external_targets:
-                    link.update(
-                        koppelstatus="te beoordelen",
-                        reden="De regionale bijdrage is onbekend; externe aanvulling kon niet worden bepaald.",
-                    )
-                passage = result.passages.get(edge)
-                if edge in blocked:
-                    link["q_kunstwerk_m3s"] = 0.0
-                elif passage is not None:
-                    link["q_kunstwerk_m3s"] = passage.value
-                through = link.get("q_kunstwerk_m3s")
-                if through is not None and link.get("vraag_m3s") is not None:
-                    link["q_tekort_inlaat_m3s"] = max(0.0, link["vraag_m3s"] - through)
+            _record_point_discharge(link, result, blocked, external_targets)
             if "reden" in link:
                 warnings.append(
                     f"Verdeelpunt {link.get('code') or link['verdeelpuntid']}: {link['reden']}"
@@ -547,6 +544,46 @@ def analyse_discharge(options: DischargeOptions) -> DischargeAnalysis:
         loop_route_checks,
         loop_codes,
     )
+
+
+def _record_point_discharge(
+    link: dict,
+    result: DischargeResult,
+    blocked: set[Passage],
+    external_targets: dict[Passage, float],
+) -> None:
+    """Leg het totaal en de externe bijdrage per kunstwerk vast."""
+    connection = link.get("aansluiting")
+    external = link.get("q_aanvoer_extern_m3s")
+    if connection == "begin" and external is not None:
+        total = Flow(external)
+    elif connection in {"passage", "bron"} and link.get("naar_segment") is not None:
+        edge = link["segment_id"], link["naar_segment"]
+        passage = (
+            Flow() if edge in blocked else result.passages.get(edge, Flow(unknown=True))
+        )
+        if connection == "bron":
+            if external is None:
+                return
+            total = passage + Flow(external)
+        else:
+            total = passage
+            if edge in result.external_topups:
+                link["q_aanvoer_extern_m3s"] = result.external_topups[edge]
+            elif edge in external_targets:
+                link.update(
+                    koppelstatus="te beoordelen",
+                    reden="De regionale bijdrage is onbekend; externe aanvulling kon niet worden bepaald.",
+                )
+            link["q_kunstwerk_m3s"] = passage.value
+            if passage.value is not None and link.get("vraag_m3s") is not None:
+                link["q_tekort_inlaat_m3s"] = max(
+                    0.0, link["vraag_m3s"] - passage.value
+                )
+    else:
+        return
+    link["q_totaal_m3s"] = total.map_value
+    link["q_totaal_onzeker"] = total.unknown
 
 
 def _flow_for_warning(flow: Flow) -> str:
@@ -938,7 +975,7 @@ def _write_layers(target: Path, analysis: DischargeAnalysis, metadata: dict) -> 
             if edge in analysis.blocked or edge in analysis.rules.outlets:
                 continue
             passage = result.passages.get(edge)
-            if parent in loop_group:
+            if passage is None and parent in loop_group:
                 passage = result.loop_outflows.get((loop_group[parent], segment))
             if passage is not None and passage.unknown:
                 uncertain_parents.append(str(parent))
@@ -1258,6 +1295,8 @@ def _write_managed_controls(control: Path, analysis: DischargeAnalysis) -> None:
         "kandidaattakken",
         "vraag_m3s",
         "q_kunstwerk_m3s",
+        "q_totaal_m3s",
+        "q_totaal_onzeker",
         "q_lokaal_aanloop_m3s",
         "q_tekort_inlaat_m3s",
         "verdelingsaanname",
@@ -1287,7 +1326,11 @@ def _write_managed_controls(control: Path, analysis: DischargeAnalysis) -> None:
             frame[field] = frame[field].astype("float64")
         for field in fields:
             if field.startswith("q_"):
-                dtype = "boolean" if field == "q_onzeker" else "float64"
+                dtype = (
+                    "boolean"
+                    if field in {"q_onzeker", "q_totaal_onzeker"}
+                    else "float64"
+                )
                 frame[field] = frame[field].astype(dtype)
         pyogrio.write_dataframe(
             frame, control, layer=name, driver="GPKG", geometry_type=geometry

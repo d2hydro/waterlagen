@@ -371,7 +371,7 @@ def bind_result(layer, selector):
 
 
 def _selector_marker(inlet, reference_only):
-    overview, regional, detail = (4.65, 5.5, 7.7) if inlet else (3.0, 4.5, 6.5)
+    overview, regional, detail = (5.0, 6.0, 8.0) if inlet else (3.4, 4.9, 6.9)
     face = weir_face("#FFD253" if inlet else "#FFFFFF", "#146346")
     svg = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">{face}</svg>'
     embedded = "base64:" + b64encode(svg.encode()).decode("ascii")

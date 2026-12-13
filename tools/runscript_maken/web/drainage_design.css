@@ -14,8 +14,8 @@ main{flex:1;display:grid;grid-template-columns:minmax(0,1fr) clamp(380px,60%,60r
 .maptools{display:flex;min-height:44px;gap:4px 12px;align-items:center;padding:8px 14px;border-bottom:1px solid var(--line);font-size:13px}
 #maptitle{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .maptools label:not([hidden]){display:flex;gap:5px;align-items:center;white-space:nowrap}
-#map{flex:1;min-height:0;background:#eef3ef;position:relative;overflow:hidden;touch-action:none;user-select:none}
-#tiles{position:absolute;inset:0;pointer-events:none}
+#map{flex:1;min-height:0;background:#fff;position:relative;overflow:hidden;touch-action:none;user-select:none}
+#tiles{position:absolute;inset:0;pointer-events:none;opacity:.45}
 #tiles img{position:absolute;max-width:none}
 #overlay svg{position:absolute;top:0;left:0;display:block}
 .mapctl,.background-toggle,.map-layers{position:absolute;z-index:2;background:white;border:1px solid var(--line);border-radius:10px;box-shadow:0 2px 6px #20364426}
@@ -42,7 +42,6 @@ main{flex:1;display:grid;grid-template-columns:minmax(0,1fr) clamp(380px,60%,60r
   .mapctl{flex-direction:column}
   .mapctl button+button{border-left:0;border-top:1px solid var(--line)}
 }
-@media(prefers-reduced-motion:no-preference){#tiles{transition:opacity 140ms ease-out}}
 .drawbar{position:absolute;z-index:2;bottom:12px;left:64px;right:12px;background:#fff;border:1px solid #d06d00;border-radius:8px;padding:8px 10px;display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;font-size:13px;box-shadow:0 1px 6px rgba(0,0,0,.15)}
 .drawbar[hidden],.mappop[hidden],.maptip[hidden]{display:none}
 #overlay .hit{cursor:pointer}

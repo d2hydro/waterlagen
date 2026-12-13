@@ -465,3 +465,164 @@ def test_kortste_lusroute_respecteert_regel_en_gesloten_uitgang():
             prefer_shortest=True,
         )
         assert not closed
+
+
+@pytest.mark.parametrize("protected_spur", [False, True])
+def test_gestuurde_retour_204grw_met_ongeregelde_zijlus(protected_spur):
+    # De GKW-lus heeft één uitgang en een korte zijlus die naar 13085 terugkeert.
+    graph = {
+        13085: {12960, 13125},
+        12960: {13085},
+        13125: {13084, 12959},
+        12959: {13109},
+        13109: {13110},
+        13110: {13111},
+        13111: {13085},
+        13084: set(),
+    }
+    segments = gpd.GeoDataFrame(
+        {"segment_id": list(graph), "bron_id": [str(i) for i in graph]},
+        geometry=[LineString([(0, 0), (1, 0)]) for _ in graph],
+        crs=CRS,
+    )
+    edges = [(s, t) for s, targets in graph.items() for t in targets]
+    connections = gpd.GeoDataFrame(
+        {"van_segment": [s for s, _ in edges], "naar_segment": [t for _, t in edges]},
+        geometry=[Point(1, 0)] * len(edges),
+        crs=CRS,
+    )
+    rules = {(13125, 12959): Rule("debiet", 0.49), (12959, 13109): Rule("debiet", 0.5)}
+    managed = {13125, 12959}
+    if protected_spur:
+        managed.add(12960)
+    closed, checks = prefer_main_routes(
+        DrainageNetwork(segments, connections),
+        graph,
+        set(),
+        rules,
+        set(),
+        set(),
+        set(),
+        set(),
+        tolerance=2,
+        managed_controls=managed,
+        prefer_shortest=True,
+    )
+    if protected_spur:
+        assert not closed
+        return
+    assert closed == {(13085, 12960)}
+    assert any(
+        row["retour_segment_id"] == 12960 and row["koppelstatus"] == "toegepast"
+        for row in checks
+    )
+    local = {13085: Flow(1), 12960: Flow(0.06), 12959: Flow(0.01)}
+    result = route_discharge(graph, local, closed, rules, set(), set(), managed=managed)
+    assert result.passages[12959, 13109].value == pytest.approx(0.5)
+    assert result.passages[12960, 13085].value == pytest.approx(0.06)
+    assert result.passages[13125, 13084].value == pytest.approx(1.07)
+    assert sum(row["q_bekend_m3s"] for row in result.balance_rows) == pytest.approx(
+        1.07
+    )
+
+
+@pytest.mark.parametrize("terminal", [set(), {8}])
+def test_meerdere_lusuitgangen_met_samenkomst_en_doodlopende_tak(terminal):
+    # 3 en 4 voeren naar dezelfde waterloop, 5 heeft een tweede bestemming.
+    graph = {
+        1: {2, 3, 4, 8},
+        2: {1, 5},
+        3: {6},
+        4: {6},
+        5: {9, 10},
+        6: {11, 12},
+        8: set(),
+        9: set(),
+        10: set(),
+        11: set(),
+        12: set(),
+    }
+    lengths = dict.fromkeys(graph, 1.0) | {4: 2.0}
+    r = route_discharge(
+        graph,
+        {1: Flow(6), 2: Flow(3), 8: Flow(0.1)},
+        set(),
+        {},
+        set(),
+        set(),
+        terminal,
+        loop_lengths=lengths,
+    )
+    expected = 3 if terminal else 4.5
+    assert r.flows[5].value == pytest.approx(expected)
+    assert r.flows[6].value == pytest.approx(expected)
+    assert r.flows[4].value == 0
+    assert r.flows[8].value == pytest.approx((3 if terminal else 0) + 0.1)
+    assert (1, 4) in r.unused_loop_passages
+    assert ((1, 8) in r.unused_loop_passages) == (not terminal)
+    assert any(n.segment == 8 and "Lustak eindigt" in n.reason for n in r.notices) == (
+        not terminal
+    )
+    assert sum(row["q_bekend_m3s"] for row in r.balance_rows) == pytest.approx(9.1)
+
+
+def test_lus_meerdere_routes_met_gelijke_padlengte_en_onbekende_aanvoer():
+    graph = {1: {2, 3, 4}, 2: {1, 5}, 3: {6}, 4: {6}, 5: set(), 6: set()}
+    r = route_discharge(
+        graph,
+        {1: Flow(8, unknown=True)},
+        set(),
+        {},
+        set(),
+        set(),
+        {5, 6},
+        loop_lengths=dict.fromkeys(graph, 1),
+    )
+    assert r.flows[6].known == pytest.approx(4)
+    assert r.flows[3].known == r.flows[4].known == pytest.approx(2)
+    assert r.flows[5].unknown and r.flows[6].unknown
+    assert sum(row["q_bekend_m3s"] for row in r.balance_rows) == pytest.approx(8)
+
+
+def test_lus_meerdere_uitgangen_geen_bekende_route_of_geregelde_tak():
+    graph = {1: {2, 3}, 2: {1, 4}, 3: set(), 4: set()}
+    lengths = dict.fromkeys(graph, 1)
+    for rules, outlets in [({}, set()), ({(1, 3): Rule("debiet", 0.5)}, {3, 4})]:
+        r = route_discharge(
+            graph,
+            {1: Flow(2)},
+            set(),
+            rules,
+            set(),
+            set(),
+            outlets,
+            loop_lengths=lengths,
+        )
+        assert not r.resolved_multi_loops and not r.unused_loop_passages
+        assert sum(row["q_bekend_m3s"] for row in r.balance_rows) == pytest.approx(2)
+
+
+def test_meerdere_lusuitgangen_respecteren_opgegeven_grensafgifte_en_sluiting():
+    graph = {1: {2, 3, 4}, 2: {1, 5, 6}, 3: set(), 4: set(), 5: set(), 6: set()}
+    r = route_discharge(
+        graph,
+        {1: Flow(8)},
+        {(2, 6)},
+        {},
+        set(),
+        set(),
+        {5, 6},
+        boundaries={(1, 3): "afgifte_rws"},
+        loop_lengths=dict.fromkeys(graph, 1),
+    )
+    assert r.flows[5].value == 4
+    assert r.flows[4].value == r.flows[6].value == 0
+    assert (
+        sum(
+            row["q_bekend_m3s"]
+            for row in r.balance_rows
+            if row["bestemming"] == "afgifte_rws"
+        )
+        == 4
+    )
+    assert sum(row["q_bekend_m3s"] for row in r.balance_rows) == 8

@@ -42,6 +42,15 @@ async function run() {
     });
     await page.goto(origin + "/drainage_design.html");
     await page.waitForFunction(() => defaults);
+    for (const tiles of ["streets", "aerial"]) {
+      for (const zoom of [8, 11, 15]) {
+        await page.evaluate(z => zoomAt(z, M.w / 2, M.h / 2), zoom);
+        assert.equal(await page.locator("#tiles").evaluate(el => getComputedStyle(el).opacity), "0.45");
+        assert.equal(await page.locator("#map").evaluate(el => getComputedStyle(el).backgroundColor), "rgb(255, 255, 255)");
+        assert.ok((await page.locator("#tiles img").first().getAttribute("src")).startsWith("tiles/" + tiles + "/"));
+      }
+      await page.locator("#map-background").click();
+    }
     const startHelp=page.getByRole("link",{name:"Handleiding · Run maken",exact:true});
     assert.match(await startHelp.getAttribute("href"), /afwateringseenheden\/#starten$/);
     await page.context().route("https://d2hydro.github.io/waterlagen/**", route=>

@@ -748,11 +748,11 @@ def weir_face(fill: str, outline: str) -> str:
 
 def _inlet_marker(kind: str) -> QgsMarkerSymbol:
     """Toon het inlaatkunstwerk op elke schaal met hetzelfde SVG-symbool."""
-    overview = 4.65
+    overview = 5.0
     if kind == "stuw":
         icon = weir_face("#FFD253", "#774400")
     elif kind in {"gemaal", "gemaal beheerregister"}:
-        overview = 5.1
+        overview = 5.5
         icon = (
             '<path d="M16 2L30 16L16 30L2 16Z" fill="#FFD253" stroke="#872661" stroke-width="2.5"/>'
             '<path d="M12 9L23 16L12 23Z" fill="#872661"/>'
@@ -770,10 +770,10 @@ def _inlet_marker(kind: str) -> QgsMarkerSymbol:
         + '<circle cx="26" cy="6" r="4.3" stroke="white" stroke-width="1.4" fill="#9E4A00"/></svg>'
     )
     embedded = "base64:" + b64encode(svg.encode("utf-8")).decode("ascii")
-    marker = QgsMarkerSymbol([QgsSvgMarkerSymbolLayer(embedded, 7.7)])
+    marker = QgsMarkerSymbol([QgsSvgMarkerSymbolLayer(embedded, 8.0)])
     marker.setDataDefinedSize(
         QgsProperty.fromExpression(
-            f"scale_exp(clamp(26000,@map_scale,250000),26000,250000,7.7,{overview},0.42)"
+            f"scale_exp(clamp(26000,@map_scale,250000),26000,250000,8.0,{overview},0.42)"
         )
     )
     return marker
@@ -822,15 +822,15 @@ def _structure_marker(kind: str, *, inlet: bool, goal: bool) -> QgsMarkerSymbol:
     embedded = "base64:" + b64encode(svg.encode("utf-8")).decode("ascii")
     culvert = kind == "duiker/sifon/hevel" and not goal
     if goal:
-        size, overview_size = 5.0, 1.24
+        size, overview_size = 5.4, 1.5
     elif culvert:
-        size, overview_size = 4.1, 0.65
+        size, overview_size = 4.5, 0.8
     elif kind in {"gemaal", "gemaal beheerregister"}:
-        size, overview_size = 5.6, 2.5
+        size, overview_size = 6.0, 2.9
     elif kind == "stuw":
-        size, overview_size = 5.0, 2.15
+        size, overview_size = 5.4, 2.5
     else:
-        size, overview_size = 5.0, 1.24
+        size, overview_size = 5.4, 1.5
 
     marker = QgsMarkerSymbol([QgsSvgMarkerSymbolLayer(embedded, size)])
     marker.setDataDefinedSize(_property_by_scale(size, overview_size))

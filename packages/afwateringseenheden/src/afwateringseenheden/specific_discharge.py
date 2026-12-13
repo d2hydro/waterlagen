@@ -2,7 +2,8 @@
 
 from collections import defaultdict
 from dataclasses import dataclass, field
-from math import fsum, inf
+from heapq import heapify, heappop, heappush
+from math import fsum, inf, isclose, isfinite
 from typing import Literal
 
 from .upstream_network import DrainageNetwork
@@ -70,6 +71,8 @@ class DischargeResult:
     notices: list[RoutingNotice] = field(default_factory=list)
     balance_rows: list[dict] = field(default_factory=list)
 
+    resolved_multi_loops: set[int] = field(default_factory=set)
+    unused_loop_passages: set[Passage] = field(default_factory=set)
     external_topups: dict[Passage, float] = field(default_factory=dict)
 
     def account(self, category: str, segment: int, flow: Flow) -> None:
@@ -407,6 +410,7 @@ def route_discharge(
     virtual_passages: set[Passage] | None = None,
     group_intakes: dict[int, int] | None = None,
     external_targets: dict[Passage, float] | None = None,
+    loop_lengths: dict[int, float] | None = None,
 ) -> DischargeResult:
     """Bereken de segmentdebieten en boek alleen bestemmingen in de gebiedsbalans.
 
@@ -428,6 +432,7 @@ def route_discharge(
         virtual_passages or set(),
         group_intakes or {},
         external_targets or {},
+        loop_lengths,
     )
     intake_segments = (intake_remainders or set()).difference(
         (group[0] for group in result.loops), group_intakes or {}
@@ -438,7 +443,7 @@ def route_discharge(
     return result
 
 
-def _bounded_loop_can_drain(
+def _route_bounded_loop(
     group: list[int],
     internal_graph: dict[int, set[int]],
     open_graph: dict[int, set[int]],
@@ -447,6 +452,8 @@ def _bounded_loop_can_drain(
     incoming: dict[int, Flow],
     local: dict[int, Flow],
     target: int,
+    net: Flow,
+    result: DischargeResult,
 ) -> bool:
     """Toets of één fysieke kring haar nettoaanvoer bij de uitgang kan afvoeren."""
     members = set(group)
@@ -460,12 +467,20 @@ def _bounded_loop_can_drain(
 
     outlet = exit_sources[0]
     start = next(iter(ring[outlet]))
-    if (outlet, start) in rules or (outlet, target) in rules:
+    if (outlet, target) in rules or target in members:
         return False
-    # Bij nul rondgaande afvoer is dit de minimaal benodigde doorvoer
-    # vóór elk intern kunstwerk. Water dat bij de uitgang binnenkomt, kan
-    # meteen weg en hoeft niet terug de kring in.
-    required = Flow()
+    return_rule = rules.get((outlet, start))
+    if return_rule is None:
+        # Zonder vaste retourvraag toetsen we alleen de netto-uitstroom.
+        required = Flow()
+    else:
+        if return_rule.kind != "debiet" or net.unknown or net.known <= 0:
+            return False
+        amount = return_rule.value
+        if return_rule.maximum is not None:
+            amount = min(amount, return_rule.maximum)
+        required = Flow(amount, assumed=net.assumed)
+    passage_flows = {(outlet, start): required}
     current = start
     while current != outlet:
         required += local.get(current, Flow()) + incoming[current]
@@ -483,7 +498,166 @@ def _bounded_loop_can_drain(
                 and capacity != inf
             ):
                 return False
+        if return_rule is not None:
+            passage_flows[current, next_segment] = required
         current = next_segment
+    if return_rule is not None:
+        for (source, dest), flow in passage_flows.items():
+            result.flows[source] = flow
+            result.passages[source, dest] = flow
+        result.flows[outlet] = passage_flows[outlet, start] + net
+        result.passages[outlet, target] = net
+    return True
+
+
+def _downstream_destination(start, graph, outlets, terminal, protected, lengths):
+    """Volg een open tak tot zijn volgende splitsing, regel, uitlaat of vrije einde."""
+    node = start
+    path = {}
+    distance = 0.0
+    while node not in path:
+        path[node] = distance
+        targets = graph[node]
+        if node in terminal or node in protected or len(targets) > 1:
+            return ("route", node), distance
+        if not targets:
+            return ("onbekend", node), distance
+        (target,) = targets
+        if (node, target) in outlets:
+            return ("route", node), distance
+        distance += lengths.get(node, inf)
+        node = target
+    anchor = min(n for n, d in path.items() if d >= path[node])
+    return ("route", anchor), path[anchor]
+
+
+def _route_multiple_exits(
+    group,
+    graph,
+    local,
+    incoming,
+    outlets,
+    boundaries,
+    terminal,
+    protected,
+    lengths,
+    result,
+):
+    """Verdeel elke lokale en inkomende bijdrage één keer over de doorgaande routes."""
+    members = set(group)
+    if not members.isdisjoint(protected):
+        return False
+    routes = defaultdict(dict)
+    dead_ends = defaultdict(set)
+    parents = {node: set() for node in group}
+    for node in group:
+        if not 0 < lengths.get(node, 0) < inf:
+            return False
+        for target in sorted(graph[node]):
+            edge = node, target
+            if edge in outlets:
+                destination, distance = ("uitlaat", target), 0.0
+            elif target in members:
+                parents[target].add(node)
+                continue
+            else:
+                destination, distance = _downstream_destination(
+                    target, graph, outlets, terminal, protected, lengths
+                )
+            if destination[0] == "onbekend":
+                dead_ends[destination[1]].add(target)
+            else:
+                if not isfinite(distance):
+                    return False
+                routes[destination][edge] = distance
+    if not routes:
+        return False
+
+    count = len(routes)
+    totals = {node: Flow() for node in group}
+    available = {node: incoming[node] + local.get(node, Flow()) for node in group}
+    used = set()
+    for exits in routes.values():
+        # Dezelfde benedenstroomse eindknoop maakt afstanden via verschillende
+        # uitgaande segmenten vergelijkbaar. Elke route krijgt één aandeel.
+        dist = {}
+        for (node, _), tail in exits.items():
+            dist[node] = min(dist.get(node, inf), lengths[node] + tail)
+        queue = [(d, node) for node, d in dist.items()]
+        heapify(queue)
+        while queue:
+            d, node = heappop(queue)
+            if d != dist[node]:
+                continue
+            for parent in parents[node]:
+                cost = d + lengths[parent]
+                if cost < dist.get(parent, inf):
+                    dist[parent] = cost
+                    heappush(queue, (cost, parent))
+        pending = {
+            node: Flow(q.known / count, q.unknown, True)
+            for node, q in available.items()
+        }
+        for node in sorted(group, key=lambda n: (-dist[n], n)):
+            targets = []
+            for target in sorted(graph[node]):
+                edge = node, target
+                if edge in exits:
+                    tail = exits[edge]
+                elif (
+                    target in members
+                    and edge not in outlets
+                    and dist[target] < dist[node]
+                ):
+                    tail = dist[target]
+                else:
+                    continue
+                if isclose(lengths[node] + tail, dist[node], rel_tol=0, abs_tol=1e-8):
+                    targets.append(target)
+            q = pending[node]
+            totals[node] += q
+            share = Flow(q.known / len(targets), q.unknown, True)
+            for target in targets:
+                edge = node, target
+                used.add(edge)
+                result.passages[edge] = result.passages.get(edge, Flow()) + share
+                if edge in outlets:
+                    result.account(boundaries.get(edge, "uitlaat"), node, share)
+                elif target in members:
+                    pending[target] += share
+                else:
+                    incoming[target] += share
+                    key = group[0], target
+                    result.loop_outflows[key] = (
+                        result.loop_outflows.get(key, Flow()) + share
+                    )
+    result.flows.update(totals)
+    result.resolved_multi_loops.add(group[0])
+    result.unused_loop_passages.update(
+        (node, dest)
+        for node in group
+        for dest in graph[node]
+        if (node, dest) not in used
+    )
+    result.notices.append(
+        RoutingNotice(
+            group[0],
+            tuple(sorted(node for _, node in routes)),
+            "Kortste routes bij meerdere lusuitgangen.",
+            sum(available.values(), Flow()).value,
+            f"Elke doorgaande route of opgegeven uitlaat krijgt 1/{count} van de lusbijdrage.",
+        )
+    )
+    for end, entries in sorted(dead_ends.items()):
+        result.notices.append(
+            RoutingNotice(
+                end,
+                tuple(sorted(entries)),
+                "Lustak eindigt zonder bekende bestemming.",
+                None,
+                f"Lus {group[0]} voert via de doorgaande routes af; controleer het einde bij segment {end}.",
+            )
+        )
     return True
 
 
@@ -501,6 +675,7 @@ def _route(
     virtual_passages: set[Passage],
     group_intakes: dict[int, int],
     external_targets: dict[Passage, float],
+    loop_lengths: dict[int, float] | None,
 ) -> DischargeResult:
     outlets = outlets | boundaries.keys()
     open_graph = {
@@ -519,6 +694,12 @@ def _route(
     regulated = uncertain | {
         source for source, target in rules if target in open_graph.get(source, ())
     }
+    protected = (
+        regulated
+        | managed
+        | set(group_intakes)
+        | {node for pair in virtual_passages | set(external_targets) for node in pair}
+    )
     for group in _groups(internal_graph):
         if len(group) > 1 or group[0] in internal_graph[group[0]]:
             members = set(group)
@@ -545,10 +726,27 @@ def _route(
                 Flow(),
             )
             result.flows.update(dict.fromkeys(group, Flow(unknown=True)))
+            if (
+                len(exits) > 1
+                and loop_lengths is not None
+                and _route_multiple_exits(
+                    group,
+                    open_graph,
+                    local,
+                    incoming,
+                    outlets,
+                    boundaries,
+                    terminal_outlets,
+                    protected,
+                    loop_lengths,
+                    result,
+                )
+            ):
+                continue
             regulated_loop = not members.isdisjoint(regulated)
             can_drain = len(exits) == 1
             if can_drain and regulated_loop and members & managed:
-                can_drain = _bounded_loop_can_drain(
+                can_drain = _route_bounded_loop(
                     group,
                     internal_graph,
                     open_graph,
@@ -557,6 +755,8 @@ def _route(
                     incoming,
                     local,
                     exits[0][0],
+                    net,
+                    result,
                 )
             if can_drain:
                 target, outlet = exits[0]

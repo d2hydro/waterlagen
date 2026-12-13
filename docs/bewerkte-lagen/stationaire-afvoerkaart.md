@@ -38,13 +38,25 @@ Een gekoppelde inlaat met de bronfunctie `RWZI` of `Overige` (pomp) voegt het op
 
 Ook inname uit rijkswater telt mee in `q_aanvoer_extern_m3s`. In een run zonder rijkswateren in het rekennetwerk gebruikt Waterlagen de beschikbare lijnen met waterbeheercode 80. Bij een gekoppelde inlaat binnen 150 m van zo’n lijn kan het opgegeven debiet van buiten het netwerk komen. Waterlagen neemt dan aan dat dit debiet beschikbaar is en leidt de regionale afvoer bij een bruikbare splitsing naar de andere tak. Bij rijkswateren in het rekennetwerk geldt de gewone inlaatregel.
 
+Bij beheerinvoer kan een inlaat of doorlaat met een vast debiet externe aanvoer krijgen via een open, onvertakte route naar water van een externe beheerder. Waterlagen vult alleen het tekort aan. Bij meerdere bronwaterlopen van dezelfde beheerder noemt de controlelaag alle mogelijke bronnen. Bij meerdere beheerders blijft de herkomst ter beoordeling.
+
 Eenduidige bronregels krijgen de status `toegepast`. In `verdeelpunten` staat bij `q_kunstwerk_m3s` de berekende doorvoer op het kunstwerk. Een parallelle omweg gaat alleen dicht als een opgeslagen keuze of de brongegevens dat voldoende onderbouwen. Expliciete doorlaten en uitlaten houden hun passage beschikbaar. Bij een doorlaat is een expliciete nul een opgegeven debiet. Een leeg seizoensveld laat de netwerkberekening de afvoer bepalen.
 
-Open `lusafvoer` in `controle.gpkg` om te zien welke route Waterlagen door een lus koos. Bij een enkele open uitgang volgt de afvoer de kortste gerichte route volgens de segmentlengtes. Een bestaande onderbouwde routekeuze of actieve sturing gaat voor. Lokale afvoer op een retourtak blijft meetellen.
+Open `lusafvoer` in `controle.gpkg` om te zien welke route Waterlagen door een lus koos. Bij een enkele open uitgang volgt de afvoer de kortste gerichte route volgens de segmentlengtes. Een bestaande onderbouwde routekeuze of actieve sturing gaat voor. Een ongeregelde zijtak die naar dezelfde splitsing terugkeert, kan worden overgeslagen. Een opgegeven retourdebiet blijft via het kunstwerk lopen. Alleen de nettoaanvoer verlaat de lus. Lokale afvoer op een retourtak blijft meetellen.
+
+Bij een eenvoudige lus met één vrije uitgang en een vaste retourvraag stroomt de nettoaanvoer eenmaal uit. De retourtak voert de opgegeven hoeveelheid als de kunstwerken onderweg die doorvoer toelaten.
 
 Blijft een lus onopgelost, dan blijft het interne debiet onbekend. Bij één open uitgang krijgt die tak de nettoaanvoer uit lokale en bovenstroomse bronnen eenmaal door. Bij meerdere open uitgangen zonder verdeelregel krijgt elke uitgaande waterloop een gelijk deel van de nettoaanvoer. De aanname staat in `meldingen`. Bij een lokale kunstwerkregel die geen verdeling voor de hele lus vastlegt, blijft de nettoaanvoer apart in de waterbalans.
 
 ## Uitvoer
+
+Zet **Stroomrichting** aan om de richting van de waterlopen te zien, ook bij nulafvoer of onbekend debiet. Zoom in voor de pijlen op korte segmenten.
+
+Open in het scenario **Aanvoer en waterverdeling → Externe aanvoer (m³/s)**. De rode pijlpunt op een paarse cirkel markeert de aansluiting. Beide resultaatlagen tonen het totale debiet bij het kunstwerk. Open de kaarttip om het externe aandeel en de opgeslagen herkomst te zien. Bij deels bekende doorvoer staat er ‘minstens’.
+
+Zoek een verdeelgroep aan de goudgele ruit met naam. In de legenda staan per scenario de groene aanvoer en de oranje afvoer, met het totale debiet en de hoeveelheid per aansluiting.
+
+Open in QGIS **05 Invoer voor waterverdeling** en kies **Inlaten, doorlaten en uitlaten** om de ingevoerde waarden te bekijken.
 
 | Bestand en laag | Inhoud |
 | --- | --- |
@@ -55,3 +67,5 @@ Blijft een lus onopgelost, dan blijft het interne debiet onbekend. Bij één ope
 | `controle.gpkg` · `waterbalans` en `balansposten` | Lokale afvoer, externe aanvoer uit rijkswater, RWZI’s en pompen, afvoer via opgegeven uitlaten, afvoer naar eindknopen met onbekende bestemming, onverdeelde of onzekere bijdragen, restant voor inlaten, rekenkundig verschil en hectares zonder bronterm. |
 
 Zie [Stationaire afvoerkaart berekenen](../produceren/afwateringseenheden.md#stationaire-afvoerkaart-berekenen) voor Runmaker, de terminal en de invoerformaten.
+
+Bij een ongeregelde lus met meerdere uitgangen krijgt elke doorgaande route of opgegeven uitlaat een gelijk deel. Takken die vóór de volgende splitsing of regeling samenkomen tellen één keer. De bijdrage volgt per route het kortste open pad in meters. Even korte paden delen het water. Is er een doorgaande route, dan krijgt een tak zonder bekende bestemming geen bijdrage uit de lus. De lokale afvoer op die tak blijft meetellen. Controleer het eindpunt in QGIS onder **Onverdeelde afvoer en onbekende bestemming**.

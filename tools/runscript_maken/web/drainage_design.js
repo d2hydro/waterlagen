@@ -184,7 +184,6 @@ function ruleLabel(r){return r?distributionRuleText(r):"Restant";}
 function drawing(){const r=S.run;return r&&S.view==="area"&&r.area.mode==="eigen"&&r.area.how==="teken";}
 function rectMode(){const r=S.run;return r&&S.view==="area"&&r.area.mode==="eigen"&&r.area.how==="rechthoek";}
 function drawTiles(){const el=$("tiles"),bg=BG[M.bg];
-  el.style.opacity=String(.30+.70*Math.max(0,Math.min(1,(M.z-8)/6)));
   const tz=Math.min(bg.max,Math.floor(M.z+0.3)),sc=2**(M.z-tz),[cx,cy]=ll2w(M.c[0],M.c[1],tz);
   const x0=Math.floor((cx-M.w/2/sc)/TS),x1=Math.floor((cx+M.w/2/sc)/TS),y0=Math.floor((cy-M.h/2/sc)/TS),y1=Math.floor((cy+M.h/2/sc)/TS),out=[];
   for(let x=x0;x<=x1;x++)for(let y=y0;y<=y1;y++){const l=(x*TS-cx)*sc+M.w/2,t=(y*TS-cy)*sc+M.h/2,s=TS*sc;
@@ -229,7 +228,7 @@ function drawMap(){
     ${Object.entries(FLOW_COLORS).map(([direction,color])=>`<marker id="flow-${direction}" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="${color}"/></marker>`).join("")}
     </defs>`];
   const ar=r&&r.area, own=ar&&ar.mode==="eigen";
-  if(r) p.push(`<path d="${projPath(AREA)}" fill="${own?"none":"rgba(17,93,89,.10)"}" stroke="${sat?"#fff":"#115d59"}" stroke-width="${own?1.5:3}" ${own?'stroke-dasharray="6 5"':""}/>`);
+  if(r) p.push(`<path d="${projPath(AREA)}" fill="${own||S.view!=="area"?"none":"rgba(17,93,89,.10)"}" stroke="${sat?"#fff":"#115d59"}" stroke-width="${own?1.5:3}" ${own?'stroke-dasharray="6 5"':""}/>`);
   if(r&&S.view==="area"&&ar.mode==="waterschap"&&defaults) for(const f of defaults.authorities.features){
     const c=f.properties.code, d=projPath(pathFor(f.geometry));
     p.push('<path d="'+d+'" data-authority="'+esc(c)+'" fill="transparent" stroke="#718685" stroke-width="1" style="cursor:pointer"/>');
@@ -280,6 +279,8 @@ function drawMap(){
     if(paths.length)p.push(`<path d="${paths.join(" ")}" fill="none" stroke="${lineColor}" stroke-width="${lineWidth}" stroke-linecap="square" stroke-linejoin="bevel" pointer-events="none"/>`);
     if(arrows.length)p.push(`<path id="waterway-directions" d="${arrows.join(" ")}" fill="${sat?"#e0f6ff":"#15375c"}" pointer-events="none"/>`);
   }
+  p.push('<path id="waterway-hover" fill="none" stroke="#d06d00" stroke-width="5" pointer-events="none"/>');
+  const workSymbols=[], groupMarkers=[];
   const pointCodes=new Set(r&&$("lyPts").checked?r.points.map(q=>q.code):[]);
 
   if(showNet&&(pickingNetwork||M.z>=MIN_WORKS_ZOOM-1e-6)&&$("lyWorks").checked){
@@ -288,10 +289,10 @@ function drawMap(){
       if(x<bounds.west||x>bounds.east||y<bounds.north||y>bounds.south||(!S.goalPick&&!S.placing&&pointCodes.has(WCODE[i])))return;
       const [a,b]=sp(x,y);
       const inlet=classification==="inlaat";
-      const symbols=inlet?inletSymbols:p;
+      const symbols=inlet?inletSymbols:workSymbols;
       symbols.push(`<g data-work="${i}" data-tip="${WTYPE[t]} ${esc(WCODE[i])}" class="${pickingNetwork?"hit":"tipo"}"><circle class="halo" cx="${a}" cy="${b}" r="11"/>${structureMarkup(t,inlet,a,b,scale)}</g>`);
     });
-    p.push(...inletSymbols);
+    workSymbols.push(...inletSymbols);
   }
   if(r&&$("lyPts").checked&&r.groups) r.groups.forEach(g=>{if(g.spot===false)return;
     const sel=editingGroup()&&S.group===g.id, sc=S.mapScen, gs=g.rules[sc], full=sel||!editingGroup();
@@ -316,8 +317,10 @@ function drawMap(){
       if(sel&&sc&&active(c)){
         p.push(mapGroupRule(center,end,"out",mapDistributionRuleText(groupRule(g,sc,c))));
       }
-      if(destination&&g.pos[c])p.push(`<g data-exit-code="${esc(c)}" data-tip="${esc(destination.label)} · grens" class="hit"><rect x="${x-7}" y="${y-7}" width="14" height="14" rx="2" fill="#142e38" stroke="#fff" stroke-width="2"/><text x="${x}" y="${y+22}" text-anchor="middle" font-size="12" font-weight="700" fill="#142e38" paint-order="stroke" stroke="#fff" stroke-width="3">${esc(destination.name)}</text></g>`);});
-    p.push(`<g data-grp="${g.id}" data-tip="${esc(g.name)}" class="hit" opacity="${full?1:.4}"><rect x="${gx-11}" y="${gy-11}" width="22" height="22" transform="rotate(45 ${gx} ${gy})" rx="3" fill="${sel?"#115d59":"#fff"}" stroke="#115d59" stroke-width="2"/><path d="M-5 0H0L5 -5M0 0L5 5" transform="translate(${gx} ${gy})" fill="none" stroke="${sel?"white":"#115d59"}" stroke-width="2" stroke-linecap="round"/><text x="${gx-16}" y="${gy-16}" text-anchor="end" font-size="12" font-weight="700" fill="#7a3d00" paint-order="stroke" stroke="#fff" stroke-width="3">${esc(g.name)}</text></g>`);});
+      if(destination&&g.pos[c])groupMarkers.push(`<g data-exit-code="${esc(c)}" data-tip="${esc(destination.label)} · grens" class="hit"><rect x="${x-7}" y="${y-7}" width="14" height="14" rx="2" fill="#142e38" stroke="#fff" stroke-width="2"/><text x="${x}" y="${y+22}" text-anchor="middle" font-size="12" font-weight="700" fill="#142e38" paint-order="stroke" stroke="#fff" stroke-width="3">${esc(destination.name)}</text></g>`);});
+    groupMarkers.push(`<g data-grp="${g.id}" data-tip="${esc(g.name)}" class="hit" opacity="${full?1:.4}"><rect x="${gx-11}" y="${gy-11}" width="22" height="22" transform="rotate(45 ${gx} ${gy})" rx="3" fill="${sel?"#115d59":"#fff"}" stroke="#115d59" stroke-width="2"/><path d="M-5 0H0L5 -5M0 0L5 5" transform="translate(${gx} ${gy})" fill="none" stroke="${sel?"white":"#115d59"}" stroke-width="2" stroke-linecap="round"/><text x="${gx-16}" y="${gy-16}" text-anchor="end" font-size="12" font-weight="700" fill="#7a3d00" paint-order="stroke" stroke="#fff" stroke-width="3">${esc(g.name)}</text></g>`);});
+  for(const item of workSymbols)p.push(item);
+  for(const item of groupMarkers)p.push(item);
   if(r&&S.newKind==="splitsing") NODES.filter(n=>!r.groups.some(g=>g.from===n.id)).forEach(n=>{const [x,y]=sp(n.x,n.y);p.push(`<g data-node="${n.id}" style="cursor:pointer"><circle cx="${x}" cy="${y}" r="16" fill="rgba(208,109,0,.15)" stroke="#d06d00" stroke-width="3" stroke-dasharray="5 3"/><text x="${x}" y="${y+5}" text-anchor="middle" font-size="15" font-weight="700" fill="#d06d00">+</text><text x="${x+20}" y="${y-12}" font-size="12" font-weight="700" fill="#7a3d00" paint-order="stroke" stroke="#fff" stroke-width="3">${esc(n.name)}</text></g>`);});
   if(r&&S.newKind==="pand") PANDEN.filter(n=>!r.groups.some(g=>g.from===n.id)).forEach(n=>{const [x,y]=sp(n.x,n.y);p.push(`<g data-pand="${n.id}" style="cursor:pointer"><path d="${projPath(n.d)}" fill="rgba(208,109,0,.18)" stroke="#d06d00" stroke-width="3" stroke-dasharray="7 4"/><text x="${x}" y="${y-30}" text-anchor="middle" font-size="12" font-weight="700" fill="#7a3d00" paint-order="stroke" stroke="#fff" stroke-width="3">${esc(n.name)}</text></g>`);});
   const gSel=editingGroup()&&r&&r.groups.find(x=>x.id===S.group);
@@ -341,7 +344,6 @@ function drawMap(){
     }
   }
   M.justSel=null;
-  p.push('<path id="waterway-hover" fill="none" stroke="#d06d00" stroke-width="5" pointer-events="none"/>');
   if(M.pop?.candidate){
     const [x,y]=sp(M.pop.x,M.pop.y);
     p.push(`<circle cx="${x}" cy="${y}" r="9" fill="#fff" stroke="#d06d00" stroke-width="3" pointer-events="none"/>`);

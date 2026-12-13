@@ -630,6 +630,48 @@ def test_fysieke_lus_met_interne_capaciteit_en_een_uitgang(inflow, uncertain_loo
         assert _balance(result, "lusverdeling_onzeker") == 0
 
 
+def test_vaste_retourvraag_laat_nettoaanvoer_eenmaal_uitstromen():
+    graph = {1: {2}, 2: {3, 5}, 3: {4}, 4: {1}, 5: set()}
+    # Na de splitsing komt 0,01 bij: de pomp krijgt precies 0,20.
+    result = route_discharge(
+        graph,
+        {1: Flow(0.29), 3: Flow(0.01), 5: Flow(0.001)},
+        set(),
+        {(2, 3): Rule("debiet", 0.19), (3, 4): Rule("debiet", 0.2)},
+        set(),
+        set(),
+        managed={2, 3},
+    )
+    assert result.passages[2, 3].value == pytest.approx(0.19)
+    assert result.passages[3, 4].value == pytest.approx(0.20)
+    assert result.flows[2].value == pytest.approx(0.49)
+    assert result.passages[2, 5].value == pytest.approx(0.30)
+    assert result.flows[5].value == pytest.approx(0.301)
+    assert _balance(result, "lusverdeling_onzeker") == 0
+
+
+@pytest.mark.parametrize(
+    "extra_rules, uncertain",
+    [
+        ({(3, 1): Rule("maximum", 0.1)}, set()),
+        ({(2, 5): Rule("maximum", 0.1)}, set()),
+        ({}, {3}),
+    ],
+)
+def test_retourvraag_heft_andere_beperkingen_niet_op(extra_rules, uncertain):
+    result = route_discharge(
+        {1: {2}, 2: {3, 5}, 3: {1}, 5: set()},
+        {1: Flow(0.3)},
+        set(),
+        {(2, 3): Rule("debiet", 0.2), **extra_rules},
+        uncertain,
+        set(),
+        managed={2, 3},
+    )
+    assert result.flows[5].unknown
+    assert _balance(result, "lusverdeling_onzeker") == pytest.approx(0.3)
+
+
 def test_virtuele_terugkoppeling_blijft_ongeldig():
     with pytest.raises(ValueError, match="scenarioafspraken vormen een lus"):
         route_discharge(
@@ -845,11 +887,9 @@ def test_qgis_toont_scenario_afvoer_richting_en_waterverdeling(
     assert {'"q_m3s" IS NULL', '"q_m3s" = 0', "\"status\" = 'ondergrens'"} <= filters
     assert flow.find(".//layer[@class='MarkerLine']") is None
     arrows = layers["Stroomrichting"]
-    rule = arrows.find(
-        "./renderer-v2/rules/rule[@label='Richting bij bekende positieve afvoer']"
-    )
+    rule = arrows.find("./renderer-v2/rules/rule[@label='Richting van de waterloop']")
     assert rule is not None
-    assert '"q_m3s" > 0' in rule.get("filter")
+    assert 'coalesce("q_m3s", 0)' in rule.get("filter")
     assert "@map_scale" in rule.get("filter")
     assert arrows.find(".//layer[@class='MarkerLine']") is not None
 

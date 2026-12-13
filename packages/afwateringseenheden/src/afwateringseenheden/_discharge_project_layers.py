@@ -3,6 +3,7 @@
 import json
 import re
 import sqlite3
+from base64 import b64encode
 from collections import defaultdict
 from contextlib import closing
 from decimal import Decimal
@@ -17,6 +18,7 @@ from _discharge_project_findings import (
 )
 from _discharge_project_styles import (
     style_feature_details,
+    style_group_label,
     style_issue_points,
     style_point,
 )
@@ -28,16 +30,20 @@ from qgis.core import (
     QgsFields,
     QgsGeometry,
     QgsLineSymbol,
+    QgsMarkerLineSymbolLayer,
     QgsMarkerSymbol,
+    QgsPalLayerSettings,
     QgsProperty,
     QgsRuleBasedRenderer,
     QgsSingleSymbolRenderer,
     QgsSymbolLayer,
+    QgsSvgMarkerSymbolLayer,
     QgsVariantUtils,
     QgsVectorFileWriter,
     QgsVectorLayer,
 )
-from qgis.PyQt.QtCore import QMetaType
+from qgis.PyQt.QtCore import QMetaType, Qt
+from qgis.PyQt.QtGui import QColor
 
 
 def load(path, table, title=None):
@@ -240,6 +246,7 @@ def _source_rows(scenario):
             yield (
                 {
                     "code": row.get("code"),
+                    "kunstwerktype": row.get("kunstwerktype"),
                     "waterloop": row.get("waterloop"),
                     "functie": role,
                     "waarde": row[key],
@@ -302,6 +309,7 @@ def _source_rows(scenario):
         yield (
             {
                 "code": source.get("code"),
+                "kunstwerktype": attributes.get("KUNSTWERKTYPE"),
                 "waterloop": attributes.get("WATERLOOP"),
                 "functie": role,
                 "waarde": value,
@@ -381,19 +389,26 @@ def _number(value, digits=3):
     return format(value, f",.{digits}f").translate(str.maketrans(",.", ".,"))
 
 
-_SUPPLY_TIP = """
+_POINT_TOTAL = """
+    CASE WHEN "q_berekend_m3s" IS NULL THEN 'onbekend'
+    ELSE concat(if("debietstatus" = 'Ondergrens', 'minstens ', ''),
+        format_number("q_berekend_m3s", 3, 'nl'), ' m³/s') END
+"""
+_POINT_LABEL = f""""code" || ' · ' || ({_POINT_TOTAL})"""
+
+_SUPPLY_TIP = f"""
 <b>[% "code" %]</b> · [% "scenario" %]
+<br><b>Totale afvoer</b> [% {_POINT_TOTAL} %]
 <br>Waterloop [% coalesce(nullif("waterloop", ''), 'onbekend') %]
 <br>Opgave [% CASE WHEN "waarde" IS NULL THEN 'niet opgegeven'
     ELSE concat(format_number("waarde", 3, 'nl'), ' ', "eenheid") END %]
     [% if("stand" IN ('ontbreekt', 'opgegeven'), '', ' · ' || "stand") %]
-[% if("q_doorvoer_m3s" IS NULL, '',
+[% if("q_doorvoer_m3s" IS NULL OR "q_doorvoer_m3s" = "q_berekend_m3s", '',
     '<br>Doorvoer ' || format_number("q_doorvoer_m3s", 3, 'nl') || ' m³/s') %]
 [% if("q_uitwisseling_m3s" IS NULL, '',
     '<br>Externe aanvoer ' || format_number("q_uitwisseling_m3s", 3, 'nl') || ' m³/s') %]
-[% if("q_berekend_m3s" IS NULL,
-    concat('<br>Berekend debiet · ', lower("debietstatus"), ' · ', "debietreden"),
-    '<br>Herkomst ' || "debietbron") %]
+[% '<br>' || "debietreden" %]
+[% '<br>Herkomst ' || "debietbron" %]
 <br>Koppeling [% "koppelstatus" %][% ' · ' || "passages" %]
 [% '<br>' || nullif("toelichting", '') %]
 """
@@ -415,31 +430,32 @@ def supply_layers(project, attached, prefix, scenario, crs, excluded, report=Non
         for field in ("vanverdeelpuntid", "naarverdeelpuntid")
         if relation.get(field)
     }
-    fields = dict.fromkeys(
-        (
-            "code",
-            "waterloop",
-            "scenario",
-            "functie",
-            "eenheid",
-            "stand",
-            "koppelstatus",
-            "passages",
-            "bronkolom",
-            "toelichting",
-            "soort_debiet",
-            "debietstatus",
-            "debietreden",
-            "debietbron",
+    fields = {
+        "code": QMetaType.Type.QString,
+        "q_berekend_m3s": QMetaType.Type.Double,
+        "q_uitwisseling_m3s": QMetaType.Type.Double,
+        "q_doorvoer_m3s": QMetaType.Type.Double,
+        "waarde": QMetaType.Type.Double,
+        **dict.fromkeys(
+            (
+                "waterloop",
+                "scenario",
+                "functie",
+                "eenheid",
+                "stand",
+                "koppelstatus",
+                "passages",
+                "bronkolom",
+                "toelichting",
+                "kunstwerktype",
+                "soort_debiet",
+                "debietstatus",
+                "debietreden",
+                "debietbron",
+            ),
+            QMetaType.Type.QString,
         ),
-        QMetaType.Type.QString,
-    )
-    fields.update(
-        dict.fromkeys(
-            ("waarde", "q_berekend_m3s", "q_doorvoer_m3s", "q_uitwisseling_m3s"),
-            QMetaType.Type.Double,
-        )
-    )
+    }
     saved = defaultdict(list)
     for result, _ in records(load(control, "verdeelpunten")):
         saved[result.get("kunstwerkcode")].append(result)
@@ -468,6 +484,13 @@ def supply_layers(project, attached, prefix, scenario, crs, excluded, report=Non
                 for link in candidates
                 if same_location(geometry, link["_location"])
             ]
+        connections = [
+            link for link in candidates if link.get("aansluiting") != "te beoordelen"
+        ]
+        has_review = any(
+            link.get("aansluiting") == "te beoordelen" and link.get("reden")
+            for link in candidates
+        )
         if (
             source["waarde"] is None
             and candidates
@@ -475,6 +498,14 @@ def supply_layers(project, attached, prefix, scenario, crs, excluded, report=Non
         ):
             continue
         row = dict(source)
+        if not (row.get("kunstwerktype") or "").strip():
+            types = {
+                record.get("kunstwerktype") or record.get("bron_type")
+                for record, location in classifications[code]
+                if same_location(location, geometry)
+            } - {None, ""}
+            if len(types) == 1:
+                row["kunstwerktype"] = types.pop()
         row["scenario"] = scenario["name"]
         if candidates:
             reasons = [link["reden"] for link in candidates if link.get("reden")]
@@ -482,14 +513,14 @@ def supply_layers(project, attached, prefix, scenario, crs, excluded, report=Non
                 finding = " · ".join(dict.fromkeys(reasons))
             matched = [
                 f"{link['segment_id']} → {link['naar_segment']}"
-                for link in candidates
+                for link in connections
                 if link.get("segment_id") is not None
                 and link.get("naar_segment") is not None
             ]
             if not matched:
                 matched = [
                     f"Begin van segment {link['segment_id']}"
-                    for link in candidates
+                    for link in connections
                     if link.get("aansluiting") == "begin"
                     and link.get("segment_id") is not None
                 ]
@@ -498,7 +529,7 @@ def supply_layers(project, attached, prefix, scenario, crs, excluded, report=Non
             row["koppelstatus"] = next(
                 (
                     link["koppelstatus"]
-                    for link in candidates
+                    for link in connections
                     if link.get("koppelstatus")
                 ),
                 "gekoppeld" if matched else "te beoordelen",
@@ -514,23 +545,24 @@ def supply_layers(project, attached, prefix, scenario, crs, excluded, report=Non
         unique_code = bool(code) and counts[code] == 1
         through, external, origin = (
             _point_delivery(
-                candidates,
+                connections,
                 saved.get(code, ()) if unique_code else (),
                 branches.get(code, ()) if unique_code else (),
             )
-            if point or unique_code
+            if (point or unique_code) and (connections or not candidates)
             else (None, None, None)
         )
-        _set_point_delivery(row, through, external, origin, candidates, loops)
+        _set_point_delivery(row, through, external, origin, connections, loops)
         if (
-            len(candidates) == 1
+            len(connections) == 1
             and external is not None
-            and candidates[0].get("bronaanname")
+            and connections[0].get("bronaanname")
         ):
-            row["debietbron"] = candidates[0]["bronaanname"]
+            row["debietbron"] = connections[0]["bronaanname"]
 
         needs_check = (
-            row["koppelstatus"] in {"te beoordelen", "onbekend"}
+            has_review
+            or row["koppelstatus"] in {"te beoordelen", "onbekend"}
             or row["bronstatus"] in {"te beoordelen", "onbekend"}
             or (row["koppelstatus"] == "niet gekoppeld" and row["waarde"] is not None)
         )
@@ -589,11 +621,17 @@ def supply_layers(project, attached, prefix, scenario, crs, excluded, report=Non
     )
     source_layer = discharge_layer.clone()
     source_layer.setName("Opgegeven debieten en percentages")
-    _style_supply_points(discharge_layer, source_layer)
-    return [
-        ("kunstwerkdebieten", discharge_layer),
-        ("opgaven", source_layer),
-    ], _merge_issues(issues)
+    external_layer = None
+    layers = []
+    if any(row.get("q_uitwisseling_m3s") is not None for row, _ in sources):
+        external_layer = discharge_layer.clone()
+        external_layer.setName("Externe aanvoer (m³/s)")
+        if not external_layer.setSubsetString('"q_uitwisseling_m3s" IS NOT NULL'):
+            raise ValueError("De laag Externe aanvoer kan niet worden gefilterd.")
+        layers.append(("externe-aanvoer", external_layer))
+    _style_supply_points(discharge_layer, source_layer, external_layer)
+    layers.extend([("kunstwerkdebieten", discharge_layer), ("opgaven", source_layer)])
+    return layers, _merge_issues(issues)
 
 
 def _set_point_delivery(row, through, external, origin, links, loops):
@@ -601,12 +639,31 @@ def _set_point_delivery(row, through, external, origin, links, loops):
         row["debietstatus"] = "Niet van toepassing"
         row["debietreden"] = "De opgave is in dit scenario niet gebruikt."
         return
-    if through is not None or external is not None:
+    link = links[0] if len(links) == 1 else {}
+    uncertain = link.get("q_totaal_onzeker")
+    if uncertain is None:
+        total = through if through is not None else external
+        uncertain = (
+            through is None
+            and external is not None
+            and link.get("aansluiting") == "bron"
+        )
+        if uncertain and total == 0:
+            total = None
+    else:
+        total = link.get("q_totaal_m3s")
+    if through is not None or external is not None or total is not None:
         row["q_doorvoer_m3s"] = through
         row["q_uitwisseling_m3s"] = external
-        row["q_berekend_m3s"] = through if through is not None else external
+        row["q_berekend_m3s"] = total
         row["soort_debiet"] = "Doorvoer" if through is not None else "Externe aanvoer"
-        row["debietstatus"] = "Berekend"
+        row["debietstatus"] = (
+            "Onbekend" if total is None else "Ondergrens" if uncertain else "Berekend"
+        )
+        if uncertain:
+            row["debietreden"] = (
+                "De regionale doorvoer is geheel of gedeeltelijk onbekend."
+            )
         row["debietbron"] = origin
         return
     if row["waarde"] is None and row["stand"] == "ontbreekt" and not links:
@@ -681,59 +738,121 @@ def _point_delivery(links, saved, branches):
     return None, None, None
 
 
-def _style_supply_points(discharge, source):
-    circle = QgsMarkerSymbol.createSimple(
-        {
-            "name": "circle",
-            "color": "0,0,0,0",
-            "outline_color": "#007769",
-            "outline_width": "0.55",
-            "size": "6.4",
-        }
+# Shape identifies the physical structure. Colour identifies the result layer.
+def _supply_glyph(external=False):
+    ink = "#ffffff" if external else "#075653"
+    fill = "#6525a5" if external else "#b8e3dc"
+    frame = f'fill="{fill}" stroke="{ink}" stroke-width="1.8"'
+    disc = f'<circle cx="12" cy="12" r="9" {frame}/>'
+    square = f'<rect x="3" y="3" width="18" height="18" rx="3" {frame}/>'
+
+    def lines(path):
+        return f'<path d="{path}" fill="none" stroke="{ink}" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>'
+
+    rotor = lines("M12 12Q8 10 11 6")
+    icons = {
+        "stuw": disc + lines("M7 7V17 M17 7V17 M7 12H17"),
+        "gemaal": disc
+        + rotor
+        + f'<g transform="rotate(120 12 12)">{rotor}</g><g transform="rotate(240 12 12)">{rotor}</g>',
+        "regelmiddel": square + lines("M6 12H18 M13 7L18 12L13 17"),
+        "sluis": square + lines("M6 6L10 12L6 18 M14 6L18 12L14 18"),
+        "duiker": disc + lines("M6 9H18 M6 15H18"),
+        "overig": '<circle cx="12" cy="12" r="5.6" fill="#43555b" stroke="white" stroke-width="1.7"/>',
+    }
+    paths = {}
+    for kind, body in icons.items():
+        svg = f'<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">{body}</svg>'
+        paths[kind] = "base64:" + b64encode(svg.encode()).decode()
+    kind = """lower(trim(coalesce("kunstwerktype", '')))"""
+    cases = {
+        "stuw": f"{kind} = 'stuw'",
+        "gemaal": f"{kind} IN ('gemaal', 'gemaal beheerregister', 'pomp')",
+        "regelmiddel": f"{kind} IN ('regelmiddel', 'afsluitmiddel')",
+        "sluis": f"{kind} IN ('sluis', 'schutsluis')",
+        "duiker": f"{kind} IN ('duiker', 'duiker/sifon/hevel', 'duikersifonhevel')",
+    }
+    glyph = QgsSvgMarkerSymbolLayer(paths["stuw"], 5.2)
+    expression = (
+        "CASE "
+        + " ".join(
+            f"WHEN {condition} THEN '{paths[key]}'" for key, condition in cases.items()
+        )
+        + f" ELSE '{paths['overig']}' END"
     )
-    circle.symbolLayer(0).setDataDefinedProperty(
-        QgsSymbolLayer.PropertyStrokeColor,
-        QgsProperty.fromExpression(
-            """if("q_berekend_m3s" IS NULL, '0,0,0,0', '0,119,105,255')"""
-        ),
+    glyph.setDataDefinedProperty(
+        QgsSymbolLayer.PropertyName, QgsProperty.fromExpression(expression)
     )
-    circle.setDataDefinedSize(
-        QgsProperty.fromExpression("scale_linear(@map_scale, 26000, 250000, 6.4, 3.2)")
+    return glyph, "(" + " OR ".join(cases.values()) + ")"
+
+
+def _style_supply_points(discharge, source, external):
+    glyph, known_type = _supply_glyph()
+    draw = '("q_berekend_m3s" IS NOT NULL OR "q_uitwisseling_m3s" IS NOT NULL)'
+    if external is not None:
+        draw += f""" AND ("q_uitwisseling_m3s" IS NULL OR NOT coalesce(is_layer_visible('{external.id()}'), false))"""
+    glyph.setDataDefinedProperty(
+        QgsSymbolLayer.PropertyLayerEnabled,
+        QgsProperty.fromExpression(draw),
     )
-    circle.symbolLayer(0).setDataDefinedProperty(
-        QgsSymbolLayer.PropertyStrokeWidth,
-        QgsProperty.fromExpression(
-            "scale_linear(@map_scale, 26000, 250000, 0.55, 0.28)"
-        ),
+    symbol = QgsMarkerSymbol([glyph])
+    symbol.setDataDefinedSize(
+        QgsProperty.fromExpression("scale_linear(@map_scale, 26000, 250000, 5.7, 3.1)")
     )
-    renderer = QgsRuleBasedRenderer(circle)
-    normal = renderer.rootRule().children()[0]
-    normal.setLabel("Regionale doorvoer")
-    normal.setFilterExpression('"q_uitwisseling_m3s" IS NULL')
-    external = normal.clone()
-    external.setLabel("Aanvoer van buiten het model")
-    external.setFilterExpression('"q_uitwisseling_m3s" IS NOT NULL')
-    arrow = QgsMarkerSymbol.createSimple(
-        {
-            "name": "filled_arrowhead",
-            "angle": "90",
-            "color": "#6525a5",
-            "outline_color": "white",
-            "outline_width": "0.2",
-            "offset": "-2.4,0",
-            "size": "3.2",
-        }
-    )
-    external.symbol().appendSymbolLayer(arrow.symbolLayer(0).clone())
-    renderer.rootRule().appendChild(external)
-    discharge.setRenderer(renderer)
+    discharge.setRenderer(QgsSingleSymbolRenderer(symbol))
     style_feature_details(
         discharge,
-        """if("q_berekend_m3s" IS NOT NULL,
-            concat("code" || ' · ', format_number("q_berekend_m3s", 3, 'nl'), ' m³/s'),
-            NULL)""",
+        f"""if("q_uitwisseling_m3s" IS NULL AND "q_berekend_m3s" IS NOT NULL,
+            ({_POINT_LABEL}), NULL)""",
         _SUPPLY_TIP,
+        symbol_clearance=True,
     )
+    if external is not None:
+        marker = QgsMarkerSymbol.createSimple(
+            {
+                "name": "circle",
+                "color": "#6525a5",
+                "outline_color": "white",
+                "outline_width": "0.35",
+                "size": "4.6",
+            }
+        )
+        arrow = QgsMarkerSymbol.createSimple(
+            {
+                "name": "filled_arrowhead",
+                "angle": "90",
+                "color": "#ef3934",
+                "outline_color": "white",
+                "outline_width": "0.28",
+                "size": "3.5",
+            }
+        )
+        # Keep the external badge and add the structure icon underneath its arrow.
+        external_glyph, _ = _supply_glyph(external=True)
+        external_glyph.setSize(4.6)
+        external_glyph.setDataDefinedProperty(
+            QgsSymbolLayer.PropertyLayerEnabled, QgsProperty.fromExpression(known_type)
+        )
+        size_by_scale = "scale_linear(@map_scale, 26000, 250000, 4.4, 2.7)"
+        ratio = f"({size_by_scale} / 4.6)"
+        arrow_layer = arrow.symbolLayer(0).clone()
+        arrow_layer.setDataDefinedProperty(
+            QgsSymbolLayer.PropertyOffset,
+            QgsProperty.fromExpression(
+                f"if({known_type}, array({ratio}, -1.3 * {ratio}), array(0, 0))"
+            ),
+        )
+        marker.appendSymbolLayer(arrow_layer)
+        marker.insertSymbolLayer(1, external_glyph)
+        marker.setDataDefinedSize(QgsProperty.fromExpression(size_by_scale))
+        external.setRenderer(QgsSingleSymbolRenderer(marker))
+        style_feature_details(
+            external,
+            _POINT_LABEL,
+            _SUPPLY_TIP,
+            through_scale=85000,
+            symbol_clearance=True,
+        )
     diamond = QgsMarkerSymbol.createSimple(
         {
             "name": "diamond",
@@ -743,8 +862,14 @@ def _style_supply_points(discharge, source):
             "size": "3.8",
         }
     )
-    # When source points are shown on their own, include every supplied location.
-    show_source = f""""q_berekend_m3s" IS NULL OR NOT coalesce(is_layer_visible('{discharge.id()}'), false)"""
+    # Hide the input symbol only when the corresponding result is visible.
+    visible = f"coalesce(is_layer_visible('{discharge.id()}'), false)"
+    if external is not None:
+        visible = (
+            f"""{visible} OR ("q_uitwisseling_m3s" IS NOT NULL AND """
+            f"coalesce(is_layer_visible('{external.id()}'), false))"
+        )
+    show_source = f"""("q_berekend_m3s" IS NULL AND "q_uitwisseling_m3s" IS NULL) OR NOT ({visible})"""
     for prop, color in (
         (QgsSymbolLayer.PropertyFillColor, "112,51,136,255"),
         (QgsSymbolLayer.PropertyStrokeColor, "255,255,255,255"),
@@ -763,14 +888,17 @@ def _style_supply_points(discharge, source):
             NULL)""",
         _SUPPLY_TIP,
     )
-    for layer in (discharge, source):
+    for layer in (discharge, source, external):
+        if layer is None:
+            continue
         layer.setDisplayExpression('"code"')
         for field, alias in (
+            ("kunstwerktype", "Type kunstwerk"),
             ("waarde", "Opgegeven debiet of percentage"),
             ("koppelstatus", "Koppelstatus"),
             ("q_doorvoer_m3s", "Doorvoer (m³/s)"),
             ("q_uitwisseling_m3s", "Externe aanvoer (m³/s)"),
-            ("q_berekend_m3s", "Berekend debiet (m³/s)"),
+            ("q_berekend_m3s", "Totale afvoer (m³/s)"),
             ("debietstatus", "Resultaatstatus"),
             ("debietreden", "Toelichting op resultaatstatus"),
             ("debietbron", "Herkomst berekend debiet"),
@@ -1054,7 +1182,20 @@ def control_layers(project, attached, prefix, scenario, crs, source_issues):
         if row.get("bestemming") in {"onverdeeld", "restant_inlaat"}
         and row.get("q_onzeker")
     }
-    issue_points = []
+    issue_points = [
+        (
+            {
+                "code": str(row["segment_id"]),
+                "soort": "Lustak zonder bekende bestemming",
+                "reden": row["verdeling"],
+                "passages": row.get("kandidaattakken"),
+                "controlevraag": "Is dit een uitlaat of ontbreekt een aansluiting op de volgende waterloop?",
+            },
+            geometry,
+        )
+        for row, geometry in notices
+        if row.get("reden") == "Lustak eindigt zonder bekende bestemming."
+    ]
     for row, geometry in unallocated + destinations:
         state = row.get("bestemming")
         if state is not None:
@@ -1145,7 +1286,15 @@ def control_layers(project, attached, prefix, scenario, crs, source_issues):
 
     loops = load(control, "lusafvoer", "Lussen met onzekere stroomroute")
     if loops is not None:
-        loops.setSubsetString("koppelstatus = 'te beoordelen'")
+        subset = "koppelstatus = 'te beoordelen'"
+        if {"q_hoofdtak_m3s", "q_retourtak_m3s", "reden"} <= set(
+            loops.fields().names()
+        ):
+            subset += (
+                " AND (q_hoofdtak_m3s IS NULL OR q_retourtak_m3s IS NULL"
+                " OR COALESCE(reden, '') != 'De opgegeven verdeelregel op de keuzeknoop gaat voor de lusaanname.')"
+            )
+        loops.setSubsetString(subset)
         if loops.featureCount():
             style_point(
                 loops,
@@ -1493,9 +1642,10 @@ def group_layers(project, attached, prefix, scenario, crs):
         totals = {"In": f"Aanvoer · {incoming}", "Uit": f"Afvoer · {delivered}"}
         layers_by_direction = []
         tip = """<b>[% "aansluiting" %]</b> · [% "richting" %]<br>[% "label" %] · [% "toestand" %]<br>[% "reden" %]"""
-        for direction, title, symbol, color in (
-            ("In", f"Aanvoer naar {name}", "triangle", "#03646e"),
-            ("Uit", f"Afvoer vanuit {name}", "circle", "#8f467c"),
+        direction_colors = {"In": "#009dff", "Uit": "#ab4400"}
+        for direction, title, symbol in (
+            ("In", f"Aanvoer naar {name}", "triangle"),
+            ("Uit", f"Afvoer vanuit {name}", "square"),
         ):
             layer = write_layer(
                 project,
@@ -1507,16 +1657,27 @@ def group_layers(project, attached, prefix, scenario, crs):
                 Qgis.WkbType.Point,
                 fields,
             )
+            prefix_label = "Aanvoer" if direction == "In" else "Afvoer"
             style_point(
                 layer,
                 symbol,
-                color,
-                4.3,
-                '"label"',
+                direction_colors[direction],
+                4.0,
+                f"'{prefix_label} · ' || \"label\"",
                 tip,
                 through_scale=65000,
                 important=True,
-                separate_directions=True,
+                separate_directions=direction,
+            )
+            if direction == "In":
+                layer.renderer().symbol().symbolLayer(0).setStrokeColor(
+                    QColor("#00406c")
+                )
+            sizes = "3.8, 2.6" if direction == "In" else "3.5, 2.4"
+            layer.renderer().symbol().setDataDefinedSize(
+                QgsProperty.fromExpression(
+                    f"scale_linear(@map_scale, 26000, 250000, {sizes})"
+                )
             )
             root = QgsRuleBasedRenderer.Rule(None)
             _add_direction_legend(
@@ -1538,10 +1699,64 @@ def group_layers(project, attached, prefix, scenario, crs):
             fields,
         )
         root = QgsRuleBasedRenderer.Rule(None)
-        for direction, color in (("In", "#03646e"), ("Uit", "#8f467c")):
+        for direction, color in direction_colors.items():
             symbol = QgsLineSymbol.createSimple(
-                {"line_color": color, "line_width": "0.68", "line_style": "dash"}
+                {
+                    "line_color": "#00406c" if direction == "In" else "white",
+                    "line_width": "1.5" if direction == "In" else "1.25",
+                }
             )
+            route = QgsLineSymbol.createSimple(
+                {
+                    "line_color": color,
+                    "line_width": "1.05" if direction == "In" else "0.8",
+                    "line_style": "dot" if direction == "In" else "dash",
+                }
+            )
+            if direction == "In":
+                # Both strokes use the same millimetre spacing to keep the gaps clear.
+                for stroke in (symbol.symbolLayer(0), route.symbolLayer(0)):
+                    stroke.setCustomDashVector([0.24, 2.1])
+                    stroke.setUseCustomDashPattern(True)
+                    stroke.setPenCapStyle(Qt.RoundCap)
+            symbol.appendSymbolLayer(route.symbolLayer(0).clone())
+            arrow = QgsMarkerLineSymbolLayer(True)
+            # Centre the arrows in equally spaced sections of the full RD line.
+            # At overview scale two arrows still fit on a 4.4 km connection.
+            symbol.setClipFeaturesToExtent(False)
+            arrow.setPlacements(Qgis.MarkerLinePlacement.Interval)
+            arrow.setIntervalUnit(Qgis.RenderUnit.MapUnits)
+            arrow.setOffsetAlongLineUnit(Qgis.RenderUnit.MapUnits)
+            spacing = (
+                "scale_linear(@map_scale, 26000, 250000, 19, 6.8) * @map_scale / 1000"
+            )
+            interval = (
+                f"length($geometry) / max(1, floor(length($geometry) / ({spacing})))"
+            )
+            arrow.setDataDefinedProperty(
+                QgsSymbolLayer.PropertyInterval, QgsProperty.fromExpression(interval)
+            )
+            arrow.setDataDefinedProperty(
+                QgsSymbolLayer.PropertyOffsetAlongLine,
+                QgsProperty.fromExpression(f"({interval}) / 2"),
+            )
+            outline = "#00406c" if direction == "In" else "white"
+            svg = (
+                '<svg xmlns="http://www.w3.org/2000/svg" width="30" height="15" viewBox="0 0 30 15">'
+                f'<path d="M1 5.5 H13 L10.5 1 L29 7.5 L10.5 14 L13 9.5 H1 Z" fill="{color}" '
+                f'stroke="{outline}" stroke-width="1.25" stroke-linejoin="round"/></svg>'
+            )
+            glyph = QgsSvgMarkerSymbolLayer(
+                "base64:" + b64encode(svg.encode()).decode(), 5.0
+            )
+            head = QgsMarkerSymbol([glyph])
+            head.setDataDefinedSize(
+                QgsProperty.fromExpression(
+                    "scale_linear(@map_scale, 26000, 250000, 6.4, 4.8)"
+                )
+            )
+            arrow.setSubSymbol(head)
+            symbol.appendSymbolLayer(arrow)
             _add_direction_legend(
                 root, totals[direction], scheme_legend[direction], symbol
             )
@@ -1568,13 +1783,40 @@ def group_layers(project, attached, prefix, scenario, crs):
             style_point(
                 center,
                 "diamond",
-                "#004b84",
-                5.2,
+                "#00a846",
+                5.0,
                 '"naam"',
                 '[% "naam" %]',
                 through_scale=None,
                 important=True,
             )
+            symbol = center.renderer().symbol()
+            symbol.symbolLayer(0).setStrokeColor(QColor("#155331"))
+            symbol.setDataDefinedSize(
+                QgsProperty.fromExpression(
+                    "scale_linear(@map_scale, 26000, 250000, 4.4, 3.1)"
+                )
+            )
+            settings = center.labeling().settings()
+            settings.placement = Qgis.LabelPlacement.OverPoint
+            settings.quadOffset = QgsPalLayerSettings.QuadrantRight
+            settings.zIndex = 100
+            properties = settings.dataDefinedProperties()
+            properties.setProperty(
+                QgsPalLayerSettings.Size,
+                QgsProperty.fromExpression(
+                    "scale_linear(@map_scale, 26000, 250000, 10.5, 8.5)"
+                ),
+            )
+            properties.setProperty(
+                QgsPalLayerSettings.OffsetXY,
+                QgsProperty.fromExpression(
+                    "array(scale_linear(@map_scale, 26000, 250000, 3.2, 3), 0)"
+                ),
+            )
+            settings.setDataDefinedProperties(properties)
+            style_group_label(settings)
+            center.labeling().setSettings(settings)
         layers.append((identifier, name, center, *layers_by_direction, scheme))
     return layers
 

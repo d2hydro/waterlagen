@@ -171,6 +171,13 @@ def source_check(reason, row):
             "Ongeldige opgave",
             "Controleer de opgegeven stroomrichting en voer de hoeveelheid voor die richting als een niet-negatieve waarde in.",
         )
+    if "blijft vrij" in words and (
+        "strijdige regels" in words or "samen niet uitvoerbaar" in words
+    ):
+        return (
+            "Verdeling",
+            "Controleer de inlaatregels voor de uitgaande takken van deze splitsing.",
+        )
     if "meerdere" in words or "verdeelafspraak" in words:
         return (
             "Verdeling",

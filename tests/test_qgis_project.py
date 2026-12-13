@@ -344,8 +344,8 @@ def test_qgis_project_contains_only_linked_structures_and_quiet_basemaps(
         assert goals.find("categories/category[@value='stuw|inlaat']") is not None
         assert "12.stuw.108tde" not in model_renderer.attrib["attr"]
         for kind, minimum, shape in (
-            ("stuw", "4.65", "circle"),
-            ("gemaal", "5.1", "path"),
+            ("stuw", "5.0", "circle"),
+            ("gemaal", "5.5", "path"),
         ):
             category = model_renderer.find(
                 f"categories/category[@value='{kind}|inlaat']"
@@ -365,7 +365,7 @@ def test_qgis_project_contains_only_linked_structures_and_quiet_basemaps(
             size = svg_layer.find(".//Option[@name='size']/Option[@name='expression']")
             assert size is not None
             assert size.attrib["value"] == (
-                f"scale_exp(clamp(26000,@map_scale,250000),26000,250000,7.7,{minimum},0.42)"
+                f"scale_exp(clamp(26000,@map_scale,250000),26000,250000,8.0,{minimum},0.42)"
             )
     area = group.find("./layer-tree-layer[@name='Afvoergebied bij gekozen doel']")
     waterways = root.find(

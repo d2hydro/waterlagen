@@ -7,12 +7,14 @@ import geopandas as gpd
 import pyogrio
 import pytest
 import test_afwateringseenheden_upstream
+from afwateringseenheden.discharge_cli import _record_point_discharge
 from afwateringseenheden.management_input import (
     POINTS,
     create_management_input,
     managed_input,
 )
-from shapely.geometry import Point
+from afwateringseenheden.specific_discharge import DischargeResult, Flow
+from shapely.geometry import LineString, Point
 from test_water_distribution import CRS, DischargeOptions, analyse_discharge
 
 completed_run = test_afwateringseenheden_upstream.completed_run
@@ -212,6 +214,96 @@ def test_punt_toont_berekende_doorvoer_in_plaats_van_de_vraag(
     actual = analysis.result.passages[(20, 50)].value
     assert 0 < actual < 1.0
     assert link["q_kunstwerk_m3s"] == actual
+
+
+def test_doorlaat_vult_vast_debiet_aan_uit_extern_water(tmp_path, completed_run):
+    watersysteem = completed_run / "watersysteem.gpkg"
+    segments = pyogrio.read_dataframe(watersysteem, layer="hydroobject_segment")
+    segments["waterbeheercode"] = "38"
+    segments.to_file(watersysteem, layer="hydroobject_segment")
+    connections = pyogrio.read_dataframe(watersysteem, layer="hydroobject_verbinding")
+    connection = connections[connections.kunstwerk_bron_id.notna()].copy()
+    connection[["van_segment", "naar_segment"]] = (50, 60)
+    connection.to_file(watersysteem, layer="hydroobject_verbinding")
+    gpd.GeoDataFrame(
+        {"naam": ["Extern kanaal"], "waterbeheercode": ["60"]},
+        geometry=[LineString([(6.5, 1.5), (6.5, 3.5)])],
+        crs=segments.crs,
+    ).to_file(watersysteem, layer="hydroobject_primair")
+    path = create_management_input(tmp_path / "waterverdeling.gpkg")
+    _write_points(
+        path,
+        [
+            {
+                "code": "S1",
+                "functie": "verdelen",
+                "classificatie": "doorlaat",
+                "eenheid": "m³/s",
+                "zomer": 0.075,
+                "van_waterloop": "bron-50",
+                "naar_waterloop": "bron-60",
+                "geometry": Point(9.5, 2.5),
+            }
+        ],
+    )
+    analysis = analyse_discharge(
+        DischargeOptions(
+            completed_run, distribution=path, selected="zomer", constant=8.64
+        )
+    )
+    (link,) = analysis.managed.links
+    local = analysis.result.flows[50].known
+    assert 0 < local < 0.075
+    assert link["q_kunstwerk_m3s"] == pytest.approx(0.075)
+    assert link["q_aanvoer_extern_m3s"] == pytest.approx(0.075 - local)
+    assert "Extern kanaal" in link["bronaanname"]
+    assert link["q_totaal_m3s"] == pytest.approx(0.075)
+    assert not link["q_totaal_onzeker"]
+
+
+def test_externe_aanvoer_met_onbekende_regionale_doorvoer_is_een_ondergrens():
+    link = {
+        "aansluiting": "bron",
+        "segment_id": 1,
+        "naar_segment": 2,
+        "q_aanvoer_extern_m3s": 0.4,
+    }
+    result = DischargeResult(passages={(1, 2): Flow(0.1, unknown=True)})
+    _record_point_discharge(link, result, set(), {})
+    assert link["q_totaal_m3s"] == pytest.approx(0.5)
+    assert link["q_totaal_onzeker"]
+
+
+def test_externe_bron_telt_regionale_doorvoer_en_eigen_aanvoer_op(
+    tmp_path, completed_run
+):
+    path = create_management_input(tmp_path / "waterverdeling.gpkg")
+    _write_points(
+        path,
+        [
+            {
+                "code": "S1",
+                "functie": "externe aanvoer",
+                "classificatie": "inlaat",
+                "eenheid": "m³/s",
+                "zomer": 0.4,
+                "van_waterloop": "bron-50",
+                "naar_waterloop": "bron-60",
+                "geometry": Point(9.5, 2.5),
+            }
+        ],
+    )
+    analysis = analyse_discharge(
+        DischargeOptions(
+            completed_run, distribution=path, selected="zomer", constant=8.64
+        )
+    )
+    (link,) = analysis.managed.links
+    local = analysis.result.passages[50, 60].value
+    assert local > 0
+    assert link["q_aanvoer_extern_m3s"] == pytest.approx(0.4)
+    assert link["q_totaal_m3s"] == pytest.approx(local + 0.4)
+    assert not link["q_totaal_onzeker"]
 
 
 @pytest.mark.parametrize(

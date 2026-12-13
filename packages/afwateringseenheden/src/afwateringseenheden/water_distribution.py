@@ -662,6 +662,7 @@ def apply_water_distribution(
         links[-1].update(
             code=_text(points.at[point_id, "code"]),
             bronrol=role,
+            soortverdeelpunt=category,
             naar_segment=target,
             uit_bron_id=_text(network.segments.at[target, "bron_id"]),
         )

@@ -11,15 +11,20 @@ from afwateringseenheden.specific_discharge import Flow, Rule, route_discharge
 
 
 @pytest.mark.parametrize(
-    ("names", "branched", "detected", "review"),
+    ("names", "managers", "branched", "role", "category", "detected", "review"),
     [
-        (["Kanaal", "Kanaal"], False, True, False),
-        (["Kanaal", "Beek"], False, False, True),
-        (["Kanaal"], True, False, False),
-        ([], False, False, False),
+        (["Kanaal", "Kanaal"], ["80", "80"], False, "inname", "inlaat", True, False),
+        (["Kanaal", "Beek"], ["60", "60"], False, "inname", "inlaat", True, False),
+        (["Kanaal", "Beek"], ["80", "60"], False, "inname", "inlaat", False, True),
+        (["Kanaal"], ["80"], False, "verdeling", "doorlaat", True, False),
+        (["Kanaal"], ["80"], False, "verdeling", "uitlaat", False, False),
+        (["Kanaal"], ["80"], True, "inname", "inlaat", False, False),
+        ([], [], False, "inname", "inlaat", False, False),
     ],
 )
-def test_traceer_vrij_aanvoeruiteinde(tmp_path, names, branched, detected, review):
+def test_traceer_vrij_aanvoeruiteinde(
+    tmp_path, names, managers, branched, role, category, detected, review
+):
     gpkg = tmp_path / "watersysteem.gpkg"
 
     def layer(table, records, geom):
@@ -36,7 +41,7 @@ def test_traceer_vrij_aanvoeruiteinde(tmp_path, names, branched, detected, revie
     sources = ["Eigen tak", *names, "Te ver weg"]
     layer(
         "hydroobject_primair",
-        {"naam": sources, "waterbeheercode": ["38"] + ["80"] * (len(names) + 1)},
+        {"naam": sources, "waterbeheercode": ["38", *managers, "80"]},
         [LineString([(0, -2), (0, 2)])] * (len(sources) - 1)
         + [LineString([(-5, -2), (-5, 2)])],
     )
@@ -53,7 +58,8 @@ def test_traceer_vrij_aanvoeruiteinde(tmp_path, names, branched, detected, revie
     )
     edge = (2, 3)
     link = {
-        "bronrol": "inname",
+        "bronrol": role,
+        "soortverdeelpunt": category,
         "aansluiting": "passage",
         "segment_id": 2,
         "naar_segment": 3,
@@ -62,18 +68,16 @@ def test_traceer_vrij_aanvoeruiteinde(tmp_path, names, branched, detected, revie
     assert external_intake_targets(*args) == ({edge: 0.4} if detected else {})
     assert (link.get("koppelstatus") == "te beoordelen") == review
     assert ("bronaanname" in link) == detected
+    if detected:
+        assert all(name in link["bronaanname"] for name in set(names))
     assert (
         external_intake_targets(
             run, [link], {2: {3}}, {edge}, {edge: Rule("debiet", 0.4)}
         )
         == {}
     )
-    assert (
-        external_intake_targets(
-            run, [link], {2: {3}}, set(), {edge: Rule("percentage", 75)}
-        )
-        == {}
-    )
+    for rule in (Rule("percentage", 75), Rule("maximum", 0.4), Rule("debiet", 0)):
+        assert external_intake_targets(run, [link], {2: {3}}, set(), {edge: rule}) == {}
 
 
 @pytest.mark.parametrize(("local", "addition"), [(0, 0.4), (0.1, 0.3), (0.5, 0)])

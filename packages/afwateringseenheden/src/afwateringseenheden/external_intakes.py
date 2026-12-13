@@ -1,4 +1,4 @@
-"""Herken externe inlaten aan de fysieke aanvoerroute van een basisrun."""
+"""Herken externe aanvoer bij inlaten en doorlaten."""
 
 from collections import defaultdict
 
@@ -27,10 +27,16 @@ def _free_end(segments, incoming, outgoing, source, target):
 
 
 def external_intake_targets(run, links, graph, blocked, rules):
-    """Zoek vaste inlaatvragen aan een onvertakte route naar extern water."""
+    """Zoek vaste debietvragen aan een onvertakte route naar extern water."""
     candidates = []
     for link in links:
-        if link.get("bronrol") != "inname" or link.get("aansluiting") != "passage":
+        role = link.get("bronrol")
+        is_throughflow = (
+            role == "verdeling" and link.get("soortverdeelpunt") == "doorlaat"
+        )
+        if link.get("aansluiting") != "passage" or (
+            role != "inname" and not is_throughflow
+        ):
             continue
         edge = link["segment_id"], link["naar_segment"]
         rule = rules.get(edge)
@@ -120,7 +126,10 @@ def external_intake_targets(run, links, graph, blocked, rules):
             distance = point.distance(ref.geometry)
             if key not in names or distance < names[key][1]:
                 names[key] = (name, distance)
-        if len(names) > 1:
+        if not names:
+            continue
+        source_managers = {code for code, _ in names}
+        if len(source_managers) > 1:
             options = ", ".join(
                 sorted(f"{name} ({code})" for (code, _), (name, _) in names.items())
             )
@@ -128,11 +137,18 @@ def external_intake_targets(run, links, graph, blocked, rules):
                 koppelstatus="te beoordelen",
                 reden=f"Meerdere externe bronwaterlopen bij het aanvoeruiteinde: {options}.",
             )
-        elif names:
+            continue
+        if len(names) == 1:
             name, distance = next(iter(names.values()))
             metres = f"{distance:.2f}".replace(".", ",")
             link["bronaanname"] = (
                 f"Externe aanvoer uit {name} aangenomen; afstand tot de bronlijn {metres} m."
             )
-            targets[edge] = rule.value
+        else:
+            options = ", ".join(sorted(name for name, _ in names.values()))
+            manager = next(iter(source_managers))
+            link["bronaanname"] = (
+                f"Externe aanvoer aangenomen bij waterbeheerder {manager}; mogelijke bronwaterlopen: {options}."
+            )
+        targets[edge] = rule.value
     return targets
