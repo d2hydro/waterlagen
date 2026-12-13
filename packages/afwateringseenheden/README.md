@@ -12,12 +12,12 @@ Zie de [productiehandleiding](https://d2hydro.github.io/waterlagen/produceren/af
 
 ## Ontwikkelaars
 
-Ontwikkeld door D2Hydro.
-Ontwikkeld voor Waterschap Aa en Maas en Waterschap Brabantse Delta.
+Ontwikkeld door D2Hydro voor Waterschap Aa en Maas en Waterschap Brabantse Delta.
+Voor vragen kun je [D2Hydro mailen](mailto:daniel@d2hydro.nl).
 
 ## Licentie
 
-Het package bevat een [MIT-licentietekst](https://github.com/d2hydro/waterlagen/blob/main/packages/afwateringseenheden/LICENSE). De bevestiging van rechthebbenden en verplichte vermeldingen loopt via [#131](https://github.com/d2hydro/waterlagen/issues/131).
+Deze software is beschikbaar onder de [MIT-licentie](https://github.com/d2hydro/waterlagen/blob/main/packages/afwateringseenheden/LICENSE).
 
 <!-- citation:start -->
 ## Citeren

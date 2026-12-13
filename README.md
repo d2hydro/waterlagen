@@ -35,8 +35,11 @@ De [documentatie](https://d2hydro.github.io/waterlagen/) beschrijft de bronlagen
 Kies de citatie bij de gebruikte package en release: [Waterlagen](packages/waterlagen/README.md#citeren), [WSWO-basislagen](packages/wswo-lagen/README.md#citeren) of [Afwateringseenheden](packages/afwateringseenheden/README.md#citeren). Elke package bevat een eigen `CITATION.cff` en voorbeelden met de releaseversie en het releasejaar.
 
 ## Ontwikkelaars
+
 - **Waterlagen:** ontwikkeld door D2Hydro voor de Landelijke Voorziening Overstromingsinformatie (LVO), Hoogheemraadschap Hollands Noorderkwartier, Waterschap Aa en Maas en Waterschap Brabantse Delta.
 - **WSWO-basislagen:** ontwikkeld door D2Hydro en Hoes Wateradvies voor de Landelijke Voorziening Overstromingsinformatie (LVO) en Hoogheemraadschap Hollands Noorderkwartier.
 - **Afwateringseenheden:** ontwikkeld door D2Hydro voor Waterschap Aa en Maas en Waterschap Brabantse Delta.
 
-De MIT-licentie en vermeldingen voor [Waterlagen](packages/waterlagen/LICENSE) en [WSWO-basislagen](packages/wswo-lagen/LICENSE) staan vast. Voor Afwateringseenheden loopt de bevestiging van rechthebbenden en verplichte vermeldingen via [#131](https://github.com/d2hydro/waterlagen/issues/131).
+## Licentie
+
+Alle drie de packages zijn beschikbaar onder de MIT-licentie. Zie het licentiebestand van [Waterlagen](packages/waterlagen/LICENSE), [WSWO-basislagen](packages/wswo-lagen/LICENSE) of [Afwateringseenheden](packages/afwateringseenheden/LICENSE).

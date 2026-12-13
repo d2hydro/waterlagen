@@ -10,8 +10,8 @@ description = "Waterlagen: rasters en features downloaden en bewerken voor toepa
 readme = "README.md"
 keywords = ["hydrologie", "waterbeheer", "PDOK", "BAG", "BGT", "AHN"]
 authors = [
-    { name = "Daniel Tollenaar", email = "daniel@d2hydro.nl" },
-    { name = "Neeltje Goorden" }
+    { name = "D2Hydro" },
+    { email = "daniel@d2hydro.nl" },
 ]
 license = { text = "MIT" }
 

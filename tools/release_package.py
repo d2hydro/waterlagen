@@ -126,7 +126,7 @@ def verify_distributions(
             for name in header.split(",")
         ]
         expected_emails = [
-            (author["name"], author["email"])
+            (author.get("name", ""), author["email"])
             for author in project["authors"]
             if "email" in author
         ]

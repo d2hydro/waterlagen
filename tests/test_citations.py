@@ -69,13 +69,31 @@ def test_agreed_citation_matches_readme_and_actual_release_pin(package):
     assert all(name in readme for name in ORGANIZATIONS[package])
     assert "releasejaar" in readme
     assert updater.citation_text(metadata) in readme
+
+
+@pytest.mark.parametrize("package", ORGANIZATIONS)
+def test_pypi_credits_contact_and_license(package):
+    directory = ROOT / "packages" / package
     project = tomllib.loads((directory / "pyproject.toml").read_text("utf-8"))[
         "project"
     ]
-    assert all(
-        "name" in author and author["name"] not in ORGANIZATIONS[package]
-        for author in project["authors"]
+    readme = (directory / "README.md").read_text("utf-8")
+    developers = ["D2Hydro"]
+    if package == "wswo-lagen":
+        developers.append("Hoes Wateradvies")
+
+    # PyPI displays Author as the link text when Author-email is also set.
+    assert project["authors"] == [
+        *({"name": name} for name in developers),
+        {"email": "daniel@d2hydro.nl"},
+    ]
+    assert "Ontwikkeld door " + " en ".join(developers) + " voor " in readme
+    assert "mailto:daniel@d2hydro.nl" in readme
+    license_url = (
+        f"https://github.com/d2hydro/waterlagen/blob/main/packages/{package}/LICENSE"
     )
+    assert f"[MIT-licentie]({license_url})" in readme
+    assert (directory / "LICENSE").is_file()
 
 
 def test_next_release_updates_cff_and_both_examples_without_touching_other_packages(

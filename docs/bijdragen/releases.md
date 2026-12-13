@@ -35,7 +35,7 @@ Gebruik `YYYY.M.patch` zonder voorloopnullen in maand of patch. Voeg voor een te
 
 De workflow bouwt vanaf de gepubliceerde tagcommit. Hij leidt versie, citatiejaar en releaselink af uit de tag, maakt de README-citatie en `CITATION.cff` in de buildkopie en controleert ze in de wheel en sdist.
 
-De MIT-licenties van [Waterlagen](https://github.com/d2hydro/waterlagen/blob/main/packages/waterlagen/LICENSE) en [WSWO-basislagen](https://github.com/d2hydro/waterlagen/blob/main/packages/wswo-lagen/LICENSE) staan vast. Bevestig vóór publicatie van Afwateringseenheden de rechthebbenden en verplichte vermeldingen in [#131](https://github.com/d2hydro/waterlagen/issues/131). De workflow vergelijkt voor alle drie de packages de licentie in de wheel en sdist met hun `LICENSE`-bestand.
+De workflow controleert voor elke package of de wheel en sdist dezelfde MIT-licentie en copyrightvermelding bevatten als het bijbehorende `LICENSE`-bestand.
 
 Na de upload controleert de workflow de SHA-256 van beide bestanden op PyPI. Zolang PyPI een bestand nog niet toont, probeert de workflow het elke tien seconden opnieuw, met in totaal vijf minuten wachttijd tussen de verzoeken. Een afwijkend bestand blokkeert de release direct.
 
@@ -70,4 +70,4 @@ Gebruik op Linux een display, bijvoorbeeld `xvfb-run -a` vóór de tweede opdrac
 
 Neem de betreffende map onder `packages/` over, inclusief `pyproject.toml`, `src/`, benodigde gegevensbestanden, README waar aanwezig en `LICENSE`. Behoud distributie- en importnamen zodat afnemers niet hoeven te wijzigen. Neem de zelfstandige wheelproef en relevante tests mee. Leg de dependency op `waterlagen` en een geteste GIS-runtime vast. De repository-Runmaker, gezamenlijke Pixi-workspace en productiebundelprocedure blijven afzonderlijke verantwoordelijkheden; spreek af wie de nieuwe versies daarin opneemt.
 
-Verplaats vervolgens bron- en documentatielinks, packagebeheer en PyPI Trusted Publishing naar de nieuwe beheeromgeving. Leg afspraken over rechthebbenden, credits, beheer en overdrachtsrechten vast. Voor Afwateringseenheden staat de afstemming in [#131](https://github.com/d2hydro/waterlagen/issues/131). De datasetrechten worden per product bepaald.
+Verplaats vervolgens bron- en documentatielinks, packagebeheer en PyPI Trusted Publishing naar de nieuwe beheeromgeving. Leg afspraken over rechthebbenden, credits, beheer en overdrachtsrechten vast. De datasetrechten worden per product bepaald.
