@@ -62,6 +62,8 @@ Kies met `--waterdoelen alle-stuwen` de beschikbare stuwen uit de basisrun. Geef
 
 Voer één beheerscenario uit voor een afgeronde basisrun.
 
+Meldt een oud analysescript dat de resultatenmap bezet is? Controleer of de berekening is gestopt. Verwijder dan de lege map `.runmaker-afvoerkaart.lock` en start opnieuw. Nieuwe scripts geven het slot na een onderbreking automatisch vrij.
+
 ```powershell
 pixi run --locked --environment afwateringseenheden afvoerkaart --bestaande-run .\basisrun --waterverdeling waterverdeling.gpkg --kies-scenario zomer_droog --afvoerraster afvoer.tif --scenario controle-droog
 ```

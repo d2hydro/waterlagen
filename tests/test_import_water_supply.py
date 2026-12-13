@@ -1,6 +1,8 @@
 """Toets de bronconversie en het aanmaken van waterverdeling in Runmaker."""
 
 import csv
+import json
+from datetime import datetime
 import importlib
 from contextlib import closing
 from pathlib import Path
@@ -41,6 +43,7 @@ def test_import_gebruikt_gerichte_regels_en_behoudt_brongegevens(tmp_path):
             "WINTER": [None, None, None, None],
             "OPMERKING": ["", "Regionale terugvoer", "Naar ander stroomgebied", ""],
             "RIBASIM": ["Inlaat", "Inlaat", "Doorlaat", "Inlaat"],
+            "gewijzigd": [datetime(2021, 7, 14, 12, 30), None, None, None],
         },
         geometry=[Point(150000 + i, 400000, 3) for i in range(4)],
         crs="EPSG:28992",
@@ -81,6 +84,10 @@ def test_import_gebruikt_gerichte_regels_en_behoudt_brongegevens(tmp_path):
     with report.open(encoding="utf-8-sig", newline="") as stream:
         evidence = list(csv.DictReader(stream, delimiter=";"))
     assert len(evidence) == 12
+    assert json.loads(evidence[0]["bronattributen"])["gewijzigd"].startswith(
+        "2021-07-14T12:30:00"
+    )
+    assert json.loads(evidence[-1]["bronattributen"])["gewijzigd"] is None
     schabbert = [row for row in evidence if row["code"] == "257IA"]
     assert {row["status"] for row in schabbert} == {"vervallen", "leeg"}
     assert all(

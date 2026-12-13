@@ -6,6 +6,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from waterlagen._run_lock import _file_guard
+
 _TASKS = {
     "bovenstrooms": ("-m", "afwateringseenheden.upstream_cli"),
     "afvoerkaart": ("-m", "afwateringseenheden.discharge_cli"),
@@ -22,12 +24,15 @@ def run_plan(path: Path) -> None:
         raise ValueError("Het runbestand bevat een onbekende of ontbrekende rekenstap.")
     root = Path(plan["resultatenmap"])
     root.mkdir(exist_ok=True, parents=True)
-    lock = root / ".runmaker-afvoerkaart.lock"
-    try:
-        lock.mkdir()
-    except FileExistsError:
-        raise ValueError(f"De resultatenmap is bezet: {root}") from None
-    try:
+    legacy = root / ".runmaker-afvoerkaart.lock"
+    with _file_guard(root / ".runmaker-afvoerkaart.guard") as acquired:
+        if not acquired:
+            raise ValueError(f"De resultatenmap is bezet: {root}")
+        if legacy.exists():
+            raise ValueError(
+                f"De resultatenmap is bezet. Controleer of de oude analyse klaar is. "
+                f"Verwijder daarna de lege slotmap {legacy} en start opnieuw."
+            )
         for output in map(Path, plan["uitvoer"]):
             if output.exists() or output.is_symlink():
                 raise ValueError(
@@ -36,8 +41,6 @@ def run_plan(path: Path) -> None:
         for index, (task, *args) in enumerate(steps, start=1):
             print(f"Stap {index} van {len(steps)}: {task}", flush=True)
             subprocess.run([sys.executable, *_TASKS[task], *args], check=True)
-    finally:
-        lock.rmdir()
 
 
 def main() -> None:

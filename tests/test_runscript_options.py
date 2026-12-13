@@ -56,6 +56,29 @@ def test_geopackage_requires_the_right_layers(tmp_path, layer, flag, missing):
         options.validate_option_path(option, path)
 
 
+def test_runmaker_controleert_categorie_eigen_waterlopen_bij_openen(tmp_path):
+    import pyogrio
+
+    option = next(
+        opt
+        for opt in options.EXTRA_OPTIONS["afwateringseenheden"]
+        if opt.flag == "eigen-hydamo"
+    )
+    path = make_input(tmp_path, option)
+    data = pyogrio.read_dataframe(path, layer="hydroobject")
+    pyogrio.write_dataframe(
+        data.drop(columns="categorieoppwaterlichaam"), path, layer="hydroobject"
+    )
+    with pytest.raises(ValueError, match="hydroobject.*waterloopcategorie"):
+        options.validate_option_path(option, path)
+    pyogrio.write_dataframe(
+        data.rename(columns={"categorieoppwaterlichaam": "categorieoppervlaktewater"}),
+        path,
+        layer="hydroobject",
+    )
+    options.validate_option_path(option, path)
+
+
 def test_landuse_run_requires_tiles(tmp_path):
     option = next(
         item for item in options.EXTRA_OPTIONS["dem"] if item.flag == "landuse-run"

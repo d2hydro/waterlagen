@@ -411,6 +411,20 @@ def _validate_geopackage(path: Path, flag: str) -> None:
     missing = required.difference(layers[:, 0])
     if missing:
         raise ValueError("Ontbrekende lagen: " + ", ".join(sorted(missing)) + ".")
+    if flag == "eigen-hydamo":
+        for name in sorted(required | ({"sluis"} & set(layers[:, 0]))):
+            info = pyogrio.read_info(path, layer=name)
+            if not info["crs"]:
+                raise ValueError(f"{name}: het coördinatenstelsel ontbreekt.")
+            fields = set(info["fields"])
+            if name == "hydroobject" and fields.isdisjoint(
+                {"categorieoppwaterlichaam", "categorieoppervlaktewater"}
+            ):
+                raise ValueError(
+                    "hydroobject: geef de waterloopcategorie op in categorieoppwaterlichaam of categorieoppervlaktewater."
+                )
+            if info["features"] != 0 and "nen3610id" not in fields:
+                raise ValueError(f"{name}: het veld nen3610id ontbreekt.")
 
 
 def _validate_landuse_folder(path: Path) -> None:

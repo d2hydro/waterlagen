@@ -95,3 +95,131 @@ def test_existing_rijkswaterinlaat_remains_identical_without_a_rule_edit(tmp_pat
         drainage_input.managed_input(target).point_rules[0].function
         == "rijkswaterinlaat"
     )
+
+
+def test_kettinghernoeming_bewaart_het_juiste_bronrecord(tmp_path):
+    import json
+    from afwateringseenheden.management_input import METADATA_URI, _read_metadata
+
+    source = tmp_path / "bron.gpkg"
+    target = tmp_path / "bewerkt.gpkg"
+    drainage_input.save_input(
+        source,
+        {
+            "scenarios": [{"code": "zomer", "factor": 100}],
+            "groups": [],
+            "points": [
+                point(code, "inlaten", {"zomer": {"v": v}}, kind="inlaat")
+                for code, v in (("A", 0.1), ("B", 0.2))
+            ],
+        },
+    )
+    with closing(sqlite3.connect(source)) as db, db:
+        meta = _read_metadata(db)
+        for code in ("A", "B"):
+            meta["punten"][code]["bronrecord"] = "bron-" + code
+        db.execute(
+            "UPDATE gpkg_metadata SET metadata=? WHERE md_standard_uri=?",
+            (json.dumps(meta), METADATA_URI),
+        )
+    run = drainage_input.read_input(source) | {"source": str(source)}
+    for entry in run["points"]:
+        entry["code"] = {"A": "B", "B": "C"}[entry["original"]]
+    drainage_input.save_input(target, run)
+    with closing(sqlite3.connect(target)) as db:
+        saved = _read_metadata(db)["punten"]
+        assert {k: v["bronrecord"] for k, v in saved.items()} == {
+            "B": "bron-A",
+            "C": "bron-B",
+        }
+    assert {
+        p["code"]: p["vals"]["zomer"]["v"]
+        for p in drainage_input.read_input(target)["points"]
+    } == {"B": 0.1, "C": 0.2}
+
+
+@pytest.mark.parametrize("numeric", [False, True])
+def test_broncodes_met_spaties_of_getallen_bewerken_en_verwijderen(tmp_path, numeric):
+    from osgeo import ogr
+
+    source, target = tmp_path / "bron.gpkg", tmp_path / "bewerkt.gpkg"
+    drainage_input.save_input(
+        source,
+        {
+            "scenarios": [{"code": "zomer", "factor": 5}],
+            "groups": [],
+            "points": [
+                point(code, "inlaten", {}, kind="inlaat") for code in ("10", "20")
+            ],
+        },
+    )
+    with ogr.Open(str(source), update=1) as ds:
+        layer = ds.GetLayerByName("inlaten_doorlaten")
+        if numeric:
+            assert (
+                layer.AlterFieldDefn(
+                    layer.FindFieldIndex("code", True),
+                    ogr.FieldDefn("code", ogr.OFTInteger),
+                    ogr.ALTER_TYPE_FLAG,
+                )
+                == 0
+            )
+        else:
+            for feature in layer:
+                feature.SetField("code", feature.GetField("code") + " ")
+                layer.SetFeature(feature)
+    run = drainage_input.read_input(source) | {
+        "source": str(source),
+        "removedPointCodes": ["20"],
+    }
+    run["points"] = [p for p in run["points"] if p["code"] == "10"]
+    run["points"][0]["code"] = "IN-10"
+    drainage_input.save_input(target, run)
+    assert [p["code"] for p in drainage_input.read_input(target)["points"]] == ["IN-10"]
+
+
+@pytest.mark.parametrize("both_off", [False, True])
+def test_inactieve_verdeelregels_bewaard_tot_herinschakelen(tmp_path, both_off):
+    source, target = tmp_path / "uit.gpkg", tmp_path / "aan.gpkg"
+    section = {
+        "active": False,
+        "in": {"IN": {"regel": "%", "v": 0}},
+        "r": {"RWS": {"regel": "max", "v": 2, "prio": 1}},
+    }
+    run = {
+        "scenarios": [{"code": code, "factor": 100} for code in ("zomer", "winter")],
+        "points": [point("IN", "inlaten", {}, kind="inlaat")],
+        "groups": [
+            {
+                "name": "Kanaal",
+                "ins": ["IN"],
+                "outs": ["RWS"],
+                "xy": [5.51, 51.5],
+                "pos": {"RWS": [5.515, 51.5]},
+                "bindings": {"RWS": {"bestemming": "rws"}},
+                "rules": {
+                    "zomer": section,
+                    "winter": section | {"active": not both_off},
+                },
+            }
+        ],
+    }
+    drainage_input.save_input(source, run)
+    data = drainage_input.managed_input(source)
+    assert {r.scenario for r in data.group_rules} == (set() if both_off else {"winter"})
+    restored = drainage_input.read_input(source) | {"source": str(source)}
+    (g,) = restored["groups"]
+    assert g["name"] == "Kanaal" and g["rules"]["zomer"] == section
+    assert g["xy"] == pytest.approx([5.51, 51.5], abs=1e-8)
+    assert g["pos"]["RWS"] == pytest.approx([5.515, 51.5], abs=1e-8)
+    g["rules"]["zomer"]["active"] = True
+    drainage_input.save_input(target, restored)
+    rules = [
+        r
+        for r in drainage_input.managed_input(target).group_rules
+        if r.scenario == "zomer"
+    ]
+    assert [(r.direction, r.kind, r.value) for r in rules] == [
+        ("in", "percentage", 0),
+        ("uit", "maximum", 2),
+    ]

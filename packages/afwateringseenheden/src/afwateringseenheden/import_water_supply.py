@@ -2,6 +2,7 @@
 
 import argparse
 import csv
+from datetime import date
 import json
 from contextlib import closing
 from hashlib import file_digest, sha256
@@ -164,7 +165,11 @@ def convert_water_supply(
             "brongeometrie_wkt": raw.geometry.iloc[position].wkt,
             "bronfunctie": _text(row[function_field]),
             "bronattributen": json.dumps(
-                row.where(row.notna(), None).to_dict(), ensure_ascii=False
+                {
+                    key: value.isoformat() if isinstance(value, date) else value
+                    for key, value in row.where(row.notna(), None).to_dict().items()
+                },
+                ensure_ascii=False,
             ),
         }
         for field, season in SEASONS.items():

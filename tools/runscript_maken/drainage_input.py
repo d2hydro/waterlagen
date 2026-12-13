@@ -149,6 +149,41 @@ def read_input(path: Path) -> dict:
             s: list(set(g["ins"] + g["outs"]) - set(section.pop("members")))
             for s, section in g["rules"].items()
         }
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        drafts = _read_metadata(db).get("inactieve_verdeelregels", {})
+    for name, draft in drafts.items():
+        inactive = {
+            s: rule for s, rule in draft["rules"].items() if s in data.scenarios.index
+        }
+        if not inactive:
+            continue
+        if name not in groups:
+            groups[name] = {
+                "name": name,
+                "original": name,
+                "id": f"G{len(groups)}",
+                "ins": [],
+                "outs": [],
+                "pos": {},
+                "bindings": {},
+                "skip": {},
+                "rules": {},
+                "xy": draft.get("xy"),
+                "hasAnchor": bool(draft.get("hasAnchor")),
+            }
+        group = groups[name]
+        for scenario, section in inactive.items():
+            if scenario in group["rules"]:
+                continue
+            group["rules"][scenario] = section
+            group["skip"][scenario] = draft.get("skip", {}).get(scenario, [])
+            for side in ("ins", "outs"):
+                for key in draft[side]:
+                    if key not in group[side]:
+                        group[side].append(key)
+                        for field in ("pos", "bindings"):
+                            if key in draft.get(field, {}):
+                                group[field][key] = draft[field][key]
     return {
         "path": str(path),
         "points": points,
@@ -248,7 +283,22 @@ def save_input(
                 index = layer.FindFieldIndex(field, True)
                 if index >= 0 and layer.DeleteField(index) != 0:
                     raise ValueError(f"Kan scenarioveld {field} niet verwijderen.")
-            ids = {f.GetField("code"): f.GetFID() for f in layer}
+            code_index = layer.FindFieldIndex("code", True)
+            if layer.GetLayerDefn().GetFieldDefn(code_index).GetType() != ogr.OFTString:
+                if (
+                    layer.AlterFieldDefn(
+                        code_index,
+                        ogr.FieldDefn("code", ogr.OFTString),
+                        ogr.ALTER_TYPE_FLAG,
+                    )
+                    != 0
+                ):
+                    raise ValueError("Kan kunstwerkcodes niet als tekst bewaren.")
+            ids = {text(f.GetField("code")): f.GetFID() for f in layer}
+            original_points = meta.get("punten", {})
+            meta["punten"] = dict(original_points)
+            for point in run["points"]:
+                meta["punten"].pop(point.get("original"), None)
             for code in run.get("removedPointCodes", []):
                 if code not in ids or layer.DeleteFeature(ids.pop(code)) != 0:
                     raise ValueError(f"Kan punt {code} niet verwijderen uit de kopie.")
@@ -317,7 +367,7 @@ def save_input(
                         current = current.replace("m3", "m³")
                     if val != current:
                         f.SetField(key, val)
-                saved = meta.setdefault("punten", {}).pop(old, {}) if old else {}
+                saved = original_points.get(old, {}) if old else {}
                 for s in codes:
                     cell = p["vals"].get(s, {})
                     if cell.get("v") is None:
@@ -393,7 +443,23 @@ def save_input(
             db.execute("DELETE FROM verdeelgroepen")
             meta["groepen"] = {}
             meta["aansluitingen"] = {}
+            meta["inactieve_verdeelregels"] = {}
             for g in run["groups"]:
+                inactive = {
+                    s: rule
+                    for s, rule in g["rules"].items()
+                    if s in codes and not rule["active"]
+                }
+                if inactive:
+                    draft = {
+                        key: g[key]
+                        for key in ("ins", "outs", "xy", "hasAnchor", "pos", "bindings")
+                        if key in g
+                    }
+                    draft["hasAnchor"] = bool(g.get("hasAnchor", True) and g.get("xy"))
+                    draft["rules"] = inactive
+                    draft["skip"] = {s: g.get("skip", {}).get(s, []) for s in inactive}
+                    meta["inactieve_verdeelregels"][g["name"]] = draft
                 if g.get("hasAnchor", True) and g.get("xy"):
                     meta["groepen"][g["name"]] = anchor(
                         g["xy"], original_anchors.get(g.get("original"))

@@ -54,5 +54,9 @@ def make_input(folder, option):
             ]
         frame = gpd.GeoDataFrame(geometry=[box(10, 10, 20, 20)], crs=28992)
         for layer in layers:
+            if option.flag == "eigen-hydamo":
+                frame = frame.assign(nen3610id=f"NL.WBHCODE.38.{layer}.1")
+                if layer == "hydroobject":
+                    frame = frame.assign(categorieoppwaterlichaam="primair")
             frame.to_file(path, layer=layer)
     return path
