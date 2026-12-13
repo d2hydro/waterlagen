@@ -234,7 +234,7 @@ def _shortest_route_choices(
                 distances[source] = candidate
                 heappush(queue, (candidate, source))
 
-    choices = []
+    choices: list[tuple[int, int, int]] = []
     for source in sorted(members):
         costs = {
             target: lengths[target] + distances[target]
@@ -414,9 +414,9 @@ def prefer_main_routes(
                 ):
                     continue
                 closed.add((source, side))
-                check = by_passage.get((source, side))
-                if check is None:
-                    check = {
+                route_check = by_passage.get((source, side))
+                if route_check is None:
+                    route_check = {
                         "lusgroep": min(component),
                         "splitsing_segment_id": source,
                         "hoofdtak_segment_id": main,
@@ -427,8 +427,8 @@ def prefer_main_routes(
                         "retourrichting": f"{source} -> {side}",
                         "geometry": Point(segments.at[source, "geometry"].coords[-1]),
                     }
-                    checks.append(check)
-                check.update(
+                    checks.append(route_check)
+                route_check.update(
                     koppelstatus="toegepast",
                     bron="segmentlengtes in basisrun",
                     reden=(

@@ -262,6 +262,7 @@ def analyse_discharge(options: DischargeOptions) -> DischargeAnalysis:
     if options.season is not None and options.season not in SEASONS:
         raise ValueError("Ongeldig seizoen. Kies zomer, droge-zomer of winter.")
     source_path = options.classifications
+    bypass_source: Path | None
     if source_path is not None:
         classes, original_blocked = read_analysis_classifications(
             run, source_path, saved_scenario_input=True
