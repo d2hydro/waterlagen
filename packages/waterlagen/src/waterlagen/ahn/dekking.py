@@ -150,8 +150,8 @@ def _validate(publication: Publication) -> Publication:
 
 
 @lru_cache(maxsize=15)
-def _read(path: Path, modified: int, product: Product) -> Publication:
-    data = json.loads(gzip.decompress(path.read_bytes()))
+def _read(path: Path, compressed: bytes, product: Product) -> Publication:
+    data = json.loads(gzip.decompress(compressed))
     if path.name == "publicatie-ahn6.json.gz":
         if data["url"] != Product.AHN6_KM.url:
             raise ValueError("Onbekende herkomst van de oude AHN6-publicatielijst")
@@ -187,7 +187,7 @@ def publication(cache: Path, product: Product = Product.AHN6_KM) -> Publication:
         sources.append(cache / "publicatie-ahn6.json.gz")
     for path in sources:
         try:
-            candidates.append(_read(path, path.stat().st_mtime_ns, product))
+            candidates.append(_read(path, path.read_bytes(), product))
         except FileNotFoundError:
             continue
         except (

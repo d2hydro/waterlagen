@@ -2,6 +2,7 @@
 
 import gzip
 import json
+import os
 from contextlib import nullcontext
 from dataclasses import replace
 from types import SimpleNamespace
@@ -73,9 +74,13 @@ def test_refresh_daily_and_http_304(tmp_path, monkeypatch):
 
     assert check().missing == {"112000_515000": "B"}
     now[0] += 3600
+    cached = tmp_path / f"publicatie-{product}.json.gz"
+    previous_stat = cached.stat()
     assert check().missing == {"112000_515000": "B"}
     now[0] += dekking.MAX_AGE
     assert not check().missing
+    # Atomic replacement can preserve the previous file's modification time.
+    os.utime(cached, ns=(previous_stat.st_atime_ns, previous_stat.st_mtime_ns))
     updated = dekking.refresh(tmp_path, lambda _: None, product=product, force=True)
     assert updated.checked == now[0] and updated.by_location == {
         "111000_515000": a,
