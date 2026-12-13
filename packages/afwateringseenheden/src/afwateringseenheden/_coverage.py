@@ -17,7 +17,9 @@ from shapely.geometry import Polygon, box
 from shapely.geometry.base import BaseGeometry
 
 from waterlagen._crs import same_crs
+from waterlagen._geopandas import read_file
 from waterlagen.administratieve_gebieden import read_landsgrens
+from waterlagen.ahn.gti import LAYER
 from waterlagen.logger import get_logger
 from waterlagen.raster.grid import RasterGrid
 
@@ -108,20 +110,32 @@ def _coverage_mask(
     When supplied, landgebied limits coverage to pixel centres inside Nederland.
     """
     path = Path(source.name).resolve()
-    if source.driver == "VRT":
-        sources = _vrt_sources(path, _file_version(path))
-    else:
-        sources = (path,)
     target = box(*grid.bounds)
     extents = []
-    for path in sources:
-        versions = [_file_version(path)]
-        for suffix in (".msk", ".aux.xml", ".ovr"):
-            sidecar = Path(str(path) + suffix)
-            versions.append(_file_version(sidecar) if sidecar.exists() else (0, 0))
-        extent = _source_extent(path, tuple(versions), str(grid.crs))
-        if extent.intersection(target).area:
-            extents.append((extent, 1))
+    if source.driver == "GTI":
+        bounds = transform_bounds(grid.crs, source.crs, *grid.bounds)
+        sheets = read_file(path, layer=LAYER, bbox=bounds, columns=[])
+        if not same_crs(sheets.crs, grid.crs):
+            sheets = sheets.to_crs(grid.crs)
+        extents = [
+            (extent, 1)
+            for extent in sheets.geometry
+            if extent.intersection(target).area
+        ]
+    else:
+        sources = (
+            _vrt_sources(path, _file_version(path))
+            if source.driver == "VRT"
+            else (path,)
+        )
+        for path in sources:
+            versions = [_file_version(path)]
+            for suffix in (".msk", ".aux.xml", ".ovr"):
+                sidecar = Path(str(path) + suffix)
+                versions.append(_file_version(sidecar) if sidecar.exists() else (0, 0))
+            extent = _source_extent(path, tuple(versions), str(grid.crs))
+            if extent.intersection(target).area:
+                extents.append((extent, 1))
     if not extents:
         return np.zeros((grid.height, grid.width), dtype=bool)
     coverage = rasterize(

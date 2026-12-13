@@ -14,6 +14,7 @@ from importlib.metadata import distribution
 from pathlib import Path
 from unittest.mock import patch
 
+import rasterio
 from afwateringseenheden import productie
 from afwateringseenheden.brand_sources import _save_manifest
 from afwateringseenheden.pcraster import require_pcraster
@@ -133,8 +134,11 @@ def check_production(work: Path) -> Path:
     runs = [result.parent, cli_output / result.parent.relative_to(python_output)]
     for run in runs:
         REFERENCES["assert_drainage_run"](run, expected)
+        index = run / "berekening" / "ahn" / "ahn.gti.gpkg"
+        with rasterio.open(index) as terrain:
+            assert terrain.driver == "GTI"
         REFERENCES["assert_raster"](
-            run / "berekening" / "ahn" / "ahn.vrt",
+            index,
             store.ahn_tiles(4) / "M_19BZ1.tif",
         )
         manifest = json.loads((run / "run.json").read_text(encoding="utf-8"))

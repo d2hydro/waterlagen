@@ -5,8 +5,10 @@ import shutil
 import tempfile
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from dataclasses import dataclass
 from functools import partial
+from hashlib import file_digest, sha256
 from pathlib import Path
 from typing import Literal
 
@@ -25,9 +27,11 @@ from shapely.geometry.base import BaseGeometry
 
 from waterlagen import datastore, settings
 from waterlagen._crs import same_crs
+from waterlagen._filesystem import replace_file
 from waterlagen._http import get as http_get
+from waterlagen._run_lock import cache_lock
 from waterlagen._sources import SourcePreparation
-from waterlagen.ahn import dekking, storage as ahn_storage
+from waterlagen.ahn import bronindex, dekking, storage as ahn_storage
 from waterlagen.ahn._download_limits import MAX_DOWNLOAD_WORKERS, DownloadBatch
 from waterlagen.ahn.api_config import DEFAULT_HTTP_TIMEOUT, AHNService
 from waterlagen.ahn.storage import TileStorage
@@ -643,15 +647,33 @@ def _prepare_cached_tiles(
     directories = storage.directories()
     primary = storage.primary
     expected = index.geometry if kilometer else [None] * len(index)
+    urls = list(index[url_field]) if url_field in index else [None] * len(index)
+    managed = bronindex.managed(storage)
+    active = bronindex.active_paths(storage) if managed else {}
     local_tiles = [
-        _find_local_tile(directories, str(name), geometry, offline=preparation.offline)
+        _find_local_tile(
+            (active[str(name)][0].parent, *directories)
+            if str(name) in active
+            else directories,
+            str(name),
+            geometry,
+            offline=preparation.offline,
+        )
         for name, geometry in zip(index.index, expected, strict=True)
     ]
+    changed_urls = {
+        position
+        for position, (name, url) in enumerate(zip(index.index, urls, strict=True))
+        if str(name) in active
+        and url is not None
+        and active[str(name)][1] not in (None, url)
+    }
     pending = [
         position
         for position, path in enumerate(local_tiles)
         if path is None
         or (preparation.refresh and path.resolve() not in preparation.prepared)
+        or position in changed_urls
     ]
     paths = [
         path or primary / f"{name}.tif"
@@ -665,40 +687,75 @@ def _prepare_cached_tiles(
     writable_folders: dict[Path, bool] = {}
     destination = None
     supplement = None
-    for position in pending:
-        found = local_tiles[position]
-        name = f"{index.index[position]}.tif"
-        if found is not None:
-            if found.parent not in writable_folders:
-                writable_folders[found.parent] = ahn_storage.writable(found.parent)
-            if writable_folders[found.parent]:
-                continue
-            if supplement is None:
-                supplement = storage.download_target(len(pending), local_only=True)
-            paths[position] = supplement / name
-        else:
-            if destination is None:
-                destination = storage.download_target(len(pending))
-            paths[position] = destination / name
+    revisions: dict[int, Path] = {}
+    with ExitStack() as staging:
+        for position in pending:
+            found = local_tiles[position]
+            name = f"{index.index[position]}.tif"
+            if managed and found is not None:
+                if supplement is None:
+                    supplement = storage.download_target(len(pending), local_only=True)
+                stage = staging.enter_context(
+                    tempfile.TemporaryDirectory(dir=supplement, prefix=".r-")
+                )
+                revisions[position] = supplement
+                paths[position] = Path(stage) / name
+            elif found is not None:
+                if found.parent not in writable_folders:
+                    writable_folders[found.parent] = ahn_storage.writable(found.parent)
+                if writable_folders[found.parent]:
+                    continue
+                if supplement is None:
+                    supplement = storage.download_target(len(pending), local_only=True)
+                paths[position] = supplement / name
+            else:
+                if destination is None:
+                    destination = storage.download_target(len(pending))
+                paths[position] = destination / name
 
-    reused = len(paths) - len(pending)
-    if reused:
-        logger.info(
-            "AHN%s %s/%s: %s gevalideerde tegels hergebruikt",
-            storage.version,
-            storage.product,
-            storage.layout,
-            reused,
-        )
-    if pending:
-        _download_index_tiles(
-            index.iloc[pending],
-            [paths[position] for position in pending],
-            url_field,
-            kilometer=kilometer,
-            missing_only=not preparation.refresh,
-            retries=retries,
-            timeout=timeout,
+        reused = len(paths) - len(pending)
+        if reused:
+            logger.info(
+                "AHN%s %s/%s: %s gevalideerde tegels hergebruikt",
+                storage.version,
+                storage.product,
+                storage.layout,
+                reused,
+            )
+        if pending:
+            _download_index_tiles(
+                index.iloc[pending],
+                [paths[position] for position in pending],
+                url_field,
+                kilometer=kilometer,
+                missing_only=managed or not preparation.refresh,
+                retries=retries,
+                timeout=timeout,
+            )
+        for position, directory in revisions.items():
+            path = paths[position]
+            with path.open("rb") as stream:
+                key = file_digest(stream, "sha256").hexdigest()
+            target = directory / ".revisies" / key[:20] / path.name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with cache_lock(target):
+                if not target.is_file():
+                    replace_file(path, target)
+                else:
+                    with target.open("rb") as stream:
+                        if file_digest(stream, "sha256").hexdigest() != key:
+                            raise ValueError(
+                                f"AHN-revisie heeft afwijkende inhoud: {target}"
+                            )
+            paths[position] = target
+    if managed:
+        bronindex.record_batch(
+            storage,
+            list(map(str, index.index)),
+            paths,
+            urls,
+            set(pending),
+            _is_reusable_ahn_tile,
         )
     preparation.prepared.update(path.resolve() for path in paths)
     return paths
@@ -713,6 +770,12 @@ def _tiles_in_one_folder(paths: list[Path], storage: TileStorage) -> Path:
         return storage.primary
 
     destination = storage.download_target(len(paths), local_only=True)
+    if any(".revisies" in path.parts for path in paths):
+        key = sha256(
+            "\n".join(str(path.resolve()) for path in paths).encode()
+        ).hexdigest()[:16]
+        destination = destination / ".selecties" / key
+        destination.mkdir(parents=True, exist_ok=True)
     for source in paths:
         target = destination / source.name
         if source.resolve() == target.resolve():

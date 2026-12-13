@@ -74,7 +74,9 @@ def test_custom_ahn6_folder_keeps_ahn4_download_in_ahn4_folder(
     assert paths == [store.ahn_cache() / "ahn4/dtm_05/top/M_01.tif"]
     assert paths[0].is_file()
     assert sorted(path.name for path in store.ahn_cache().iterdir()) == [
+        ".ahn-bronindexen.guard",
         "ahn4",
+        "ahn4_dtm_05_top.gti.gpkg",
         "ahn_dtm_05_index.gpkg",
     ]
 
@@ -166,10 +168,12 @@ def test_offline_shared_source_reuses_local_tile(tmp_path, monkeypatch, tile):
         prepare_version_paths(store, area, SourcePreparation(offline=True), 4)
 
 
-def test_refresh_sources_replaces_a_valid_kilometer_tile_once(
-    tmp_path, monkeypatch, tile
+@pytest.mark.parametrize("longer_path", [False, True])
+def test_refresh_sources_creates_one_revision_of_a_valid_kilometer_tile(
+    tmp_path, monkeypatch, tile, longer_path
 ):
-    store = DataStore(_env_file=(), data_dir=tmp_path)
+    root = tmp_path / "geborgde-terreinmetingen" if longer_path else tmp_path
+    store = DataStore(_env_file=(), data_dir=root)
     bounds = (12000, 377000, 12016, 377016)
     url = "https://example.invalid/M_01.tif"
     selected = gpd.GeoDataFrame(
@@ -201,14 +205,22 @@ def test_refresh_sources_replaces_a_valid_kilometer_tile_once(
         ) == [cached]
         get.assert_not_called()
         refresh = prepare("--refresh-sources")
-        for _ in range(2):
-            assert productie._prepare_tiles(
-                store, refresh, 6, selected, kilometer=True
-            ) == [cached]
+        [updated] = productie._prepare_tiles(
+            store, refresh, 6, selected, kilometer=True
+        )
+        assert updated != cached and updated.name == cached.name
+        assert productie._prepare_tiles(
+            store, refresh, 6, selected, kilometer=True
+        ) == [updated]
+        assert productie._prepare_tiles(
+            store, prepare("--offline"), 6, selected, kilometer=True
+        ) == [updated]
         assert get.call_count == 1
         assert get.call_args.args == (url,)
 
-    with rasterio.open(cached) as refreshed:
+    with rasterio.open(cached) as original:
+        assert original.read(1)[0, 0] * original.scales[0] == 1
+    with rasterio.open(updated) as refreshed:
         assert refreshed.read(1)[0, 0] * refreshed.scales[0] == 2
 
 
@@ -242,7 +254,7 @@ def test_wrong_kilometer_bounds_cannot_replace_or_reuse_a_cached_tile(
 
     cached.write_bytes(tile.read_bytes())
     local = store.ahn_download_directory / "AHN6/M_01.tif"  # legacy local cache
-    local.parent.mkdir(parents=True)
+    local.parent.mkdir(parents=True, exist_ok=True)
     local.write_bytes(correct)
     offline = SourcePreparation(offline=True)
     assert productie._prepare_tiles(store, offline, 6, selected, kilometer=True) == [
@@ -324,11 +336,12 @@ def test_refresh_of_readonly_tile_is_reused_from_local_product_folder(
     area = select_tile(monkeypatch, "url", url)
     serve_tile(monkeypatch, url, tile)
     download = import_module("waterlagen.ahn.download")
-    updated = store.ahn_cache() / "ahn4/dtm_05/top/M_01.tif"
     with patch.object(download, "http_get", wraps=download.http_get) as get:
         refresh = SourcePreparation(refresh=True)
-        for _ in range(2):
-            assert prepare_version_paths(store, area, refresh, 4) == [updated]
+        [updated] = prepare_version_paths(store, area, refresh, 4)
+        assert updated.name == original.name
+        assert updated.is_relative_to(store.ahn_cache() / "ahn4/dtm_05/top")
+        assert prepare_version_paths(store, area, refresh, 4) == [updated]
         assert prepare_version_paths(
             store, area, SourcePreparation(offline=True), 4
         ) == [updated]

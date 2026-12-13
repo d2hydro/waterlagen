@@ -37,9 +37,12 @@ class AHNSheet(BaseModel):
 
     def check_file(self) -> None:
         """Check the original local TIFF and its external mask."""
-        if self.file_identity != _file_identity(
-            self.path
-        ) or self.mask_identity != _file_identity(
+        current = _file_identity(self.path)
+        if current.get("exists") is False:
+            raise ValueError(
+                f"AHN-bronbestand ontbreekt: {self.path}. Kies een nieuwe --run-id."
+            )
+        if self.file_identity != current or self.mask_identity != _file_identity(
             self.path.with_suffix(self.path.suffix + ".msk")
         ):
             raise ValueError(

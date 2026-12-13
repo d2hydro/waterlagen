@@ -43,6 +43,7 @@ from waterlagen._production import (
     validate_run_target,
 )
 from waterlagen._sources import SourcePreparation, source_options
+from waterlagen.ahn.gti import verify_snapshot
 from waterlagen.ahn.productie import prepare_ahn
 from waterlagen.areas import (
     Area,
@@ -547,7 +548,7 @@ def main(
         inputs = {
             **source_paths,
             **public_sources.inputs,
-            "ahn": ahn,
+            "ahn": verify_snapshot(ahn),
             "landsgrens": boundary,
         }
         if source_identity != {
@@ -636,5 +637,6 @@ def main(
         if points is not None:
             run._save()
             _write_classifications(run, points, network_path, overwrite=overwrite)
+        verify_snapshot(ahn)
         logger.info("Afwateringseenheden voltooid: %s", result.merged_path)
         return result.merged_path

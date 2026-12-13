@@ -1,10 +1,12 @@
-"""Prepare a reusable AHN tile cache and a production-specific VRT.
+"""Prepare a reusable AHN tile cache and a production-specific GTI.
 
 Tiles are chosen by coverage: the newest generation is used wherever it has
 a published tile, older generations only fill the remaining area. Within a
 chosen tile, older generations are never used, also not beneath NoData.
 """
 
+import json
+from dataclasses import replace
 from functools import partial
 from hashlib import sha256
 from math import isclose, isnan
@@ -16,16 +18,19 @@ import geopandas as gpd
 import numpy as np
 import rasterio
 from rasterio.enums import MaskFlags
+from rasterio.features import rasterize
 from osgeo import gdal
-from rasterio.windows import Window
+from rasterio.windows import Window, from_bounds
 from shapely.geometry.base import BaseGeometry
 
 from waterlagen._crs import same_crs
 from waterlagen._geopackage import write_geopackage_layer_atomically
 from waterlagen._geopandas import read_file
 from waterlagen._production import ProductionRun
+from waterlagen._run_lock import cache_lock
 from waterlagen._sources import SourcePreparation, prepare_cached
 from waterlagen.ahn import AHNService, dekking, get_tiles_features
+from waterlagen.ahn.bronindex import index_path, pin_index
 from waterlagen.ahn.dekking import AHNVersion as AHNVersion
 from waterlagen.ahn.download import (
     CM_NODATA,
@@ -33,6 +38,19 @@ from waterlagen.ahn.download import (
     _temporary_tile_path,
     array_float_m_to_cm_int,
 )
+from waterlagen.ahn.gti import (
+    LAYER,
+    IndexSheet,
+    gti_path,
+    mosaic_grid,
+    raster_files,
+    read_snapshot,
+    save_snapshot,
+    snapshot_files,
+    verify_snapshot,
+    write_index,
+)
+from waterlagen.ahn.migratie import has_ahn_sheets, migrate_vrt
 from waterlagen.ahn.provenance import AHNPublicationSelection, AHNSelection, AHNSheet
 from waterlagen.ahn.storage import TileStorage
 from waterlagen.datastore import DataStore
@@ -516,10 +534,30 @@ def prepare_ahn(
     fixed_coverage: dekking.SheetCoverage | None = None,
     run: ProductionRun | None = None,
 ) -> Path:
-    """Build a terrain VRT and pin its original sheets when preparing a run."""
+    """Prepare a pinned AHN terrain GTI, migrating a saved VRT at first use.
+
+    ``target_vrt`` retains the historical path argument. The returned path
+    names the GTI used for terrain reads.
+    """
     pdok = not include_version_raster and set(versions) == {4}
+    target = gti_path(target_vrt)
     recorded = run.metadata.get("source_provenance", {}).get("ahn") if run else None
-    if recorded is None:
+    selection = AHNSelection.model_validate(recorded) if recorded is not None else None
+    if selection is not None:
+        selection.check_source_files()
+    if target_vrt != target and target_vrt.is_file():
+        return migrate_vrt(
+            target_vrt,
+            target,
+            selection=selection,
+            generation=versions[0] if len(versions) == 1 else None,
+            version_lut=_version_lut,
+        )
+    if run is not None and target.is_file() and read_snapshot(target) is not None:
+        verify_snapshot(target)
+        return target
+
+    if selection is None:
         selection = prepare_ahn_selection(
             store,
             geometry,
@@ -530,31 +568,166 @@ def prepare_ahn(
         )
         if run is not None:
             run.record_source("ahn", selection.model_dump(mode="json"))
-    else:
-        selection = AHNSelection.model_validate(recorded)
-        selection.check_source_files()
-    sources = {
-        sheet.path: group.generation
+    selected = {
+        sheet.path: (group.generation, sheet)
         for group in selection.publications
         for sheet in group.sheets
     }
-    if not sources:
+    if not selected:
         raise ValueError("Geen gepubliceerde AHN-tegels in het benodigde rekengebied")
-    if pdok:
-        return prepare_cached(
-            target_vrt,
-            {path.name: path for path in sources},
-            lambda: create_vrt_file(target_vrt, files=list(sources)),
+    sources = {path: generation for path, (generation, _) in selected.items()}
+    raster_sources = sources if pdok else _normalize_sources(store, sources)
+    sheets = [
+        IndexSheet.from_file(
+            path,
+            sheet.name,
+            sheet.location,
+            generation,
+            download_url=sheet.catalog_download_url,
+            opaque=not pdok,
         )
-    sources = _normalize_sources(store, sources)
-    _mosaic(target_vrt, sources)
-    return target_vrt
+        for path, (generation, sheet) in zip(
+            raster_sources, selected.values(), strict=True
+        )
+    ]
+    band = sheets[0].band
+    for sheet in sheets:
+        if (sheet.band.dtype, sheet.band.scale, sheet.band.offset) != (
+            band.dtype,
+            band.scale,
+            band.offset,
+        ) or sheet.explicit_mask:
+            raise ValueError(
+                f"Ongelijke AHN-hoogtecodering of afwijkend masker: {sheet.path}"
+            )
+    crs = sheets[0].grid.crs if pdok else settings.crs
+    if not pdok:
+        band = replace(band, unit="m")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with cache_lock(target):
+        identities = snapshot_files(
+            sheets, [file for path in sources for file in raster_files(path)]
+        )
+        previous = read_snapshot(target)
+        if (
+            target.is_file()
+            and previous is not None
+            and previous["sources"] == identities
+        ):
+            verify_snapshot(target)
+            return target
+        write_index(target, sheets, mosaic_grid(sheets, crs), band)
+        save_snapshot(target, identities)
+    return target
+
+
+def default_ahn_mosaic(store: DataStore) -> Path:
+    """Use the default AHN4 source index, migrating the datastore's VRT if needed."""
+    vrt = store.ahn_vrt()
+    if vrt.is_file():
+        return _migrate_local_ahn(store, vrt, generation=4)
+    storage = TileStorage(store, 4, "dtm_05", "top")
+    index = index_path(storage)
+    if index.is_file():
+        return pin_index(storage)
+    raise FileNotFoundError(f"AHN-bronmozaïek ontbreekt: {index} of {vrt}")
+
+
+def local_ahn_mosaic(store: DataStore, path: Path) -> Path:
+    """Migrate a recognized AHN VRT or retain the caller's own terrain raster."""
+    if path.suffix.lower() != ".vrt" or not path.is_file():
+        return path
+    selection = None
+    expected_run_path = {
+        ("input", "ahn.vrt"): path.parent.parent,
+        ("berekening", "ahn", "ahn.vrt"): path.parent.parent.parent,
+    }
+    for parts, run_path in expected_run_path.items():
+        if path.parts[-len(parts) :] == parts and (run_path / "run.json").is_file():
+            saved = json.loads((run_path / "run.json").read_text(encoding="utf-8"))
+            provenance = saved.get("source_provenance", {}).get("ahn", {})
+            if provenance.get("kind") == "ahn_selection":
+                selection = AHNSelection.model_validate(provenance)
+                selection.check_source_files()
+    if selection is None and not has_ahn_sheets(path):
+        return path
+    return _migrate_local_ahn(store, path, selection=selection)
+
+
+def _migrate_local_ahn(
+    store: DataStore,
+    path: Path,
+    *,
+    selection: AHNSelection | None = None,
+    generation: int | None = None,
+) -> Path:
+    # A datastore can point to a shared read-only source tree.
+    key = sha256(str(path.resolve()).encode()).hexdigest()[:16]
+    index = store.ahn_cache() / "gemigreerd" / key / gti_path(path).name
+    return migrate_vrt(
+        path,
+        index,
+        selection=selection,
+        generation=generation,
+        version_lut=_version_lut,
+    )
+
+
+def _export_gti_versions(index: Path, tiles: list[Path], folder: Path) -> list[Path]:
+    """Rasterize selected sheet generations and clear cells without source height."""
+    clipped = []
+    with rasterio.open(index) as terrain:
+        for number, tile in enumerate(tiles):
+            with rasterio.open(tile) as reference:
+                window = (
+                    from_bounds(*reference.bounds, terrain.transform)
+                    .round_offsets()
+                    .round_lengths()
+                )
+                sheets = read_file(index, layer=LAYER, bbox=tuple(reference.bounds))
+                values = np.zeros(reference.shape, dtype=np.uint8)
+                if not sheets.empty:
+                    ordered = sheets.sort_values("priority")
+                    rasterize(
+                        zip(ordered.geometry, ordered["generation"], strict=True),
+                        out=values,
+                        transform=reference.transform,
+                    )
+                    heights = terrain.read(
+                        1, window=window, boundless=True, masked=True
+                    )
+                    values[np.ma.getmaskarray(heights)] = 0
+                profile = dict(
+                    driver="GTiff",
+                    count=1,
+                    dtype="uint8",
+                    nodata=0,
+                    width=reference.width,
+                    height=reference.height,
+                    crs=terrain.crs,
+                    transform=reference.transform,
+                    compress="deflate",
+                )
+            target = folder / f"{number}.tif"
+            temporary = _temporary_tile_path(target)
+            try:
+                with rasterio.open(temporary, "w", **profile) as output:
+                    output.write(values, 1)
+                temporary.replace(target)
+            finally:
+                temporary.unlink(missing_ok=True)
+            clipped.append(target)
+    return clipped
 
 
 def export_ahn_versions(input_vrt: Path, tiles: list[Path], output: Path) -> Path:
     """Export the AHN generation over the same tile footprints as the DEM."""
     tile_dir = output / "input" / "ahn_versie"
     tile_dir.mkdir(parents=True, exist_ok=True)
+    if input_vrt.name.endswith(".gti.gpkg"):
+        clipped = _export_gti_versions(input_vrt, tiles, tile_dir)
+        vrt = create_vrt_file(output / "ahn_versie.vrt", files=clipped)
+        return create_cog_file(vrt, output / "ahn_versie.tif", overwrite=True)
     clipped = []
     for number, tile in enumerate(tiles):
         with rasterio.open(tile) as reference:

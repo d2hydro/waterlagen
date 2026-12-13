@@ -33,7 +33,7 @@ Kies onder **DEM → Laagopties → Hoogtebron**:
 
 **Controleer dekking** vraagt online de actuele publicatielijst op. Een gewone productie ververst de lijst na 24 uur. Met **Offline werken** of bij een storing gebruikt de productie de laatst geldige lijst.
 
-De productie hergebruikt de beschikbare tegels uit de AHN-broncache. Een vaste AHN4- of AHN5-keuze gebruikt TOP-bladen. AHN6 en `latest` gebruiken kilometerbladen. [Indeling en instellingen van de broncache](configuratie.md#gegevens-ergens-anders-bewaren)
+De productie hergebruikt de beschikbare tegels uit de AHN-broncache. Een vaste AHN4- of AHN5-keuze gebruikt TOP-bladen. AHN6 en `latest` gebruiken kilometerbladen. Ontbreekt het nieuwste gepubliceerde kilometerblad, dan wordt het opgehaald. Offline stopt de productie met de naam van het ontbrekende bronbestand. [Indeling en instellingen van de broncache](configuratie.md#gegevens-ergens-anders-bewaren)
 
 ## Integer- en floatuitvoer
 
@@ -44,7 +44,7 @@ Open `dem_float.tif` voor hoogtes direct in meters. `dem.tif` bevat dezelfde hoo
 - Klik na een AHN-run in de **Laagopties** van DEM op **AHN-resultaat bekijken** of open `ahn_overzicht.html` in de runmap. Het overzicht toont voor het gekozen gebied het percentage cellen per AHN-versie en zonder bronhoogte. Open `ahn_versie.tif` voor de [bronversie per cel](../bewerkte-lagen/dem.md#bronnen).
 - Bekijk `dem_bron.tif` om te zien of een hoogte uit het terreinmodel, interpolatie of een gebouwschatting komt.
 - Bekijk `nodata.gpkg` voor ontbrekende terrein- en gebouwhoogtes. In `dem_coverage.json` staat hoeveel cellen in het **eindraster** leeg zijn. Een afgeronde productie kan gaten bevatten.
-- Hervat met dezelfde runnaam, invoer en rekeninstellingen. Het aantal workers mag wijzigen. Gebruik een nieuwe runnaam voor een oude run met een andere AHN-selectiemethode.
+- Hervat met dezelfde runnaam, invoer en rekeninstellingen. De productie gebruikt de eerder vastgelegde AHN-bladen. Het aantal workers mag wijzigen. Gebruik een nieuwe runnaam bij ontbrekende of gewijzigde bronbestanden of bij een andere AHN-selectiemethode.
 - Bij hervatten of overschrijven blijft de eerder gekoppelde landgebruikrun in gebruik. Kies een nieuwe DEM-runnaam om van landgebruikrun te wisselen.
 
 <span id="tijdelijk-vergrendelde-uitvoerbestanden"></span>

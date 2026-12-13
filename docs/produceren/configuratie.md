@@ -28,6 +28,8 @@ Met `AHN_DATA_DIR` kies je een gedeelde hoofdmap. Met `AHN4_DATA_DIR` tot en met
 
 Nieuwe downloads worden standaard opgeslagen als Int16-centimeters met schaal 0,01 m. Zet `M_TO_CM=false` in `.env` om nieuwe downloads als Float32-meters op te slaan. Geldige bestaande tegels blijven beschikbaar in hun oorspronkelijke opslagformaat.
 
+In `source_data/ahn/` staan de indexen van de beschikbare terreinbladen, bijvoorbeeld `ahn5_dtm_05_top.gti.gpkg` en `ahn5_dtm_05_km.gti.gpkg`. `ahn_latest_dtm_05.gti.gpkg` toont per locatie de nieuwste gevalideerde kilometertegel in de lokale broncache. Bij een herdownload krijgt de nieuwe revisie een eigen pad, zodat lopende en hervatte producties hun oorspronkelijke blad behouden.
+
 Paden kunnen ook als omgevingsvariabele worden gezet, bijvoorbeeld `AHN_DATA_DIR`. Een relatief pad geldt dan vanaf de werkmap. Met een gekozen datastorebestand gelden alleen de paden uit dat bestand.
 
 Onder **Basisbronnen** kies je per bron de opslagmap. Klap **AHN** open voor de tegelmappen van AHN6, AHN5 en AHN4. Klap **BAG**, **BGT**, **BRP** of **TOP10NL** open om een eigen GeoPackage te kiezen. **Resultatenmap kiezen…** onder **Meer runinstellingen** geldt voor één run. Met `--ahn-download-dir MAP` kun je voor één run een andere AHN-downloadmap gebruiken.
@@ -38,7 +40,7 @@ Onder **Opslag ? Landgebruikarchief** kun je bestaande landgebruikruns aanwijzen
 
 Elke productie heeft een eigen map `processed_data/<product>/<gebied>/<run-id>/`. Bekijk `run.json` voor de status, instellingen en geïnstalleerde versies van de producent en de brondata-package. Bekijk `productie.log` voor het verloop. Gebruik een nieuwe runnaam bij gewijzigde invoer, softwareversie of rekeninstellingen. Bewaar de tussenbestanden om te kunnen hervatten.
 
-Bij automatisch geselecteerde [AHN-invoer](../bronlagen/ahn.md) staan onder `source_provenance.ahn` de gebruikte kaartbladen met generatie, publicatiegegevens en lokale bronbestanden. De download-URL komt uit de geraadpleegde catalogus. Bij expliciet opgegeven lokale bronbestanden is de herkomst onbekend. Bij een DEM-run verwijst `landuse_dependency.path` naar de gebruikte landgebruikrun, ook als deze automatisch is aangemaakt.
+Bij automatisch geselecteerde [AHN-invoer](../bronlagen/ahn.md) staan onder `source_provenance.ahn` de gebruikte kaartbladen met generatie, publicatiegegevens en lokale bronbestanden. Het GTI-bronmozaïek in de productie gebruikt die vastgelegde bladen. Bij eerste gebruik wordt een bestaande herkenbare AHN-VRT automatisch omgezet naar een GTI die dezelfde bronbestanden leest. De VRT blijft bewaard. Als de bladselectie of rasterweergave niet betrouwbaar kan worden gereconstrueerd, stopt de productie met een melding. Bij een DEM-run verwijst `landuse_dependency.path` naar de gebruikte landgebruikrun, ook als deze automatisch is aangemaakt.
 
 ## Openbare brandbronnen
 

@@ -108,7 +108,7 @@ def test_landuse_prepares_all_standard_sources_and_reuses_them(tmp_path, monkeyp
     assert set(calls) == set(targets)
 
 
-def test_ahn_uses_cached_index_tiles_and_stable_vrt_offline(tmp_path, monkeypatch):
+def test_ahn_uses_cached_index_tiles_and_stable_gti_offline(tmp_path, monkeypatch):
     store = DataStore(data_dir=tmp_path, _env_file=None)
     index = gpd.GeoDataFrame(
         {"tile_id": ["one", "two"]},
@@ -134,15 +134,18 @@ def test_ahn_uses_cached_index_tiles_and_stable_vrt_offline(tmp_path, monkeypatc
     def no_download(*args, **kwargs):
         pytest.fail("Offline production must not download")
 
-    monkeypatch.setattr(ahn, "download_ahn", no_download)
+    from waterlagen.ahn import download as ahn_download
+
+    monkeypatch.setattr(ahn_download, "http_get", no_download)
     monkeypatch.setattr(ahn, "get_tiles_features", no_download)
     vrt = tmp_path / "run" / "ahn.vrt"
     area = box(0.5, 0.5, 1.5, 1.5)
-    ahn.prepare_ahn(store, area, vrt, SourcePreparation(offline=True))
-    modified = vrt.stat().st_mtime_ns
-    ahn.prepare_ahn(store, area, vrt, SourcePreparation(offline=True))
-    assert vrt.stat().st_mtime_ns == modified
-    with rasterio.open(vrt) as raster:
+    index = ahn.prepare_ahn(store, area, vrt, SourcePreparation(offline=True))
+    modified = index.stat().st_mtime_ns
+    assert index == ahn.prepare_ahn(store, area, vrt, SourcePreparation(offline=True))
+    assert index.stat().st_mtime_ns == modified
+    with rasterio.open(index) as raster:
+        assert raster.driver == "GTI"
         assert raster.bounds == (0, 0, 2, 2)
     with pytest.raises(FileNotFoundError, match="two.tif"):
         ahn.prepare_ahn(store, box(1, 0, 3, 2), vrt, SourcePreparation(offline=True))

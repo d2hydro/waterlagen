@@ -746,13 +746,15 @@ def test_landuse_run_validation_checks_real_companions(
 
 @pytest.mark.parametrize("landuse_inputs", [0.5], indirect=True)
 @pytest.mark.parametrize("changed_source", ["mask", "raster"])
+@pytest.mark.parametrize("legacy", [False, True])
 def test_dem_rejects_changed_original_ahn_with_existing_mosaics(
-    tmp_path, landuse_inputs, monkeypatch, changed_source
+    tmp_path, landuse_inputs, monkeypatch, changed_source, legacy
 ):
     from test_ahn_tegelkeuze import publish_kilometers, write_kilometer
 
     from waterlagen._production import _file_identity
     from waterlagen.ahn import dekking
+    from waterlagen.ahn import productie as ahn
     from waterlagen.areas import area_from_bounds
     from waterlagen.datastore import DataStore
     from wswo_lagen.dem import workflow
@@ -784,10 +786,45 @@ def test_dem_rejects_changed_original_ahn_with_existing_mosaics(
         offline=True,
     )
     result = workflow.main(**options)
-    input_vrt = result.parent / "input" / "ahn.vrt"
-    version_vrt = input_vrt.with_name("ahn_versie.vrt")
-    assert input_vrt.is_file() and version_vrt.is_file()
-    unchanged_mosaics = [_file_identity(path) for path in (input_vrt, version_vrt)]
+    input_gti = result.parent / "input" / "ahn.gti.gpkg"
+    version_vrt = result.parent / "ahn_versie.vrt"
+    assert input_gti.is_file() and version_vrt.is_file()
+    if legacy:
+        # Reproduce the input artifacts and checkpoint of the previous release.
+        original_vrt = input_gti.with_name("ahn.vrt")
+        rendered = gpd.read_file(input_gti, layer="bladen").iloc[0].source_path
+        ahn._mosaic(original_vrt, {type(input_gti)(rendered): 6})
+        legacy_vrts = (original_vrt, original_vrt.with_name("ahn_versie.vrt"))
+        vrt_bytes = tuple(path.read_bytes() for path in legacy_vrts)
+        manifest = result.parent / "dem_inputs.json"
+        previous = json.loads(manifest.read_text(encoding="utf-8"))
+        previous["inputs"][0] = _file_identity(original_vrt)
+        manifest.write_text(json.dumps(previous), encoding="utf-8")
+        input_gti.unlink()
+        input_gti.with_name(input_gti.name + ".inputs.json").unlink()
+        observed = []
+        produce = workflow.bouw_dem_tiles
+
+        def verify_terrain(*args, **kwargs):
+            with rasterio.open(kwargs["ahn_vrt_path"]) as raster:
+                assert raster.driver == "GTI"
+            observed.append(kwargs["ahn_vrt_path"])
+            return produce(*args, **kwargs)
+
+        monkeypatch.setattr(workflow, "bouw_dem_tiles", verify_terrain)
+        assert workflow.main(**options, resume=True) == result
+        first_gti = _file_identity(input_gti)
+        assert workflow.main(**options, resume=True) == result
+        assert observed == [input_gti, input_gti]
+        assert _file_identity(input_gti) == first_gti
+        assert tuple(path.read_bytes() for path in legacy_vrts) == vrt_bytes
+        assert json.loads(manifest.read_text(encoding="utf-8")) == previous
+        changed = dict(
+            options, config=replace(DemConfig(), interpolation_max_distance_m=10)
+        )
+        with pytest.raises(ValueError, match="andere instellingen"):
+            workflow.main(**changed, resume=True)
+    unchanged_mosaics = [_file_identity(path) for path in (input_gti, version_vrt)]
     original_identity = _file_identity(original)
 
     changed = sidecar if changed_source == "mask" else original
@@ -802,7 +839,7 @@ def test_dem_rejects_changed_original_ahn_with_existing_mosaics(
     if changed_source == "mask":
         assert _file_identity(original) == original_identity
     assert [
-        _file_identity(path) for path in (input_vrt, version_vrt)
+        _file_identity(path) for path in (input_gti, version_vrt)
     ] == unchanged_mosaics
 
     with pytest.raises(ValueError, match="AHN-bronbestand gewijzigd"):
@@ -1384,6 +1421,7 @@ def test_checked_fixed_script_can_be_resaved_after_a_new_buffer_gap(
         with pytest.raises(ValueError, match="M_05.*Controleer dekking opnieuw"):
             workflow.main(**kwargs, **mode)
         assert not (run / "input/ahn.vrt").exists()
+        assert not (run / "input/ahn.gti.gpkg").exists()
         assert not (run / "input/ahn_versie.vrt").exists()
         assert old_report.read_bytes() == previous_bytes
     pending = json.loads((run / "run.json").read_text("utf-8"))["ahn_coverage_pending"]
@@ -1413,10 +1451,16 @@ def test_checked_fixed_script_can_be_resaved_after_a_new_buffer_gap(
     assert old_report.read_bytes() == previous_bytes
     run_cli(updated)
     assert (run / "dem.tif").is_file()
-    with rasterio.open(run / "input/ahn.vrt") as raster:
-        assert len(raster.files) == 3
-    with rasterio.open(run / "input/ahn_versie.vrt") as raster:
-        assert raster.read(1)[0, -1] == 4
+    index = run / "input/ahn.gti.gpkg"
+    with rasterio.open(index) as raster:
+        assert raster.driver == "GTI"
+    assert set(gpd.read_file(index, layer="bladen").name) == {"M_01", "M_02"}
+    with rasterio.open(run / "ahn_versie.vrt") as raster:
+        last_row, last_column = raster.index(39.75, 63.75)
+        assert raster.read(1)[last_row, last_column : last_column + 2].tolist() == [
+            4,
+            0,
+        ]
     assert "M_05" in (run / "productie.log").read_text("utf-8")
     with pytest.raises(ValueError, match="oorspronkelijke dekkingsrapport"):
         workflow.main(**kwargs, resume=True)

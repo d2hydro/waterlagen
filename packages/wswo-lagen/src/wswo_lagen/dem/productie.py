@@ -35,6 +35,7 @@ from waterlagen._production import _file_identity
 from waterlagen._run_logging import console_progress, executor_logging
 from waterlagen.administratieve_gebieden import read_landsgrens
 from waterlagen.ahn import interpolate
+from waterlagen.ahn.gti import verify_snapshot
 from waterlagen.areas import resolve_workers
 from wswo_lagen.functioneel_landgebruik.gebouwen import (
     building_paths,
@@ -963,7 +964,7 @@ def bouw_dem_tiles(
     ) != len(landuse_tiles):
         raise ValueError("Provide a nonempty list of spatially distinct land-use tiles")
     target_dir.mkdir(parents=True, exist_ok=True)
-    inputs = [ahn_vrt_path]
+    inputs = [verify_snapshot(ahn_vrt_path)]
     for tile in landuse_tiles:
         inputs.extend([tile, source_path(tile), *building_paths(tile)])
     identity = {
@@ -1105,6 +1106,7 @@ def bouw_dem_tiles(
                 "products": [_file_identity(path) for path in products],
             },
         ):
+            verify_snapshot(ahn_vrt_path)
             return target_dir / "dem.tif"
         completion.unlink(missing_ok=True)
         base_completion.unlink(missing_ok=True)
@@ -1141,6 +1143,7 @@ def bouw_dem_tiles(
         },
     )
     create_float_dem(dem_cog, float_path)
+    verify_snapshot(ahn_vrt_path)
     _save_json(
         completion,
         {

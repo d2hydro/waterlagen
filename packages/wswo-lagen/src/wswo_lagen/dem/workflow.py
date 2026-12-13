@@ -27,13 +27,14 @@ from waterlagen.administratieve_gebieden import (
 )
 from waterlagen.ahn import dekking
 from waterlagen.ahn.dekkingsrapport import CoverageReport, read_report, required_digest
+from waterlagen.ahn.gti import gti_path, verify_snapshot
 from waterlagen.ahn.productie import (
     AHNVersion,
     LATEST_AHN,
     export_ahn_versions,
+    local_ahn_mosaic,
     prepare_ahn,
 )
-from waterlagen.ahn.provenance import AHNSelection
 from waterlagen.areas import (
     Area,
     ProductionArea,
@@ -212,21 +213,20 @@ def main(
                 path
             )
         run.record_inputs(inputs)
-        version_vrt = None
+        use_ahn = ahn_vrt is None
         if ahn_vrt is None:
-            # Keep existing mosaics or rebuild them from the pinned sheets.
-            ahn_vrt = run.path / "input" / "ahn.vrt"
-            version_vrt = ahn_vrt.with_name("ahn_versie.vrt")
+            target_vrt = run.path / "input" / "ahn.vrt"
             recorded = run.metadata.get("source_provenance", {}).get("ahn")
             pinned = recorded is not None
             if ahn_version is not None and (pinned or has_source_mosaic(run.path)):
                 _verify_pinned_report(run.metadata, accepted)
-            if not ahn_vrt.exists() or not version_vrt.exists():
+            search_area = area.geometry
+            fixed_coverage = None
+            if not (pinned or target_vrt.is_file() or gti_path(target_vrt).is_file()):
                 search_area = _ahn_search_area(
                     selected, paths, config, dependency.resolution_m
                 )
-                fixed_coverage = None
-                if ahn_version is not None and not pinned:
+                if ahn_version is not None:
                     fixed_coverage = _check_fixed_coverage(
                         run,
                         store,
@@ -236,24 +236,19 @@ def main(
                         preparation,
                         accepted,
                     )
-                prepare_ahn(
-                    store,
-                    search_area,
-                    ahn_vrt,
-                    preparation,
-                    versions=versions,
-                    include_version_raster=True,
-                    run=run,
-                    **(
-                        {"fixed_coverage": fixed_coverage}
-                        if fixed_coverage is not None
-                        else {}
-                    ),
-                )
-            elif pinned:
-                AHNSelection.model_validate(recorded).check_source_files()
+            ahn_vrt = prepare_ahn(
+                store,
+                search_area,
+                target_vrt,
+                preparation,
+                versions=versions,
+                include_version_raster=True,
+                fixed_coverage=fixed_coverage,
+                run=run,
+            )
         else:
             run.record_local_source("ahn", ahn_vrt)
+            ahn_vrt = local_ahn_mosaic(store, ahn_vrt)
         ensure_land_boundary(store, preparation)
         result = bouw_dem_tiles(
             run.path,
@@ -269,11 +264,12 @@ def main(
             ),
         )
         names = ["dem", "dem_bron", "ahn_bron"]
-        if version_vrt is not None:
-            export_ahn_versions(version_vrt, paths, run.path)
+        if use_ahn:
+            export_ahn_versions(ahn_vrt, paths, run.path)
             names.append("ahn_versie")
         counts = _verify_products(run.path, names, area.geometry)
-        if version_vrt is not None:
+        verify_snapshot(ahn_vrt)
+        if use_ahn:
             folders = {f"AHN{v}": str(store.ahn_tiles(v)) for v in versions}
             _write_ahn_summary(run, counts, ahn_version, folders)
         logger.info("DEM %s voltooid: identieke VRT/COG-pixels", area)
@@ -360,9 +356,10 @@ def _show_pending_failure(
 
 
 def has_source_mosaic(path: Path) -> bool:
-    """Check whether either of the run's source VRTs is already published."""
+    """Check whether the run already has a legacy or current source mosaic."""
     return any(
-        (path / "input" / name).is_file() for name in ("ahn.vrt", "ahn_versie.vrt")
+        (path / "input" / name).is_file()
+        for name in ("ahn.gti.gpkg", "ahn.vrt", "ahn_versie.vrt")
     )
 
 
