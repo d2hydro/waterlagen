@@ -1,0 +1,744 @@
+{
+  "datum_utc": "2026-12-13T22:06:59.336243+00:00",
+  "runtime": {
+    "python": "3.13.8",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "logische_cores": 32,
+    "geheugen_bytes": 33605316608,
+    "gdal": "3.12.1",
+    "rasterio": "1.5.0",
+    "rasterio_gdal": "3.12.1"
+  },
+  "regionale_grenzen": [
+    100000,
+    421000,
+    120000,
+    441000
+  ],
+  "generaties": {
+    "5": 200,
+    "6": 200
+  },
+  "publicaties": {
+    "4": {
+      "controle_utc": "2026-11-30T16:44:43.676764+00:00",
+      "etag": "\"6fe6f17c949f729e4d7711e7fdbc36a1\"",
+      "url": "https://basisdata.nl/hwh-portal/20230609_tmp/links/nationaal/Nederland/AHN4_KM_DTM05.json"
+    },
+    "5": {
+      "controle_utc": "2026-11-30T16:44:44.636086+00:00",
+      "etag": "\"930cf7e9170e9a1bec3e741631c3af4e\"",
+      "url": "https://basisdata.nl/hwh-portal/20230609_tmp/links/nationaal/Nederland/AHN5_KM_DTM05.json"
+    },
+    "6": {
+      "controle_utc": "2026-11-30T16:44:43.762819+00:00",
+      "etag": "\"2e46a44d7dd5bfd2a3b5fb998960ec8b\"",
+      "url": "https://basisdata.nl/hwh-portal/20230609_tmp/links/nationaal/Nederland/AHN6_KM_DTM05.json"
+    }
+  },
+  "selectie_sha256": "cd70b7a8ce833320e6f29d360971a8c13d08f57293622cbe6232a111adeed499",
+  "downloads": {
+    "koude_meting": {
+      "reused": 0,
+      "phases": [
+        {
+          "phase": "steekproef",
+          "workers": 4,
+          "planned": 48,
+          "completed": 48,
+          "attempts": 48,
+          "wire_bytes": 390430712,
+          "seconds": 27.284124300000258,
+          "rss_start_bytes": 268378112,
+          "rss_peak_bytes": 515530752,
+          "errors": {}
+        },
+        {
+          "phase": "steekproef",
+          "workers": 8,
+          "planned": 48,
+          "completed": 48,
+          "attempts": 48,
+          "wire_bytes": 401345881,
+          "seconds": 28.374841400014702,
+          "rss_start_bytes": 296407040,
+          "rss_peak_bytes": 533766144,
+          "errors": {}
+        },
+        {
+          "phase": "steekproef",
+          "workers": 16,
+          "planned": 48,
+          "completed": 48,
+          "attempts": 48,
+          "wire_bytes": 394960650,
+          "seconds": 28.092784300009953,
+          "rss_start_bytes": 304218112,
+          "rss_peak_bytes": 570425344,
+          "errors": {}
+        },
+        {
+          "phase": "resterend",
+          "workers": 4,
+          "planned": 256,
+          "completed": 256,
+          "attempts": 256,
+          "wire_bytes": 2220546840,
+          "seconds": 136.35820239997702,
+          "rss_start_bytes": 308211712,
+          "rss_peak_bytes": 544808960,
+          "errors": {}
+        }
+      ],
+      "advised": 4,
+      "complete": true
+    },
+    "hergebruik": {
+      "hergebruikt": 400,
+      "gemeten": [],
+      "advies": null,
+      "gereed": true
+    }
+  },
+  "metingen": [
+    {
+      "workload": "regionale opbouw",
+      "index": "VRT",
+      "seconds": 3.5281938999833073,
+      "rss_start_bytes": 280137728,
+      "rss_peak_bytes": 283365376,
+      "ronde": 1
+    },
+    {
+      "workload": "regionale opbouw",
+      "index": "GTI",
+      "seconds": 0.10264100000495091,
+      "rss_start_bytes": 283348992,
+      "rss_peak_bytes": 287498240,
+      "ronde": 1
+    },
+    {
+      "workload": "landelijke metadata",
+      "index": "VRT",
+      "seconds": 1.0740306999941822,
+      "rss_start_bytes": 287498240,
+      "rss_peak_bytes": 359899136,
+      "ronde": 1
+    },
+    {
+      "workload": "landelijke metadata",
+      "index": "GTI",
+      "seconds": 1.0610737999959383,
+      "rss_start_bytes": 359874560,
+      "rss_peak_bytes": 386174976,
+      "ronde": 1
+    },
+    {
+      "workload": "regionale opbouw",
+      "index": "VRT",
+      "seconds": 3.464508000004571,
+      "rss_start_bytes": 363634688,
+      "rss_peak_bytes": 365539328,
+      "ronde": 2
+    },
+    {
+      "workload": "regionale opbouw",
+      "index": "GTI",
+      "seconds": 0.09968410001602024,
+      "rss_start_bytes": 365514752,
+      "rss_peak_bytes": 365649920,
+      "ronde": 2
+    },
+    {
+      "workload": "landelijke metadata",
+      "index": "VRT",
+      "seconds": 0.8900825000018813,
+      "rss_start_bytes": 365629440,
+      "rss_peak_bytes": 365973504,
+      "ronde": 2
+    },
+    {
+      "workload": "landelijke metadata",
+      "index": "GTI",
+      "seconds": 1.162555999995675,
+      "rss_start_bytes": 365608960,
+      "rss_peak_bytes": 386875392,
+      "ronde": 2
+    },
+    {
+      "workload": "regionale opbouw",
+      "index": "VRT",
+      "seconds": 3.2200297999952454,
+      "rss_start_bytes": 363880448,
+      "rss_peak_bytes": 366215168,
+      "ronde": 3
+    },
+    {
+      "workload": "regionale opbouw",
+      "index": "GTI",
+      "seconds": 0.0910388000193052,
+      "rss_start_bytes": 365764608,
+      "rss_peak_bytes": 365793280,
+      "ronde": 3
+    },
+    {
+      "workload": "landelijke metadata",
+      "index": "VRT",
+      "seconds": 0.7961386000097264,
+      "rss_start_bytes": 365772800,
+      "rss_peak_bytes": 365809664,
+      "ronde": 3
+    },
+    {
+      "workload": "landelijke metadata",
+      "index": "GTI",
+      "seconds": 1.1182681000209413,
+      "rss_start_bytes": 365785088,
+      "rss_peak_bytes": 386641920,
+      "ronde": 3
+    },
+    {
+      "workload": "openen",
+      "index": "regionaal VRT",
+      "seconds": 0.004654199990909547,
+      "rss_start_bytes": 364638208,
+      "rss_peak_bytes": 365289472,
+      "ronde": 1
+    },
+    {
+      "workload": "kleine vensters",
+      "index": "regionaal VRT",
+      "seconds": 1.2847616999933962,
+      "rss_start_bytes": 365289472,
+      "rss_peak_bytes": 367091712,
+      "ronde": 1
+    },
+    {
+      "workload": "grote vensters",
+      "index": "regionaal VRT",
+      "seconds": 1.1767407000006642,
+      "rss_start_bytes": 367063040,
+      "rss_peak_bytes": 989372416,
+      "ronde": 1
+    },
+    {
+      "workload": "HydroDEM stad",
+      "index": "regionaal VRT",
+      "seconds": 5.595248500001617,
+      "rss_start_bytes": 368156672,
+      "rss_peak_bytes": 370483200,
+      "ronde": 1
+    },
+    {
+      "workload": "HydroDEM land",
+      "index": "regionaal VRT",
+      "seconds": 0.779500900011044,
+      "rss_start_bytes": 370515968,
+      "rss_peak_bytes": 370548736,
+      "ronde": 1
+    },
+    {
+      "workload": "openen",
+      "index": "regionaal GTI",
+      "seconds": 0.01152100000763312,
+      "rss_start_bytes": 370524160,
+      "rss_peak_bytes": 370524160,
+      "ronde": 1
+    },
+    {
+      "workload": "kleine vensters",
+      "index": "regionaal GTI",
+      "seconds": 3.513308599998709,
+      "rss_start_bytes": 370524160,
+      "rss_peak_bytes": 370860032,
+      "ronde": 1
+    },
+    {
+      "workload": "grote vensters",
+      "index": "regionaal GTI",
+      "seconds": 2.1195844000030775,
+      "rss_start_bytes": 370839552,
+      "rss_peak_bytes": 994349056,
+      "ronde": 1
+    },
+    {
+      "workload": "HydroDEM stad",
+      "index": "regionaal GTI",
+      "seconds": 12.232054500025697,
+      "rss_start_bytes": 371159040,
+      "rss_peak_bytes": 372572160,
+      "ronde": 1
+    },
+    {
+      "workload": "HydroDEM land",
+      "index": "regionaal GTI",
+      "seconds": 1.730718299979344,
+      "rss_start_bytes": 372547584,
+      "rss_peak_bytes": 372576256,
+      "ronde": 1
+    },
+    {
+      "workload": "openen",
+      "index": "landelijk VRT",
+      "seconds": 0.442552299995441,
+      "rss_start_bytes": 372555776,
+      "rss_peak_bytes": 467300352,
+      "ronde": 1
+    },
+    {
+      "workload": "kleine vensters",
+      "index": "landelijk VRT",
+      "seconds": 53.25441100000171,
+      "rss_start_bytes": 370540544,
+      "rss_peak_bytes": 491298816,
+      "ronde": 1
+    },
+    {
+      "workload": "grote vensters",
+      "index": "landelijk VRT",
+      "seconds": 1.7020602999837138,
+      "rss_start_bytes": 385376256,
+      "rss_peak_bytes": 1042305024,
+      "ronde": 1
+    },
+    {
+      "workload": "HydroDEM stad",
+      "index": "landelijk VRT",
+      "seconds": 217.24692020000657,
+      "rss_start_bytes": 468086784,
+      "rss_peak_bytes": 492183552,
+      "ronde": 1
+    },
+    {
+      "workload": "HydroDEM land",
+      "index": "landelijk VRT",
+      "seconds": 33.40899480000371,
+      "rss_start_bytes": 387760128,
+      "rss_peak_bytes": 491524096,
+      "ronde": 1
+    },
+    {
+      "workload": "openen",
+      "index": "landelijk GTI",
+      "seconds": 0.009104900003876537,
+      "rss_start_bytes": 387321856,
+      "rss_peak_bytes": 387608576,
+      "ronde": 1
+    },
+    {
+      "workload": "kleine vensters",
+      "index": "landelijk GTI",
+      "seconds": 3.4601038999971934,
+      "rss_start_bytes": 387608576,
+      "rss_peak_bytes": 389009408,
+      "ronde": 1
+    },
+    {
+      "workload": "grote vensters",
+      "index": "landelijk GTI",
+      "seconds": 2.0838040999951772,
+      "rss_start_bytes": 388984832,
+      "rss_peak_bytes": 1019404288,
+      "ronde": 1
+    },
+    {
+      "workload": "HydroDEM stad",
+      "index": "landelijk GTI",
+      "seconds": 13.381925800000317,
+      "rss_start_bytes": 471932928,
+      "rss_peak_bytes": 472481792,
+      "ronde": 1
+    },
+    {
+      "workload": "HydroDEM land",
+      "index": "landelijk GTI",
+      "seconds": 1.9985013999976218,
+      "rss_start_bytes": 472461312,
+      "rss_peak_bytes": 472514560,
+      "ronde": 1
+    },
+    {
+      "workload": "openen",
+      "index": "landelijk GTI",
+      "seconds": 0.010675199999241158,
+      "rss_start_bytes": 472489984,
+      "rss_peak_bytes": 472489984,
+      "ronde": 2
+    },
+    {
+      "workload": "kleine vensters",
+      "index": "landelijk GTI",
+      "seconds": 3.5076382999832276,
+      "rss_start_bytes": 472489984,
+      "rss_peak_bytes": 472510464,
+      "ronde": 2
+    },
+    {
+      "workload": "grote vensters",
+      "index": "landelijk GTI",
+      "seconds": 1.995312900020508,
+      "rss_start_bytes": 472489984,
+      "rss_peak_bytes": 1019359232,
+      "ronde": 2
+    },
+    {
+      "workload": "HydroDEM stad",
+      "index": "landelijk GTI",
+      "seconds": 13.70470450000721,
+      "rss_start_bytes": 475791360,
+      "rss_peak_bytes": 475885568,
+      "ronde": 2
+    },
+    {
+      "workload": "HydroDEM land",
+      "index": "landelijk GTI",
+      "seconds": 1.760979300015606,
+      "rss_start_bytes": 475865088,
+      "rss_peak_bytes": 475893760,
+      "ronde": 2
+    },
+    {
+      "workload": "openen",
+      "index": "landelijk VRT",
+      "seconds": 0.35352909998619,
+      "rss_start_bytes": 475856896,
+      "rss_peak_bytes": 492670976,
+      "ronde": 2
+    },
+    {
+      "workload": "kleine vensters",
+      "index": "landelijk VRT",
+      "seconds": 51.679723699984606,
+      "rss_start_bytes": 480681984,
+      "rss_peak_bytes": 493121536,
+      "ronde": 2
+    },
+    {
+      "workload": "grote vensters",
+      "index": "landelijk VRT",
+      "seconds": 1.6216664999956265,
+      "rss_start_bytes": 384249856,
+      "rss_peak_bytes": 1039454208,
+      "ronde": 2
+    },
+    {
+      "workload": "HydroDEM stad",
+      "index": "landelijk VRT",
+      "seconds": 212.48820150000392,
+      "rss_start_bytes": 477462528,
+      "rss_peak_bytes": 493457408,
+      "ronde": 2
+    },
+    {
+      "workload": "HydroDEM land",
+      "index": "landelijk VRT",
+      "seconds": 27.004339400009485,
+      "rss_start_bytes": 386289664,
+      "rss_peak_bytes": 492363776,
+      "ronde": 2
+    },
+    {
+      "workload": "openen",
+      "index": "regionaal GTI",
+      "seconds": 0.007242799998493865,
+      "rss_start_bytes": 386502656,
+      "rss_peak_bytes": 386789376,
+      "ronde": 2
+    },
+    {
+      "workload": "kleine vensters",
+      "index": "regionaal GTI",
+      "seconds": 3.068046400003368,
+      "rss_start_bytes": 386789376,
+      "rss_peak_bytes": 388112384,
+      "ronde": 2
+    },
+    {
+      "workload": "grote vensters",
+      "index": "regionaal GTI",
+      "seconds": 1.931386600015685,
+      "rss_start_bytes": 388087808,
+      "rss_peak_bytes": 1021624320,
+      "ronde": 2
+    },
+    {
+      "workload": "HydroDEM stad",
+      "index": "regionaal GTI",
+      "seconds": 11.143970899982378,
+      "rss_start_bytes": 475996160,
+      "rss_peak_bytes": 476569600,
+      "ronde": 2
+    },
+    {
+      "workload": "HydroDEM land",
+      "index": "regionaal GTI",
+      "seconds": 1.6689941000076942,
+      "rss_start_bytes": 476545024,
+      "rss_peak_bytes": 476602368,
+      "ronde": 2
+    },
+    {
+      "workload": "openen",
+      "index": "regionaal VRT",
+      "seconds": 0.004136000003200024,
+      "rss_start_bytes": 476581888,
+      "rss_peak_bytes": 476590080,
+      "ronde": 2
+    },
+    {
+      "workload": "kleine vensters",
+      "index": "regionaal VRT",
+      "seconds": 1.1495325999858323,
+      "rss_start_bytes": 476590080,
+      "rss_peak_bytes": 476610560,
+      "ronde": 2
+    },
+    {
+      "workload": "grote vensters",
+      "index": "regionaal VRT",
+      "seconds": 1.081439399975352,
+      "rss_start_bytes": 476590080,
+      "rss_peak_bytes": 995475456,
+      "ronde": 2
+    },
+    {
+      "workload": "HydroDEM stad",
+      "index": "regionaal VRT",
+      "seconds": 4.80311450001318,
+      "rss_start_bytes": 483106816,
+      "rss_peak_bytes": 483127296,
+      "ronde": 2
+    },
+    {
+      "workload": "HydroDEM land",
+      "index": "regionaal VRT",
+      "seconds": 0.7402935999853071,
+      "rss_start_bytes": 481366016,
+      "rss_peak_bytes": 481386496,
+      "ronde": 2
+    },
+    {
+      "workload": "openen",
+      "index": "regionaal VRT",
+      "seconds": 0.003739900013897568,
+      "rss_start_bytes": 481366016,
+      "rss_peak_bytes": 481366016,
+      "ronde": 3
+    },
+    {
+      "workload": "kleine vensters",
+      "index": "regionaal VRT",
+      "seconds": 1.1346049999992829,
+      "rss_start_bytes": 481366016,
+      "rss_peak_bytes": 481386496,
+      "ronde": 3
+    },
+    {
+      "workload": "grote vensters",
+      "index": "regionaal VRT",
+      "seconds": 1.0728558999835514,
+      "rss_start_bytes": 481366016,
+      "rss_peak_bytes": 980955136,
+      "ronde": 3
+    },
+    {
+      "workload": "HydroDEM stad",
+      "index": "regionaal VRT",
+      "seconds": 4.777786599996034,
+      "rss_start_bytes": 486473728,
+      "rss_peak_bytes": 486498304,
+      "ronde": 3
+    },
+    {
+      "workload": "HydroDEM land",
+      "index": "regionaal VRT",
+      "seconds": 0.7444075999956112,
+      "rss_start_bytes": 486473728,
+      "rss_peak_bytes": 486494208,
+      "ronde": 3
+    },
+    {
+      "workload": "openen",
+      "index": "regionaal GTI",
+      "seconds": 0.007031799992546439,
+      "rss_start_bytes": 486473728,
+      "rss_peak_bytes": 486473728,
+      "ronde": 3
+    },
+    {
+      "workload": "kleine vensters",
+      "index": "regionaal GTI",
+      "seconds": 3.072047299996484,
+      "rss_start_bytes": 486473728,
+      "rss_peak_bytes": 486498304,
+      "ronde": 3
+    },
+    {
+      "workload": "grote vensters",
+      "index": "regionaal GTI",
+      "seconds": 1.8060076999827288,
+      "rss_start_bytes": 486473728,
+      "rss_peak_bytes": 1017860096,
+      "ronde": 3
+    },
+    {
+      "workload": "HydroDEM stad",
+      "index": "regionaal GTI",
+      "seconds": 10.811522999982117,
+      "rss_start_bytes": 491507712,
+      "rss_peak_bytes": 491552768,
+      "ronde": 3
+    },
+    {
+      "workload": "HydroDEM land",
+      "index": "regionaal GTI",
+      "seconds": 1.4555885999870952,
+      "rss_start_bytes": 491532288,
+      "rss_peak_bytes": 491552768,
+      "ronde": 3
+    },
+    {
+      "workload": "openen",
+      "index": "landelijk VRT",
+      "seconds": 0.3458695000153966,
+      "rss_start_bytes": 491532288,
+      "rss_peak_bytes": 507736064,
+      "ronde": 3
+    },
+    {
+      "workload": "kleine vensters",
+      "index": "landelijk VRT",
+      "seconds": 45.11668430001009,
+      "rss_start_bytes": 495767552,
+      "rss_peak_bytes": 507973632,
+      "ronde": 3
+    },
+    {
+      "workload": "grote vensters",
+      "index": "landelijk VRT",
+      "seconds": 1.5304082999937236,
+      "rss_start_bytes": 386174976,
+      "rss_peak_bytes": 1036857344,
+      "ronde": 3
+    },
+    {
+      "workload": "HydroDEM stad",
+      "index": "landelijk VRT",
+      "seconds": 191.3035760000057,
+      "rss_start_bytes": 492986368,
+      "rss_peak_bytes": 504627200,
+      "ronde": 3
+    },
+    {
+      "workload": "HydroDEM land",
+      "index": "landelijk VRT",
+      "seconds": 26.983091000001878,
+      "rss_start_bytes": 389554176,
+      "rss_peak_bytes": 493371392,
+      "ronde": 3
+    },
+    {
+      "workload": "openen",
+      "index": "landelijk GTI",
+      "seconds": 0.007052700006170198,
+      "rss_start_bytes": 385892352,
+      "rss_peak_bytes": 386174976,
+      "ronde": 3
+    },
+    {
+      "workload": "kleine vensters",
+      "index": "landelijk GTI",
+      "seconds": 3.040435000002617,
+      "rss_start_bytes": 386174976,
+      "rss_peak_bytes": 387506176,
+      "ronde": 3
+    },
+    {
+      "workload": "grote vensters",
+      "index": "landelijk GTI",
+      "seconds": 1.853910799982259,
+      "rss_start_bytes": 387481600,
+      "rss_peak_bytes": 1016754176,
+      "ronde": 3
+    },
+    {
+      "workload": "HydroDEM stad",
+      "index": "landelijk GTI",
+      "seconds": 11.071389199991245,
+      "rss_start_bytes": 479223808,
+      "rss_peak_bytes": 479969280,
+      "ronde": 3
+    },
+    {
+      "workload": "HydroDEM land",
+      "index": "landelijk GTI",
+      "seconds": 1.6218801000213716,
+      "rss_start_bytes": 479944704,
+      "rss_peak_bytes": 480002048,
+      "ronde": 3
+    },
+    {
+      "workload": "validatie alle regionale cellen",
+      "index": "VRT en GTI",
+      "seconds": 78.56272810001974,
+      "rss_start_bytes": 479981568,
+      "rss_peak_bytes": 596058112
+    }
+  ],
+  "indexbytes": {
+    "regionaal VRT": 185008,
+    "regionaal GTI": 237568,
+    "landelijk VRT": 11749878,
+    "landelijk GTI": 13504512,
+    "regionaal VRT herkomst": 205357
+  },
+  "checks": {
+    "valid": 1215487961,
+    "internal_nodata": 384512039
+  },
+  "panden": {
+    "stad": {
+      "panden": 485,
+      "inclusief_buren": 1927,
+      "sha256": "f98d4e49b900122838aaaf5bb7b151317628cda6a4d62e59c39cd1d6f5af88f5",
+      "onopgelost": 0
+    },
+    "land": {
+      "panden": 70,
+      "inclusief_buren": 149,
+      "sha256": "67683af2aa44ba72eed4ee1fe6e017f08ebce54ce1e7ea21e87af7f7b5df532f",
+      "onopgelost": 0
+    }
+  },
+  "vensters": {
+    "klein": 115,
+    "groot": [
+      [
+        104000,
+        425000,
+        106000,
+        427000
+      ],
+      [
+        110000,
+        429000,
+        115000,
+        434000
+      ]
+    ]
+  },
+  "landelijke_bladen": 37992,
+  "landelijke_grenzen": [
+    13000,
+    306000,
+    287000,
+    620000
+  ],
+  "bronopslag_bytes": 920225932,
+  "crs_proef": {
+    "blad": "AHN5_M_100000_425000",
+    "cellen": 4000000,
+    "afwijkend_direct_gti": 2826961,
+    "afwijkend_met_crs_toewijzing": 0
+  }
+}
