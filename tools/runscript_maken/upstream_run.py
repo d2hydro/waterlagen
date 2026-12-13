@@ -113,11 +113,13 @@ def upstream_command(project: Path, values: dict) -> str:
     basis = Path(values["basis"]).resolve()
     run = CompletedRun(basis)
     goals: str | Path = ALL_WEIRS
+    goal_layer = None
     if values["targets"] == "file":
         goals = Path(values.get("goals") or "").resolve()
         if not goals.is_file():
             raise ValueError("Kies een GeoPackage met punten.")
-        rows = read_goals(goals, values.get("goalLayer") or None)
+        goal_layer = (values.get("goalLayer") or "").strip() or None
+        rows = read_goals(goals, goal_layer)
         if rows.empty:
             raise ValueError("De gekozen puntenlaag is leeg.")
         resolve_goals(run, rows)
@@ -145,7 +147,7 @@ def upstream_command(project: Path, values: dict) -> str:
         basis,
         goals,
         classes,
-        goal_layer=values.get("goalLayer") if values["targets"] == "file" else None,
+        goal_layer=goal_layer,
         inherit=inlet_mode != "none",
         include_waterways=bool(values.get("lines")),
         include_parts=bool(values.get("parts")),

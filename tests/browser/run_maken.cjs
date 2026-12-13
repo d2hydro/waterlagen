@@ -555,6 +555,23 @@ const checks=process.argv.includes('--product-only') ? `
  setZoom(234);modeChange('bounds');await settle();assert.equal(zoom,234);useBounds.click();await settle();assert(boundsFeature);assert.equal(collectValues().bounds.length,4);
  const first=q('.bounds-fields input');first.value='105100';first.dispatchEvent(new Event('input',{bubbles:true}));
  assert.throws(()=>collectValues(),/Gebied gebruiken/);useBounds.click();await settle();assert(collectValues().bounds.includes('105100'));
+ window.loadedRun={upstream:{
+   basis:'D:/basis',targets:'file',goals:'D:/invoer elders/eigen punten.gpkg',goalLayer:'Gekozen doelen',
+   inlets:'inherit',classes:'',layer:'',field:'classificatie',lines:true,parts:false,qgis:true,
+ }};
+ q('#rm-load').click();await settle();
+ assert.ok(!q('#upstream-panel').hidden);
+ assert.equal(q('#up-goal-layer').value,'Gekozen doelen');
+ assert.ok(!q('#up-goal-layer').closest('[data-up-target-file]').hidden);
+ q('#up-run-form').dispatchEvent(new Event('submit',{cancelable:true}));
+ await settle();
+ const upstreamPreview=window.requests.filter(r=>r.action==='upstream-run-preview').at(-1).values;
+ assert.equal(upstreamPreview.goalLayer,'Gekozen doelen');
+ assert.equal(upstreamPreview.goals,'D:/invoer elders/eigen punten.gpkg');
+ q('#rm-back-to-layer-options').click();
+ delete window.loadedRun.upstream.goalLayer;
+ q('#rm-load').click();await settle();
+ assert.equal(q('#up-goal-layer').value,'','Een volgend script erft de gesloten puntenlaag niet');
  window.result='Geslaagd: selectie, extra opties, run laden, commando, opslaan/starten, tekenen, GPKG-laag, rechthoek en diep zoomen';
 `;
 (async()=>{
@@ -621,6 +638,7 @@ async function runWaterverdeling(){
    'drainage-design-save-input':{path:'D:/waterverdeling.gpkg',owned:true},
    'drainage-design-open-input':{format:'points',source:'D:/locaties.gdb',name:'locaties.gdb',
     layers:[{name:'Intakes',count:1,columns:['Code','Soort','Taken','Qwin'],examples:{Code:['DL-001'],Soort:['Doorlaat'],Taken:['Verdelen'],Qwin:['1.5']}}]},
+   'drainage-design-open-script':win.openedScript,
    'drainage-design-import-input':{path:'D:/locaties-waterverdeling.gpkg',owned:true,scenarios:[],groups:[],
     points:[{id:'P0',code:'DL-001',xy:[5.49,51.57],klass:'doorlaat',aansl:'',van:'',naar:'',vals:{}}]},
    'drainage-design-choose':values.kind==='brand'?fixture.brand:{path:'D:/eigen.gpkg',layers:['meetlocaties','innamepunten']},
@@ -818,7 +836,7 @@ async function runWaterverdeling(){
   pickWaterway(target);
   assert.equal(run('S.run.points[1].naar'),target);
   const firstDestination=$(destinationsList+'.vp-selected');
-  assert.equal(firstDestination.querySelector('.vp-number').textContent,'Alles');
+  assert.equal(firstDestination.querySelector('.vp-number select').value,'restant');
   assert.equal(run('inputData().groups[0].rules.scenario_1.r[S.run.groups[0].outs[0]].regel'),'restant');
   const groupCell=(side,code,scenario='scenario_1')=>[...win.document.querySelectorAll('[data-vp-cell][data-rule-side="'+side+'"]')]
     .find(cell=>cell.dataset.connectionCode===code&&cell.dataset.scenario===scenario);
@@ -848,7 +866,7 @@ async function runWaterverdeling(){
   assert.equal(groupCell('in',feedCode).querySelector("select").selectedOptions[0].textContent,'Alle aanvoer');
   setGroupValue(groupCell('in',feedCode),'%','50');
   assert.equal(run('inputData().groups[0].rules.scenario_1.in[group.ins[0]].v'),50);
-  assert.equal(groupCell('r',run('sole')),undefined);
+  assert.equal(groupCell('r',run('sole')).querySelector('select').value,'restant');
   run('var feeds=group.ins;group.ins=[];render()');
   assert.deepEqual(run('JSON.stringify(allErrors())'),JSON.stringify([run('group.name')+': kies bij 2 wat hierop afwatert']));
   assert.match($('[data-linkstep=in]').textContent,/Inlaat/);
@@ -1035,6 +1053,69 @@ async function runWaterverdeling(){
   dialogButton('Opslaan als GeoPackage…').click();await settle();
   assert.deepEqual(requests.filter(r=>r.action==='drainage-design-import-input').at(-1).values.seasons,['zomer_droog','zomer']);
   fs.writeFileSync(process.argv[4],JSON.stringify({saved,network,withPlacedPoints,beforeTransfer,afterTransfer,firstPointValues,namedPointScenarios}));
+  network.basis_settings={
+   eigen_hydamo:'D:/archief/eigen-waternet.gpkg',met_rijkswateren:true,
+   brandlagen:{lagen:[{layer:'eigen_duikers'}]},dem_resampling:'bilinear',resolution_m:2,duiker_tolerance:0.25,
+  };
+  network.basis_inlets=true;
+  const legacyScenario={code:'zomer',calc:true,load:{type:'vast',mmd:8},factor:70};
+  win.openedScript={
+   run:run("JSON.parse(JSON.stringify(S.run))"),when:'hervatten',
+   waterverdeling:{
+    path:'D:/actueel-beheer.gpkg',scenarios:[legacyScenario],groups:[],
+    points:[{id:'P0',original:'IN1',code:'IN1',xy:[5.49,51.57],klass:'inlaat',
+     aansl:'',van:'',naar:'',vals:{zomer:{v:.4}}}],
+   },
+   verwijderde_scenarios:['winter'],
+  };
+  async function reopenScript(){
+   $('#openrun').value='file';
+   $('#openrun').dispatchEvent(new win.Event('change'));
+   await settle();
+  }
+  await reopenScript();
+  assert.equal(run('S.ifExists'),'analyse');
+  assert.match($('#body').textContent,/Eigen HyDAMO.*eigen-waternet.gpkg.*eigen_duikers.*bilinear/s);
+  assert.match($('#body').textContent,/Ontbrekende scenario’s.*winter/);
+  assert.equal(run('S.run.scenarios[0].load.mmd'),8);
+  assert.equal(run('S.run.points[0].vals.zomer.v'),.4);
+  $('[data-act=script]').click();await settle();
+  assert.equal($('#run-existing'),null);
+  assert.doesNotMatch($('.run-check-items').textContent,/Basisrun/);
+
+  win.openedScript={upstream:{basis:network.path,targets:'all',inlets:'inherit',lines:true,parts:false}};
+  await reopenScript();
+  $('[data-go=upstream]').click();
+  assert.ok($('[name=inlets][value=inherit]').checked);
+  $('#foot [data-go=home]').click();
+  $('[data-act=script]').click();await settle();
+  assert.equal(requests.filter(x=>x.action==='drainage-design-preview').at(-1).values.run.analyses.inlets,'inherit');
+
+  win.openedScript={
+   production:{
+    run_id:'oude_run',mode:'authorities',authorities:['38'],bounds:[],workers:3,
+    extra_options:[
+     {flag:'met-rijkswateren',value:true},{flag:'brandlagen-config',value:'D:/oude-brandlagen.toml'},
+    ],
+   },
+   brand:{
+    path:'D:/oude-brandlagen.toml',
+    config:{lagen:[{path:'D:/duikers.gpkg',layer:'eigen_duikers',brandwaarde:-4,prioriteit:2}]},
+   },
+  };
+  await reopenScript();
+  $('[data-go=brand]').click();
+  assert.match($('#body').textContent,/eigen_duikers/);
+  assert.equal($('[data-bval=o0]').value,'-4');
+  assert.equal(run('payload().production.extra_options.filter(o=>o.flag==="brandlagen-config").length'),1);
+  $('[data-act=brandnone]').click();
+  assert.equal(run('payload().production.extra_options.filter(o=>o.flag==="brandlagen-config").length'),0);
+  $('#foot [data-go=home]').click();
+  $('[data-go=settings]').click();
+  assert.ok($('#metrws').checked);
+  assert.equal(run('payload().production.extra_options.filter(o=>o.flag==="met-rijkswateren").length'),1);
+  $('#metrws').click();
+  assert.equal(run('payload().production.extra_options.filter(o=>o.flag==="met-rijkswateren").length'),0);
   console.log('WV-1/2/3, OV-1/2 en KP-1/2/3/4/5/6 met 4.002 segmenten.');
  }finally{win.close();}
 }

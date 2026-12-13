@@ -35,7 +35,7 @@ Kies **Extra waterlopen en duikers** om bijvoorbeeld BGT-duikers in te branden. 
 
 Open `afwateringseenheden.gpkg` in QGIS en bekijk meldingen in `controle.gpkg`. [Bekijk welke bestanden je nodig hebt](afwateringseenheden-qgis.md).
 
-Hervat een onderbroken run met dezelfde runnaam, bronbestanden en instellingen. Houd de runmap en de bijbehorende bronbestanden bij elkaar.
+Open het oorspronkelijke runscript om een onderbroken basisrun met dezelfde bronbestanden en instellingen te hervatten. Houd de runmap en de bijbehorende bronbestanden bij elkaar.
 
 <span id="verdeelpunten-invoeren"></span>
 <span id="inlaten-en-doorlaten-instellen"></span>
@@ -46,7 +46,7 @@ Hervat een onderbroken run met dezelfde runnaam, bronbestanden en instellingen. 
 
 ## Verder rekenen
 
-Kies **Voltooide run openen…** en selecteer `afwateringseenheden.gpkg` uit die run. Kies daarna je taak.
+Kies **Voltooide run openen…** en selecteer `afwateringseenheden.gpkg` uit die run. Kies daarna de analyses die je op die basisrun wilt uitvoeren.
 
 - [Waterverdeling invoeren](waterverdeling.md)
 - [Afstroomgebieden berekenen](afstroomgebieden.md)

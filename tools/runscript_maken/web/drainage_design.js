@@ -20,7 +20,7 @@ function freshRun(kind){
   const base={
     kind, name:"aa-en-maas-basis", status:"nieuw", area:{mode:"waterschap",codes:["38"],label:"Aa en Maas",how:"teken",draw:[],closed:false,bounds:{xmin:150000,ymin:375000,xmax:175000,ymax:395000},file:null,layer:"gebied"},
     network:{source:"gkw",hydamo:null}, brand:{file:"brandlagen.toml",saved:true,iso:10,layers:brandDefaults().map(l=>({...l,on:false})),own:[]},
-    settings:{workers:4,offline:false,refresh:false,debug:false,dem:"min",duiker:"0.5",aansluit:"",complex:"100",rws:"",overige:false},
+    settings:{workers:4,offline:false,refresh:false,debug:false,dem:"min",duiker:"0.5",aansluit:"",complex:"100",rws:"",metRws:false,overige:false},
     analyses:{upstream:false,upstreamTargets:"alle-stuwen",withLines:true,withSub:false,inlets:"allebei",goals:[]},
     discharge:{qgis:false,references:true,zip:false,accept:false,root:"",replay:[]},
     wvFile:"waterverdeling.gpkg", wvLayer:"inlaten_doorlaten", wvField:"classificatie", wvSaved:true, points:[], groups:[], scenarios:[],
@@ -41,10 +41,10 @@ function skipped(g,s,c){return ((g.skip||{})[s]||[]).includes(c);}
 function inLink(g,c,s){return (g.ins.includes(c)||g.outs.includes(c))&&g.rules[s]&&g.rules[s].active&&!skipped(g,s,c);}
 function groupDestinations(g,s){return g.outs.filter(c=>!skipped(g,s,c));}
 function groupRule(g,s,c,side="r"){
-  if(side==="r"&&groupDestinations(g,s).length===1&&g.rules[s]?.r?.[c]?.regel!=="max"){
+  const rule=g.rules[s]?.[side]?.[c];
+  if(side==="r"&&!rule?.regel&&groupDestinations(g,s).length===1){
     return {regel:"restant",default:true};
   }
-  const rule=g.rules[s]?.[side]?.[c];
   if(rule?.regel==="dicht"){
     return {regel:"m3/s",v:0};
   }
@@ -794,8 +794,25 @@ function upstreamSummary(run){
   const targets=a.upstreamTargets==="alle-stuwen"?"Alle stuwen":a.upstreamTargets==="punten"
     ? count+(count===1?" gekozen punt":" gekozen punten")
     : rasterName(a.upstreamTargets);
-  const modes={beide:"inlaten dicht en open",allebei:"inlaten dicht en open",dicht:"inlaten dicht",open:"inlaten open"};
-  return targets+(run.points.some(p=>p.klass==="inlaat")?" · "+(modes[a.inlets]||modes.dicht):"");
+  const modes={beide:"inlaten dicht en open",allebei:"inlaten dicht en open",dicht:"inlaten dicht",open:"inlaten open",inherit:"inlaten uit de basisrun"};
+  return targets+(a.inlets==="inherit"||run.points.some(p=>p.klass==="inlaat")?" · "+(modes[a.inlets]||modes.dicht):"");
+}
+function basisSummary(run){
+  const settings=run.basisSettings||{};
+  const unknown="Niet vastgelegd in de basisrun";
+  const network=[];
+  if(Object.hasOwn(settings,"eigen_hydamo")){
+    network.push(settings.eigen_hydamo?"Eigen HyDAMO · "+rasterName(settings.eigen_hydamo):"GKW");
+  }
+  if(settings.met_rijkswateren)network.push("Rijkswateren in het rekennetwerk");
+  if(settings.overige_waterschappen)network.push("Ook doelen bij andere waterschappen");
+  const brands=settings.brandlagen?.lagen;
+  const brand=brands?.length?brands.map(layer=>layer.layer||layer.bron).filter(Boolean).join(", "):brands?"Geen aanvullende lagen":unknown;
+  const calculation=[];
+  if(settings.dem_resampling)calculation.push("DEM "+settings.dem_resampling);
+  if(settings.resolution_m!=null)calculation.push(nl(settings.resolution_m)+" m resolutie");
+  if(settings.duiker_tolerance!=null)calculation.push(nl(settings.duiker_tolerance)+" m duikertolerantie");
+  return {network:network.join(" · ")||unknown,brand:brand||unknown,calculation:calculation.join(" · ")||unknown};
 }
 V.start=()=>{
   $("body").innerHTML=`${screenHeader("start","Run maken")}<p class="sub">Maak een nieuwe run of open een bestaande run uit de datastore <b>${esc($("dsname").textContent)}</b>.</p>
@@ -809,15 +826,17 @@ V.start=()=>{
 V.home=()=>{
   const r=S.run, done=r.status==="voltooid", np=r.points.length, ng=r.groups.length;
   const calc=r.scenarios.filter(s=>s.calc);
+  const recorded=done?basisSummary(r):null;
   $("body").innerHTML=`<div class="run-summary">${screenHeader("home",r.name,{badge:statusChip(r)})}
   <p class="sub">${esc(r.area.label)} · ${done?"analyses kunnen direct op deze run":"basisrun nog maken"}</p>
+  ${r.reopenWarning?`<p class="box warn" role="status">${esc(r.reopenWarning)}</p>`:""}
   ${r.status==="mislukt"?`<div class="box bad"><b>Run gestopt:</b> ${esc(r.error)}.<br>Pas de invoer aan en kies bij Controleren <i>Hervatten</i>, of maak de run opnieuw.</div>`:""}
   <h3><span class="num" style="display:inline-grid;margin:0 6px 0 0;width:20px;height:20px;font-size:11px">1</span>Basisrun</h3>
   <div class="rows">
    ${row("Gebied",esc(r.area.label),"area",done)}
-   ${row("Waternetwerk",r.network.source==="eigen"?"Eigen HyDAMO":"GKW + rijkswateren","network",done)}
-   ${row("Extra waterlopen en duikers",brandSummary(r.brand),"brand",done,!r.brand.saved&&!done?'<span class="chip warn">niet bewaard</span>':"")}
-   ${row("Bronnen en rekeninstellingen","Standaard"+(r.settings.workers!==4?" · "+r.settings.workers+" workers":""),"settings",done)}
+   ${row("Waternetwerk",esc(recorded?.network||(r.network.source==="eigen"?"Eigen HyDAMO":"GKW + rijkswateren")),"network",done)}
+   ${row("Extra waterlopen en duikers",esc(recorded?.brand||brandSummary(r.brand)),"brand",done,!r.brand.saved&&!done?'<span class="chip warn">niet bewaard</span>':"")}
+   ${row("Bronnen en rekeninstellingen",esc(recorded?.calculation||("Standaard"+(r.settings.workers!==4?" · "+r.settings.workers+" workers":""))),"settings",done)}
   </div>
   ${done?'<div class="box info">Maak een nieuwe run om de basisinstellingen te wijzigen.</div>':""}
   <h3><span class="num" style="display:inline-grid;margin:0 6px 0 0;width:20px;height:20px;font-size:11px">2</span>Analyses <span class="sub" style="text-transform:none;letter-spacing:0;font-weight:400">· op de basisrun</span></h3>
@@ -930,7 +949,7 @@ function brandToml(){
   return L.join("\n");
 }
 function brandSummary(b){const n=b.layers.filter(l=>l.on).length, o=b.own.filter(l=>l.on).length;
-  if(!n&&!o) return "Geen";
+  if(!n&&!o) return b.saved&&b.loaded?rasterName(b.file):"Geen";
   const std=JSON.stringify(b.layers.map(l=>[l.on,l.value,l.prio]))===JSON.stringify(brandDefaults().map(l=>[l.on,l.value,l.prio]));
   return (std?"Standaardset":n+" openbare lagen")+(o?" + "+o+" eigen":"");}
 V.settings=()=>{
@@ -940,16 +959,18 @@ V.settings=()=>{
   <div class="field"><label><input type="checkbox" id="off" ${s.offline?"checked":""}> Offline werken</label><div class="h">Alleen bronnen uit de datastore gebruiken.</div></div>
   <div class="field"><label><input type="checkbox" id="ref" ${s.refresh?"checked":""}> Bronnen opnieuw ophalen</label></div>
   <div class="field"><label><input type="checkbox" id="dbg" ${s.debug?"checked":""}> Debug-informatie in het log</label></div>
-  <details ${s.dem!=="min"||s.duiker!=="0.5"||s.aansluit||s.complex!=="100"||s.rws||s.overige?"open":""}><summary style="cursor:pointer;font-weight:600;margin-top:16px">Geavanceerd ${hlp(SCREEN_HELP.settings,"Handleiding · Geavanceerde instellingen",true)}</summary>
+  <details ${s.dem!=="min"||s.duiker!=="0.5"||s.aansluit||s.complex!=="100"||s.rws||s.metRws||s.overige?"open":""}><summary style="cursor:pointer;font-weight:600;margin-top:16px">Geavanceerd ${hlp(SCREEN_HELP.settings,"Handleiding · Geavanceerde instellingen",true)}</summary>
   <div class="field"><label class="l">DEM-resampling ${hlp("afwateringseenheden-instellen/#dem-resampling-kiezen","Handleiding · DEM-resampling",true)}</label><select id="dem">${["min","average","nearest","bilinear","cubic","cubic_spline","lanczos","max","med","q1","q3"].map(v=>`<option ${v===s.dem?"selected":""}>${v}</option>`).join("")}</select><div class="h">Standaard min: smalle watergangen blijven zichtbaar in de grovere hoogtekaart.</div></div>
   <div class="field"><label class="l">Duikertolerantie (m)</label><input type="number" step="any" id="dk" value="${s.duiker}"><div class="h">Afstand waarbinnen een duiker aan een waterloop wordt gekoppeld. Standaard 0,5.</div></div>
   <div class="field"><label class="l">Maximale aansluitlengte (m)</label><input type="number" id="al" value="${s.aansluit}" placeholder="geen maximum"></div>
   <div class="field"><label class="l">Maximale complexroute (m)</label><input type="number" id="cx" value="${s.complex}"><div class="h">Parallelle route met een eigen kunstwerk; 0 schakelt de controle uit. Standaard 100.</div></div>
   <div class="field"><label class="l">Rijkswateren-URL</label><input type="text" id="rws" value="${esc(s.rws)}" placeholder="standaardbron" style="width:100%"></div>
+  ${S.run.area.mode==="waterschap"||s.metRws?`<div class="field"><label><input type="checkbox" id="metrws" ${s.metRws?"checked":""}> Rijkswateren meenemen in het rekennetwerk</label>
+    ${S.run.area.mode!=="waterschap"?'<div class="h">Geldt alleen bij een gekozen waterschap.</div>':""}</div>`:""}
   ${S.run.area.mode==="waterschap"?`<div class="field"><label><input type="checkbox" id="ow" ${s.overige?"checked":""}> Ook afwateren naar waterlopen van andere waterschappen</label></div>`:""}
   </details>`;
   const bind=(id,k,f)=>$(id).onchange=e=>{s[k]=f(e.target);};
-  bind("w","workers",t=>Math.max(1,+t.value||4));bind("off","offline",t=>t.checked);bind("ref","refresh",t=>t.checked);bind("dbg","debug",t=>t.checked);bind("dk","duiker",t=>t.value);bind("al","aansluit",t=>t.value);bind("dem","dem",t=>t.value);bind("cx","complex",t=>t.value);bind("rws","rws",t=>t.value.trim());if($("ow"))bind("ow","overige",t=>t.checked);
+  bind("w","workers",t=>Math.max(1,+t.value||4));bind("off","offline",t=>t.checked);bind("ref","refresh",t=>t.checked);bind("dbg","debug",t=>t.checked);bind("dk","duiker",t=>t.value);bind("al","aansluit",t=>t.value);bind("dem","dem",t=>t.value);bind("cx","complex",t=>t.value);bind("rws","rws",t=>t.value.trim());if($("metrws"))bind("metrws","metRws",t=>t.checked);if($("ow"))bind("ow","overige",t=>t.checked);
   foot(`<button class="btn" data-act="resetsettings">Standaard herstellen</button><button class="btn primary" data-go="home">Gereed</button>`);
 };
 function changePointKind(point,kind){
@@ -1727,12 +1748,6 @@ function removeConnection(g,code,repaint=true){
     if(state.skipIndex>=0){
       skip.splice(state.skipIndex,1);
     }
-    const destinations=groupDestinations(g,scenario);
-    if(side==="outs"&&state.skipIndex<0&&destinations.length===1){
-      const only=destinations[0];
-      state.sole={code:only,previous:section.r[only],replacement:{regel:"restant"}};
-      section.r[only]=state.sole.replacement;
-    }
     detached.scenarios.set(scenario,state);
   }
   S.run.wvSaved=false;
@@ -1779,14 +1794,7 @@ function restoreConnection(g,detached){
     if(state.skipIndex>=0){
       ((g.skip??={})[scenario]??=[]).splice(state.skipIndex,0,code);
     }
-    const sole=state.sole;
-    if(sole&&rules.r[sole.code]===sole.replacement){
-      if(sole.previous===undefined){
-        delete rules.r[sole.code];
-      }else{
-        rules.r[sole.code]=sole.previous;
-      }
-    }
+
   }
   S.run.wvSaved=false;
   selectDestination(code);
@@ -1942,6 +1950,10 @@ V.upstream=()=>{
   const fromFile=a.upstream&&!onMap&&a.upstreamTargets!=="alle-stuwen";
   const goals=a.goals??=[];
   const hasInlets=r.points.some(p=>p.klass==="inlaat");
+  const inletOptions=hasInlets
+    ?[["allebei","Allebei, om het effect van de inlaten te zien"],["dicht","Alle inlaten dicht"],["open","Alle inlaten open"]]
+    :[["open","Alle inlaten open"]];
+  if(r.hasBasisInlets)inletOptions.push(["inherit","Inlaten overnemen uit de basisrun"]);
   $("body").innerHTML=`${screenHeader("upstream","Afstroomgebieden",{back:"home"})}
   <p class="sub">Het afstroomgebied van een punt is het gebied dat bovenstrooms via dat punt afwatert.</p>
   <fieldset><legend>Voor welke punten?</legend>
@@ -1954,8 +1966,8 @@ V.upstream=()=>{
     <ol class="upstream-goals">${goals.map((goal,i)=>`<li><span>${esc(goal.name)}</span> <button class="vp-link" data-remove-goal="${i}">Weghalen</button></li>`).join("")}</ol>`:""}
   ${fromFile?`<p class="sub">${esc(a.upstreamTargets)}${a.goalLayer?" · "+esc(a.goalLayer):""}</p>
     <button class="btn small" data-act="open-goals">Ander bestand openen…</button>`:""}
-  ${a.upstream?(hasInlets?`<fieldset><legend>Inlaten</legend>
-     ${[["allebei","Allebei, om het effect van de inlaten te zien"],["dicht","Alle inlaten dicht"],["open","Alle inlaten open"]].map(([value,label])=>`<label class="radio"><input type="radio" name="inlets" value="${value}" ${mode===value?"checked":""}> ${label}</label>`).join("")}
+  ${a.upstream?(hasInlets||r.hasBasisInlets?`<fieldset><legend>Inlaten</legend>
+     ${inletOptions.map(([value,label])=>`<label class="radio"><input type="radio" name="inlets" value="${value}" ${(hasInlets||mode==="inherit"?mode:"open")===value?"checked":""}> ${label}</label>`).join("")}
   </fieldset>`:'<p class="sub">Er staan geen inlaten in Waterverdeling, dus alles is open.</p>'):""}
   <details><summary>Meer opties</summary>
     <div class="field"><label><input type="checkbox" id="wl" ${a.withLines?"checked":""}> Bijdragende waterlopen</label></div>

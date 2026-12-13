@@ -299,6 +299,7 @@ def _commands(
 
 def _network(path: Path) -> dict:
     meta = basis_metadata(path)
+    parameters = meta.get("parameters") or {}
     gpkg = path / "watersysteem.gpkg"
     layers = dict(pyogrio.list_layers(gpkg))
     segment_layer = "hydroobject_segment"
@@ -417,7 +418,7 @@ def _network(path: Path) -> dict:
         "scope": meta.get("scope") or path.parent.name,
         "basis_inlets": class_file.is_file(),
         "basis_settings": {
-            name: meta.get("parameters", {})[name]
+            name: parameters[name]
             for name in (
                 "eigen_hydamo",
                 "waterbeheercode",
@@ -428,7 +429,7 @@ def _network(path: Path) -> dict:
                 "resolution_m",
                 "duiker_tolerance",
             )
-            if name in meta.get("parameters", {})
+            if name in parameters
         },
         "lines": json.loads(lines.to_crs(4326).to_json(na="null", drop_id=True)),
         "works": [row + [classes_by_code.get(row[1].casefold(), "")] for row in works],
@@ -582,7 +583,9 @@ def _brand_input(path: Path) -> dict:
 def _reopened_distribution(app, run: dict) -> dict:
     source = Path(run["source"]).resolve()
     if not source.is_file():
-        raise ValueError(f"Het waterverdelingsbestand uit het runscript ontbreekt: {source}")
+        raise ValueError(
+            f"Het waterverdelingsbestand uit het runscript ontbreekt: {source}"
+        )
     with app.waterverdeling_lock:
         data = drainage_input.read_input(source)
         app.waterverdeling_original = source

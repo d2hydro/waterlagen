@@ -37,7 +37,7 @@ form.addEventListener("input", () => {
 form.addEventListener("change", () => {
   const ownGoals = fields.targets.value === "file";
   const ownClasses = fields.inlets.value === "file";
-  form.querySelector("[data-up-target-file]").hidden = !ownGoals;
+  for (const row of form.querySelectorAll("[data-up-target-file]")) row.hidden = !ownGoals;
   fields.goals.required = ownGoals;
   for (const row of form.querySelectorAll("[data-up-classes]")) row.hidden = !ownClasses;
   fields.classes.required = ownClasses;
@@ -60,6 +60,7 @@ form.addEventListener("click", async event => {
     const kind = button.dataset.upFile;
     const result = await request("choose", {kind});
     if (result.path) {
+      if (kind === "goals" && result.path !== fields.goals.value) fields.goalLayer.value = "";
       fields[kind].value = result.path;
       fields[kind].dispatchEvent(new Event("input", {bubbles: true}));
     }
@@ -97,9 +98,12 @@ form.addEventListener("submit", async event => {
 });
 
 production.addEventListener("runmaker:load-upstream", event => {
+  form.reset();
   for (const [key, value] of Object.entries(event.detail)) {
-    if (fields[key].type === "checkbox") fields[key].checked = value;
-    else fields[key].value = value;
+    const field = fields.namedItem(key);
+    if (!field) continue;
+    if (field.type === "checkbox") field.checked = value;
+    else field.value = value;
   }
   form.dispatchEvent(new Event("change"));
   preview.hidden = true;

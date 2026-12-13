@@ -9,7 +9,7 @@ editorial_status: ai
 1. Open **Extra waterlopen en duikers**.
 2. Vink **BGT – duikers** aan of open een bestaande TOML. Selecteer een eigen GeoPackage en laag via **Eigen laag uit GeoPackage…**.
 3. Controleer de brandwaarde en prioriteit. Een negatieve waarde verlaagt het terrein. De hoogste prioriteit wint bij overlap.
-4. Klik op **Gereed**. Gebruik **Brandlagen bewaren** om dezelfde instellingen later te hergebruiken.
+4. Klik op **Gereed**. Gebruik **Brandlagen bewaren** om de instellingen in een andere map op te slaan. De TOML blijft verwijzen naar de gekozen duikerlaag.
 
 [Voorbeeld-TOML](../reference/voorbeelden/brandlagen.toml) · [Werking van brandlagen](../bewerkte-lagen/afwateringseenheden.md#optionele-brandlagen)
 

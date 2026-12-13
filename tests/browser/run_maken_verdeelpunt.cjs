@@ -414,12 +414,22 @@ async function run() {
     const beforeSole = await groupState();
     const removeLastButOne = row("DRL-Beek").locator("[data-gdel]");
     await removeLastButOne.click();
-    assert.match(await row("DRL-Kanaal").innerText(), /Alles/);
+    const soleRule = beforeSole.rules.zomer.r["DRL-Kanaal"];
+    assert.equal(await kind("DRL-Kanaal").inputValue(), soleRule.regel);
     await undo.click();
     assert.deepEqual(await groupState(), beforeSole);
     await removeLastButOne.click();
+    for (const [rule, amount] of [["m3/s", 2], ["m3/s", 0], ["%", 40], ["max", 1.5]]) {
+      const expected = await page.evaluate(([regel, v]) => {
+        S.run.groups[0].rules.zomer.r["DRL-Kanaal"] = {regel, v};
+        render();
+        return inputData().groups[0].rules.zomer.r["DRL-Kanaal"];
+      }, [rule, amount]);
+      assert.deepEqual(expected, {regel: rule, v: amount});
+      await assertCell("DRL-Kanaal", String(amount).replace(".", ","), rule);
+    }
+    await page.evaluate(() => { delete S.run.groups[0].rules.zomer.r["DRL-Kanaal"]; render(); });
     assert.match(await row("DRL-Kanaal").innerText(), /Alles/);
-    assert.equal(await kind("DRL-Kanaal").count(), 0);
     assert.deepEqual(await page.evaluate(() => inputData().groups[0].rules.zomer.r["DRL-Kanaal"]), {regel: "restant"});
 
     await page.evaluate(() => {

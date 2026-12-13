@@ -189,6 +189,56 @@ def test_opgeslagen_batch_start_pixi_en_controleert_uitvoer(tmp_path):
     assert not (output.parent / ".runmaker-afvoerkaart.lock").exists()
 
 
+def test_afgebroken_analyse_geeft_het_processlot_vrij(tmp_path):
+    import json
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    from afwateringseenheden.analysis_plan import run_plan
+
+    plan = tmp_path / "run.json"
+    output = tmp_path / "bestaat.gpkg"
+    output.touch()
+    plan.write_text(
+        json.dumps(
+            {
+                "resultatenmap": str(tmp_path),
+                "stappen": [["bovenstrooms"]],
+                "uitvoer": [str(output)],
+            }
+        )
+    )
+    code = (
+        "import sys, time\n"
+        "from pathlib import Path\n"
+        "from waterlagen._run_lock import _file_guard\n"
+        "with _file_guard(Path(sys.argv[1])) as held:\n"
+        " print(held, flush=True)\n"
+        " time.sleep(20)\n"
+    )
+    child = subprocess.Popen(
+        [
+            sys.executable,
+            "-c",
+            code,
+            str(Path(tmp_path, ".runmaker-afvoerkaart.guard")),
+        ],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert child.stdout.readline().strip() == "True"
+        with pytest.raises(ValueError, match="bezet"):
+            run_plan(plan)
+    finally:
+        child.kill()
+        child.wait(timeout=10)
+        child.stdout.close()
+    with pytest.raises(ValueError, match="Uitvoer bestaat al"):
+        run_plan(plan)
+
+
 def test_afvoeranalyses_controleert_en_draait_na_start(request, tmp_path):
     import json
     from afwateringseenheden.analysis_plan import run_plan
@@ -947,18 +997,20 @@ def test_automatische_inlaat_gebruikt_begin_van_de_waterloop(tmp_path):
 
 
 @pytest.mark.parametrize(
-    ("upstream", "inlets", "has_points", "references", "analysis_count"),
+    ("upstream", "inlets", "has_points", "references", "own_points", "analysis_count"),
     [
-        (False, "allebei", True, True, 2),
-        (True, "allebei", True, True, 2),
-        (True, "dicht", True, True, 3),
-        (True, "open", True, False, 1),
-        (True, "allebei", False, True, 1),
-        (False, "allebei", True, False, 0),
+        (False, "allebei", True, True, False, 2),
+        (True, "allebei", True, True, False, 2),
+        (True, "dicht", True, True, False, 2),
+        (True, "open", True, False, False, 1),
+        (True, "allebei", False, True, False, 1),
+        (False, "allebei", True, False, False, 0),
+        (True, "dicht", True, True, True, 3),
+        (True, "open", True, False, True, 1),
     ],
 )
 def test_runmaker_gebruikt_geplande_scenarios_en_referenties(
-    tmp_path, upstream, inlets, has_points, references, analysis_count
+    tmp_path, upstream, inlets, has_points, references, own_points, analysis_count
 ):
     from pathlib import Path
 
@@ -976,6 +1028,8 @@ def test_runmaker_gebruikt_geplande_scenarios_en_referenties(
     (root / "test-scenarios.zip").touch()
     source = tmp_path / "waterverdeling.gpkg"
     source.touch()
+    goals = tmp_path / "doelpunten.gpkg"
+    goals.touch()
     run = {
         "basis": str(basis),
         "name": "test",
@@ -991,7 +1045,8 @@ def test_runmaker_gebruikt_geplande_scenarios_en_referenties(
         },
         "analyses": {
             "upstream": upstream,
-            "upstreamTargets": "alle-stuwen",
+            "upstreamTargets": str(goals) if own_points else "alle-stuwen",
+            "goalLayer": "eigen_punten",
             "inlets": inlets,
             "withLines": False,
             "withSub": False,
@@ -1036,6 +1091,23 @@ def test_runmaker_gebruikt_geplande_scenarios_en_referenties(
     ]
     assert value(delivery, "--invoer") == str(source)
     assert value(delivery, "--zip") == str(root / "test-scenarios-2.zip")
+    assert ("--afstroomgebieden-dicht" in delivery) == (
+        own_points and inlets == "dicht"
+    )
+    assert ("--afstroomgebieden-open" in delivery) == (own_points and inlets == "open")
+    if own_points:
+        (point_run,) = [
+            row for row in analyses if value(row, "--waterdoelen") == str(goals)
+        ]
+        assert value(point_run, "--puntenlaag") == "eigen_punten"
+        assert value(delivery, f"--afstroomgebieden-{inlets}") == value(
+            point_run, "--uitvoer"
+        )
+        assert all(
+            "--puntenlaag" not in row
+            for row in analyses
+            if value(row, "--waterdoelen") == "alle-stuwen"
+        )
     if has_points and references:
         opened = value(delivery, "--inlaten-open")
         closed = value(delivery, "--inlaten-dicht")
@@ -1052,7 +1124,10 @@ def test_runmaker_gebruikt_geplande_scenarios_en_referenties(
             if "--inlaten" in row
         )
         assert ("afstroomgebieden" in Path(opened).parent.name) == (
-            upstream and inlets == "allebei"
+            upstream and inlets == "allebei" and not own_points
+        )
+        assert ("afstroomgebieden" in Path(closed).parent.name) == (
+            upstream and inlets in {"dicht", "allebei"} and not own_points
         )
     else:
         assert "--inlaten-open" not in delivery

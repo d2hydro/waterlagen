@@ -115,12 +115,12 @@ function applyNetwork(data) {
 async function openScript(){
   const d=await command("open-script");
   if(d.cancelled)return;
-  clearRun();
   const r=d.run||freshRun("new");
   if(d.production){
     const v=d.production;
-    const known={"eigen-hydamo":"hydamo","dem-resampling":"dem","duiker-tolerance":"duiker",
-      "max-aansluitlengte":"aansluit","max-complex-routelengte":"complex","rijkswateren-url":"rws","overige-waterschappen":"overige"};
+    const known={"dem-resampling":"dem","duiker-tolerance":"duiker",
+      "max-aansluitlengte":"aansluit","max-complex-routelengte":"complex","rijkswateren-url":"rws",
+      "met-rijkswateren":"metRws","overige-waterschappen":"overige"};
     r.name=v.run_id;r.outputRoot=v.output_root;
     Object.assign(r.settings,{workers:v.workers,refresh:v.refresh_sources,offline:v.offline,debug:v.debug});
     r.area.mode=({authorities:"waterschap",country:"nl"})[v.mode]||"eigen";
@@ -129,44 +129,67 @@ async function openScript(){
     r.area.file=v.area_file;r.area.layer=v.area_layer;
     for(const o of v.extra_options){
       if(o.flag==="eigen-hydamo")Object.assign(r.network,{source:"eigen",hydamo:o.value});
+      else if(o.flag==="brandlagen-config")loadBrand(r.brand,d.brand);
       else if(known[o.flag])r.settings[known[o.flag]]=o.value;
       else (r.importedOptions??=[]).push(o);
     }
   }
   if(d.upstream){
     const a=d.upstream;r.basis=a.basis;r.status="voltooid";
-    r.name=a.basis.split(/[\\/]/).pop();Object.assign(r.analyses,{upstream:true,upstreamTargets:a.targets==="all"?"alle-stuwen":a.goals,goalLayer:a.goalLayer,withLines:a.lines,withSub:a.parts,inlets:a.inlets==="none"?"open":"dicht"});
+    r.name=a.basis.split(/[\\/]/).pop();Object.assign(r.analyses,{upstream:true,upstreamTargets:a.targets==="all"?"alle-stuwen":a.goals,goalLayer:a.goalLayer,withLines:a.lines,withSub:a.parts,inlets:a.inlets==="none"?"open":"inherit"});
     if(a.inlets==="file")throw Error("Dit losse script bevat een afzonderlijke inlaatlaag. Open de basisrun en kies het bijbehorende beheerbestand.");
   }
-  if(r.basis)applyNetwork(await command("network",{path:r.basis}));
+  const basis=r.basis?await command("network",{path:r.basis}):null;
+  clearRun();
   r.analyses.goals??=[];
   r.wvOwned=false;
-  S.run=r;S.areaSeen=true;S.ifExists=d.when||(r.basis?"analyse":"hervatten");areaLabel();await refreshArea();rememberRunSetup();go("home");
+  S.run=r;S.areaSeen=true;S.ifExists=r.basis?"analyse":d.when||"hervatten";
+  if(basis)applyCompletedBasis(r,basis);
+  else areaLabel();
+  if(d.waterverdeling)loadInput(d.waterverdeling);
+  delete r.reopenWarning;
+  if(d.verwijderde_scenarios?.length){
+    r.reopenWarning="Ontbrekende scenario’s in de actuele waterverdeling: "+d.verwijderde_scenarios.join(", ")+". Kies opnieuw welke afvoerkaarten je wilt maken.";
+  }
+  await refreshArea();rememberRunSetup();go("home");
 }
 function clearRun() { areaPreview=null; LINES=[];LINES_BY_KEY.clear();WORK_BY_CODE.clear();WORKS=[];WCODE=[];PREVIOUS=[];regionKey="";S.selected=null;S.scen=null;S.mapScen=null;S.goalPick=false;S.group=null;S.listSelection=null;S.listType="";S.listReview=false;S.listSort=null;S.listQuery="";S.listReturn=false; }
 const newRun=ACT.new;
 ACT.new=()=>{clearRun();S.areaSeen=false;newRun();rememberRunSetup();refreshArea();};
+function applyCompletedBasis(run,data){
+  run.status="voltooid";
+  run.basisSettings=data.basis_settings||{};
+  run.area.label=data.scope;
+  run.hasBasisInlets=Boolean(data.basis_inlets||run.analyses.inlets==="inherit");
+  const codes=run.basisSettings.waterbeheercode;
+  run.area.codes=codes?String(codes).split(","):data.scope.match(/\d+/g)||[];
+  applyNetwork(data);
+}
 ACT.opendone=attempt(async path=>{
   const data=path?await command("network",{path}):await command("basis");
   if(data.cancelled)return;
-  clearRun(); const r=freshRun("new"); S.run=r; r.basis=data.path;r.name=data.name;r.status="voltooid";S.ifExists="analyse";
-  r.area.label=data.scope;r.area.codes=data.scope.match(/\d+/g)||[];
-  applyNetwork(data);
+  clearRun(); const r=freshRun("new"); S.run=r; r.basis=data.path;r.name=data.name;S.ifExists="analyse";
+  applyCompletedBasis(r,data);
   await refreshArea();rememberRunSetup();go("home");
 });
 ACT.pickhydamo=attempt(async()=>{const v=await call("browse",{layer:"afwateringseenheden",flag:"eigen-hydamo"});if(v.error)throw Error(v.error);if(v.path){S.run.network.hydamo=v.path;render();}});
 ACT.pickarea=attempt(async()=>{const d=await call("polygon_file");if(d.path){Object.assign(S.run.area,{file:d.path,layers:d.layers,layer:d.layers[0]});areaLabel();render();}});
 ACT.drawsave=attempt(async()=>{const a=S.run.area;const d=await call("draw_save",{coordinates:a.draw.map(p=>sch2ll(...p))});if(d.path){Object.assign(a,{file:d.path,layer:d.layer,saved:true,savedOutline:JSON.stringify(a.draw)});render();}return !!d.path;});
-ACT.pickbrand=attempt(async()=>{
-  const d=await choose("brand");if(!d.path)return;
-  const b=S.run.brand;b.file=d.path;b.layers=brandDefaults().map(l=>({...l,on:false}));b.own=[];
+function loadBrand(b,d){
+  if(!d?.path)return;
+  b.file=d.path;b.layers=brandDefaults().map(l=>({...l,on:false}));b.own=[];
   for(const entry of d.config.lagen||[]){
     const val=entry.brandwaarde??d.config.defaults?.brandwaarde;
     const prio=entry.prioriteit??d.config.defaults?.prioriteit??null;
     if(entry.bron){const item=b.layers.find(l=>l.bron===entry.bron);if(!item)throw Error("Onbekende bron: "+entry.bron);Object.assign(item,{value:val,prio,on:true});}
     else b.own.push({path:entry.path,layer:entry.layer,value:val,prio,on:true});
   }
-  b.iso=d.config.geisoleerde_branddiepte_m??10;b.saved=true;render();
+  b.iso=d.config.geisoleerde_branddiepte_m??10;b.saved=true;b.loaded=true;
+}
+ACT.pickbrand=attempt(async()=>{
+  const d=await choose("brand");if(!d.path)return;
+  loadBrand(S.run.brand,d);
+  render();
 });
 ACT.addownbrand=attempt(async()=>{const f=await choose("own");if(!f.path)return;
   dialog("<h2>Kies een laag</h2><select id='ownlayer'>"+f.layers.map(l=>"<option>"+esc(l)+"</option>").join("")+"</select>",[["Annuleren",""],["Toevoegen","primary",()=>{S.run.brand.own.push({path:f.path,layer:$("ownlayer").value,value:-1,prio:0,on:true});S.run.brand.saved=false;render();}]]);
@@ -410,7 +433,7 @@ function inputData() {
       ...g,xy:g.spot===false?null:sch2ll(g.x,g.y),
       rules:Object.fromEntries(Object.entries(g.rules).map(([scenario,rules])=>{
         const destinations=groupDestinations(g,scenario);
-        if(destinations.length!==1||rules.r?.[destinations[0]]?.regel==="max"){
+        if(destinations.length!==1||rules.r?.[destinations[0]]?.regel){
           return [scenario,rules];
         }
         return [scenario,{...rules,r:{...rules.r,[destinations[0]]:{regel:"restant"}}}];
@@ -483,18 +506,26 @@ function payload(){
     if(!r.network.hydamo)throw Error("Kies de eigen HyDAMO-levering.");
     set("eigen-hydamo",r.network.hydamo);
   }
-  if(r.brand.layers.some(l=>l.on)||r.brand.own.some(l=>l.on))set("brandlagen-config",r.brand.file);
+  if(usesBrandConfig(r.brand))set("brandlagen-config",r.brand.file);
   if(st.dem!=="min")set("dem-resampling",st.dem);if(st.duiker!=="0.5")set("duiker-tolerance",st.duiker);
   set("max-aansluitlengte",st.aansluit);if(st.complex!=="100")set("max-complex-routelengte",st.complex);
-  set("rijkswateren-url",st.rws);set("overige-waterschappen",st.overige);
+  set("rijkswateren-url",st.rws);
+  if(a.mode==="waterschap"){
+    set("met-rijkswateren",st.metRws);
+    set("overige-waterschappen",st.overige);
+  }
   const production={mode:a.mode==="waterschap"?"authorities":a.mode==="nl"?"country":({bestand:"file",rechthoek:"bounds",teken:"draw"})[a.how],
     authorities:a.codes,bounds:Object.values(a.bounds),area_file:a.file,area_layer:a.layer,drawing_saved:a.saved&&a.savedOutline===JSON.stringify(a.draw),
     layers:["afwateringseenheden"],run_id:r.name,workers:st.workers,extra_options:extra,offline:st.offline,refresh_sources:st.refresh,debug:st.debug,
     run_mode:S.ifExists==="overschrijven"?"overwrite":"resume",output_root:r.outputRoot||""};
   return {production,run:inputData(),when:S.ifExists};
 }
+function usesBrandConfig(brand){
+  return brand.layers.some(layer=>layer.on)||brand.own.some(layer=>layer.on)
+    ||brand.iso!==10||Boolean(brand.saved&&brand.loaded);
+}
 function willRunBasis(run){
-  return !run.basis||S.ifExists!=="analyse";
+  return !run.basis;
 }
 function pendingRunFiles(run){
   const area=run.area;
@@ -502,7 +533,7 @@ function pendingRunFiles(run){
   return {
     drawing:basis&&area.mode==="eigen"&&area.how==="teken"
       &&(!area.saved||area.savedOutline!==JSON.stringify(area.draw)),
-    brand:basis&&!run.brand.saved&&(run.brand.layers.some(l=>l.on)||run.brand.own.length>0),
+    brand:basis&&!run.brand.saved&&usesBrandConfig(run.brand),
     water:!run.wvSaved,
   };
 }
@@ -596,17 +627,18 @@ V.script=()=>{
     <ul class="run-check-list" id="run-checks" aria-live="polite"></ul>
     <div class="field"><label class="l" for="rn">Runnaam</label>
       <input id="rn" type="text" value="${esc(r.name)}" ${r.basis?"disabled":""}></div>
-    <div class="field" id="run-existing" ${r.basis||r.status==="mislukt"?"":"hidden"}><label class="l" for="ie">Als de run al bestaat</label>
-      <select id="ie">${r.basis?'<option value="analyse">Alleen analyses</option>':""}
-        <option value="hervatten">Hervatten</option><option value="overschrijven">Overschrijven</option></select>
-    </div>
+    ${r.basis?"":`<div class="field" id="run-existing" ${r.status==="mislukt"?"":"hidden"}><label class="l" for="ie">Als de run al bestaat</label>
+      <select id="ie"><option value="hervatten">Hervatten</option><option value="overschrijven">Overschrijven</option></select>
+    </div>`}
     <details><summary>Script bekijken</summary><pre id="scriptText"></pre>
       <details id="full-script" hidden><summary>Afzonderlijke opdrachten</summary><pre></pre></details>
     </details></section>`;
   const checks=$("run-checks"), pre=$("scriptText"), full=$("full-script"), name=$("rn");
   const mode=$("ie"), existing=$("run-existing");
-  mode.value=S.ifExists;
-  mode.onchange=()=>{S.ifExists=mode.value;render();};
+  if(mode){
+    mode.value=S.ifExists;
+    mode.onchange=()=>{S.ifExists=mode.value;render();};
+  }
   let revision=0;
   async function checkScript(){
     const current=++revision;
@@ -636,7 +668,7 @@ V.script=()=>{
         previewBrand:files.brand?brandToml():null,
       });
       if(current!==revision||!pre.isConnected)return;
-      existing.hidden=!(r.basis||r.status==="mislukt"||data.existing);
+      if(existing)existing.hidden=!(r.status==="mislukt"||data.existing);
       pre.textContent=data.script;
       if(data.steps&&data.steps!==data.script){full.querySelector("pre").textContent=data.steps;full.hidden=false;}
       if(!warnings.length)checks.innerHTML='<li class="ok">Alles is bewaard en klopt.</li>';
