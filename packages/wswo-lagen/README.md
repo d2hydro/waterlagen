@@ -12,12 +12,11 @@ Zie de [productiehandleiding](https://d2hydro.github.io/waterlagen/produceren/) 
 
 ## Ontwikkelaars
 
-Ontwikkeld door D2Hydro en Hoes Wateradvies.
-Ontwikkeld voor de Landelijke Voorziening Overstromingsinformatie (LVO) en Hoogheemraadschap Hollands Noorderkwartier.
+Ontwikkeld door [D2Hydro](https://d2hydro.nl/) en [Hoes Wateradvies](https://www.tudelft.nl/en/staff/o.a.c.hoes/ "Profiel van Olivier Hoes bij TU Delft") voor de Landelijke Voorziening Overstromingsinformatie (LVO) en Hoogheemraadschap Hollands Noorderkwartier.
 
 ## Licentie
 
-De software wordt aangeboden onder de MIT-licentie. Rechten, credits en beheer worden vastgelegd in [#131](https://github.com/d2hydro/waterlagen/issues/131).
+Deze software is beschikbaar onder de [MIT-licentie](https://github.com/d2hydro/waterlagen/blob/main/packages/wswo-lagen/LICENSE).
 
 <!-- citation:start -->
 ## Citeren

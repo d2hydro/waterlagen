@@ -70,4 +70,10 @@ Meet deze testgroep op dezelfde ingerichte CI-runner met Pixi en pytest, zowel s
 
 De uitvoeringsvolgorde staat in de [sub-issues van #126](https://github.com/d2hydro/waterlagen/issues/126). Na het vastleggen van referentie-uitvoer en bronselectie kunnen #125 en #130 op dat contract voortbouwen. Hun publicatie- en prestatieonderzoek hoeft de packageverhuizing niet op te houden. #117 kan parallel doorwerken op de grens tussen bron en product. De definitieve Docker-image gebruikt de geteste combinatie van packages en CLI’s. [Docker-distributie (#124)](https://github.com/d2hydro/waterlagen/issues/124)
 
-De drie softwarepackages behouden de MIT-licentie en bestaande rechtenvermeldingen. De betrokken partijen stellen rechthebbenden, credits en beheer per package vast. Het beoogde beheer door LVO en de beheersafspraken voor Afwateringseenheden worden bij de overdracht bevestigd. Datasetlicenties worden per product bepaald. [Auteurschap en beheer (#131)](https://github.com/d2hydro/waterlagen/issues/131)
+De drie packages behouden hun MIT-licentie en copyrightvermelding. De licentie van een dataset wordt per product bepaald.
+
+## Beheer
+
+LVO/Rijkswaterstaat beheert en onderhoudt Waterlagen en de WSWO-basislagen. D2Hydro verzorgt in 2027 het reguliere onderhoud van Afwateringseenheden. Dit omvat bugfixes, compatibiliteit met Waterlagen en releases. Nieuwe functionaliteit valt buiten het reguliere onderhoud.
+
+Eind 2027 bespreken D2Hydro, Waterschap Aa en Maas en Waterschap Brabantse Delta hoe ze het beheer voortzetten. Daarna doen ze dit jaarlijks. Zie [de afspraken over auteurschap en beheer](https://github.com/d2hydro/waterlagen/issues/131).

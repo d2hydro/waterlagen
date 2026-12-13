@@ -8,8 +8,8 @@ version = "0.1.0"
 description = "Afwateringseenheden produceren en bovenstrooms afvoergebied berekenen"
 readme = "README.md"
 authors = [
-  { name = "Daniel Tollenaar" },
-  { name = "Neeltje Goorden" },
+  { name = "D2Hydro" },
+  { email = "daniel@d2hydro.nl" },
 ]
 license = "MIT"
 license-files = ["LICENSE"]

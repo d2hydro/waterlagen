@@ -35,8 +35,11 @@ De [documentatie](https://d2hydro.github.io/waterlagen/) beschrijft de bronlagen
 Kies de citatie bij de gebruikte package en release: [Waterlagen](packages/waterlagen/README.md#citeren), [WSWO-basislagen](packages/wswo-lagen/README.md#citeren) of [Afwateringseenheden](packages/afwateringseenheden/README.md#citeren). Elke package bevat een eigen `CITATION.cff` en voorbeelden met de releaseversie en het releasejaar.
 
 ## Ontwikkelaars
-- **Waterlagen:** ontwikkeld door D2Hydro voor de Landelijke Voorziening Overstromingsinformatie (LVO), Hoogheemraadschap Hollands Noorderkwartier, Waterschap Aa en Maas en Waterschap Brabantse Delta.
-- **WSWO-basislagen:** ontwikkeld door D2Hydro en Hoes Wateradvies voor de Landelijke Voorziening Overstromingsinformatie (LVO) en Hoogheemraadschap Hollands Noorderkwartier.
-- **Afwateringseenheden:** ontwikkeld door D2Hydro voor Waterschap Aa en Maas en Waterschap Brabantse Delta.
 
-De package-LICENSE-bestanden bevatten de vastgestelde MIT-vermeldingen. Rechten, credits en beheer worden vastgelegd in [#131](https://github.com/d2hydro/waterlagen/issues/131).
+- **Waterlagen:** ontwikkeld door [D2Hydro](https://d2hydro.nl/) voor de Landelijke Voorziening Overstromingsinformatie (LVO), Hoogheemraadschap Hollands Noorderkwartier, Waterschap Aa en Maas en Waterschap Brabantse Delta.
+- **WSWO-basislagen:** ontwikkeld door [D2Hydro](https://d2hydro.nl/) en [Hoes Wateradvies](https://www.tudelft.nl/en/staff/o.a.c.hoes/ "Profiel van Olivier Hoes bij TU Delft") voor de Landelijke Voorziening Overstromingsinformatie (LVO) en Hoogheemraadschap Hollands Noorderkwartier.
+- **Afwateringseenheden:** ontwikkeld door [D2Hydro](https://d2hydro.nl/) voor Waterschap Aa en Maas en Waterschap Brabantse Delta.
+
+## Licentie
+
+Alle drie de packages zijn beschikbaar onder de MIT-licentie. Zie het licentiebestand van [Waterlagen](packages/waterlagen/LICENSE), [WSWO-basislagen](packages/wswo-lagen/LICENSE) of [Afwateringseenheden](packages/afwateringseenheden/LICENSE).

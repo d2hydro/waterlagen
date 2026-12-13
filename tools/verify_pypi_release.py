@@ -10,8 +10,9 @@ from urllib.request import Request, urlopen
 
 from tools.release_metadata import distribution_filenames, select_package
 
-POST_ATTEMPTS = 6
-RETRY_SECONDS = 5
+# Allow for delayed visibility in the public index after a successful upload.
+POST_ATTEMPTS = 31
+RETRY_SECONDS = 10
 
 
 def _published_hashes(package: str, version: str) -> dict[str, str]:
