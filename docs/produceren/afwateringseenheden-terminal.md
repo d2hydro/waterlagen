@@ -48,26 +48,33 @@ punten zonder koppeling en meldingen over beperkte modeldekking.
 
 ## Afvoerkaarten in de terminal berekenen
 
-Voer één beheerscenario uit voor een afgeronde basisrun.
-
-Gebruik `--kies-scenario` bij beide analyses om dezelfde [scenarioregels](waterverdeling.md#scenarioregels-voor-beide-analyses) toe te passen. Met een los `afwateringseenheden.gpkg` kun je direct met alle gekoppelde stuwen of met een vaste afvoerbelasting rekenen.
-
-```powershell
-pixi run --locked --environment afwateringseenheden bovenstrooms --bestaande-run afwateringseenheden.gpkg --waterdoelen alle-stuwen --kies-scenario alles_open
-pixi run --locked --environment afwateringseenheden afvoerkaart --bestaande-run afwateringseenheden.gpkg --kies-scenario alles_open --mm-per-dag 6
-```
-
-Meldt een oud analysescript dat de resultatenmap bezet is? Controleer of de berekening is gestopt. Verwijder dan de lege map `.runmaker-afvoerkaart.lock` en start opnieuw. Nieuwe scripts geven het slot na een onderbreking automatisch vrij.
+Geef bij `--bestaande-run` het zelfstandige modelbestand of de map met
+`afwateringseenheden.gpkg` op. Zonder scenariokeuze geldt **Alles open**.
 
 ```powershell
-pixi run --locked --environment afwateringseenheden afvoerkaart --bestaande-run .\basisrun --waterverdeling waterverdeling.gpkg --kies-scenario zomer_droog --afvoerraster afvoer.tif --scenario controle-droog
+pixi run --locked --environment afwateringseenheden afvoerkaart --bestaande-run afwateringseenheden.gpkg --mm-per-dag 8.64
 ```
 
-Gebruik `--rasterpercentage 100` bij `--afvoerraster` als je het volledige raster wilt gebruiken. Laat het percentage weg om `afvoerfactor_pct` uit het beheerbestand te gebruiken. Bij `--mm-per-dag` geldt de opgegeven vaste waarde.
+Kies desgewenst een scenario met `--kies-scenario`. Gebruik `--waterverdeling`
+om de expliciete [scenarioregels](waterverdeling.md#scenarioregels-voor-beide-analyses)
+mee te geven. **Inlaten dicht** vereist minstens één inlaat.
 
-Gebruik `--opnieuw <scenariomap>` om een eerdere afvoerkaart met de toen opgeslagen invoer te herhalen. In de Runmaker maak je die keuze apart onder **Eerdere afvoerkaart opnieuw maken**.
+```powershell
+pixi run --locked --environment afwateringseenheden afvoerkaart --bestaande-run .\basisrun --kies-scenario zomer_droog --waterverdeling waterverdeling.gpkg --afvoerraster afvoer.tif --rasterpercentage 50
+```
 
-??? info "Afvoerkaarten vergelijken en overdragen"
+Gebruik `--rasterpercentage` bij `--afvoerraster` om de factor op te geven.
+Zonder percentage geldt de beheerwaarde `afvoerfactor_pct` of de
+[standaardfactor](afvoerkaarten.md) van het scenario. Bij `--mm-per-dag` geldt
+de opgegeven vaste waarde.
+
+Open `stationaire_afvoer/<scenario>.gpkg` naast het model. Kies met
+`--uitvoer` zo nodig het pad naar een nieuw GeoPackage. Bestaande resultaten
+worden beschermd. Gebruik `--zonder-kortste-lusroute` om die routekeuze uit
+te zetten. Bevestig waarschuwingen in de terminal of vooraf met
+`--accepteer-waarschuwingen`.
+
+??? info "Historische afvoerkaarten vergelijken en overdragen"
 
     Gebruik voor de Aa en Maas-klanteditie hetzelfde afvoerraster voor beide runs. Kies voor **maatgevend** de basis zonder inlaatblokkades, 100% rasterafvoer en alleen de groepsregels. Kies voor **zomer** de basis met inlaten, 5% rasterafvoer en de zomeropgaven. Stel bij Grote Pand in beide scenario’s kanaalaflaat 201K in op maximaal 0,5 m³/s met prioriteit 1. Schabbert heeft prioriteit 2 en krijgt maximaal 16 m³/s bij maatgevend en 12 m³/s in de zomer. Kies RWS als restbestemming. Laat **Bij een onbesliste lus de kortste route gebruiken** aan. Dit is de standaard.
 
@@ -88,7 +95,9 @@ Gebruik `--opnieuw <scenariomap>` om een eerdere afvoerkaart met de toen opgesla
 
 ??? info "Eerdere uitvoering herhalen of migreren"
 
-    Kies **3B Stationaire afvoer → Meer opties → Eerdere afvoerkaart opnieuw maken**. In de terminal gebruik je het [geëxporteerde PowerShell-script](afwateringseenheden.md#uitvoeren-buiten-de-runmaker) of `pixi run --locked --environment afwateringseenheden afvoerkaart --opnieuw .\basisrun\afvoerkaart\controle-droog`. Een herhaling gebruikt de vastgelegde invoer en maakt een nieuwe uitvoermap. De herhaling controleert de inhoud van de oorspronkelijke basisbestanden en de vastgelegde rekenversie. Bij een afwijking vermeldt de melding het betreffende bestand.
+    Gebruik `pixi run --locked --environment afwateringseenheden afvoerkaart --opnieuw .\basisrun\afvoerkaart\controle-droog` voor een historische scenariomap. Een herhaling gebruikt de vastgelegde invoer en maakt een nieuwe uitvoermap. Bij een afwijking van de basisbestanden of vastgelegde rekenversie vermeldt de melding het betreffende bestand.
+
+    `--scenario` en `--scenariomap` kiezen de naam en locatie van een historische levering. `--qgis-project` vereist een volledige basisrun. Gebruik deze opties afzonderlijk van `--uitvoer`.
 
     Historische beheerbestanden met vijf tabellen blijven leesbaar met hun eigen scenarionamen en belasting. Maak voor verder beheer een nieuw bestand en kies welke scenario’s je wilt meenemen. Dit voorbeeld zet de oude hoogwaternamen om naar de oorspronkelijke seizoensnamen.
 

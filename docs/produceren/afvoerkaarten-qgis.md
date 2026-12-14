@@ -4,6 +4,13 @@ editorial_status: ai
 
 # Afvoerkaarten bekijken in QGIS
 
+Open `stationaire_afvoer/<scenario>.gpkg` en voeg de laag `debieten` toe.
+Gebruik `q_m3s` voor het totale debiet en `status` voor de mate van zekerheid.
+Voeg voor controle de relevante lagen toe, bijvoorbeeld `waterbalans`,
+`meldingen` of `verdeelpunten`.
+
+## Eerder gemaakte QGIS-projecten
+
 1. Open de QGZ en kies onder **01 Scenario’s** het gewenste scenario. **Totale afvoer (m³/s)** toont het debiet. Een stippelpatroon over een blauwe lijn betekent dat het getoonde debiet een ondergrens is.
 2. Zet **Afvoergebied per stuw** aan. Selecteer **Selecteer één stuw op de kaart**. Activeer in de QGIS-werkbalk het selectie-icoon en klik op een stuw. De kaart toont het afvoergebied en de oppervlakte van het actieve scenario.
 3. Open **Aanvoer en doorvoer bij opgegeven punten (m³/s)** en klik via objectinformatie op een punt om de opgave en het berekende debiet te zien. Een rode pijlpunt op een paarse cirkel markeert externe aanvoer. Bij regionale aanvoer en doorvoer herken je het kunstwerk aan het turquoise symbool. Een kleine grijze stip betekent dat het type ontbreekt of geen eigen symbool heeft.

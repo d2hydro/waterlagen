@@ -19,6 +19,7 @@ import pyogrio
 from shapely import from_wkt
 from shapely.geometry import Point
 from waterlagen import __version__
+from waterlagen._production import validate_run_options
 from waterlagen._run_logging import production_logging, run_log
 from waterlagen.logger import get_logger
 from waterlagen_run_script import build_batch_script, format_command
@@ -64,11 +65,11 @@ from afwateringseenheden.management_input import (
     default_scenario_load,
     managed_input,
 )
+from afwateringseenheden.model import MODEL_FILENAME, run_network_path
 from afwateringseenheden.omwegen import assess_omwegen, read_omwegen
 from afwateringseenheden.scenario_routing import (
     DEFAULT_SCENARIOS,
     ScenarioRouting,
-    model_vispassages,
     prepare_scenario,
     write_scenario_decisions,
 )
@@ -105,6 +106,7 @@ from .qgis_project import create_discharge_project
 
 logger = get_logger("afwateringseenheden.afvoerkaart")
 AREA_FILE = "afvoerkaart.gpkg"
+STATIONARY_DISCHARGE_DIR = "stationaire_afvoer"
 SCENARIO_FILE = "scenario.json"
 RULE_SOURCE_FILE = "verdeelpunten.gpkg"
 DISTRIBUTION_FILE = "waterverdeling.gpkg"
@@ -136,6 +138,7 @@ class DischargeOptions:
     prefer_shortest_loop_route: bool = True
     loop_culvert_codes: dict[str, str] | None = None
     managed_raster_percentage: float | None = None
+    output: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -146,6 +149,7 @@ class CapturedDistribution:
     scenario: Scenario
     manifest: dict[str, str]
     software: SourceVersion
+    raster_origin: Path | None
 
 
 @dataclass
@@ -181,6 +185,7 @@ def _verify_manifest(
 
 def _capture_distribution(
     options: DischargeOptions,
+    basis: Path,
 ) -> tuple[CapturedDistribution, DischargeOptions]:
     if options.distribution is None or options.selected is None:
         raise ValueError("Gebruik --waterverdeling samen met --kies-scenario.")
@@ -193,7 +198,7 @@ def _capture_distribution(
         raise ValueError(
             "Gebruik het beheerscenario voor de regels. Laat losse regelopties weg."
         )
-    manifest = basis_manifest(options.basisrun, include_classifications=False)
+    manifest = _discharge_manifest(options, basis)
     if options.expected_manifest is not None:
         _verify_manifest(
             options.expected_manifest, manifest, "basisbestand van de bewaarde basisrun"
@@ -248,12 +253,13 @@ def _capture_distribution(
             raise ValueError(
                 "De bewaarde rasterbelasting en het scenario komen niet overeen."
             )
+        raster_origin = raster
         if raster is not None:
             validate_discharge_raster(raster)
             raster = snapshot_raster(raster, folder / "afvoerraster.tif")
         return (
             CapturedDistribution(
-                temporary, package, data, scenario, manifest, software
+                temporary, package, data, scenario, manifest, software, raster_origin
             ),
             replace(
                 options,
@@ -266,6 +272,13 @@ def _capture_distribution(
     except BaseException:
         temporary.cleanup()
         raise
+
+
+def _discharge_manifest(options: DischargeOptions, basis: Path) -> dict[str, str]:
+    # Older scenario archives recorded the checksums of the full run folder.
+    if options.expected_manifest and "run.json" in options.expected_manifest:
+        basis = options.basisrun
+    return basis_manifest(basis, include_classifications=False)
 
 
 def _unmanaged_scenario(options: DischargeOptions) -> Scenario:
@@ -288,12 +301,30 @@ def _unmanaged_scenario(options: DischargeOptions) -> Scenario:
 
 
 def analyse_discharge(options: DischargeOptions) -> DischargeAnalysis:
-    """Bereken de kaart en breng de te beoordelen meldingen bijeen."""
+    """Bereken de stationaire afvoer per segment.
+
+    Parameters
+    ----------
+    options : DischargeOptions
+        Model, belasting, eventuele scenarioregels en instellingen voor lusroutering.
+
+    Returns
+    -------
+    DischargeAnalysis
+        Debieten, controles en meldingen voor het gekozen scenario.
+    """
     started = monotonic()
+    if options.constant is not None and options.raster is not None:
+        raise ValueError("Kies precies één constante afvoer of afvoerraster.")
+    basis = options.basisrun
+    if basis.is_dir():
+        network = run_network_path(basis)
+        if network.name == MODEL_FILENAME:
+            basis = network
     capture = None
     if options.distribution is not None:
-        capture, options = _capture_distribution(options)
-    run = CompletedRun(options.basisrun, vector_only=True)
+        capture, options = _capture_distribution(options, basis)
+    run = CompletedRun(basis, vector_only=True)
     if options.expected_run is not None and run.identity != options.expected_run:
         raise ValueError(
             "De gekozen basisrun komt niet overeen met het bewaarde scenario."
@@ -301,13 +332,13 @@ def analyse_discharge(options: DischargeOptions) -> DischargeAnalysis:
     if options.season is not None and options.season not in SEASONS:
         raise ValueError("Ongeldig seizoen. Kies zomer, droge-zomer of winter.")
     source_path = options.classifications
-    explicit_scenario = capture is not None or options.selected is not None
+    explicit_scenario = options.distribution is not None or options.selected is not None
     legacy_input = (
         source_path is not None
         or options.season is not None
         or options.rule_source is not None
     )
-    if explicit_scenario and legacy_input:
+    if (explicit_scenario or run.model is not None) and legacy_input:
         raise ValueError(
             "Gebruik de gekozen scenarioregels zonder losse seizoens- of inlaatopties."
         )
@@ -315,7 +346,7 @@ def analyse_discharge(options: DischargeOptions) -> DischargeAnalysis:
     scenario = None
     if capture is not None:
         scenario = capture.scenario
-    elif explicit_scenario or run.model is not None and not legacy_input:
+    elif explicit_scenario or run.model is not None:
         scenario = _unmanaged_scenario(options)
         options = replace(
             options,
@@ -353,23 +384,10 @@ def analyse_discharge(options: DischargeOptions) -> DischargeAnalysis:
         effective_classes = classes
         blocked = set(original_blocked)
         graph = downstream(run.network)
-        if run.model is None and options.apply_bypasses and source_path is not None:
+        if options.apply_bypasses and source_path is not None:
             saved = read_omwegen(source_path)
             effective_classes, blocked, bypasses = assess_omwegen(
                 run, classes, blocked, saved
-            )
-        elif vispassages is not None:
-            explicit = {
-                tuple(edge)
-                for raw in classes.get("passages", ())
-                for edge in json.loads(raw)
-            }
-            fish_blocked, fish = model_vispassages(
-                vispassages, explicit, run.network.crs
-            )
-            blocked.update(fish_blocked)
-            scenario_routing = ScenarioRouting(
-                graph, blocked, {}, None, set(), set(), [], fish
             )
         closed_bypasses = {
             tuple(edge)
@@ -677,7 +695,9 @@ def _node_geometry(analysis: DischargeAnalysis, segment: int) -> Point:
     return analysis.managed.group_points.at[group, "geometry"]
 
 
-def _write_layers(target: Path, analysis: DischargeAnalysis, metadata: dict) -> None:
+def _write_layers(
+    target: Path, control: Path, analysis: DischargeAnalysis, metadata: dict
+) -> None:
     network = analysis.run.network
     result = analysis.result
     local = analysis.local
@@ -725,8 +745,7 @@ def _write_layers(target: Path, analysis: DischargeAnalysis, metadata: dict) -> 
     lines["zonder_bronterm_ha"] = (
         lines.segment_id.map(local.missing_area).fillna(0) / 10_000
     )
-    pyogrio.write_dataframe(lines, target / AREA_FILE, layer="debieten", driver="GPKG")
-    control = target / CONTROL_FILE
+    pyogrio.write_dataframe(lines, target, layer="debieten", driver="GPKG")
     write_control(control, metadata, omwegen=analysis.bypasses)
     write_scenario_decisions(control, analysis.scenario_routing)
 
@@ -1622,12 +1641,13 @@ def write_discharge_scenario(
                     "Meldingen bevestigd: %s.", "ja" if confirmed else "niet vereist"
                 )
                 _write_layers(
-                    staging,
+                    staging / AREA_FILE,
+                    staging / CONTROL_FILE,
                     analysis,
                     {
                         "scenario": preview["name"],
                         "uitvoering": preview["edition"],
-                        "basisrun": str(analysis.run.path),
+                        "basisrun": str(options.basisrun.resolve()),
                         "bronrun": analysis.run.identity,
                         "uitvoerbestand": AREA_FILE,
                         "seizoen": options.season,
@@ -1642,9 +1662,7 @@ def write_discharge_scenario(
                 if analysis.capture is not None:
                     _verify_manifest(
                         analysis.capture.manifest,
-                        basis_manifest(
-                            analysis.run.path, include_classifications=False
-                        ),
+                        _discharge_manifest(options, analysis.run.path),
                         "basisbestand tijdens het schrijven van de kaart",
                     )
                     _verify_manifest(
@@ -1666,7 +1684,7 @@ def write_discharge_scenario(
                 "status": "compleet",
                 "scenario": preview["name"],
                 "uitvoering": preview["edition"],
-                "basisrun": str(analysis.run.path),
+                "basisrun": str(options.basisrun.resolve()),
                 "bronrun": analysis.run.identity,
                 "mm_per_dag": options.constant,
                 "rasterpercentage": options.raster_percentage,
@@ -1719,10 +1737,83 @@ def write_discharge_scenario(
     return directory
 
 
+def write_stationary_discharge(analysis: DischargeAnalysis, *, confirmed: bool) -> Path:
+    """Publiceer de debieten, controles en scenario-informatie in één GeoPackage.
+
+    Parameters
+    ----------
+    analysis : DischargeAnalysis
+        Berekend scenario met invoer en controles.
+    confirmed : bool
+        Bevestiging van waarschuwingen voor publicatie.
+
+    Returns
+    -------
+    pathlib.Path
+        Pad naar het GeoPackage van het scenario.
+    """
+    if analysis.warnings and not confirmed:
+        raise ValueError(
+            "Bevestig de meldingen en aannames voordat de afvoerkaart wordt opgeslagen."
+        )
+    run, options, capture = analysis.run, analysis.options, analysis.capture
+    scenario = capture.scenario.code if capture is not None else options.selected
+    scenario = scenario or "alles_open"
+    validate_run_options(scenario, resume=False, overwrite=False)
+    base = run.units_path.parent
+    output = options.output or base / STATIONARY_DISCHARGE_DIR / f"{scenario}.gpkg"
+    _validate_stationary_output(output)
+
+    distribution = options.distribution_origin or options.distribution
+    raster = capture.raster_origin if capture is not None else options.raster
+    metadata = {
+        "scenario": scenario,
+        "status": "compleet",
+        "bronrun": run.identity,
+        "basisrun": str(run.path),
+        "softwareversie": __version__,
+        "waterverdeling": str(distribution.resolve()) if distribution else None,
+        "waterverdeling_sha256": _checksum(capture.package) if capture else None,
+        "afvoerraster": str(raster.resolve()) if raster else None,
+        "mm_per_dag": options.constant,
+        "rasterpercentage": options.raster_percentage if raster else None,
+        "doorgaande_lusroute": options.prefer_loop_main_route,
+        "kortste_lusroute": options.prefer_shortest_loop_route,
+        "meldingen_bevestigd": confirmed,
+        "aantal_meldingen": len(analysis.warnings),
+    }
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=output.parent) as temp:
+        staging = Path(temp) / output.name
+        _write_layers(staging, staging, analysis, metadata)
+        if capture is not None:
+            _verify_manifest(
+                capture.manifest,
+                _discharge_manifest(options, run.path),
+                "basisbestand tijdens het schrijven van de kaart",
+            )
+        # Publiceer pas na het schrijven van de laatste controlelaag.
+        if os.name == "nt":
+            staging.rename(output)
+        else:
+            output.hardlink_to(staging)
+    logger.info("Stationaire afvoer voor %s opgeslagen in %s.", scenario, output)
+    return output
+
+
+def _validate_stationary_output(output: Path) -> None:
+    if output.suffix.casefold() != ".gpkg":
+        raise ValueError(f"Kies een uitvoerbestand met de extensie .gpkg: {output}")
+    if output.exists() or output.is_symlink():
+        raise ValueError(f"Uitvoer bestaat al: {output}.")
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     source = parser.add_mutually_exclusive_group(required=True)
-    source.add_argument("--bestaande-run", type=Path)
+    source.add_argument(
+        "--bestaande-run", type=Path, help="Zelfstandig modelbestand of basisrunmap."
+    )
     source.add_argument(
         "--opnieuw",
         type=Path,
@@ -1734,7 +1825,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--rasterpercentage",
         type=float,
-        help="Percentage van de rasterafvoer (standaard de beheerwaarde of 100 zonder beheerbestand).",
+        help="Percentage van de rasterafvoer (standaard de beheerwaarde of scenariofactor).",
     )
     parser.add_argument("--seizoen", choices=SEASONS)
     parser.add_argument(
@@ -1751,7 +1842,10 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--verdeelpunten", type=Path)
     parser.add_argument("--inlaten", type=Path)
-    parser.add_argument("--scenario", help="Naam voor de nieuwe scenariomap.")
+    parser.add_argument("--scenario", help="Naam voor de historische scenariomap.")
+    parser.add_argument(
+        "--uitvoer", type=Path, help="Schrijf debieten en controles in dit GeoPackage."
+    )
     parser.add_argument(
         "--scenariomap", type=Path, help="Hoofdmap voor afvoerkaartscenario's."
     )
@@ -1788,6 +1882,7 @@ def main() -> None:
                         args.inlaten,
                         args.scenario,
                         args.scenariomap,
+                        args.uitvoer,
                     )
                 )
                 or args.qgis_project
@@ -1796,6 +1891,16 @@ def main() -> None:
                 parser.error("--opnieuw gebruikt de opgeslagen scenario-invoer.")
             options = read_discharge_scenario(args.opnieuw.resolve())
         else:
+            if args.uitvoer is not None and (
+                args.scenario or args.scenariomap or args.qgis_project
+            ):
+                parser.error(
+                    "combineer --uitvoer niet met --scenario, --scenariomap of --qgis-project"
+                )
+            if args.uitvoer is not None:
+                _validate_stationary_output(args.uitvoer)
+                if args.waterverdeling is None and args.kies_scenario is None:
+                    args.kies_scenario = "alles_open"
             if args.rasterpercentage is not None and args.afvoerraster is None:
                 parser.error("gebruik --rasterpercentage met --afvoerraster")
             if args.waterverdeling is not None or args.kies_scenario is not None:
@@ -1835,9 +1940,24 @@ def main() -> None:
                 prefer_shortest_loop_route=not args.zonder_kortste_lusroute,
                 distribution=args.waterverdeling,
                 selected=args.kies_scenario,
+                output=args.uitvoer,
             )
         print(f"Stationaire afvoerkaart berekenen voor {options.basisrun}.", flush=True)
         analysis = analyse_discharge(options)
+        if (
+            options.qgis_project
+            and analysis.run.model is not None
+            and (
+                options.basisrun.is_file()
+                or not (options.basisrun / "run.json").is_file()
+                or not (
+                    options.basisrun / "berekening" / "tegels" / "tiles.gpkg"
+                ).is_file()
+            )
+        ):
+            parser.error(
+                "--qgis-project vereist een volledige basisrun. Open het uitvoer-GeoPackage rechtstreeks in QGIS."
+            )
         confirmed = bool(args.accepteer_waarschuwingen)
         for warning in analysis.warnings:
             print(f"Waarschuwing: {warning}", file=sys.stderr)
@@ -1851,14 +1971,24 @@ def main() -> None:
             confirmed = reply.strip().casefold() in {"j", "ja"}
             if not confirmed:
                 parser.exit(1, "Afvoerkaart geannuleerd.\n")
-        directory = write_discharge_scenario(
-            analysis,
-            Path(os.environ.get("PIXI_PROJECT_ROOT", Path.cwd())),
-            confirmed=confirmed,
-        )
-        print(f"Stationaire afvoerkaart: {directory / AREA_FILE}")
-        if options.qgis_project and not (directory / "afvoerkaart.qgz").is_file():
-            parser.exit(1, f"QGIS-project ontbreekt. Zie {directory / LOG_FILE}.\n")
+        if options.output is not None or (
+            analysis.run.model is not None
+            and args.opnieuw is None
+            and options.root is None
+            and options.name is None
+            and not options.qgis_project
+        ):
+            result = write_stationary_discharge(analysis, confirmed=confirmed)
+        else:
+            directory = write_discharge_scenario(
+                analysis,
+                Path(os.environ.get("PIXI_PROJECT_ROOT", Path.cwd())),
+                confirmed=confirmed,
+            )
+            result = directory / AREA_FILE
+            if options.qgis_project and not (directory / "afvoerkaart.qgz").is_file():
+                parser.exit(1, f"QGIS-project ontbreekt. Zie {directory / LOG_FILE}.\n")
+        print(f"Stationaire afvoerkaart: {result}")
     except (ValueError, OSError, RuntimeError) as error:
         parser.exit(2, f"{error}\n")
 

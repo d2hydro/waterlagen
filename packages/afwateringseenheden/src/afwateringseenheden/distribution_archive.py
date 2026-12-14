@@ -94,19 +94,22 @@ def basis_manifest(
 ) -> dict[str, str]:
     """Leg de inhoud vast van de basisbestanden die de berekening lezen."""
     if path.is_file():
-        return {path.name: checksum(path)}
-    names = [
-        "run.json",
-        "watersysteem.gpkg",
-        "afwateringseenheden.gpkg",
-        "berekening/tegels/tiles.gpkg",
-    ]
-    metadata = json.loads((path / "run.json").read_text(encoding="utf-8-sig"))
-    if include_classifications and (
-        metadata.get("kunstwerkclassificaties") is not None
-        or (path / BASIS_BESTAND).is_file()
-    ):
-        names.append(BASIS_BESTAND)
+        names = [path.name]
+        path = path.parent
+    else:
+        names = [
+            "run.json",
+            "watersysteem.gpkg",
+            "afwateringseenheden.gpkg",
+            "berekening/tegels/tiles.gpkg",
+        ]
+        if include_classifications:
+            metadata = json.loads((path / "run.json").read_text(encoding="utf-8-sig"))
+            if (
+                metadata.get("kunstwerkclassificaties") is not None
+                or (path / BASIS_BESTAND).is_file()
+            ):
+                names.append(BASIS_BESTAND)
     manifest = {}
     for name in names:
         source = path / name

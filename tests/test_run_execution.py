@@ -249,7 +249,7 @@ def test_bestanden_van_een_andere_productie_blokkeren_eerste_start(tmp_path):
     assert result.read_bytes() == b"bestaande productie"
 
 
-def test_export_herplant_scenario_en_weigert_gewijzigde_invoer(tmp_path, monkeypatch):
+def test_export_bewaart_scenariopad_en_weigert_gewijzigde_invoer(tmp_path, monkeypatch):
     basis = tmp_path / "basis"
     basis.mkdir()
     (basis / "run.json").write_text(
@@ -282,16 +282,23 @@ def test_export_herplant_scenario_en_weigert_gewijzigde_invoer(tmp_path, monkeyp
         tmp_path,
     )
     run_execution.execute(*args)
-    first = plan.call_args.args[2][0]
-    first.mkdir(parents=True)
-    run_execution.execute(*args)
-    steps, _, outputs = plan.call_args.args
-    assert first != outputs[0]
+    steps = plan.call_args.args[0]
+    first = Path(steps[0][steps[0].index("--uitvoer") + 1])
+    assert first == basis / "stationaire_afvoer" / "zomer.gpkg"
+    first.parent.mkdir()
+    first.write_bytes(b"bestaande kaart")
+    with pytest.raises(ValueError, match="Uitvoer bestaat al"):
+        run_execution.execute(*args)
+    assert first.read_bytes() == b"bestaande kaart"
+    first.unlink()
     assert steps[0][steps[0].index("--mm-per-dag") + 1] == "2.0"
     assert "--rasterpercentage" not in steps[0]
     source = tmp_path / "waterverdeling.gpkg"
     source.write_bytes(b"origineel")
     run["source"] = str(source)
+    assert run_execution._input_digest(values) == args[2]
+    run["points"] = [{"klass": "inlaat"}]
+    run["wvSaved"] = True
     digest = run_execution._input_digest(values)
     content = encode_form(values, snapshot=True)
     source.write_bytes(b"gewijzigd")

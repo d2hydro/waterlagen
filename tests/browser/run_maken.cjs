@@ -807,7 +807,8 @@ async function runWaterverdeling(){
   assert.equal(requests.filter(x=>x.action==='drainage-design-preview').at(-1).values.run.analyses.sets[0].source,'alle-stuwen');
   assert.match($('.run-check-items').textContent,/Afwateringsgebieden.*Alle stuwen/s);
   run('S.run.wvSaved=false;render()');await settle();
-  assert.match($('#run-checks .warn').textContent,/gewijzigde waterverdeling/);
+  assert.equal($('#run-checks .warn'),null);
+  assert.equal(run('pendingRunFiles({...S.run,points:[{}]}).water'),true);
   assert.equal($('#foot [data-act=start]').textContent,'Starten');
   const close=new win.Event('beforeunload',{cancelable:true});
   assert.equal(win.dispatchEvent(close),false);

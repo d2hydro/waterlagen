@@ -5,7 +5,6 @@ const fields = one("discharge-fields");
 const dialog = one("discharge-confirmation");
 const resultArea = one("discharge-result");
 let confirmation;
-let savedScenario = "";
 let distributionNeedsSupply = false;
 
 async function api(action, values = {}) {
@@ -42,28 +41,19 @@ function supplyMode() {
   const mode = form.elements.mode.value;
   const managed = mode === "distribution";
   const sharedSupply = managed && distributionNeedsSupply;
-  const edition = sharedSupply && Boolean(savedScenario);
   const supply = sharedSupply ? form.elements.supply.value : mode;
   one("discharge-management").hidden = !managed;
   one("discharge-supply-row").hidden = !sharedSupply;
   one("discharge-constant-row").hidden = supply !== "constant";
   one("discharge-raster-row").hidden = supply !== "raster";
-  one("discharge-percentage-row").hidden = mode !== "raster";
-  form.elements.percentage.disabled = mode !== "raster";
-  for (const id of ["season", "rules", "classes"]) {
-    one("discharge-legacy-" + id).hidden = managed;
-  }
-  for (const name of ["supply", "constant", "raster"]) {
-    form.elements[name].disabled = edition;
-  }
-  one("discharge-raster-row").querySelector("button").disabled = edition;
+  one("discharge-percentage-row").hidden = supply !== "raster";
+  form.elements.percentage.disabled = supply !== "raster";
 }
 
 panel.addEventListener("change", event => {
   if (event.target.name === "mode") {
     if (form.elements.mode.value !== "distribution" && form.elements.distribution.value) {
-      savedScenario = "";
-      setDistribution("", []);
+      setDistribution("", [], false);
     }
     supplyMode();
   } else if (event.target.name === "supply") {
@@ -71,29 +61,12 @@ panel.addEventListener("change", event => {
   }
 });
 
-function setDistribution(path, choices, selected, requiresSupply = false) {
+function setDistribution(path, choices, requiresSupply) {
   distributionNeedsSupply = requiresSupply;
   form.elements.distribution.value = path;
   const options = choices.map(choice => new Option(choice.label, choice.id));
   form.elements.selected.replaceChildren(...options);
-  form.elements.selected.disabled = false;
-  if (selected) form.elements.selected.value = selected;
 }
-
-one("discharge-new-distribution").addEventListener("click", async () => {
-  try {
-    const selection = await api("new-distribution");
-    if (!selection.path) return;
-    savedScenario = "";
-    resultArea.hidden = true;
-    setDistribution(selection.path, selection.choices, null, selection.requiresSupply);
-    form.elements.mode.value = "distribution";
-    supplyMode();
-    status("Beheerbestand gemaakt.");
-  } catch (error) {
-    status(error.message, true);
-  }
-});
 
 panel.addEventListener("click", async event => {
   const browse = event.target.closest("[data-discharge-choose]");
@@ -105,35 +78,16 @@ panel.addEventListener("click", async event => {
     if (selection.path) {
       form.elements[kind].value = selection.path;
       if (kind === "distribution") {
-        savedScenario = "";
         resultArea.hidden = true;
-        setDistribution(selection.path, selection.choices, null, selection.requiresSupply);
+        setDistribution(selection.path, selection.choices, selection.requiresSupply);
         supplyMode();
       }
       if (kind === "basis") {
-        if (savedScenario && form.elements.distribution.value) {
-          setDistribution("", []);
-        }
-        savedScenario = "";
         resultArea.hidden = true;
         supplyMode();
       }
     }
-    if (selection.scenario) {
-      savedScenario = selection.scenario;
-      for (const field of ["basis", "raster", "percentage", "constant", "season", "rules", "classes", "name"]) {
-        form.elements[field].value = selection[field] ?? "";
-      }
-      setDistribution(selection.distribution, selection.choices, selection.selected, selection.requiresSupply);
-      form.elements.supply.value = selection.raster ? "raster" : "constant";
-      form.elements.selected.disabled = Boolean(selection.distribution);
-      form.elements.mode.value = selection.distribution ? "distribution" :
-        (selection.raster ? "raster" : "constant");
-      form.elements.qgis.checked = selection.qgis;
-      supplyMode();
-      showResult(selection);
-    }
-    status(selection.choices && !selection.choices.length && !selection.scenario
+    status(selection.choices && !selection.choices.length
       ? "Voeg een scenario toe in QGIS en kies het bestand opnieuw."
       : "");
   } catch (error) {
@@ -145,15 +99,12 @@ async function save(token, confirmed) {
   status("Afvoerkaart en controlelagen opslaan…");
   const result = await api("save", { token, confirmed });
   showResult(result);
-  status(form.elements.qgis.checked && !result.qgisProject ? "Afvoerkaart opgeslagen. QGIS-project ontbreekt. Zie analyse.log." : "Stationaire afvoerkaart opgeslagen.");
+  status("Stationaire afvoerkaart opgeslagen.");
 }
 
 form.addEventListener("submit", async event => {
   event.preventDefault();
   const values = Object.fromEntries(new FormData(form));
-  values.qgis = form.elements.qgis.checked;
-  values.selected = form.elements.selected.value;
-  values.scenario = savedScenario;
   fields.disabled = true;
   status("Stationaire afvoerkaart berekenen…");
   try {

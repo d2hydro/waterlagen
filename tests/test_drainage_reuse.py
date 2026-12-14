@@ -6,6 +6,8 @@ from pathlib import Path
 from shutil import copy2
 from types import SimpleNamespace
 
+import pandas as pd
+import pyogrio
 import pytest
 
 pytest.importorskip("afwateringseenheden")
@@ -30,10 +32,14 @@ def basis(tmp_path):
     tiles.mkdir(parents=True)
     for path in (
         basis / "watersysteem.gpkg",
-        basis / "afwateringseenheden.gpkg",
         tiles / "tiles.gpkg",
     ):
         path.touch()
+    pyogrio.write_dataframe(
+        pd.DataFrame({"segment_id": [1]}),
+        basis / "afwateringseenheden.gpkg",
+        layer="afvoergebiedaanvoergebied",
+    )
     (basis / "run.json").write_text(
         json.dumps(
             {
@@ -90,6 +96,7 @@ def _saved_scenario(basis: Path, source: Path) -> Path:
                 "bronrun": "waterschap_38|basis|2026-01-01",
                 "mm_per_dag": 2.0,
                 "seizoen": None,
+                "gekozen_scenario": "winter",
                 "qgis_project": False,
                 "omwegen": False,
                 "doorgaande_lusroute": True,
@@ -111,7 +118,9 @@ def _saved_scenario(basis: Path, source: Path) -> Path:
     return folder / "afvoerkaart.gpkg"
 
 
-def test_toegevoegd_scenario_behoudt_ongewijzigde_kaart(basis, tmp_path):
+def test_historische_kaart_wordt_herkend_en_nieuwe_scenarios_krijgen_eigen_uitvoer(
+    basis, tmp_path
+):
     source = tmp_path / "waterverdeling.gpkg"
     drainage_input.save_input(
         source,
@@ -165,16 +174,15 @@ def test_toegevoegd_scenario_behoudt_ongewijzigde_kaart(basis, tmp_path):
         "when": "analyse",
     }
     app = SimpleNamespace(project=tmp_path)
-    outputs = drainage_design.AnalysisOutputs()
-    commands = drainage_design._commands(app, values, outputs=outputs)
+    commands = drainage_design._commands(app, values)
     assert len(commands) == 2
-    assert "zomer" in read_commands(commands[0])[0]
-    assert str(saved) in read_commands(commands[-1])[0]
-    assert saved.parent not in outputs.guarded
-
-    exported = drainage_design._commands(app, values, reuse_scenarios=False)
-    assert len(exported) == 3
-    assert str(saved) not in read_commands(exported[-1])[0]
+    for code, command in zip(("winter", "zomer"), commands, strict=True):
+        words = read_commands(command)[0]
+        assert words[words.index("--kies-scenario") + 1] == code
+        assert words[words.index("--uitvoer") + 1] == str(
+            basis / "stationaire_afvoer" / f"{code}.gpkg"
+        )
+        assert str(saved) not in words
 
     revised["points"][0]["vals"]["winter"]["v"] = 2.0
     changed = tmp_path / "changed.gpkg"

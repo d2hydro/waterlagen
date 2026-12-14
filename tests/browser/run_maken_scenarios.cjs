@@ -93,11 +93,23 @@ async function checkScenarios() {
     await available("peil").uncheck();
     await done();
     await panel.locator('[data-step="3B"]').click();
+    await page.getByText("Meer opties", {exact:true}).click();
+    const shortest = page.getByRole("checkbox", {name: "Bij een onbesliste lus de kortste route gebruiken"});
+    const warnings = page.getByRole("checkbox", {name: "Waarschuwingen vooraf accepteren"});
+    assert.ok(await shortest.isChecked());
+    assert.ok(!(await warnings.isChecked()));
+    await shortest.uncheck();
+    await warnings.check();
+    assert.ok(!(await shortest.isChecked()));
+    assert.equal(await panel.getByText(/Vergelijk stuwgebieden|QGIS-project per scenario|Resultatenmap/).count(), 0);
     assert.equal(await page.getByRole("checkbox", {name: "Bereken peil"}).count(), 0);
     assert.ok(!(await page.getByRole("checkbox", {name: "Bereken Alles open"}).isChecked()));
     assert.ok(!(await page.getByRole("checkbox", {name: "Bereken Zomer droog"}).isChecked()));
     await page.getByRole("checkbox", {name: "Bereken Alles open"}).check();
     await page.getByRole("checkbox", {name: "Bereken Zomer droog"}).check();
+    assert.ok(!(await page.evaluate(() => pendingRunFiles({
+      ...S.run, wvSaved:false, points:[], groups:[],
+    }).water)));
     const load = page.getByLabel("Belasting voor Zomer droog");
     assert.equal(await page.getByLabel("mm/dag voor Zomer droog").inputValue(), "0.1");
     assert.equal(await page.getByLabel("Rasterfactor voor Zomer droog").count(), 0);
@@ -124,10 +136,14 @@ async function checkScenarios() {
     assert.ok(await upstream.getByText("peil is niet beschikbaar").count());
     await page.evaluate(() => go("home"));
 
-    await page.evaluate(async () => {
-      await saveDraft();
-      await openRun({path:"D:/data/afwateringseenheden/test/run.toml"});
-    });
+    await page.evaluate(() => saveDraft());
+    saved.discharge.replay=["afvoerkaart/oud"];
+    await page.evaluate(path => openRun({path}), runfile);
+    assert.ok(await page.getByText(/afvoerkaart --opnieuw/).isVisible());
+    assert.equal(await page.evaluate(() => S.run.discharge.replay), undefined);
+    assert.deepEqual(await page.evaluate(() => [
+      S.run.discharge.shortestLoopRoute, S.run.discharge.accept,
+    ]), [false, true]);
     assert.deepEqual(await page.evaluate(() => [
       S.run.scenarios.find(s=>s.code==="peil").available,
       S.run.scenarios.find(s=>s.code==="zomer_droog").load.mmd,

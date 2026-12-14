@@ -14,7 +14,7 @@ from afwateringseenheden.brand_sources import _save_manifest, bgt_kunstwerkdeel_
 from afwateringseenheden.discharge_cli import (
     DischargeOptions,
     analyse_discharge,
-    write_discharge_scenario,
+    write_stationary_discharge,
 )
 from afwateringseenheden.management_input import create_management_input
 from afwateringseenheden.model import (
@@ -509,6 +509,7 @@ def test_gebied_en_afvoer_volgen_hetzelfde_scenario_uit_gekopieerd_model(tmp_pat
                 distribution=source,
                 selected=code,
                 prefer_loop_main_route=False,
+                output=tmp_path / f"stationaire-{label}.gpkg",
             )
         )
         assert analysis.result.passages.get((2, 3), Flow()).known == ordinary
@@ -516,11 +517,10 @@ def test_gebied_en_afvoer_volgen_hetzelfde_scenario_uit_gekopieerd_model(tmp_pat
         assert analysis.scenario_routing.fish.status.tolist() == [fish_status]
         assert gpd.read_file(area, layer="vispassages").status.tolist() == [fish_status]
         assert analysis.scenario_routing.fish.reden.str.len().gt(0).all()
-        if source is None:
-            edition = write_discharge_scenario(analysis, tmp_path, confirmed=True)
-            saved = gpd.read_file(edition / "controle.gpkg", layer="vispassages")
-            assert saved.status.tolist() == [fish_status]
-            assert saved.reden.tolist() == analysis.scenario_routing.fish.reden.tolist()
+        edition = write_stationary_discharge(analysis, confirmed=True)
+        saved = gpd.read_file(edition, layer="vispassages")
+        assert saved.status.tolist() == [fish_status]
+        assert saved.reden.tolist() == analysis.scenario_routing.fish.reden.tolist()
 
     calculate("alles_open", None, {1, 2, 3, 4, 5, 6}, 2, 0, "dicht")
     calculate("inlaten_dicht", distribution, {3, 4, 5, 6}, 0, 0, "dicht")

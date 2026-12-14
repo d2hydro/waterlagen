@@ -57,7 +57,7 @@ function freshRun(kind){
     network:{source:"gkw",hydamo:null,extraGoals:null}, brand:{iso:10,layers:brandDefaults().map(l=>({...l,on:false})),own:[]},
     settings:{workers:4,offline:false,refresh:false,debug:false,dem:"min",duiker:"0.5",aansluit:"",complex:"100",rws:"",metRws:false,overige:false},
     analyses:{sets:[]},
-    discharge:{qgis:false,references:true,zip:false,accept:false,root:"",replay:[]},
+    discharge:{accept:false},
     wvFile:"waterverdeling.gpkg", wvLayer:"inlaten_doorlaten", wvField:"classificatie", wvSaved:true, points:[], groups:[], scenarios:allScenarios(),
   };
   return base;
@@ -840,13 +840,12 @@ function curScen(){
 }
 
 // ---------- specifieke afvoer ----------
-let PREVIOUS=[];
 function rasterName(path){return path.split(/[\\/]/).pop();}
 // ---------- commando's ----------
 // ---------- schermen ----------
 const V={};
 function hasAnalysis(run){
-  return selectedUpstream(run)||selectedDischarge(run).length>0||run.discharge.replay.length>0;
+  return selectedUpstream(run)||selectedDischarge(run).length>0;
 }
 function upstreamSummary(run, activeOnly=false){
   const active=new Set(availableScenarios(run).map(s=>s.code));
@@ -972,7 +971,7 @@ V.home=()=>{
   const basisStatus=done?"Voltooid":r?.status==="mislukt"?"Mislukt":"Open";
   const status=done?"Open":"Geblokkeerd";
   const blocked='<p class="sub">Bereken eerst afwateringseenheden of open een voltooide <b>Bestaande run</b>.</p>';
-  const canDischarge=done&&(availableScenarios(r).length||PREVIOUS.length);
+  const canDischarge=done&&availableScenarios(r).length;
   const noScenario='<p class="sub">Vink een scenario aan onder Scenario’s in stap 2.</p>';
   $("body").innerHTML=`<div class="run-summary">${runChooser(r)}
   ${r?.reopenWarning?`<p class="box warn" role="status">${esc(r.reopenWarning)}</p>`:""}
@@ -999,7 +998,7 @@ V.home=()=>{
 function updateRunAction(r){
   const done=r.status==="voltooid",nothing=done&&!hasAnalysis(r);
   $("body").querySelector("[data-act=script]").disabled=nothing;
-  const count=selectedDischarge(r).length+r.discharge.replay.length;
+  const count=selectedDischarge(r).length;
   const selected=[];
   if(selectedUpstream(r))selected.push("3A · Afwateringsgebieden");
   if(count)selected.push(`3B · ${count} afvoerkaart${count===1?"":"en"}`);
@@ -2085,24 +2084,16 @@ function dischargeChoices(r){
     </fieldset>`;
   }).join("")}
   <details ${!scenarios.length?"open":""}><summary style="cursor:pointer;font-weight:600">Meer opties</summary>
-   <div class="field"><label><input type="checkbox" id="dr" ${d.references!==false?"checked":""}> Vergelijk stuwgebieden met inlaten open en dicht</label><div class="h">Deze vergelijking vraagt twee berekeningen. Gekozen eigen punten staan apart in de kaart.</div></div>
    <div class="field"><label><input type="checkbox" id="shortestLoop" ${d.shortestLoopRoute!==false?"checked":""}> Bij een onbesliste lus de kortste route gebruiken</label></div>
-   <div class="field"><label><input type="checkbox" id="dz" ${d.zip?"checked":""}> QGIS-kaart ook als ZIP om te versturen</label></div>
-   <div class="field"><label><input type="checkbox" id="dq" ${d.qgis?"checked":""}> Ook een los QGIS-project per scenario</label></div>
    <div class="field"><label><input type="checkbox" id="da" ${d.accept?"checked":""}> Waarschuwingen vooraf accepteren</label><div class="h">Uit: het script vraagt bij een waarschuwing om bevestiging.</div></div>
-   <div class="field"><label class="l">Resultatenmap</label><div class="file"><code>${esc(d.root||"naast de basisrun")}</code><button class="btn small" data-act="droot">Kiezen…</button>${d.root?'<button class="btn small" data-act="drootreset">Standaard</button>':""}</div></div>
-   <div class="field"><label class="l">Eerdere afvoerkaart opnieuw maken</label>${PREVIOUS.map(p=>`<label style="display:block;font-size:13.5px"><input type="checkbox" data-replay="${esc(p)}" ${d.replay.includes(p)?"checked":""}> ${esc(p)}</label>`).join("")}<div class="h">Met dezelfde opgeslagen invoer.</div></div>
   </details>`;
 
 }
 function bindDischargeChoices(r){
   const B=$("step-3B"), d=r.discharge;
-  $("dr").onchange=e=>{d.references=e.target.checked;};
   $("shortestLoop").onchange=e=>d.shortestLoopRoute=e.target.checked;
-  $("dz").onchange=e=>d.zip=e.target.checked;
   B.querySelectorAll("[data-qfile]").forEach(b=>b.onclick=()=>pickRaster(r.scenarios[+b.dataset.qfile]));
-  B.querySelectorAll("[data-replay]").forEach(i=>i.onchange=()=>{const p=i.dataset.replay;d.replay=i.checked?[...d.replay,p]:d.replay.filter(x=>x!==p);updateRunAction(r);});
-  $("dq").onchange=e=>d.qgis=e.target.checked;$("da").onchange=e=>d.accept=e.target.checked;
+  $("da").onchange=e=>d.accept=e.target.checked;
 }
 function removeScenario(scenario){
   const r=S.run, code=scenario.code;
@@ -2234,7 +2225,6 @@ const ACT={
 
 
 
-  drootreset:()=>{S.run.discharge.root="";render();},
   delgroup:()=>{const r=S.run;if(!confirm("Dit verdeelpunt verwijderen?"))return;r.groups=r.groups.filter(g=>g.id!==S.group);S.group=null;r.wvSaved=false;go("points");},
 
   pickcancel:()=>{if(S.exitPick){S.exitPick=null;render();return;}if(S.linkStep){ACT.linkstop();return;}S.placing=null;S.pickWl=null;S.pickFor=null;render();},

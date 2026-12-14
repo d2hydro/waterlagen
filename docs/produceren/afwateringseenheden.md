@@ -56,7 +56,7 @@ Het script heeft Pixi, de oorspronkelijke projectmap, de datastore en de gekoppe
 
 ## Verder rekenen
 
-Kies **Bestaande run** en open een configuratie waarvan de afwateringseenheden zijn berekend. Je kunt nu de waterverdeling en de scenario’s aanpassen. De Runmaker hergebruikt bestaande afvoerkaarten als de invoer aantoonbaar gelijk is. Kies **Stap 1 wijzigen** om met de huidige instellingen een nieuwe basisrun te maken. De vorige resultaten blijven beschikbaar.
+Kies **Bestaande run** en open een configuratie waarvan de afwateringseenheden zijn berekend. Je kunt nu de waterverdeling en de scenario’s aanpassen. Kies **Stap 1 wijzigen** om met de huidige instellingen een nieuwe basisrun te maken. De vorige resultaten blijven beschikbaar.
 
 Kies **Nieuwe run** om opnieuw te beginnen.
 

@@ -36,13 +36,13 @@ def _input_digest(values: dict) -> str:
     """Signaleer wijzigingen aan gekoppelde invoer voordat de export draait."""
     from afwateringseenheden.extra_goals import read_extra_goals
 
-    from .drainage_design import area_sets
+    from .drainage_design import analysis_distribution, area_sets
     from .drainage_reuse import extra_goal_identity
 
-    source = values["run"].get("source")
+    source = analysis_distribution(values["run"])
     digest = hashlib.sha256()
     if source:
-        with Path(source).open("rb") as stream:
+        with source.open("rb") as stream:
             digest.update(hashlib.file_digest(stream, "sha256").digest())
     if not values["run"].get("basis"):
         goals = extra_goal_identity(values["production"])
@@ -152,7 +152,7 @@ def execute(content: bytes, checksum: str, inputs: str | None, project: Path) ->
         production.update(run_id=f"run-{uuid4().hex[:16]}", run_mode="new")
     app = RunApplication(project, cast("NativeDialogs", None))
     outputs = AnalysisOutputs()
-    commands = _commands(app, values, outputs=outputs, reuse_scenarios=inputs is None)
+    commands = _commands(app, values, outputs=outputs)
     for code, reason in outputs.skipped_scenarios.items():
         print(f"{code} wordt overgeslagen. {reason}", file=sys.stderr, flush=True)
     prefix = ["pixi", "run", "--locked", *_drainage_environment(project)]
@@ -172,7 +172,7 @@ def execute(content: bytes, checksum: str, inputs: str | None, project: Path) ->
             print("Stap 1 van 1: afwateringseenheden", flush=True)
             cli(steps[0][1:], brandlagen=brand, runmaker=draft)
             return
-    execute_plan(steps, outputs.discharge_root, outputs.guarded)
+    execute_plan(steps, None, [])
 
 
 def main() -> None:

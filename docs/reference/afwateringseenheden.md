@@ -77,3 +77,13 @@ afvoergebied = calculate_area_set(
 ```
 
 ::: afwateringseenheden.area_sets.calculate_area_set
+
+## Stationaire afvoer
+
+Bereken debieten met `analyse_discharge` en publiceer het resultaat met
+`write_stationary_discharge`. Geef het zelfstandige model en de gekozen
+belasting op in `DischargeOptions`.
+
+::: afwateringseenheden.discharge_cli.analyse_discharge
+
+::: afwateringseenheden.discharge_cli.write_stationary_discharge

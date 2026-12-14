@@ -12,6 +12,7 @@ from tempfile import TemporaryDirectory
 
 import pyogrio
 from afwateringseenheden.area_sets import AREA_DIRECTORY
+from afwateringseenheden.discharge_cli import STATIONARY_DISCHARGE_DIR
 from afwateringseenheden.discharge_supply import validate_discharge_raster
 from afwateringseenheden.extra_goals import (
     EXTRA_GOALS,
@@ -28,7 +29,7 @@ from afwateringseenheden.model import (
 )
 from afwateringseenheden.upstream_files import analysis_arguments
 from afwateringseenheden.upstream_network import CompletedRun
-from afwateringseenheden.upstream_scenario import ALL_WEIRS, scenario_preview
+from afwateringseenheden.upstream_scenario import ALL_WEIRS
 from pyproj import Transformer
 from shapely import STRtree, get_point
 from waterlagen._production import validate_run_options
@@ -38,7 +39,6 @@ from . import drainage_import, drainage_input, drainage_runfile
 from .brandlagen import brand_config, custom_layer_names
 from .browser_app import area_arguments
 from .drainage_reuse import (
-    ScenarioReuse,
     extra_goal_identity,
     is_completed_basis,
     same_basis_settings,
@@ -59,7 +59,6 @@ from .upstream_run import (
     validate_goal_file,
 )
 from .waterlagen import _drainage_environment, _scope
-from .waterlagen_run_script import read_commands
 
 
 def _free_path(path: Path, planned: set[Path]) -> Path:
@@ -72,24 +71,8 @@ def _free_path(path: Path, planned: set[Path]) -> Path:
     return candidate
 
 
-def _free_scenario(root: Path, name: str, planned: set[Path]) -> Path:
-    preview = scenario_preview(root, name)
-    candidate = Path(preview["path"])
-    number = int(preview["edition"])
-    folder = (
-        candidate.name if number == 1 else candidate.name.removesuffix(f"-{number}")
-    )
-    while candidate in planned or candidate.exists() or candidate.is_symlink():
-        number += 1
-        candidate = root / f"{folder}-{number}"
-    planned.add(candidate)
-    return candidate
-
-
 @dataclass
 class AnalysisOutputs:
-    discharge_root: Path | None = None
-    guarded: list[Path] = field(default_factory=list)
     paths: dict[str, Path] = field(default_factory=dict)
     existing: bool = False
     basis_directory: Path | None = None
@@ -167,7 +150,6 @@ def _commands(
     *,
     outputs: AnalysisOutputs | None = None,
     preview: bool = False,
-    reuse_scenarios: bool = True,
 ) -> list[str]:
     r = values["run"]
     production = values["production"]
@@ -177,8 +159,9 @@ def _commands(
         if values["when"] != "analyse":
             raise ValueError("Gebruik een voltooide basisrun alleen voor analyses.")
         basis = Path(r["basis"]).resolve()
-        if basis.suffix.casefold() == ".gpkg":
-            read_model(basis)
+        model = basis if basis.suffix.casefold() == ".gpkg" else run_network_path(basis)
+        if model == basis or model.name == MODEL_FILENAME:
+            read_model(model)
         else:
             basis_metadata(basis)
     else:
@@ -199,14 +182,18 @@ def _commands(
         outputs.basis_directory = basis
     if not r.get("basis"):
         return commands
-    source = Path(r["source"]).resolve() if r.get("source") else None
-    if preview and not r.get("wvSaved", True):
+    source = analysis_distribution(r)
+    if preview and not r.get("wvSaved", True) and (r["points"] or r["groups"]):
         source = _preview_waterverdeling_target(app, r, source)
     elif r["points"] or r["groups"]:
         if source is None or not source.is_file() or not r["wvSaved"]:
             raise ValueError("Bewaar de waterverdeling voordat je het script maakt.")
     a = r["analyses"]
     discharge = r["discharge"]
+    if discharge.get("replay"):
+        raise ValueError(
+            "Herhaal een gearchiveerde afvoerkaart in de terminal met afvoerkaart --opnieuw."
+        )
     codes = [item["code"] for item in r["scenarios"]]
     code_set = set(codes)
     if (
@@ -235,24 +222,17 @@ def _commands(
         and a.get("upstream", False)
         and ("scenario" not in a or upstream_scenario in available)
     )
-    root = (
-        Path(discharge["root"]).resolve()
-        if discharge["root"]
-        else basis / "afvoerkaart"
-    )
+    basis_directory = basis.parent if basis.suffix.casefold() == ".gpkg" else basis
+    root = basis_directory / STATIONARY_DISCHARGE_DIR
     if outputs is not None:
         outputs.skipped_scenarios.update(invalid_loads)
         if source is not None:
             outputs.paths["WATERVERDELING"] = source
-        if scenarios and not root.is_relative_to(basis):
-            outputs.paths["RESULTATEN"] = root
         outputs.paths["BASISRUN"] = basis
     selected_goals = a.get("upstreamTargets", ALL_WEIRS)
     goals = ALL_WEIRS
     planned: set[Path] = set()
-    guarded: list[Path] = []
     output_root = basis / "bovenstrooms"
-    name = Path(r["name"]).name
     if run_upstream:
         if selected_goals == "punten":
             raise ValueError(
@@ -292,20 +272,12 @@ def _commands(
             words.extend(["--classificatielaag", "inlaten_doorlaten"])
         if output is not None:
             words.extend(["--uitvoer", output])
-            guarded.append(directory)
         commands.append(format_command(words))
         return output
 
-    references = bool(
-        basis.is_dir()
-        and scenarios
-        and r["points"]
-        and discharge.get("references", not own_points)
-    )
     has_inlets = source is not None and any(
         p.get("klass") == "inlaat" for p in r["points"]
     )
-    upstream_outputs = {}
     inherits_inlets = a.get("inlets") == "inherit" and upstream_scenario not in {
         "alles_open",
         "inlaten_dicht",
@@ -323,49 +295,27 @@ def _commands(
         elif not has_inlets:
             mode = "open"
         for state in ("dicht", "open") if mode == "allebei" else (mode,):
-            upstream_outputs[state] = upstream(
+            upstream(
                 state,
                 "afstroomgebieden",
                 goals,
-                explicit=mode == "allebei"
-                or references
-                or bool(scenarios and own_points),
+                explicit=mode == "allebei",
                 inherit=inherits_inlets,
                 selection=upstream_scenario,
             )
-    reference_outputs = {}
-    if references:
-        if not own_points and not inherits_inlets:
-            reference_outputs.update(
-                (state, path)
-                for state, path in upstream_outputs.items()
-                if state in {"open", "dicht"}
-            )
-        for state in ("open", "dicht"):
-            if not reference_outputs.get(state):
-                reference_outputs[state] = upstream(
-                    state, "referentie", ALL_WEIRS, explicit=True
-                )
-
-    scenario_outputs = []
-    reuse = ScenarioReuse(basis, root, source) if reuse_scenarios else None
     for s in scenarios:
-        existing = reuse.find(s, discharge) if reuse is not None else None
-        if existing is not None:
-            scenario_outputs.append(existing)
-            continue
-        directory = _free_scenario(root, s["code"], planned)
-        guarded.append(directory)
-        scenario_outputs.append(directory / "afvoerkaart.gpkg")
+        target = root / f"{s['code']}.gpkg"
+        if not preview and (target.exists() or target.is_symlink()):
+            raise ValueError(f"Uitvoer bestaat al: {target}.")
         words = [
             *args,
             "afvoerkaart",
             "--bestaande-run",
             str(basis),
-            "--scenario",
-            directory.name,
             "--kies-scenario",
             s["code"],
+            "--uitvoer",
+            target,
         ]
         if source is not None:
             words.extend(["--waterverdeling", str(source)])
@@ -377,41 +327,11 @@ def _commands(
             raster = Path(load["file"]).resolve()
             words.extend(["--afvoerraster", str(raster)])
             words.extend(["--rasterpercentage", str(s["factor"])])
-        for option, flag in (
-            ("qgis", "--qgis-project"),
-            ("accept", "--accepteer-waarschuwingen"),
-        ):
-            if discharge.get(option, False):
-                words.append(flag)
+        if discharge.get("accept"):
+            words.append("--accepteer-waarschuwingen")
         if discharge.get("shortestLoopRoute") is False:
             words.append("--zonder-kortste-lusroute")
-        if discharge["root"]:
-            words.extend(["--scenariomap", root])
         commands.append(format_command(words))
-    for replay in discharge["replay"]:
-        commands.append(
-            format_command([*args, "afvoerkaart", "--opnieuw", basis / replay])
-        )
-    if scenario_outputs:
-        output = _free_path(root / f"{name}-scenarios.qgz", planned)
-        guarded.append(output)
-        words = [*args, "afvoerkaart-leveren", output, *scenario_outputs]
-        if source is not None:
-            words.extend(["--invoer", source])
-        if own_points:
-            for state, path in upstream_outputs.items():
-                words.extend([f"--afstroomgebieden-{state}", path])
-        if references:
-            for state in ("open", "dicht"):
-                words.extend([f"--inlaten-{state}", reference_outputs[state]])
-        if discharge.get("zip"):
-            archive = _free_path(root / f"{name}-scenarios.zip", planned)
-            guarded.append(archive)
-            words.extend(["--zip", archive])
-        commands.append(format_command(words))
-        if outputs is not None:
-            outputs.discharge_root = root
-            outputs.guarded = guarded
     if not commands:
         if invalid_loads:
             raise ValueError(
@@ -421,6 +341,14 @@ def _commands(
             raise ValueError("Kies een beschikbaar scenario voor Afwateringsgebieden.")
         raise ValueError("Kies een afvoerkaart of bovenstroomse berekening.")
     return commands
+
+
+def analysis_distribution(run: dict) -> Path | None:
+    """Geef het beheerbestand alleen door als er gekozen punten of groepen zijn."""
+    source = run.get("source")
+    if source and (run.get("points") or run.get("groups")):
+        return Path(source).resolve()
+    return None
 
 
 def _available_scenarios(run: dict) -> set[str]:
@@ -464,6 +392,7 @@ def _scenario_load_error(scenario: dict) -> str | None:
 
 
 def _network(path: Path) -> dict:
+    basis = path
     if path.is_file():
         gpkg = path
         path = gpkg.parent
@@ -471,10 +400,8 @@ def _network(path: Path) -> dict:
         meta = {}
     else:
         gpkg = run_network_path(path)
-        meta = basis_metadata(path) if (path / "run.json").is_file() else {}
         model = read_model(gpkg) if gpkg.name == MODEL_FILENAME else None
-        if model is None and not meta:
-            meta = basis_metadata(path)
+        meta = basis_metadata(path) if model is None else {}
     if model is not None:
         parameters = model.parameters
         lines = model.segments[
@@ -570,7 +497,11 @@ def _network(path: Path) -> dict:
     classes_by_code = {}
     class_file = path / "inlaten-en-doorlaten.gpkg"
     class_layer = "kunstwerkclassificaties"
-    if class_file.exists() and class_layer in dict(pyogrio.list_layers(class_file)):
+    if (
+        model is None
+        and class_file.exists()
+        and class_layer in dict(pyogrio.list_layers(class_file))
+    ):
         fields = pyogrio.read_info(class_file, layer=class_layer)["fields"]
         if "classificatie" in fields and "kunstwerkcode" in fields:
             classifications = pyogrio.read_dataframe(
@@ -589,16 +520,12 @@ def _network(path: Path) -> dict:
                 }
                 if len(kinds) == 1:
                     classes_by_code[str(code).casefold()] = kinds.pop()
-    sources = [
-        (
-            path / "inlaten-en-doorlaten.gpkg",
-            "kunstwerkclassificaties",
-            "kunstwerkcode",
-            "kunstwerktype",
-        ),
-    ]
+    sources = []
     if model is None:
-        sources.insert(0, (gpkg, CONNECTIONS_LAYER, "kunstwerk_code", "objecttype"))
+        sources = [
+            (gpkg, CONNECTIONS_LAYER, "kunstwerk_code", "objecttype"),
+            (class_file, class_layer, "kunstwerkcode", "kunstwerktype"),
+        ]
     for gp, layer, code, typ in sources:
         if not gp.exists() or layer not in dict(pyogrio.list_layers(gp)):
             continue
@@ -619,12 +546,12 @@ def _network(path: Path) -> dict:
                 works.append([symbol, str(key), geom.x, geom.y])
                 known.add(key)
     return {
-        "path": str(path),
+        "path": str(basis),
         "name": model.run_id if model is not None else meta.get("run_id") or path.name,
         "scope": model.scope
         if model is not None
         else meta.get("scope") or path.parent.name,
-        "basis_inlets": class_file.is_file(),
+        "basis_inlets": model is None and class_file.is_file(),
         "basis_settings": {
             name: parameters[name]
             for name in (
@@ -641,10 +568,6 @@ def _network(path: Path) -> dict:
         },
         "lines": json.loads(lines.to_crs(4326).to_json(na="null", drop_id=True)),
         "works": [row + [classes_by_code.get(row[1].casefold(), "")] for row in works],
-        "previous": [
-            str(p.parent.relative_to(path))
-            for p in path.glob("afvoerkaart/*/scenario.json")
-        ],
     }
 
 
@@ -797,7 +720,12 @@ def _run_path(values: dict) -> Path:
     root = _product_run_root(production.get("output_root"))
     if run.get("basis"):
         basis = Path(run["basis"]).resolve()
-        scope = basis_metadata(basis).get("scope") or basis.parent.name
+        model = basis if basis.is_file() else run_network_path(basis)
+        if model == basis or model.name == MODEL_FILENAME:
+            scope = read_model(model).scope
+            basis = model.parent
+        else:
+            scope = basis_metadata(basis).get("scope") or basis.parent.name
         if not production.get("output_root") and basis.parent.parent.name == root.name:
             root = basis.parent.parent
     else:
@@ -1007,7 +935,6 @@ def _execution_values(values: dict) -> dict:
                 scenario.get("calc") and scenario["code"] in available
                 for scenario in run.get("scenarios", [])
             )
-            or run.get("discharge", {}).get("replay")
         ):
             return values | {"run": run | {"basis": str(basis)}, "when": "analyse"}
         updates = {"run_id": basis.name}
@@ -1220,9 +1147,7 @@ def dispatch(app, action: str, values: dict) -> dict:
                     execution["draft_run"]["run_file"] = draft["run_file"]
                 app.drainage_run_directory = target.parent
         outputs = AnalysisOutputs()
-        _commands(
-            app, execution, outputs=outputs, reuse_scenarios=action == "start-run"
-        )
+        _commands(app, execution, outputs=outputs)
         form = _run_values(execution)
         if execution["run"].get("basis"):
             form["run"]["basis"] = execution["run"]["basis"]
@@ -1291,45 +1216,6 @@ def dispatch(app, action: str, values: dict) -> dict:
             details += (
                 "\nBrandlagen worden bij uitvoering gelezen uit de runinstellingen.\n"
             )
-        if outputs.discharge_root is not None:
-            prefix = ["pixi", "run", "--locked", *_drainage_environment(app.project)]
-            steps = []
-            for command in commands:
-                words = read_commands(command)[0]
-                if words[: len(prefix)] != prefix:
-                    raise ValueError("Onverwachte Pixi-opdracht in de afvoeranalyse.")
-                steps.append(words[len(prefix) :])
-            plan = {
-                "stappen": steps,
-                "resultatenmap": str(outputs.discharge_root),
-                "uitvoer": [str(output) for output in outputs.guarded],
-                "runmaker": state,
-            }
-            content = json.dumps(
-                plan, ensure_ascii=False, indent=2, allow_nan=False
-            ).encode()
-            checksum = hashlib.sha256(content).hexdigest()
-            filename = f"afvoeranalyse-{checksum[:12]}.json"
-            command = format_command([*prefix, "afvoeranalyses", filename])
-            if powershell:
-                relative_plan = f"(Join-Path $PSScriptRoot {quote(filename)})"
-                script = _powershell_run(
-                    [command.removesuffix(filename) + relative_plan], app.project
-                )
-            else:
-                script = build_batch_script([command], app.project).replace(
-                    f"afvoeranalyses {filename}", f'afvoeranalyses "%~dp0{filename}"'
-                )
-            state = {"runbestand": filename, "sha256": checksum}
-            if path is not None:
-                target = path.with_name(filename)
-                with TemporaryDirectory(dir=target.parent) as temp:
-                    staged = Path(temp) / filename
-                    staged.write_bytes(content)
-                    if not target.exists():
-                        staged.replace(target)
-                    elif target.read_bytes() != content:
-                        raise ValueError(f"Runbestand is gewijzigd: {target}")
         if action == "preview":
             visible = [
                 line.lstrip()
@@ -1444,7 +1330,9 @@ def dispatch(app, action: str, values: dict) -> dict:
         if action == "network":
             path = Path(values["path"]).resolve()
         else:
-            path = choose_basis_file(app.dialogs, root, recent_basis(root))
+            path = choose_basis_file(
+                app.dialogs, root, recent_basis(root), allow_standalone=True
+            )
             if path is None:
                 return {"cancelled": True}
         result = _network(path)

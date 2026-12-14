@@ -106,7 +106,7 @@ function readNetwork(data) {
     }];
   });
   const works=data.works.map(([kind,code,lon,lat,classification])=>[kind,...ll2sch(lon,lat),classification]);
-  return {lines,works,codes:data.works.map(v=>v[1]),previous:data.previous};
+  return {lines,works,codes:data.works.map(v=>v[1])};
 }
 function applyNetwork(network) {
   LINES=network.lines;
@@ -115,12 +115,15 @@ function applyNetwork(network) {
   WCODE=network.codes;
   WORK_BY_CODE.clear();
   WCODE.forEach((code,i)=>WORK_BY_CODE.set(code,WORKS[i]));
-  PREVIOUS=network.previous;
 }
 async function openRun(item){
   const d=await command("open-run",item?{path:item.path}:{});
   if(d.cancelled)return;
   const {removedPointHistory=[],...r}=d.run;
+  if(r.discharge.replay?.length){
+    r.reopenWarning="Herhaal gearchiveerde afvoerkaarten in de terminal met afvoerkaart --opnieuw.";
+    delete r.discharge.replay;
+  }
   r.basis??=d.completed_basis;
   r.scenarios=allScenarios(r.scenarios);
   if(!r.analyses.sets){
@@ -144,7 +147,7 @@ async function openRun(item){
     try{
       network=readCompletedBasis(r,await command("network",{path:r.basis}));
     }catch(error){
-      r.reopenWarning="De basisrun kon niet worden geladen. "+error.message;
+      r.reopenWarning=[r.reopenWarning,"De basisrun kon niet worden geladen. "+error.message].filter(Boolean).join(" ");
     }
   }
   clearRun();
@@ -154,7 +157,7 @@ async function openRun(item){
   else areaLabel();
   await refreshArea();rememberRunSetup();go("home");
 }
-function clearRun() { S.step=null;areaPreview=null; LINES=[];LINES_BY_KEY.clear();WORK_BY_CODE.clear();WORKS=[];WCODE=[];PREVIOUS=[];regionKey="";S.selected=null;S.scen=null;S.mapScen=null;S.group=null;S.listSelection=null;S.listType="";S.listReview=false;S.listSort=null;S.listQuery="";S.listReturn=false; }
+function clearRun() { S.step=null;areaPreview=null; LINES=[];LINES_BY_KEY.clear();WORK_BY_CODE.clear();WORKS=[];WCODE=[];regionKey="";S.selected=null;S.scen=null;S.mapScen=null;S.group=null;S.listSelection=null;S.listType="";S.listReview=false;S.listSort=null;S.listQuery="";S.listReturn=false; }
 const newRun=ACT.new;
 ACT.new=()=>changeRun(()=>{clearRun();newRun();rememberRunSetup();refreshArea();});
 ACT.forkbasis=()=>dialog(
@@ -167,7 +170,6 @@ ACT.forkbasis=()=>dialog(
       r.status="nieuw";
       r.wvOwned=false;
       r.analyses={sets:[]};
-      r.discharge.replay=[];
       r.scenarios.forEach(s=>{s.calc=false;});
       if(removedPointHistory.length)removedPoints.set(r,removedPointHistory);
       clearRun();
@@ -498,7 +500,6 @@ const saveWaterverdeling=attempt(async(saveAs=false)=>{
 });
 ACT.savewv=()=>saveWaterverdeling(false);
 ACT.savewvas=()=>saveWaterverdeling(true);
-ACT.droot=attempt(async()=>{const d=await call("choose_output_root");if(d.path){S.run.discharge.root=d.path;render();}});
 const pickRaster=attempt(async s=>{const d=await choose("raster");if(d.path)Object.assign(s.load,{type:"kaart",raster:"eigen",file:d.path});render();});
 const pickAreaSetSource=attempt(async(run,set)=>{
   const result=await choose("goals");
@@ -547,7 +548,7 @@ function pendingRunFiles(run){
   const basis=willRunBasis(run);
   return {
     drawing:basis&&area.mode==="eigen"&&area.how==="teken"&&!drawingSaved(area),
-    water:!run.wvSaved,
+    water:!run.wvSaved&&Boolean(run.points.length||run.groups.length),
   };
 }
 async function prepare(){
@@ -663,9 +664,8 @@ V.script=()=>{
     items.push(["Basisrun",r.area.label+" · "+(r.network.source==="eigen"?"Eigen HyDAMO":"GKW + rijkswateren")]);
   }
   if(selected.length){
-    items.push(["Afvoerkaarten",selected.map(s=>s.code).join(", ")+" + één QGIS-kaart"]);
+    items.push(["Stationaire afvoer",selected.map(s=>s.code).join(", ")]);
   }
-  if(r.discharge.replay.length)items.push(["Afvoerkaarten opnieuw",r.discharge.replay.join(", ")]);
   if(selectedUpstream(r))items.push(["Afwateringsgebieden",upstreamSummary(r,true)]);
   const summaries=items.map(([label,value])=>`<div class="run-check-item"><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join("");
   $("body").innerHTML=`<section class="run-check">${screenHeader("script","Runnen",{back:"home"})}

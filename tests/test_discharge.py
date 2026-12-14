@@ -31,6 +31,7 @@ from afwateringseenheden.upstream_network import DrainageNetwork
 from rasterio.transform import from_origin
 from shapely.geometry import LineString, Point, box
 from test_runscript_maken import generator
+from test_afwateringseenheden_watersysteem import standalone_model as standalone_model
 
 completed_run = test_afwateringseenheden_upstream.completed_run
 CRS = test_afwateringseenheden_upstream.CRS
@@ -93,6 +94,158 @@ def test_constante_uniform_raster_en_lokale_overlap(tmp_path):
         measure_supply(partial, None, tmp_path / "uniform.tif").missing_area[10]
         == 500_000
     )
+
+
+def test_zelfstandig_model_levert_dezelfde_afvoer_als_runmap(
+    request, tmp_path, monkeypatch
+):
+    from afwateringseenheden.management_input import create_management_input
+    from afwateringseenheden.model import COVERAGE_LAYER, UNITS_LAYER
+    from test_management_input import _write_points
+
+    model = request.getfixturevalue("standalone_model")
+    units = gpd.GeoDataFrame(
+        {"segment_id": [1], "segment_key": ["a"]},
+        geometry=[box(0, 0, 1000, 1000)],
+        crs=CRS,
+    )
+    pyogrio.write_dataframe(units, model, layer=UNITS_LAYER)
+    coverage = gpd.GeoDataFrame(geometry=[box(-10, -10, 1010, 1010)], crs=CRS)
+    pyogrio.write_dataframe(coverage, model, layer=COVERAGE_LAYER)
+    run = model.parent
+    distribution = create_management_input(tmp_path / "beheer.gpkg")
+    _write_points(
+        distribution,
+        [
+            {
+                "code": "S1",
+                "classificatie": "inlaat",
+                "functie": "externe aanvoer",
+                "eenheid": "m3/s",
+                "winter": 0.2,
+                "van_waterloop": "a",
+                "naar_waterloop": "c",
+                "geometry": Point(0, 0),
+            }
+        ],
+    )
+    model_bytes = model.read_bytes()
+    raster = _raster(tmp_path / "raster.tif", [[8.64] * 2] * 2)
+
+    def cli(basis, *arguments):
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            [
+                "afvoerkaart",
+                "--bestaande-run",
+                str(basis),
+                "--accepteer-waarschuwingen",
+                *map(str, arguments),
+            ],
+        )
+        discharge_cli.main()
+
+    folder = run / "stationaire_afvoer"
+    cli(model, "--mm-per-dag", 8.64)
+    opened = folder / "alles_open.gpkg"
+    flows = pyogrio.read_dataframe(opened, layer="debieten").set_index("segment_id")
+    assert flows.at[1, "q_lokaal_m3s"] == pytest.approx(0.1)
+    assert flows.at[1, "oppervlak_ha"] == 100
+    assert flows.at[3, "q_m3s"] == pytest.approx(0.1)
+
+    args = (
+        "--kies-scenario",
+        "winter",
+        "--waterverdeling",
+        distribution,
+        "--afvoerraster",
+        raster,
+        "--rasterpercentage",
+        50,
+    )
+    cli(model, *args)
+    winter = folder / "winter.gpkg"
+    layers = {name for name, _ in pyogrio.list_layers(winter)}
+    assert {
+        "debieten",
+        "scenario",
+        "waterbalans",
+        "balansposten",
+        "verdeelpunten",
+        "verdeeltakken",
+        "meldingen",
+        "lussen",
+    } <= layers
+    flows = pyogrio.read_dataframe(winter, layer="debieten").set_index("segment_id")
+    assert flows.at[1, "q_lokaal_m3s"] == pytest.approx(0.05)
+    assert flows.at[3, "q_m3s"] == pytest.approx(0.25)
+    balance = pyogrio.read_dataframe(winter, layer="waterbalans").iloc[0]
+    assert balance.q_lokaal_bekend_m3s == pytest.approx(0.05)
+    assert balance.q_aanvoer_extern_m3s == pytest.approx(0.2)
+    info = pyogrio.read_dataframe(winter, layer="scenario").iloc[0]
+    assert info.scenario == "winter"
+    assert info.status == "compleet"
+    assert info.rasterpercentage == 50
+    assert info.afvoerraster == str(raster)
+    assert info.bronrun == "testgebied|basis|2026-12-14T00:00:00Z"
+
+    # Dezelfde invoer via de map. Onleesbare oude buurfiles mogen geen rol spelen.
+    ignored = (
+        "run.json",
+        "watersysteem.gpkg",
+        "inlaten-en-doorlaten.gpkg",
+        "controle.gpkg",
+    )
+    for name in ignored:
+        (run / name).write_bytes(b"bestaande bestanden")
+    other = tmp_path / "herhaling.gpkg"
+    cli(run, *args, "--uitvoer", other)
+    for layer in ("debieten", "waterbalans", "balansposten"):
+        pd.testing.assert_frame_equal(
+            pyogrio.read_dataframe(winter, layer=layer),
+            pyogrio.read_dataframe(other, layer=layer),
+        )
+    assert model.read_bytes() == model_bytes
+    assert all((run / name).read_bytes() == b"bestaande bestanden" for name in ignored)
+    with pytest.raises(SystemExit) as exists:
+        cli(run, *args)
+    assert exists.value.code == 2
+    assert set(folder.iterdir()) == {opened, winter}
+    changed = tmp_path / "herhaling-25.gpkg"
+    cli(run, *args[:-1], 25, "--uitvoer", changed)
+    changed_balance = pyogrio.read_dataframe(changed, layer="waterbalans").iloc[0]
+    changed_info = pyogrio.read_dataframe(changed, layer="scenario").iloc[0]
+    assert changed_balance.q_lokaal_bekend_m3s == pytest.approx(0.025)
+    assert changed_balance.q_aanvoer_extern_m3s == pytest.approx(0.2)
+    assert changed_info.rasterpercentage == 25
+
+    gap = _raster(tmp_path / "gat.tif", [[8.64, -9999], [8.64, 8.64]])
+    cli(
+        run, "--kies-scenario", "eigen", "--afvoerraster", gap, "--rasterpercentage", 50
+    )
+    own = folder / "eigen.gpkg"
+    flows = pyogrio.read_dataframe(own, layer="debieten").set_index("segment_id")
+    assert np.isnan(flows.at[1, "q_lokaal_m3s"])
+    assert flows.at[1, "status"] == "ondergrens"
+    assert flows.at[1, "zonder_bronterm_ha"] == 25
+    assert flows.at[3, "q_m3s"] == pytest.approx(0.0375)
+
+
+def test_modelmanifest_weigert_openstaande_wal(request):
+    from contextlib import closing
+    from sqlite3 import connect
+
+    from afwateringseenheden.distribution_archive import basis_manifest
+
+    model = request.getfixturevalue("standalone_model")
+    with closing(connect(model)) as database:
+        database.execute("PRAGMA journal_mode=WAL")
+        database.execute("UPDATE metadata SET scope = 'gewijzigd'")
+        database.commit()
+        with pytest.raises(ValueError, match="SQLite-WAL"):
+            basis_manifest(model)
+    assert set(basis_manifest(model)) == {model.name}
 
 
 def test_verdeling_per_inkomende_tak():
@@ -913,7 +1066,9 @@ def test_kaart_toont_ondergrens_en_noemt_onzekere_zijtak(completed_run, tmp_path
         )
 
 
-def test_scenario_annuleren_en_herhalen_zonder_overschrijven(completed_run, tmp_path):
+def test_scenario_annuleren_en_herhalen_zonder_overschrijven(
+    completed_run, tmp_path, monkeypatch
+):
     options = DischargeOptions(
         completed_run, constant=8.64, root=tmp_path / "scenario", name="Winter"
     )
@@ -923,10 +1078,13 @@ def test_scenario_annuleren_en_herhalen_zonder_overschrijven(completed_run, tmp_
         write_discharge_scenario(analysis, tmp_path, confirmed=False)
     assert not options.root.exists()
     first = write_discharge_scenario(analysis, tmp_path, confirmed=True)
-    reopened = read_discharge_scenario(first)
-    second = write_discharge_scenario(
-        analyse_discharge(reopened), tmp_path, confirmed=True
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["afvoerkaart", "--opnieuw", str(first), "--accepteer-waarschuwingen"],
     )
+    discharge_cli.main()
+    second = first.with_name("winter-2")
     assert (first.name, second.name) == ("winter", "winter-2")
     a = pyogrio.read_dataframe(first / "afvoerkaart.gpkg", layer="debieten")
     b = pyogrio.read_dataframe(second / "afvoerkaart.gpkg", layer="debieten")
@@ -983,15 +1141,18 @@ def test_onbemande_terminal_vraagt_explicitiete_bevestiging(
     assert not (tmp_path / "resultaten").exists()
 
 
-def test_runmaker_gebruikt_eenzelfde_bevestigde_berekening(completed_run, tmp_path):
-    workspace = DischargeWorkspace(tmp_path, None)
-    values = {"basis": str(completed_run), "constant": "8,64", "name": "Runmaker"}
+def test_runmaker_gebruikt_eenzelfde_bevestigde_berekening(completed_run):
+    workspace = DischargeWorkspace(None)
+    values = {"basis": str(completed_run), "constant": "8,64"}
     preview = workspace.dispatch("prepare", values)
     assert preview["warnings"]
     workspace.dispatch("cancel", {"token": preview["token"]})
-    assert not (completed_run / "afvoerkaart").exists()
+    assert not (completed_run / "stationaire_afvoer").exists()
     preview = workspace.dispatch("prepare", values)
     result = workspace.dispatch("save", {"token": preview["token"], "confirmed": True})
+    assert (
+        Path(result["output"]) == completed_run / "stationaire_afvoer/alles_open.gpkg"
+    )
     assert Path(result["output"]).is_file()
 
 

@@ -100,7 +100,8 @@ def test_scenario_selectie_blijft_bewaard_en_alleen_uitvoerbare_belastingen_draa
     assert not any("bovenstrooms" in command for command in commands)
     cards = [command for command in commands if "afvoerkaart --" in command]
     assert len(cards) == 1
-    assert "--scenario zomer_droog" in cards[0]
+    assert "--kies-scenario zomer_droog" in cards[0]
+    assert str(bases / "stationaire_afvoer" / "zomer_droog.gpkg") in cards[0]
     assert "--mm-per-dag 0.1" in cards[0]
     assert "--rasterpercentage" not in cards[0]
     assert "--waterverdeling" in cards[0]
@@ -115,13 +116,10 @@ def test_scenario_selectie_blijft_bewaard_en_alleen_uitvoerbare_belastingen_draa
         drainage_design._commands(app_stub, form)
     assert form["run"]["analyses"]["scenario"] == "winter"
 
-    # Een archief wordt alleen op verzoek met zijn eigen opgeslagen invoer herhaald.
+    # Een oude archiefkeuze mag bij openen of export geen stilzwijgende herhaling starten.
     form["run"]["discharge"]["replay"] = ["afvoerkaart/winter", "afvoerkaart/oud"]
-    replays = drainage_design._commands(app_stub, form)
-    assert len(replays) == 2
-    assert all("afvoerkaart --opnieuw" in command for command in replays)
-    for command, path in zip(replays, form["run"]["discharge"]["replay"], strict=True):
-        assert str(bases / path) in command
+    with pytest.raises(ValueError, match="afvoerkaart --opnieuw"):
+        drainage_design._commands(app_stub, form)
 
     form["run"]["discharge"]["replay"] = []
     winter = form["run"]["scenarios"][1]
@@ -132,10 +130,13 @@ def test_scenario_selectie_blijft_bewaard_en_alleen_uitvoerbare_belastingen_draa
     (area,) = (command for command in resumed if "bovenstrooms" in command)
     assert "--kies-scenario winter --waterverdeling" in area
     assert "--zonder-inlaten" not in area
-    assert any(
-        "--scenario winter --kies-scenario winter --waterverdeling" in command
+    (card,) = (
+        command
         for command in resumed
+        if "afvoerkaart" in command and "--kies-scenario winter" in command
     )
+    assert str(bases / "stationaire_afvoer" / "winter.gpkg") in card
+    assert "--waterverdeling" in card
     assert any("--mm-per-dag 2.5" in command for command in resumed)
 
 
@@ -218,9 +219,10 @@ def test_bestaande_basis_genereert_analyse_en_heropent_script(tmp_path, monkeypa
     form = {"run": run, "production": {}, "when": "analyse"}
     result = drainage_design.dispatch(application, "preview", form)
     preview = result["script"]
-    assert "pixi run --locked afvoeranalyses" in result["commands"]
+    assert "pixi run --locked afvoerkaart" in result["commands"]
     assert ":afvoerkaart_bezet" not in preview
-    assert "--bestaande-run" not in preview
+    assert "--bestaande-run" in preview
+    assert "stationaire_afvoer" in preview
     preview = result["steps"]
     assert "--zonder-kortste-lusroute" not in preview
     legacy = run | {"discharge": run["discharge"] | {"shortestLoopRoute": False}}
@@ -283,7 +285,7 @@ def test_bestaande_basis_genereert_analyse_en_heropent_script(tmp_path, monkeypa
     scenario["load"]["file"] = str(raster)
     script = drainage_design.dispatch(application, "preview", raster_form)["steps"]
     assert f'--afvoerraster "{raster}"' in script
-    assert "--scenario nieuwe_zomer" in script
+    assert "--kies-scenario nieuwe_zomer" in script
     assert "oude_resultaatnaam" not in script
     assert "--zonder-inlaten" in preview
     drainage_design.dispatch(application, "save", form)
@@ -298,8 +300,8 @@ def test_bestaande_basis_genereert_analyse_en_heropent_script(tmp_path, monkeypa
     )
     managed_form = form | {"managed": True}
     preview = drainage_design.dispatch(application, "preview", managed_form)
-    assert "pixi run --locked afvoeranalyses" in preview["commands"]
-    assert "Join-Path $PSScriptRoot" in preview["script"]
+    assert "pixi run --locked afvoerkaart" in preview["commands"]
+    assert "stationaire_afvoer" in preview["script"]
     script = tmp_path / "analyse.ps1"
     dialogs.save.return_value = script
     exported = drainage_design.dispatch(application, "export-run", form)
@@ -354,8 +356,9 @@ def test_opgeslagen_batch_start_pixi_en_controleert_uitvoer(tmp_path):
     drainage_design.dispatch(
         application, "save", {"when": "analyse", "production": {}, "run": run}
     )
-    output = basis / "afvoerkaart" / "zomer"
-    output.mkdir(parents=True)
+    output = basis / "stationaire_afvoer" / "zomer.gpkg"
+    output.parent.mkdir()
+    output.write_bytes(b"bestaande uitvoer")
     result = subprocess.run(
         ["cmd.exe", "/d", "/c", r".\kaart.bat"],
         cwd=folder,
@@ -366,7 +369,8 @@ def test_opgeslagen_batch_start_pixi_en_controleert_uitvoer(tmp_path):
     )
     assert result.returncode != 0
     assert b"Uitvoer bestaat al" in result.stderr, result.stderr
-    assert not (output.parent / ".runmaker-afvoerkaart.lock").exists()
+    assert output.read_bytes() == b"bestaande uitvoer"
+    assert set(output.parent.iterdir()) == {output}
 
 
 def test_afgebroken_analyse_geeft_het_processlot_vrij(tmp_path):
@@ -759,7 +763,7 @@ def test_runmaker_geeft_een_beheerbestand_aan_beide_analyses(tmp_path):
         browser, "preview", {"run": run, "production": {}, "when": "analyse"}
     )["steps"]
     commands = [line for line in preview.splitlines() if line.startswith("pixi run")]
-    assert len(commands) == 3
+    assert len(commands) == 2
     assert (
         "bovenstrooms" in commands[0]
         and "--inlaten" in commands[0]
@@ -770,11 +774,7 @@ def test_runmaker_geeft_een_beheerbestand_aan_beide_analyses(tmp_path):
         and "--waterverdeling" in commands[1]
         and "%WATERVERDELING%" in commands[1]
     )
-    assert (
-        "afvoerkaart-leveren" in commands[2]
-        and "--invoer" in commands[2]
-        and "%WATERVERDELING%" in commands[2]
-    )
+    assert "--qgis-project" not in commands[1]
 
 
 def test_puntregels_per_scenario_na_opslaan_en_openen(tmp_path):
@@ -1380,8 +1380,7 @@ def test_start_bewaart_het_formulier_en_beschermt_een_voltooide_basis(
     browser = app.RunApplication(tmp_path, Mock())
     basis_root = store.processed_data_dir / "afwateringseenheden" / "waterschap_38"
 
-    def commands(_app, values, *, outputs, reuse_scenarios):
-        assert reuse_scenarios is True
+    def commands(_app, values, *, outputs):
         basis = values["run"].get("basis")
         outputs.basis_directory = (
             Path(basis) if basis else (basis_root / values["production"]["run_id"])
@@ -1561,17 +1560,17 @@ def test_gewoon_begin_vraagt_expliciete_externe_aanvoer(tmp_path):
 @pytest.mark.parametrize(
     ("upstream", "inlets", "has_points", "references", "own_points", "analysis_count"),
     [
-        (False, "allebei", True, True, False, 2),
+        (False, "allebei", True, True, False, 0),
         (True, "allebei", True, True, False, 2),
-        (True, "dicht", True, True, False, 2),
+        (True, "dicht", True, True, False, 1),
         (True, "open", True, False, False, 1),
         (True, "allebei", False, True, False, 1),
         (False, "allebei", True, False, False, 0),
-        (True, "dicht", True, True, True, 3),
+        (True, "dicht", True, True, True, 1),
         (True, "open", True, False, True, 1),
     ],
 )
-def test_runmaker_gebruikt_geplande_scenarios_en_referenties(
+def test_runmaker_gebruikt_alleen_geplande_scenarios_en_analyses(
     tmp_path,
     request,
     upstream,
@@ -1581,8 +1580,6 @@ def test_runmaker_gebruikt_geplande_scenarios_en_referenties(
     own_points,
     analysis_count,
 ):
-    from pathlib import Path
-
     import geopandas as gpd
     from shapely.geometry import Point
     from runscript_tool_tests.script import read_commands
@@ -1648,64 +1645,33 @@ def test_runmaker_gebruikt_geplande_scenarios_en_referenties(
     analyses = [row for row in rows if "bovenstrooms" in row]
     assert len(analyses) == analysis_count
     cards = [row for row in rows if "afvoerkaart" in row]
-    names = [value(row, "--scenario") for row in cards]
-    assert names == ["winter-2", "zomer", "zomer_droog"]
-    assert [value(card, "--kies-scenario") for card in cards] == [
-        "winter",
-        "zomer",
-        "zomer_droog",
+    names = [value(card, "--kies-scenario") for card in cards]
+    assert names == ["winter", "zomer", "zomer_droog"]
+    assert [value(row, "--uitvoer") for row in cards] == [
+        str(basis / "stationaire_afvoer" / f"{name}.gpkg") for name in names
     ]
-    assert all("--qgis-project" not in row for row in cards)
-    delivery = rows[-1]
-    command_index = delivery.index("afvoerkaart-leveren") + 1
-    assert delivery[command_index : command_index + 4] == [
-        str(root / "test-scenarios-2.qgz"),
-        *(str(root / name / "afvoerkaart.gpkg") for name in names),
-    ]
-    assert value(delivery, "--invoer") == str(source)
-    assert value(delivery, "--zip") == str(root / "test-scenarios-2.zip")
-    assert ("--afstroomgebieden-dicht" in delivery) == (
-        own_points and inlets == "dicht"
+    assert all(
+        "--qgis-project" not in row and "--scenariomap" not in row for row in cards
     )
-    assert ("--afstroomgebieden-open" in delivery) == (own_points and inlets == "open")
+    assert all(("--waterverdeling" in row) == has_points for row in cards)
+    assert all("afvoerkaart-leveren" not in row for row in rows)
     if own_points:
         (point_run,) = [
             row for row in analyses if value(row, "--waterdoelen") == str(goals)
         ]
         assert value(point_run, "--puntenlaag") == "eigen_punten"
-        assert value(delivery, f"--afstroomgebieden-{inlets}") == value(
-            point_run, "--uitvoer"
-        )
         assert all(
             "--puntenlaag" not in row
             for row in analyses
             if value(row, "--waterdoelen") == "alle-stuwen"
         )
-    if has_points and references:
-        opened = value(delivery, "--inlaten-open")
-        closed = value(delivery, "--inlaten-dicht")
-        assert opened != closed
-        assert any(
-            "--zonder-inlaten" in row and value(row, "--uitvoer") == opened
-            for row in analyses
-        )
-        assert any(
-            value(row, "--inlaten") == str(source)
-            and value(row, "--classificatielaag") == "inlaten_doorlaten"
-            and value(row, "--uitvoer") == closed
-            for row in analyses
-            if "--inlaten" in row
-        )
-        assert ("afstroomgebieden" in Path(opened).parent.name) == (
-            upstream and inlets == "allebei" and not own_points
-        )
-        assert ("afstroomgebieden" in Path(closed).parent.name) == (
-            upstream and inlets in {"dicht", "allebei"} and not own_points
-        )
-    else:
-        assert "--inlaten-open" not in delivery
-        assert "--inlaten-dicht" not in delivery
-        assert all("--zonder-inlaten" in row for row in analyses)
+    for row in analyses:
+        assert not any("referentie" in argument for argument in row)
+        if "--inlaten" in row:
+            assert value(row, "--inlaten") == str(source)
+            assert value(row, "--classificatielaag") == "inlaten_doorlaten"
+        else:
+            assert "--zonder-inlaten" in row
 
 
 @pytest.mark.parametrize("recreate", [False, True])

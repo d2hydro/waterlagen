@@ -55,8 +55,10 @@ stationaire afvoer. Vispassages krijgen geen aparte instellingen in
 **Waterverdeling**. Neemt de gebruiker een vispassage daar expliciet als
 punt op, dan gelden voor dat punt de gewone scenarioregels.
 
-Vervolgberekeningen moeten zonder de oorspronkelijke bronbestanden, `run.json`,
-overige GeoPackages van de basisrun en tegelrasters hetzelfde resultaat geven.
+Vervolgberekeningen geven zonder de oorspronkelijke bronbestanden, `run.json`,
+overige GeoPackages van de basisrun en tegelrasters hetzelfde resultaat.
+Stationaire afvoer levert per gekozen scenario één
+`stationaire_afvoer/<scenario>.gpkg` met debieten en controles.
 
 ## Waar het afwateringsgebied eindigt
 

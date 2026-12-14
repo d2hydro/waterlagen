@@ -344,9 +344,7 @@ class RunApplication:
 
             with self._upstream_lock:
                 if self.discharge_workspace is None:
-                    self.discharge_workspace = DischargeWorkspace(
-                        self.project, self.dialogs
-                    )
+                    self.discharge_workspace = DischargeWorkspace(self.dialogs)
                 workspace = self.discharge_workspace
             return workspace.dispatch(action.removeprefix("discharge-"), values)
         if action.startswith("upstream-"):
