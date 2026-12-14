@@ -49,7 +49,11 @@ def main() -> None:
     assert [key for key, label in application.bootstrap()["layers"]] == expected
     real_run = subprocess.run
     for layer in expected:
-        extras = (OptionValue("dem", "ahn-version", "5"),) if layer == "dem" else ()
+        extras = (
+            (OptionValue(layer, "ahn-version", "5"),)
+            if layer in {"dem", "afwateringseenheden"}
+            else ()
+        )
         options = waterlagen.RunSettings(
             (layer,),
             ("--bounds", "1.0", "2.0", "3.0", "4.0"),
@@ -87,6 +91,8 @@ def main() -> None:
         )
         assert checked.returncode == 0, checked.stdout + checked.stderr
         assert "--run-id" in checked.stdout and "--datastore" in checked.stdout
+        if extras:
+            assert "--ahn-version" in checked.stdout
         if sys.platform == "win32":
             saved_help = project / "help.bat"
             saved_help.write_text(

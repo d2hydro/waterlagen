@@ -1,5 +1,7 @@
+import json
 import shutil
 from concurrent.futures import ProcessPoolExecutor
+from dataclasses import replace
 from functools import partial
 from multiprocessing import get_context
 from pathlib import Path
@@ -21,9 +23,14 @@ from productiereferenties import (
 
 from waterlagen import datastore as default_datastore
 from waterlagen._geopandas import read_file
+from waterlagen._production import _file_identity
+from waterlagen.ahn import dekking
+from waterlagen.ahn import productie as ahn_productie
+from waterlagen.ahn.gti import gti_path, verify_snapshot
 from waterlagen.areas import area_from_bounds
-from wswo_lagen.autos.productie import main as produce_autos
 from waterlagen.datastore import DataStore
+from waterlagen.raster.vrt import create_vrt_file
+from wswo_lagen.autos.productie import main as produce_autos
 from wswo_lagen.dem.workflow import main as produce_dem
 from wswo_lagen.functioneel_landgebruik import parallel as landuse_parallel
 from wswo_lagen.functioneel_landgebruik import productie as landuse
@@ -147,6 +154,7 @@ def test_afwateringseenheden(reference_dirs, tmp_path, monkeypatch):
     source, expected = reference_dirs
     area = area_from_bounds(DRAINAGE_AREA)
     products = []
+    run_options = dict(area=area, workers=1, run_id="referentie", offline=True)
     monkeypatch.setattr(drainage, "DEFAULT_TILE_SIZE_M", 200)
     for buffer in (40, 60):
         monkeypatch.setattr(drainage, "_DEFAULT_TILE_BUFFER_M", buffer)
@@ -156,9 +164,37 @@ def test_afwateringseenheden(reference_dirs, tmp_path, monkeypatch):
             archive.parent.mkdir(parents=True)
             shutil.copyfile(source / "bgt" / "regio-kunstwerkdeel.zip", archive)
             _save_manifest(archive, "bgt_kunstwerkdeel_archive", DRAINAGE_COVERAGE)
-        result = drainage.main(
-            store, area=area, workers=1, run_id="referentie", offline=True
-        )
+        result = drainage.main(store, **run_options, ahn_version=4)
+        metadata_path = result.parent / "run.json"
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        assert metadata["parameters"]["ahn_version"] == 4
+        publications = metadata["source_provenance"]["ahn"]["publications"]
+        assert [publication["generation"] for publication in publications] == [4]
+        assert publications[0]["sheets"][0]["name"] == "M_19BZ1"
+        if buffer == 40:
+            metadata["parameters"].pop("ahn_version")
+            metadata_path.write_text(json.dumps(metadata), encoding="utf-8")
+            with pytest.raises(ValueError, match="andere instellingen"):
+                drainage.main(store, **run_options, resume=True, ahn_version="latest")
+            assert drainage.main(store, **run_options, resume=True) == result
+            resumed = json.loads(metadata_path.read_text(encoding="utf-8"))
+            assert resumed["parameters"]["ahn_version"] == 4
+            assert resumed["source_provenance"]["ahn"]["publications"] == publications
+
+            # Reopen the older layout with a VRT and no AHN provenance manifest.
+            legacy = result.parent / "berekening" / "ahn" / "ahn.vrt"
+            create_vrt_file(legacy, files=[store.ahn_tiles(4) / "M_19BZ1.tif"])
+            legacy_bytes = legacy.read_bytes()
+            index = gti_path(legacy)
+            index.unlink()
+            index.with_name(index.name + ".inputs.json").unlink()
+            resumed["inputs"]["ahn"] = _file_identity(legacy)
+            resumed["parameters"].pop("ahn_version")
+            resumed["source_provenance"].pop("ahn")
+            metadata_path.write_text(json.dumps(resumed), encoding="utf-8")
+            assert drainage.main(store, **run_options, resume=True) == result
+            assert verify_snapshot(index) == legacy
+            assert legacy.read_bytes() == legacy_bytes
         products.append(result.parent)
 
     run, wider_run = products
@@ -169,3 +205,45 @@ def test_standaardmaten_productie():
     assert landuse.TEGELGROOTTE_M == 5000
     assert drainage.DEFAULT_TILE_SIZE_M == 10000
     assert drainage._DEFAULT_TILE_BUFFER_M == 2000
+
+
+@pytest.mark.parametrize("version", [None, 6])
+def test_drainage_rejects_unpublished_sheet_only_in_two_kilometer_buffer(
+    reference_dirs, tmp_path, monkeypatch, version
+):
+    source, _ = reference_dirs
+    store = _store(source, tmp_path / "out")
+    area = area_from_bounds(DRAINAGE_AREA)
+    north = "111000_515000"
+    south = "111000_514000"
+
+    def only_north(cache, product, **options):
+        publication = dekking.publication(cache, product)
+        name = publication.by_location[north]
+        return replace(
+            publication,
+            urls={name: publication.urls[name]},
+            locations={name: north},
+        )
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("De download of berekening is begonnen vóór de dekkingscontrole.")
+
+    monkeypatch.setattr(drainage, "DEFAULT_TILE_SIZE_M", 200)
+    monkeypatch.setattr(
+        drainage, "prepare_bgt_signal_source", lambda *_args, **_kw: source / "bgt"
+    )
+    monkeypatch.setattr(dekking, "available_publication", only_north)
+    monkeypatch.setattr(ahn_productie, "_prepare_published_sheets", unexpected)
+    monkeypatch.setattr(drainage, "calculate_afwateringseenheden_tiles", unexpected)
+    with pytest.raises(ValueError, match=south) as error:
+        drainage.main(
+            store, area=area, run_id="ontbrekend", offline=True, ahn_version=version
+        )
+    assert ("--ahn-version latest" in str(error.value)) is (version == 6)
+    run = store.processed_data_dir / "afwateringseenheden" / area.value / "ontbrekend"
+    metadata = json.loads((run / "run.json").read_text(encoding="utf-8"))
+    assert metadata["parameters"]["tile_buffer_m"] == 2000
+    assert metadata["parameters"]["ahn_version"] == (version or "latest")
+    assert "ahn" not in metadata.get("source_provenance", {})
+    assert not (run / "afwateringseenheden.gpkg").exists()

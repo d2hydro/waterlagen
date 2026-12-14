@@ -97,6 +97,10 @@ def _landsgrens_geometry(path: Path, version: str, crs: str) -> BaseGeometry:
     return geometry
 
 
+def _land_area(path: Path, crs: str) -> BaseGeometry:
+    return _landsgrens_geometry(path.resolve(), _landsgrens_version(path), crs)
+
+
 def _coverage_mask(
     source: rasterio.io.DatasetReader,
     grid: RasterGrid,
@@ -147,11 +151,7 @@ def _coverage_mask(
     ).astype(bool)
     if landsgrens_path is None:
         return coverage
-    landsgrens = _landsgrens_geometry(
-        Path(landsgrens_path).resolve(),
-        _landsgrens_version(landsgrens_path),
-        str(grid.crs),
-    ).intersection(target)
+    landsgrens = _land_area(Path(landsgrens_path), str(grid.crs)).intersection(target)
     # A boundary-only intersection must not rasterize a line as covered cells.
     if landsgrens.area == 0:
         return np.zeros_like(coverage)

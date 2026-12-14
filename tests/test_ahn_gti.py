@@ -12,7 +12,7 @@ from rasterio.transform import from_origin
 from shapely import box
 
 from afwateringseenheden._coverage import _coverage_mask
-from waterlagen._production import _file_identity
+from waterlagen._production import ProductionRun, _file_identity
 from waterlagen._sources import SourcePreparation
 from waterlagen.ahn import productie
 from waterlagen.ahn.gti import LAYER, gti_path, verify_snapshot
@@ -144,6 +144,47 @@ def test_legacy_pdok_gti_distinguishes_sheet_gap_from_nodata(tmp_path):
         assert _coverage_mask(current, grid).tolist() == [
             [True, True, False, False, True, True]
         ]
+
+
+def test_required_coverage_checks_the_realized_footprint_before_pinning(
+    tmp_path, monkeypatch
+):
+    store = DataStore(_env_file=(), data_dir=tmp_path)
+    declared = box(100000, 429999, 100004, 430000)
+    tile_name = "M_01AA1"
+    tiledir = store.ahn_tiles(4)
+    tiledir.mkdir(parents=True, exist_ok=True)
+    _tile(
+        tiledir / f"{tile_name}.tif",
+        100000,
+        [500, -32768, 500, 500],
+        height=2,
+    )
+    index = gpd.GeoDataFrame(index=[tile_name], geometry=[declared], crs=7415)
+    monkeypatch.setattr(productie, "_pdok_tiles", lambda *args: index)
+    run = ProductionRun(tmp_path, {})
+    target = tmp_path / "ahn.gti.gpkg"
+    preparation = SourcePreparation(offline=True)
+    with pytest.raises(ValueError, match=r"AHN4 mist benodigde bladen.*latest"):
+        productie.prepare_ahn(
+            store, declared, target, preparation, run=run, required_coverage=declared
+        )
+    assert not target.exists()
+    assert "ahn" not in run.metadata.get("source_provenance", {})
+
+    land = box(100000, 429999, 100002, 430000)
+    assert (
+        productie.prepare_ahn(
+            store, declared, target, preparation, run=run, required_coverage=land
+        )
+        == target
+    )
+    with rasterio.open(target) as terrain:
+        assert terrain.read(1)[0].tolist() == [500, -32768, 500, 500]
+    with pytest.raises(ValueError, match=r"AHN4 mist benodigde bladen.*latest"):
+        productie.prepare_ahn(
+            store, declared, target, preparation, run=run, required_coverage=declared
+        )
 
 
 def test_legacy_masks_and_older_generation_fallback_stop_migration(tmp_path):

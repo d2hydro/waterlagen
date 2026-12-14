@@ -553,7 +553,15 @@ for (const [index, [key, name]] of layers.entries()) {
       for (const value of option.choices) {
         const choice = document.createElement("option");
         choice.value = value;
-        choice.textContent = option.flag === "ahn-version" ? (value ? "AHN" + value : "Nieuwste beschikbare AHN") : value;
+        if (option.flag === "ahn-version") {
+          if (!value && key === "afwateringseenheden") {
+            choice.textContent = "Standaard (nieuwste bij nieuwe run)";
+          } else {
+            choice.textContent = !value || value === "latest" ? "Nieuwste beschikbare AHN" : "AHN" + value;
+          }
+        } else {
+          choice.textContent = value;
+        }
         input.append(choice);
       }
     } else if (classificationFlags.slice(1).includes(option.flag)) {
@@ -588,7 +596,7 @@ for (const [index, [key, name]] of layers.entries()) {
     }
     fields.append(label);
     addOptionActions(label, input, option, key);
-    if (option.flag === "ahn-version") {
+    if (key === "dem" && option.flag === "ahn-version") {
       const custom = document.createElement("option");
       custom.value = "vrt";
       custom.textContent = "Eigen DTM (.vrt)";

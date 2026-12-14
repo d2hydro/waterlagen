@@ -21,6 +21,8 @@ from rasterio.enums import MaskFlags
 from rasterio.features import rasterize
 from osgeo import gdal
 from rasterio.windows import Window, from_bounds
+from shapely import union_all
+from shapely.geometry import box
 from shapely.geometry.base import BaseGeometry
 
 from waterlagen._crs import same_crs
@@ -163,10 +165,13 @@ def _prepare_version(
     *,
     pdok: bool = True,
     fixed_coverage: dekking.SheetCoverage | None = None,
+    required_coverage: BaseGeometry | None = None,
 ) -> AHNPublicationSelection:
     """Prepare a fixed generation using its native TOP or kilometer sheets."""
     if pdok and version == 4:
-        return _prepare_pdok_sheets(store, geometry, preparation)
+        return _prepare_pdok_sheets(store, geometry, preparation, required_coverage)
+    if required_coverage is not None:
+        geometry = required_coverage
     product = dekking.FIXED[version]
     coverage = fixed_coverage or dekking.coverage(
         store.ahn_cache(),
@@ -175,6 +180,21 @@ def _prepare_version(
         offline=preparation.offline,
         force=preparation.refresh,
     )
+    if required_coverage is not None:
+        if coverage.missing:
+            raise dekking.missing_sheets_error(coverage.missing.values(), version)
+        footprint = union_all(
+            [
+                dekking.tile_geometry(product, location)
+                for location in coverage.available
+            ]
+        )
+        dekking.require_full_coverage(
+            dekking.as_rd(required_coverage, settings.crs),
+            "EPSG:28992",
+            footprint,
+            version,
+        )
     return _prepare_published_sheets(
         store, preparation, version, coverage.publication, coverage.available
     )
@@ -203,9 +223,16 @@ def _prepare_published_sheets(
 
 
 def _prepare_pdok_sheets(
-    store: DataStore, geometry: BaseGeometry, preparation: SourcePreparation
+    store: DataStore,
+    geometry: BaseGeometry,
+    preparation: SourcePreparation,
+    required_coverage: BaseGeometry | None,
 ) -> AHNPublicationSelection:
     tiles = _pdok_tiles(geometry, preparation, store.ahn_cache())
+    if required_coverage is not None:
+        dekking.require_full_coverage(
+            required_coverage, settings.crs, tiles.geometry.union_all(), 4
+        )
     paths = _prepare_tiles(store, preparation, 4, tiles)
     urls = tiles["url"] if "url" in tiles else [None] * len(tiles)
     sheets = [
@@ -494,6 +521,7 @@ def prepare_ahn_selection(
     versions: tuple[AHNVersion, ...] = (4,),
     pdok_ahn4: bool = True,
     fixed_coverage: dekking.SheetCoverage | None = None,
+    required_coverage: BaseGeometry | None = None,
 ) -> AHNSelection:
     """Prepare the original terrain sheets and return their realized selection.
 
@@ -501,13 +529,28 @@ def prepare_ahn_selection(
     A fixed DEM generation uses the native TOP or kilometer product, with any
     previously checked coverage passed in by the DEM workflow. The standard
     AHN4 drainage selection uses the PDOK index.
+
+    With ``required_coverage``, select only the area requiring full coverage,
+    except that the AHN4 PDOK route keeps selecting across ``geometry``.
     """
     versions = tuple(sorted(set(versions), reverse=True))
     if not versions:
         raise ValueError("Kies ten minste één AHN-versie.")
     if len(versions) > 1:
-        rd = dekking.as_rd(geometry, settings.crs)
+        rd = dekking.as_rd(
+            required_coverage if required_coverage is not None else geometry,
+            settings.crs,
+        )
         chosen = _select_latest(store.ahn_cache(), rd, preparation, versions)
+        if required_coverage is not None:
+            footprint = union_all(
+                [
+                    box(*dekking.kilometer_bounds(location))
+                    for _, _, locations in chosen
+                    for location in locations
+                ]
+            )
+            dekking.require_full_coverage(rd, "EPSG:28992", footprint, None)
         selection = AHNSelection(
             publications=[
                 _prepare_published_sheets(
@@ -526,6 +569,7 @@ def prepare_ahn_selection(
                     versions[0],
                     pdok=pdok_ahn4,
                     fixed_coverage=fixed_coverage,
+                    required_coverage=required_coverage,
                 )
             ]
         )
@@ -549,6 +593,18 @@ def _legacy_vrt_identity(
     return metadata.get("inputs", {}).get("ahn")
 
 
+def _check_saved_coverage(
+    index: Path, area: BaseGeometry, version: AHNVersion | None
+) -> None:
+    """Check realized tile footprints from the saved GTI, without pixel reads."""
+    sheets = read_file(index, layer=LAYER, columns=[])
+    if not same_crs(sheets.crs, settings.crs):
+        sheets = sheets.to_crs(settings.crs)
+    dekking.require_full_coverage(
+        area, settings.crs, sheets.geometry.union_all(), version
+    )
+
+
 def prepare_ahn(
     store: DataStore,
     geometry: BaseGeometry,
@@ -559,13 +615,16 @@ def prepare_ahn(
     include_version_raster: bool = False,
     fixed_coverage: dekking.SheetCoverage | None = None,
     run: ProductionRun | None = None,
+    required_coverage: BaseGeometry | None = None,
 ) -> Path:
     """Prepare a pinned AHN terrain GTI, migrating a saved VRT at first use.
 
     ``target_vrt`` retains the historical path argument. The returned path
-    names the GTI used for terrain reads.
+    names the GTI used for terrain reads. Use ``required_coverage`` to check
+    the published sheet coverage of a new selection.
     """
     pdok = not include_version_raster and set(versions) == {4}
+    fixed_version = versions[0] if len(versions) == 1 else None
     target = gti_path(target_vrt)
     recorded = run.metadata.get("source_provenance", {}).get("ahn") if run else None
     selection = AHNSelection.model_validate(recorded) if recorded is not None else None
@@ -589,14 +648,16 @@ def prepare_ahn(
                 raise ValueError(
                     f"Onvolledige AHN-bronregistratie voor {target}. Kies een nieuwe --run-id."
                 )
+        if required_coverage is not None:
+            _check_saved_coverage(target, required_coverage, fixed_version)
         write_elevation_qml(target)
         return target
     if target_vrt != target and target_vrt.is_file():
-        return migrate_vrt(
+        migrated = migrate_vrt(
             target_vrt,
             target,
             selection=selection,
-            generation=versions[0] if len(versions) == 1 else None,
+            generation=fixed_version,
             version_lut=_version_lut,
             legacy_identity=(
                 _legacy_vrt_identity(target_vrt, run.path, run.metadata)
@@ -604,6 +665,9 @@ def prepare_ahn(
                 else None
             ),
         )
+        if required_coverage is not None:
+            _check_saved_coverage(migrated, required_coverage, fixed_version)
+        return migrated
     if previous is not None:
         check_snapshot_sources(previous["sources"])
     if older_selection:
@@ -620,6 +684,7 @@ def prepare_ahn(
             versions=versions,
             pdok_ahn4=pdok,
             fixed_coverage=fixed_coverage,
+            required_coverage=required_coverage,
         )
     selected = {
         sheet.path: (group.generation, sheet)
@@ -630,7 +695,7 @@ def prepare_ahn(
         raise ValueError("Geen gepubliceerde AHN-tegels in het benodigde rekengebied")
     sources = {path: generation for path, (generation, _) in selected.items()}
     originals = selection.source_identities()
-    if run is not None and recorded is None:
+    if run is not None and recorded is None and required_coverage is None:
         check_snapshot_sources(originals)
         run.record_source("ahn", selection.model_dump(mode="json"))
     check_snapshot_sources(originals)
@@ -672,6 +737,16 @@ def prepare_ahn(
     if mask_band:
         validate_masked_footprints(sheets)
     crs = sheets[0].grid.crs if pdok else settings.crs
+    if required_coverage is not None:
+        footprint = union_all([box(*sheet.grid.bounds) for sheet in sheets])
+        if not same_crs(crs, settings.crs):
+            footprint = gpd.GeoSeries([footprint], crs=crs).to_crs(settings.crs).iloc[0]
+        dekking.require_full_coverage(
+            required_coverage, settings.crs, footprint, fixed_version
+        )
+        if run is not None and recorded is None:
+            check_snapshot_sources(originals)
+            run.record_source("ahn", selection.model_dump(mode="json"))
     if not pdok:
         band = replace(band, unit="m")
     target.parent.mkdir(parents=True, exist_ok=True)

@@ -12,6 +12,7 @@ from rasterio.transform import from_origin
 from rasterio.warp import transform_bounds
 from shapely.geometry import box
 
+from waterlagen.ahn.gti import IndexSheet, mosaic_grid, write_index
 from waterlagen.raster.grid import RasterGrid
 
 CRS = "EPSG:28992"
@@ -191,19 +192,31 @@ def test_coverage_reads_metadata_only_even_for_all_nodata(
     assert np.array_equal(coverage, expected)
 
 
+@pytest.mark.parametrize("driver", ["VRT", "GTI"])
 def test_nodata_at_source_edges_is_filled_but_gaps_between_extents_are_not(
-    tmp_path,
+    tmp_path, driver
 ) -> None:
     from afwateringseenheden.raster import _resample_dem
 
     paths = [_source(tmp_path / f"{i}.tif", x=x) for i, x in enumerate([0, 12])]
-    vrt = _vrt(tmp_path / "test.vrt", paths)
+    if driver == "GTI":
+        mosaic = tmp_path / "test.gti.gpkg"
+        sheets = [
+            IndexSheet.from_file(path, path.stem, path.stem, 4, opaque=False)
+            for path in paths
+        ]
+        write_index(mosaic, sheets, mosaic_grid(sheets, CRS), sheets[0].band)
+    else:
+        mosaic = _vrt(tmp_path / "test.vrt", paths)
     grid = RasterGrid.from_bounds((-2, -2, 22, 10), resolution=2, crs=CRS)
-    with rasterio.open(vrt) as source:
+    with rasterio.open(mosaic) as source:
+        assert source.driver == driver
         coverage = _coverage_mask(source, grid)
         data = _resample_dem(source, grid, coverage)
     assert np.isfinite(data[coverage]).all()
     assert np.isnan(data[~coverage]).all()
+    gap = data[1:5, 5:7]
+    assert gap.size == 8 and np.isnan(gap).all()
 
 
 def test_resampling_clears_values_on_excluded_source_boundary(tmp_path) -> None:

@@ -106,6 +106,8 @@ def check_production(work: Path) -> Path:
         "1",
         "--run-id",
         "referentie",
+        "--ahn-version",
+        "4",
         "--offline",
     ]
     entry = distribution("afwateringseenheden").entry_points["afwateringseenheden"]
@@ -120,7 +122,12 @@ def check_production(work: Path) -> Path:
         patch.dict(os.environ),
     ):
         result = productie.main(
-            store, area=area, workers=1, run_id="referentie", offline=True
+            store,
+            area=area,
+            workers=1,
+            run_id="referentie",
+            offline=True,
+            ahn_version=4,
         )
         # Gebruik dezelfde console-ingang als de wheel, met uitsluitend de testmaten.
         entry.load()()
@@ -142,6 +149,7 @@ def check_production(work: Path) -> Path:
             store.ahn_tiles(4) / "M_19BZ1.tif",
         )
         manifest = json.loads((run / "run.json").read_text(encoding="utf-8"))
+        assert manifest["parameters"]["ahn_version"] == 4
         assert manifest["packages"] == {
             role: {"name": name, "version": distribution(name).version}
             for role, name in (
