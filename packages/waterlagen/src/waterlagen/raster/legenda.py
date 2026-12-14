@@ -1,8 +1,10 @@
 """Shared palette tables for categorical rasters."""
 
 from collections.abc import Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from uuid import uuid4
 from xml.etree import ElementTree as ET
 
@@ -10,7 +12,7 @@ from osgeo import gdal
 
 from waterlagen._filesystem import replace_file
 from waterlagen.logger import get_logger
-from waterlagen.raster.vrt import validate_raster_attribute_table
+from waterlagen.raster.vrt import create_cog_file, validate_raster_attribute_table
 
 logger = get_logger(__name__)
 
@@ -91,7 +93,14 @@ def write_rat_sidecar(
     sidecar = raster_path.with_name(f"{raster_path.name}.aux.xml")
     root = ET.Element("PAMDataset")
     if preserve_metadata and sidecar.is_file():
-        root = ET.parse(sidecar).getroot()
+        try:
+            previous = ET.parse(sidecar).getroot()
+            if previous.tag == "PAMDataset":
+                root = previous
+            else:
+                logger.warning("Ongeldige PAM vervangen: %s", sidecar)
+        except ET.ParseError:
+            logger.warning("Onleesbare PAM vervangen: %s", sidecar)
     band = root.find("./PAMRasterBand[@band='1']")
     if band is None:
         band = ET.SubElement(root, "PAMRasterBand", band="1")
@@ -101,11 +110,126 @@ def write_rat_sidecar(
     if table is None:
         raise ValueError("GDAL schreef geen rasterattribuuttabel")
     band.append(table)
-    temporary = sidecar.with_suffix(".tmp.xml")
+    content = ET.tostring(root, encoding="utf-8")
+    if sidecar.is_file() and sidecar.read_bytes() == content:
+        return sidecar
+    with NamedTemporaryFile(dir=sidecar.parent, delete=False) as file:
+        temporary = Path(file.name)
     try:
-        ET.ElementTree(root).write(temporary, encoding="utf-8", xml_declaration=False)
+        temporary.write_bytes(content)
         replace_file(temporary, sidecar)
     finally:
         temporary.unlink(missing_ok=True)
     logger.info("Rasterattribuuttabel geschreven: %s", sidecar)
     return sidecar
+
+
+def write_palette_qml(raster_path: Path, entries: Sequence[PaletteEntry]) -> Path:
+    """Write a QGIS palette from the exact-value definitions used in a RAT."""
+    root = ET.Element("qgis", version="3.30", styleCategories="Symbology")
+    pipe = ET.SubElement(root, "pipe")
+    renderer = ET.SubElement(
+        pipe, "rasterrenderer", type="paletted", band="1", opacity="1", alphaBand="-1"
+    )
+    palette = ET.SubElement(renderer, "colorPalette")
+    for entry in entries:
+        ET.SubElement(
+            palette,
+            "paletteEntry",
+            value=str(entry.value),
+            label=entry.label,
+            color=f"#{entry.red:02x}{entry.green:02x}{entry.blue:02x}",
+            alpha=str(entry.alpha),
+        )
+    ET.indent(root)
+    target = raster_path.with_suffix(".qml")
+    content = ET.tostring(root, encoding="utf-8", xml_declaration=True)
+    if target.is_file() and target.read_bytes() == content:
+        return target
+    with NamedTemporaryFile(dir=target.parent, delete=False) as file:
+        temporary = Path(file.name)
+    try:
+        temporary.write_bytes(content)
+        replace_file(temporary, target)
+    finally:
+        temporary.unlink(missing_ok=True)
+    logger.info("QGIS-legenda geschreven: %s", target)
+    return target
+
+
+def publish_cog_with_rat(
+    source: Path,
+    raster_path: Path,
+    rat: gdal.RasterAttributeTable,
+    *,
+    overwrite: bool = False,
+    overview_resampling: str = "nearest",
+    floating_point_predictor: bool = False,
+) -> Path:
+    """Publish a COG with the same RAT embedded and in the PAM sidecar.
+
+    Reuse a matching embedded RAT and restore a missing or stale PAM without
+    replacing the TIFF. For a table upgrade, the source can be the existing
+    COG. Stage and validate both representations before replacing either file.
+    """
+    if int(gdal.VersionInfo()) < 3120000:
+        raise RuntimeError("Embedded raster attribute tables require GDAL >= 3.12")
+    reuse = raster_path.is_file() and not overwrite
+    if reuse:
+        try:
+            validate_raster_attribute_table(raster_path, rat, embedded=True)
+        except ValueError:
+            reuse = False
+
+    final_sidecar = raster_path.with_name(f"{raster_path.name}.aux.xml")
+    backup_sidecar = final_sidecar.with_name(f"{final_sidecar.name}.previous")
+    if reuse:
+        write_rat_sidecar(raster_path, rat)
+        backup_sidecar.unlink(missing_ok=True)
+        logger.info(
+            "COG met ingebedde rasterattribuuttabel hergebruikt: %s", raster_path
+        )
+        return raster_path
+
+    staged = raster_path.with_name(f"{raster_path.stem}.publish.tif")
+    sidecar = staged.with_name(f"{staged.name}.aux.xml")
+    preserve_staged = False
+    try:
+        sidecar.unlink(missing_ok=True)
+        context = (
+            gdal.config_option("GDAL_PAM_ENABLED", "NO")
+            if source == raster_path
+            else nullcontext()
+        )
+        with context:
+            create_cog_file(
+                source,
+                staged,
+                overwrite=True,
+                overview_resampling=overview_resampling,
+                floating_point_predictor=floating_point_predictor,
+                raster_attribute_table=rat,
+            )
+        write_rat_sidecar(staged, rat)
+        validate_raster_attribute_table(staged, rat, embedded=True)
+        validate_raster_attribute_table(staged, rat)
+        # A stale PAM must not mask the new embedded table after replacement.
+        if final_sidecar.exists():
+            replace_file(final_sidecar, backup_sidecar)
+        try:
+            replace_file(staged, raster_path)
+            replace_file(sidecar, final_sidecar)
+        except OSError:
+            if staged.exists() and backup_sidecar.exists():
+                replace_file(backup_sidecar, final_sidecar)
+            raise
+        backup_sidecar.unlink(missing_ok=True)
+    except PermissionError:
+        preserve_staged = True
+        logger.error("Gevalideerde COG bewaard voor herstel: %s", staged)
+        raise
+    finally:
+        if not preserve_staged:
+            staged.unlink(missing_ok=True)
+            sidecar.unlink(missing_ok=True)
+    return raster_path

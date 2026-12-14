@@ -1,6 +1,5 @@
 import hashlib
 from dataclasses import replace
-from types import SimpleNamespace
 
 import pytest
 from shapely.geometry import box
@@ -9,6 +8,7 @@ from waterlagen import _production
 from waterlagen.datastore import DataStore
 from waterlagen.areas import ProductionArea
 from wswo_lagen.functioneel_landgebruik import FunctioneelLandgebruikSources
+from wswo_lagen.functioneel_landgebruik.paths import building_paths, source_path
 
 AREA = ProductionArea("nederland", box(0, 0, 10000, 5000), "EPSG:28992")
 
@@ -37,7 +37,9 @@ def _load_landgebruik_script():
 
 def test_csv_mismatch_explains_runfolder_and_recovery(tmp_path, monkeypatch):
     landgebruik = _load_landgebruik_script()
-    store = SimpleNamespace(processed_data_dir=tmp_path / "processed")
+    store = DataStore(
+        _env_file=(), data_dir=tmp_path, processed_data_dir=tmp_path / "processed"
+    )
     output = store.processed_data_dir / "functioneel_landgebruik" / "nederland" / "test"
     with _production.production_run(
         store.processed_data_dir,
@@ -45,6 +47,9 @@ def test_csv_mismatch_explains_runfolder_and_recovery(tmp_path, monkeypatch):
         "nederland",
         run_id="test",
         producer="wswo-lagen",
+        track_source_files=True,
+        software_store=store,
+        software_parameters={"local_bgt": False},
         parameters={
             "area": AREA.identity,
             "building_ids": True,
@@ -98,8 +103,8 @@ def test_landgebruik_script_builds_tiles_vrt_and_cog_in_order(
         processed_dir / "functioneel_landgebruik" / "nederland" / "test" / "tiles.gpkg"
     )
     tile_files = [
-        processed_dir / "functioneel_landgebruik" / "tiles" / "tile-a.tif",
-        processed_dir / "functioneel_landgebruik" / "tiles" / "tile-b.tif",
+        tiles_path.parent / "tiles" / "tile-a.tif",
+        tiles_path.parent / "tiles" / "tile-b.tif",
     ]
 
     def fake_build_tiles(**kwargs):
@@ -123,15 +128,25 @@ def test_landgebruik_script_builds_tiles_vrt_and_cog_in_order(
 
     def fake_build_landgebruik_tiles(**kwargs):
         events.append(("build_landgebruik_tiles", kwargs))
+        for tile in tile_files:
+            for path in (tile, source_path(tile), *building_paths(tile)):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.touch()
         return tile_files
 
     def fake_create_vrt_file(**kwargs):
         events.append(("create_vrt_file", kwargs))
         return kwargs["vrt_file"]
 
-    def fake_create_cog_file(**kwargs):
-        events.append(("create_cog_file", kwargs))
-        return kwargs["cog_file"]
+    def fake_create_landuse_source_cog(vrt_path, raster_path, *, overwrite):
+        events.append(
+            (
+                "create_landuse_source_cog",
+                {"vrt_path": vrt_path, "raster_path": raster_path},
+            )
+        )
+        raster_path.touch()
+        return raster_path
 
     def fake_create_landuse_cog(vrt_path, raster_path, style_path, *, overwrite):
         events.append(
@@ -145,6 +160,7 @@ def test_landgebruik_script_builds_tiles_vrt_and_cog_in_order(
                 },
             )
         )
+        raster_path.touch()
         return raster_path
 
     data_store = DataStore(
@@ -171,7 +187,9 @@ def test_landgebruik_script_builds_tiles_vrt_and_cog_in_order(
         fake_build_landgebruik_tiles,
     )
     monkeypatch.setattr(landgebruik, "create_vrt_file", fake_create_vrt_file)
-    monkeypatch.setattr(landgebruik, "create_cog_file", fake_create_cog_file)
+    monkeypatch.setattr(
+        landgebruik, "create_landuse_source_cog", fake_create_landuse_source_cog
+    )
     monkeypatch.setattr(landgebruik, "create_landuse_cog", fake_create_landuse_cog)
 
     default_bgt = data_store.bgt_dir / landgebruik.BGT_BESTAND
@@ -212,7 +230,7 @@ def test_landgebruik_script_builds_tiles_vrt_and_cog_in_order(
         "create_vrt_file",
         "create_landuse_cog",
         "create_vrt_file",
-        "create_cog_file",
+        "create_landuse_source_cog",
         "create_vrt_file",
     ]
     assert events[0][1] == {
@@ -243,7 +261,10 @@ def test_landgebruik_script_builds_tiles_vrt_and_cog_in_order(
         "vrt_file": data_dir / "functioneel_landgebruik_bronnen.vrt",
         "files": [path.parent / "bronnen" / path.name for path in tile_files],
     }
-    assert events[5][1]["cog_file"] == data_dir / "functioneel_landgebruik_bronnen.tif"
+    assert events[5][1] == {
+        "vrt_path": data_dir / "functioneel_landgebruik_bronnen.vrt",
+        "raster_path": data_dir / "functioneel_landgebruik_bronnen.tif",
+    }
     assert (data_dir / "functioneel_landgebruik_bronnen.json").is_file()
     assert result == cog_file
     assert cog_file.with_suffix(".qml").is_file()

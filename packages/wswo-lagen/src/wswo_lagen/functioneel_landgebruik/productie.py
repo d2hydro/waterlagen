@@ -38,6 +38,7 @@ from wswo_lagen.functioneel_landgebruik.landgebruikstabel import (
 )
 from wswo_lagen.functioneel_landgebruik.legenda import (
     create_landuse_cog,
+    create_landuse_source_cog,
     write_qgis_style,
 )
 from wswo_lagen.functioneel_landgebruik.paths import building_paths, source_path
@@ -49,7 +50,7 @@ from wswo_lagen.quality import save_quality_control
 from wswo_lagen.raster_quality import measure_raster_quality
 from waterlagen.logger import get_logger
 from waterlagen.raster.tiles import build_tiles, read_tiles
-from waterlagen.raster.vrt import create_cog_file, create_vrt_file
+from waterlagen.raster.vrt import create_vrt_file
 from waterlagen.settings import settings
 from waterlagen.software_provenance import SoftwareStep
 
@@ -376,9 +377,9 @@ def _produce(
             vrt_file=output / "functioneel_landgebruik_bronnen.vrt",
             files=[source_path(path) for path in result],
         )
-        sources_tif = create_cog_file(
-            vrt_file=sources_vrt,
-            cog_file=output / "functioneel_landgebruik_bronnen.tif",
+        sources_tif = create_landuse_source_cog(
+            vrt_path=sources_vrt,
+            raster_path=output / "functioneel_landgebruik_bronnen.tif",
             overwrite=overwrite,
         )
         (output / "functioneel_landgebruik_bronnen.json").write_text(

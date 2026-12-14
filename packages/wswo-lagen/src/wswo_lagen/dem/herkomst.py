@@ -9,8 +9,13 @@ import rasterio
 from waterlagen._filesystem import replace_file
 from waterlagen.ahn.productie import rasterize_ahn_generations
 from waterlagen.logger import get_logger
-from waterlagen.raster.legenda import PaletteEntry, build_palette_rat, write_rat_sidecar
-from waterlagen.raster.vrt import create_cog_file, create_vrt_file
+from waterlagen.raster.legenda import (
+    PaletteEntry,
+    build_palette_rat,
+    publish_cog_with_rat,
+    write_palette_qml,
+)
+from waterlagen.raster.vrt import create_vrt_file
 
 logger = get_logger(__name__)
 VERSION = "1"
@@ -53,30 +58,20 @@ def original_codes(
 
 
 def publish_provenance(output: Path, tiles: list[Path]) -> None:
-    """Publish the categorical mosaic and COG with both copies of the RAT."""
+    """Publish the categorical mosaic and style the resulting COG."""
     vrt = create_vrt_file(output / "dem_bron.publish.vrt", files=tiles)
-    cog = output / "dem_bron.publish.tif"
-    target_sidecar = output / "dem_bron.tif.aux.xml"
-    backup_sidecar = target_sidecar.with_suffix(".xml.previous")
-    rat = build_palette_rat(PALETTE)
-    create_cog_file(vrt, cog, overwrite=True, raster_attribute_table=rat)
+    style_provenance(vrt, output / "dem_bron.tif", overwrite=True)
+    replace_file(vrt, output / "dem_bron.vrt")
+
+
+def style_provenance(vrt: Path, cog: Path, *, overwrite: bool = False) -> None:
+    """Write or repair the origin legend with the stable HydroDEM codes."""
+    publish_cog_with_rat(vrt, cog, build_palette_rat(PALETTE), overwrite=overwrite)
     with rasterio.open(cog) as dataset:
         palette = dataset.colormap(1)
         if any(palette.get(code) != color for code, color in COLORMAP.items()):
             raise ValueError(f"Kleurentabel wijkt af: {cog}")
-    sidecar = write_rat_sidecar(cog, rat)
-    # Keep a stale PAM table from overriding the new TIFF's embedded table.
-    if target_sidecar.exists():
-        replace_file(target_sidecar, backup_sidecar)
-    try:
-        replace_file(cog, output / "dem_bron.tif")
-    except OSError:
-        if backup_sidecar.exists():
-            replace_file(backup_sidecar, target_sidecar)
-        raise
-    backup_sidecar.unlink(missing_ok=True)
-    replace_file(sidecar, target_sidecar)
-    replace_file(vrt, output / "dem_bron.vrt")
+    write_palette_qml(cog, PALETTE)
 
 
 def archive_legacy_products(output: Path) -> None:
@@ -88,6 +83,7 @@ def archive_legacy_products(output: Path) -> None:
             ".tif.aux.xml",
             ".tif.ovr",
             ".tif.msk",
+            ".qml",
             ".vrt",
             ".vrt.aux.xml",
         ):

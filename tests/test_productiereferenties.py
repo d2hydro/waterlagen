@@ -14,6 +14,10 @@ import rasterio
 import requests
 from afwateringseenheden import productie as drainage
 from afwateringseenheden.brand_sources import _save_manifest
+from osgeo import gdal
+from osgeo_utils.samples.validate_cloud_optimized_geotiff import (
+    validate as validate_cog,
+)
 from productiereferenties import (
     DRAINAGE_AREA,
     DRAINAGE_COVERAGE,
@@ -40,7 +44,7 @@ from waterlagen.ahn.gti import LAYER, gti_path, verify_snapshot
 from waterlagen.areas import area_from_bounds
 from waterlagen.cbs import buurtgegevens_2025_path
 from waterlagen.datastore import DataStore
-from waterlagen.raster.vrt import create_vrt_file
+from waterlagen.raster.vrt import create_vrt_file, validate_raster_attribute_table
 from waterlagen.source_provenance import (
     SourceFile,
     prepare_public_source_files,
@@ -85,6 +89,99 @@ def _store(source_data: Path, output: Path) -> DataStore:
     )
 
 
+def _read_published_rat(path: Path, tmp_path: Path):
+    with gdal.config_option("GDAL_PAM_ENABLED", "NO"), gdal.Open(str(path)) as dataset:
+        rat = dataset.GetRasterBand(1).GetDefaultRAT().Clone()
+    validate_raster_attribute_table(path, rat)
+    # Read the external table independently of the embedded one.
+    plain = tmp_path / f"pam-{path.name}"
+    with gdal.GetDriverByName("GTiff").Create(str(plain), 1, 1, 1):
+        pass
+    shutil.copyfile(
+        path.with_name(path.name + ".aux.xml"),
+        plain.with_name(plain.name + ".aux.xml"),
+    )
+    validate_raster_attribute_table(plain, rat)
+    assert validate_cog(str(path), check_tiled=True, full_check=True)[0] == []
+    with rasterio.open(path) as raster:
+        assert raster.overviews(1)
+    return rat
+
+
+def _assert_palette_qml(path: Path, rat):
+    palette = ElementTree.parse(path.with_suffix(".qml")).findall(".//paletteEntry")
+    assert len(palette) == rat.GetRowCount()
+    for row, item in enumerate(palette):
+        assert rat.GetValueAsInt(row, 0) == int(item.attrib["value"])
+        assert rat.GetValueAsString(row, 1) == item.attrib["label"]
+        assert tuple(rat.GetValueAsInt(row, col) for col in range(2, 6)) == (
+            *bytes.fromhex(item.attrib["color"][1:]),
+            int(item.attrib["alpha"]),
+        )
+
+
+def _assert_publication_legends(landuse_run: Path, dem_run: Path, tmp_path: Path):
+    sources_filename = "functioneel_landgebruik_bronnen"
+    sources = json.loads((landuse_run / (sources_filename + ".json")).read_bytes())
+    for path in (
+        landuse_run / "functioneel_landgebruik.tif",
+        landuse_run / (sources_filename + ".tif"),
+        dem_run / "dem_bron.tif",
+    ):
+        rat = _read_published_rat(path, tmp_path)
+        _assert_palette_qml(path, rat)
+        if path.stem == sources_filename:
+            assert [rat.GetNameOfCol(col) for col in (6, 7)] == [
+                "Source",
+                "DonorAllowed",
+            ]
+            assert rat.GetValueAsString(0, 1) == "Geen bron"
+            assert rat.GetValueAsString(0, 6) == ""
+            assert rat.GetValueAsInt(0, 7) == 0
+            assert rat.GetRowCount() == 13
+            for row in range(1, rat.GetRowCount()):
+                code = str(rat.GetValueAsInt(row, 0))
+                assert rat.GetValueAsString(row, 6) == sources[code]["source_layer"]
+                assert rat.GetValueAsInt(row, 7) == sources[code]["donor_allowed"]
+        if path.stem == "dem_bron":
+            assert [rat.GetValueAsInt(row, 0) for row in range(rat.GetRowCount())] == [
+                0,
+                4,
+                5,
+                6,
+                20,
+                30,
+                40,
+                50,
+            ]
+    heights = dem_run / "dem.tif"
+    decoded = dem_run / "dem_float.tif"
+    height_rat = _read_published_rat(heights, tmp_path)
+    _read_published_rat(decoded, tmp_path)
+    validate_raster_attribute_table(decoded, height_rat, embedded=True)
+    assert (
+        heights.with_suffix(".qml").read_bytes()
+        == decoded.with_suffix(".qml").read_bytes()
+    )
+    items = ElementTree.parse(heights.with_suffix(".qml")).findall(".//item")
+    stops = {
+        height_rat.GetValueAsDouble(row, 1): (
+            height_rat.GetValueAsString(row, 2),
+            tuple(height_rat.GetValueAsInt(row, col) for col in (4, 6, 8, 10)),
+        )
+        for row in range(height_rat.GetRowCount())
+    }
+    for item in items:
+        assert stops[float(item.attrib["value"])] == (
+            item.attrib["label"],
+            (*bytes.fromhex(item.attrib["color"][1:]), int(item.attrib["alpha"])),
+        )
+    with rasterio.open(heights) as stored, rasterio.open(decoded) as metres:
+        assert stored.units == metres.units == ("m",)
+        assert stored.crs.to_epsg() == metres.crs.to_epsg() == 7415
+        assert stored.overviews(1) == metres.overviews(1)
+
+
 def test_landgebruik_en_hydrodem(reference_dirs, tmp_path, monkeypatch):
     source, expected = reference_dirs
     area = area_from_bounds(WSWO_AREA)
@@ -109,6 +206,7 @@ def test_landgebruik_en_hydrodem(reference_dirs, tmp_path, monkeypatch):
         products.append((landuse_raster.parent, dem_raster.parent))
 
     (landuse_run, dem_run), (wider_landuse, wider_dem) = products
+    _assert_publication_legends(landuse_run, dem_run, tmp_path)
     for path in (landuse_run, wider_landuse, dem_run, wider_dem):
         quality = verify_quality_for_publication(path)
         main_raster = path / (
@@ -190,6 +288,31 @@ def test_landgebruik_en_hydrodem(reference_dirs, tmp_path, monkeypatch):
     assert_dem_run_rasters(dem_run, expected / "dem", wider_dem, WSWO_INTERIOR)
     heights = dem_run / "gebouwhoogten.gpkg"
     assert_layer(heights, expected / "dem" / heights.name, "gebouwen", ["gebouw_id"])
+
+    before_quality = verify_quality_for_publication(dem_run)
+    monkeypatch.setattr(landuse.settings, "elevation_style_min_m", -3.0)
+    monkeypatch.setattr(landuse.settings, "elevation_style_max_m", 45.0)
+    resumed = produce_dem(
+        area=area,
+        data_store=_store(source, tmp_path / "w200"),
+        landuse_run=landuse_run,
+        ahn_vrt=terrain,
+        workers=1,
+        building_workers=1,
+        run_id="referentie",
+        offline=True,
+        resume=True,
+    )
+    after_quality = verify_quality_for_publication(dem_run)
+    assert resumed == dem_run / "dem.tif"
+    assert before_quality.measurement == after_quality.measurement
+    assert before_quality.products != after_quality.products
+    resumed_metadata = json.loads((dem_run / "run.json").read_bytes())
+    assert resumed_metadata["source_files"] == dem_sources
+    assert (
+        resumed_metadata["software_provenance"]["dependencies"]
+        == dem_step["dependencies"]
+    )
 
 
 def test_inwoners_en_autos(reference_dirs, tmp_path, monkeypatch):

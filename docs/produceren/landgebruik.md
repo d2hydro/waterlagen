@@ -23,13 +23,13 @@ Ook voor een klein gebied kan Waterlagen landelijke bronbestanden nodig hebben.
 
 ## Resultaten
 
-Open `functioneel_landgebruik.tif` in QGIS. U vindt het raster in `data/processed_data/functioneel_landgebruik/<gebied>/<run-id>/`. Laad `functioneel_landgebruik.qml` als de legenda ontbreekt. Bewaar de `.tif`, `.tif.aux.xml` en `.qml` bij elkaar.
+Open `functioneel_landgebruik.tif` in QGIS. U vindt het raster in `data/processed_data/functioneel_landgebruik/<gebied>/<run-id>/`. Bewaar voor beide GeoTIFF's de gelijknamige `.qml` en `.tif.aux.xml`. De rasterattribuuttabel zit ook in elke GeoTIFF.
 
 <span id="gaten-aanvullen-en-bronnenraster"></span>
 
 ## NoData controleren
 
-- **Welke bron leverde deze cel?** Bekijk `functioneel_landgebruik_bronnen.tif` met de bijbehorende JSON-legenda.
+- **Welke bron leverde deze cel?** Bekijk `functioneel_landgebruik_bronnen.tif`. De tabel toont de bron (`Source`) en of de klasse als donor mag dienen (`DonorAllowed`). Een cel zonder landgebruiksklasse kan wel een bron hebben, bijvoorbeeld BAG (`10`). Code `0` betekent dat er geen bron is. De JSON met broncodes staat ook in de runmap.
 - **Waarom ontbreekt hier een klasse?** Open `nodata.gpkg` en lees `bron` en `reden`. De controle toont resterende gaten binnen het landgebied.
 - **Hoeveel cellen ontbreken?** Bekijk de [kwaliteitscontrole van het eindraster](kwaliteit.md#rasterdekking).
 - **Hoe is een klasse bepaald?** Zie [indeling, bronvolgorde en beperkingen](../bewerkte-lagen/functioneel-landgebruik.md).

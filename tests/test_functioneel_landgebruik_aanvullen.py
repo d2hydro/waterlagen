@@ -131,6 +131,11 @@ def read(path):
 
 
 def test_tiles_match_whole_extent_and_provenance(tmp_path, synthetic_sources):
+    from osgeo import gdal
+
+    from waterlagen.raster.vrt import create_vrt_file
+    from wswo_lagen.functioneel_landgebruik.legenda import create_landuse_source_cog
+
     whole = make_tile(tmp_path / "whole.tif", (0, 0, 8, 4))
     left = make_tile(tmp_path / "left.tif", (0, 0, 4, 4))
     right = make_tile(tmp_path / "right.tif", (4, 0, 8, 4))
@@ -143,6 +148,20 @@ def test_tiles_match_whole_extent_and_provenance(tmp_path, synthetic_sources):
     assert np.any((read(right) == 0) & (read(_source_path(right)) == 10))
     with rasterio.open(_source_path(right)) as src:
         assert json.loads(src.tags()["source_layers"])["10"] == "BAG:pand"
+    source_vrt = create_vrt_file(tmp_path / "sources.vrt", files=[_source_path(right)])
+    source_cog = create_landuse_source_cog(source_vrt, tmp_path / "sources.tif")
+    protected = (read(right) == 0) & (read(_source_path(right)) == 10)
+    with rasterio.open(source_cog) as published:
+        assert np.all(published.read(1, masked=True)[protected] == 10)
+        assert not published.read(1, masked=True).mask[protected].any()
+    with (
+        gdal.config_option("GDAL_PAM_ENABLED", "NO"),
+        gdal.Open(str(source_cog)) as published,
+    ):
+        rat = published.GetRasterBand(1).GetDefaultRAT()
+        assert rat.GetValueAsInt(10, 0) == 10
+        assert rat.GetValueAsString(10, 6) == "BAG:pand"
+        assert rat.GetValueAsInt(10, 7) == 0
     _validate_outputs(whole, 1)
     with pytest.raises(ValueError, match="overwrite=True"):
         _validate_outputs(whole, 2)
