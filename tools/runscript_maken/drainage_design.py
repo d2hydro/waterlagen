@@ -10,8 +10,8 @@ from math import isfinite
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-import pandas as pd
 import pyogrio
+from afwateringseenheden.area_sets import AREA_DIRECTORY
 from afwateringseenheden.discharge_supply import validate_discharge_raster
 from afwateringseenheden.extra_goals import (
     EXTRA_GOALS,
@@ -26,8 +26,6 @@ from afwateringseenheden.model import (
     read_model,
     run_network_path,
 )
-from afwateringseenheden.upstream import goal_layers
-from afwateringseenheden.upstream_classes import MissingHydamoSource, structures
 from afwateringseenheden.upstream_files import analysis_arguments
 from afwateringseenheden.upstream_network import CompletedRun
 from afwateringseenheden.upstream_scenario import ALL_WEIRS, scenario_preview
@@ -52,7 +50,6 @@ from .script import (
     quote,
     save_script,
 )
-from .upstream_map import UpstreamMap
 from .upstream_run import (
     basis_metadata,
     choose_basis_file,
@@ -89,31 +86,79 @@ def _free_scenario(root: Path, name: str, planned: set[Path]) -> Path:
     return candidate
 
 
-def _upstream_targets(app, basis: Path, picks: list[dict]):
-    with app._upstream_lock:
-        goal_map = getattr(app, "drainage_goal_map", None)
-        if goal_map is None or goal_map.run.path != basis:
-            goal_map = UpstreamMap(app.project, app.dialogs)
-            goal_map.run = CompletedRun(basis)
-            try:
-                goal_map.objects = structures(goal_map.run)
-            except MissingHydamoSource:
-                goal_map.objects = None
-            app.drainage_goal_map = goal_map
-        return pd.concat(
-            [goal_map.runmaker_goal(pick) for pick in picks], ignore_index=True
-        )
-
-
 @dataclass
 class AnalysisOutputs:
-    goal_file: tuple[Path, Path, list[dict]] | None = None
     discharge_root: Path | None = None
     guarded: list[Path] = field(default_factory=list)
     paths: dict[str, Path] = field(default_factory=dict)
     existing: bool = False
     basis_directory: Path | None = None
     skipped_scenarios: dict[str, str] = field(default_factory=dict)
+
+
+def area_sets(run: dict) -> list[dict]:
+    """Geef complete sets waarvan het scenario actief is."""
+    available = _available_scenarios(run)
+    defined = {item["code"] for item in run.get("scenarios", ())}
+    names = set()
+    selected = []
+    for settings in run.get("analyses", {}).get("sets", ()):
+        name = settings.get("name")
+        if not isinstance(name, str) or not name:
+            raise ValueError("Geef elke afwateringsgebiedenset een naam.")
+        validate_run_options(name, resume=False, overwrite=False)
+        if name.casefold() in names:
+            raise ValueError(f"Gebruik een unieke setnaam: {name}.")
+        names.add(name.casefold())
+        scenario = settings.get("scenario")
+        if scenario not in defined:
+            raise ValueError(f"{name}: kies een scenario voor de set.")
+        if scenario in available:
+            selected.append(settings)
+    return selected
+
+
+def _area_set_commands(
+    run: dict, basis: Path, args: list[str], source: Path | None, *, preview: bool
+) -> list[str]:
+    commands = []
+    for settings in area_sets(run):
+        destination = basis.parent if basis.suffix.casefold() == ".gpkg" else basis
+        name = settings["name"]
+        target = destination / AREA_DIRECTORY / f"{name}.gpkg"
+        if not preview and (target.exists() or target.is_symlink()):
+            raise ValueError(f"Uitvoer bestaat al: {target}. Kies een andere setnaam.")
+        words = [
+            *args,
+            "bovenstrooms",
+            "--bestaande-run",
+            basis,
+            "--kies-scenario",
+            settings["scenario"],
+            "--setnaam",
+            name,
+            "--uitvoer",
+            target,
+        ]
+        if settings.get("source") == ALL_WEIRS:
+            words.extend(["--waterdoelen", ALL_WEIRS])
+        elif settings.get("source") == "puntenbestand" and settings.get("path"):
+            goals = read_extra_goals(
+                Path(settings["path"]),
+                settings.get("layer"),
+                layer_option="--puntenlaag",
+            )
+            words.extend(["--waterdoelen", goals.path, "--puntenlaag", goals.layer])
+        else:
+            raise ValueError(f"{name}: kies een GeoPackage met punten of Alle stuwen.")
+        if source is not None:
+            words.extend(["--waterverdeling", source])
+        if settings.get("withLines"):
+            words.append("--met-waterlopen")
+        if settings.get("withSub"):
+            words.append("--met-deelvlakken")
+        commands.append(format_command(words))
+    return commands
 
 
 def _commands(
@@ -132,7 +177,10 @@ def _commands(
         if values["when"] != "analyse":
             raise ValueError("Gebruik een voltooide basisrun alleen voor analyses.")
         basis = Path(r["basis"]).resolve()
-        basis_metadata(basis)
+        if basis.suffix.casefold() == ".gpkg":
+            read_model(basis)
+        else:
+            basis_metadata(basis)
     else:
         brand_config(r.get("brand", {}))
         options, _ = app._command_options(production, runmaker=True)
@@ -179,9 +227,13 @@ def _commands(
         if (error := _scenario_load_error(item))
     }
     scenarios = [item for item in selected if item["code"] not in invalid_loads]
+    if "sets" in a:
+        commands.extend(_area_set_commands(r, basis, args, source, preview=preview))
     upstream_scenario = a.get("scenario")
-    run_upstream = a["upstream"] and (
-        "scenario" not in a or upstream_scenario in available
+    run_upstream = (
+        "sets" not in a
+        and a.get("upstream", False)
+        and ("scenario" not in a or upstream_scenario in available)
     )
     root = (
         Path(discharge["root"]).resolve()
@@ -196,7 +248,6 @@ def _commands(
             outputs.paths["RESULTATEN"] = root
         outputs.paths["BASISRUN"] = basis
     selected_goals = a.get("upstreamTargets", ALL_WEIRS)
-    proposed = a.get("goals", [])
     goals = ALL_WEIRS
     planned: set[Path] = set()
     guarded: list[Path] = []
@@ -204,11 +255,9 @@ def _commands(
     name = Path(r["name"]).name
     if run_upstream:
         if selected_goals == "punten":
-            if not proposed:
-                raise ValueError("Kies minstens één punt voor Afstroomgebieden.")
-            goals = _free_path(output_root / f"doelen-{name}.gpkg", planned)
-            if outputs is not None:
-                outputs.goal_file = (goals, basis, proposed)
+            raise ValueError(
+                "Oude kaartpunten kunnen niet worden gebruikt. Kies een GeoPackage met punten."
+            )
         elif selected_goals != ALL_WEIRS:
             goals = Path(selected_goals).resolve()
             validate_goal_file(CompletedRun(basis), goals, a.get("goalLayer") or None)
@@ -227,7 +276,7 @@ def _commands(
             targets,
             source if selection is None and mode == "dicht" and not inherit else None,
             goal_layer=a.get("goalLayer")
-            if own_points and targets != ALL_WEIRS and selected_goals != "punten"
+            if own_points and targets != ALL_WEIRS
             else None,
             inherit=inherit or selection is not None,
             include_waterways=a["withLines"]
@@ -248,7 +297,10 @@ def _commands(
         return output
 
     references = bool(
-        scenarios and r["points"] and discharge.get("references", not own_points)
+        basis.is_dir()
+        and scenarios
+        and r["points"]
+        and discharge.get("references", not own_points)
     )
     has_inlets = source is not None and any(
         p.get("klass") == "inlaat" for p in r["points"]
@@ -365,7 +417,7 @@ def _commands(
             raise ValueError(
                 " ".join(f"{code}: {error}" for code, error in invalid_loads.items())
             )
-        if a["upstream"] and not run_upstream:
+        if a.get("upstream") and not run_upstream or a.get("sets"):
             raise ValueError("Kies een beschikbaar scenario voor Afwateringsgebieden.")
         raise ValueError("Kies een afvoerkaart of bovenstroomse berekening.")
     return commands
@@ -950,6 +1002,7 @@ def _execution_values(values: dict) -> dict:
         available = _available_scenarios(run)
         if complete and (
             run.get("analyses", {}).get("upstream")
+            or run.get("analyses", {}).get("sets")
             or any(
                 scenario.get("calc") and scenario["code"] in available
                 for scenario in run.get("scenarios", [])
@@ -1303,15 +1356,6 @@ def dispatch(app, action: str, values: dict) -> dict:
             if powershell
             else script.replace("@echo off\n", "@echo off\n" + header, 1)
         )
-        if outputs.goal_file is not None:
-            target, basis, picks = outputs.goal_file
-            target.parent.mkdir(parents=True, exist_ok=True)
-            with TemporaryDirectory(dir=target.parent) as temp:
-                staging = Path(temp) / target.name
-                _upstream_targets(app, basis, picks).to_file(
-                    staging, layer="doelen", index=False
-                )
-                target.hardlink_to(staging)
         proc = save_script(script, path, app.project, start=bool(values.get("start")))
         if proc is not None:
             app._production_windows.append(proc)
@@ -1378,10 +1422,6 @@ def dispatch(app, action: str, values: dict) -> dict:
         ):
             raise ValueError(f"Open dit script met datastore {options.datastore_file}.")
         return {"production": form_values(options)}
-    if action == "goal-propose":
-        basis = Path(values["path"]).resolve()
-        picked = _upstream_targets(app, basis, [values["pick"]])
-        return {"segments": picked.segment_id.tolist()}
     if action == "listed-bases":
         root = DataStore().processed_data_dir
         runs = completed_runs(root)
@@ -1488,14 +1528,19 @@ def dispatch(app, action: str, values: dict) -> dict:
         if kind == "raster":
             validate_discharge_raster(path)
         result = {"path": str(path)}
-        if kind == "goals":
-            result["layers"] = goal_layers(path)
-        if kind == "extra-goals":
+        if kind in {"goals", "extra-goals"}:
             result["layers"], result["requires_layer"] = extra_goal_layers(path)
         if kind == "own":
             result["layers"] = custom_layer_names(path)
         return result
-    if action == "extra-goal-layer":
-        selection = read_extra_goals(Path(values["path"]), values.get("layer"))
+    if action in {"extra-goal-layer", "area-goal-layer"}:
+        option = (
+            "--puntenlaag"
+            if action == "area-goal-layer"
+            else "--extra-afwateringsdoelen-laag"
+        )
+        selection = read_extra_goals(
+            Path(values["path"]), values.get("layer"), layer_option=option
+        )
         return {"path": str(selection.path), "layer": selection.layer}
     raise ValueError("Onbekende kaartopdracht.")

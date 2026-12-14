@@ -123,7 +123,21 @@ async function openRun(item){
   const {removedPointHistory=[],...r}=d.run;
   r.basis??=d.completed_basis;
   r.scenarios=allScenarios(r.scenarios);
-  r.analyses.goals??=[];
+  if(!r.analyses.sets){
+    const old=r.analyses;
+    r.analyses={sets:[]};
+    if(old.upstream){
+      if(old.upstreamTargets==="punten"){
+        r.analyses.legacyGoals=true;
+      }else{
+        const path=old.upstreamTargets==="alle-stuwen"?null:old.upstreamTargets;
+        const set={scenario:old.scenario||null,source:path?"puntenbestand":"alle-stuwen",
+          path,layer:old.goalLayer||null,withLines:!!old.withLines,withSub:!!old.withSub};
+        set.name=suggestSetName(set,[]);
+        r.analyses.sets.push(set);
+      }
+    }
+  }
   if(d.legacy_location&&r.area.mode&&!r.area.confirmed)r.area.confirmed=areaSelection(r.area);
   let network;
   if(r.basis){
@@ -140,7 +154,7 @@ async function openRun(item){
   else areaLabel();
   await refreshArea();rememberRunSetup();go("home");
 }
-function clearRun() { S.step=null;areaPreview=null; LINES=[];LINES_BY_KEY.clear();WORK_BY_CODE.clear();WORKS=[];WCODE=[];PREVIOUS=[];regionKey="";S.selected=null;S.scen=null;S.mapScen=null;S.goalPick=false;S.group=null;S.listSelection=null;S.listType="";S.listReview=false;S.listSort=null;S.listQuery="";S.listReturn=false; }
+function clearRun() { S.step=null;areaPreview=null; LINES=[];LINES_BY_KEY.clear();WORK_BY_CODE.clear();WORKS=[];WCODE=[];PREVIOUS=[];regionKey="";S.selected=null;S.scen=null;S.mapScen=null;S.group=null;S.listSelection=null;S.listType="";S.listReview=false;S.listSort=null;S.listQuery="";S.listReturn=false; }
 const newRun=ACT.new;
 ACT.new=()=>changeRun(()=>{clearRun();newRun();rememberRunSetup();refreshArea();});
 ACT.forkbasis=()=>dialog(
@@ -152,10 +166,7 @@ ACT.forkbasis=()=>dialog(
       r.name=newRunId();
       r.status="nieuw";
       r.wvOwned=false;
-      r.analyses.upstream=false;
-      r.analyses.goals=[];
-      if(r.analyses.upstreamTargets==="punten")r.analyses.upstreamTargets="alle-stuwen";
-      if(r.analyses.inlets==="inherit")r.analyses.inlets="allebei";
+      r.analyses={sets:[]};
       r.discharge.replay=[];
       r.scenarios.forEach(s=>{s.calc=false;});
       if(removedPointHistory.length)removedPoints.set(r,removedPointHistory);
@@ -170,7 +181,7 @@ function readCompletedBasis(run,data){
   run.status="voltooid";
   run.basisSettings=data.basis_settings||{};
   run.area.label=data.scope;
-  run.hasBasisInlets=Boolean(data.basis_inlets||run.analyses.inlets==="inherit");
+  run.hasBasisInlets=Boolean(data.basis_inlets);
   const codes=run.basisSettings.waterbeheercode;
   run.area.codes=codes?String(codes).split(","):data.scope.match(/\d+/g)||[];
   return readNetwork(data);
@@ -489,48 +500,18 @@ ACT.savewv=()=>saveWaterverdeling(false);
 ACT.savewvas=()=>saveWaterverdeling(true);
 ACT.droot=attempt(async()=>{const d=await call("choose_output_root");if(d.path){S.run.discharge.root=d.path;render();}});
 const pickRaster=attempt(async s=>{const d=await choose("raster");if(d.path)Object.assign(s.load,{type:"kaart",raster:"eigen",file:d.path});render();});
-ACT["open-goals"]=attempt(async()=>{
+const pickAreaSetSource=attempt(async(run,set)=>{
   const result=await choose("goals");
-  if(!result.path)return;
-  const useLayer=layer=>{
-    S.run.analyses.upstream=true;
-    S.run.analyses.upstreamTargets=result.path;
-    S.run.analyses.goalLayer=layer;
-    S.goalPick=false;
-    render();
-  };
-  if(result.layers.length===1){useLayer(result.layers[0]);return;}
+  if(!result.path||S.run!==run)return;
+  const useLayer=attempt(async layer=>{
+    const selection=await command("area-goal-layer",{path:result.path,layer});
+    if(S.run!==run||!run.analyses.sets.includes(set))return;
+    changeAreaSet(set,selection,run.analyses.sets);
+  });
+  if(!(result.requires_layer??result.layers.length>1)){await useLayer(result.layers[0]);return;}
   dialog("<h2>Kies een puntenlaag</h2>",
     [["Annuleren",""],...result.layers.map(layer=>[layer,"",()=>useLayer(layer)])]);
 });
-let goalQueue=Promise.resolve();
-function pickUpstreamPoint(screen){
-  const run=S.run, analysis=run.analyses;
-  const workIndex=nearWork(...screen);
-  const nearest=workIndex===null?closestWaterway(...screen,POINT_SNAP_PX):null;
-  if(workIndex===null&&!nearest){S.goalHint="Klik op een waterloop of kunstwerk.";drawMap();return;}
-  const pick={doel_id:crypto.randomUUID()};
-  if(workIndex!==null){
-    const [kind,x,y]=WORKS[workIndex];
-    pick.xy=sch2ll(x,y);
-    pick.work={code:WCODE[workIndex],kind:WTYPE[kind]};
-    pick.name=pick.work.kind+" "+pick.work.code;
-  }else{
-    pick.xy=sch2ll(...ps(...nearest.point));
-    pick.segment_id=nearest.line.segment;
-  }
-  goalQueue=goalQueue.then(async()=>{
-    if(S.run!==run)return;
-    pick.name??=`Punt ${analysis.goals.length+1} op ${nearest.line.label}`;
-    try{
-      await command("goal-propose",{path:run.basis,pick});
-      if(S.run!==run)return;
-      analysis.goals.push(pick);
-      S.goalHint="";
-      render();
-    }catch(error){toast(error.message);}
-  });
-}
 function productionOptions(r){
   const a=r.area,st=r.settings;
   const extra=(r.importedOptions||[]).filter(o=>!["inlaten-doorlaten","classificatielaag","classificatieveld","extra-afwateringsdoelen","extra-afwateringsdoelen-laag"].includes(o.flag));
@@ -653,8 +634,20 @@ function runReviewErrors(run){
     if(run.network.source==="eigen"&&!run.network.hydamo)
       issues.push({target:"network",messages:["Kies de eigen HyDAMO-levering."]});
   }
-  if(selectedUpstream(run)&&run.analyses.upstreamTargets==="punten"&&!run.analyses.goals.length)
-    issues.push({target:"upstream",messages:["Kies minstens één punt voor Afwateringsgebieden."]});
+  const setIssues=[];
+  const names=new Set();
+  const active=new Set(availableScenarios(run).map(s=>s.code));
+  for(const set of run.analyses.sets||[]){
+    const name=set.name.toLowerCase();
+    if(!/^[a-z0-9][a-z0-9_-]{0,99}$/.test(name)||/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/.test(name))
+      setIssues.push("Geef elke set een geldige naam.");
+    else if(names.has(name))setIssues.push(`Gebruik een unieke setnaam: ${set.name}.`);
+    names.add(name);
+    if(!set.scenario)setIssues.push(`${set.name}: kies een scenario.`);
+    if(active.has(set.scenario)&&set.source==="puntenbestand"&&!set.path)
+      setIssues.push(`${set.name}: kies een GeoPackage met punten.`);
+  }
+  if(setIssues.length)issues.push({target:"upstream",messages:setIssues});
   return issues;
 }
 
@@ -673,7 +666,7 @@ V.script=()=>{
     items.push(["Afvoerkaarten",selected.map(s=>s.code).join(", ")+" + één QGIS-kaart"]);
   }
   if(r.discharge.replay.length)items.push(["Afvoerkaarten opnieuw",r.discharge.replay.join(", ")]);
-  if(selectedUpstream(r))items.push(["Afwateringsgebieden",upstreamSummary(r)]);
+  if(selectedUpstream(r))items.push(["Afwateringsgebieden",upstreamSummary(r,true)]);
   const summaries=items.map(([label,value])=>`<div class="run-check-item"><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join("");
   $("body").innerHTML=`<section class="run-check">${screenHeader("script","Runnen",{back:"home"})}
     <h3>Dit gaat er draaien</h3><dl class="run-check-items">${summaries}</dl>
@@ -695,8 +688,11 @@ V.script=()=>{
     for(const s of availableScenarios(r).filter(s=>s.calc&&scenErrors(s).length)){
       warnings.push(`${esc(scenarioLabel(s.code))} wordt overgeslagen. ${esc(scenErrors(s).join(" "))}`);
     }
-    if(r.analyses.upstream&&!selectedUpstream(r))
-      warnings.push("Afwateringsgebieden worden overgeslagen. Kies een beschikbaar scenario.");
+    const active=new Set(availableScenarios(r).map(s=>s.code));
+    for(const set of r.analyses.sets||[]){
+      if(set.scenario&&!active.has(set.scenario))
+        warnings.push(`${esc(set.name)} wordt overgeslagen. Het scenario is niet beschikbaar.`);
+    }
     const files=pendingRunFiles(r);
     if(files.water)warnings.push(r.wvOwned
       ?`De wijzigingen in waterverdeling worden eerst bewaard in <code>${esc(rasterName(r.wvFile))}</code>.`

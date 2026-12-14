@@ -3,6 +3,7 @@
 import json
 import math
 from collections import defaultdict, deque
+from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
 
@@ -30,11 +31,25 @@ from .model import (
 from .raster import DEM_FILENAME, has_target_cells
 
 
+@dataclass(frozen=True)
+class DrainageNode:
+    """Identify a connected group, even when other groups share its coordinates."""
+
+    x: float
+    y: float
+    member: int
+    incoming: tuple[int, ...]
+
+
 class DrainageNetwork:
     """Reconstruct incoming and outgoing ends using the production's actual nodes."""
 
     def __init__(
-        self, segments: gpd.GeoDataFrame, connections: gpd.GeoDataFrame
+        self,
+        segments: gpd.GeoDataFrame,
+        connections: gpd.GeoDataFrame,
+        *,
+        keep_endpoint_nodes: bool = False,
     ) -> None:
         self.segments = segments.set_index(
             "segment_id", drop=False, verify_integrity=True
@@ -66,6 +81,7 @@ class DrainageNetwork:
         ] = {}
         self.incoming_at_end: dict[tuple[float, float, int], frozenset[int]] = {}
         self.divide_ends: set[tuple[float, float, int]] = set()
+        self.endpoint_nodes: dict[tuple[int, str], set[DrainageNode]] = defaultdict(set)
         starts = get_coordinates(get_point(segments.geometry, 0)).tolist()
         ends = get_coordinates(get_point(segments.geometry, -1)).tolist()
         endpoints = dict(
@@ -111,6 +127,12 @@ class DrainageNetwork:
                 for a, b in passages:
                     self.parents[b].add(a)
                 incoming_here = frozenset(incoming)
+                if keep_endpoint_nodes:
+                    node = DrainageNode(*xy, min(group), tuple(sorted(incoming)))
+                    for segment in incoming:
+                        self.endpoint_nodes[segment, "eind"].add(node)
+                    for segment in outgoing:
+                        self.endpoint_nodes[segment, "begin"].add(node)
                 for segment in group:
                     end = (*xy, segment)
                     self.incoming_at_end[end] = incoming_here
@@ -171,19 +193,26 @@ class CompletedRun:
     """Read the vector network and raster catalogue belonging to one production."""
 
     def __init__(
-        self, path: Path, *, allow_running: bool = False, vector_only: bool = False
+        self,
+        path: Path,
+        *,
+        allow_running: bool = False,
+        vector_only: bool = False,
+        keep_endpoint_nodes: bool = False,
     ) -> None:
         self.path = path.resolve()
         self.model: DrainageModel | None
         self.metadata: dict
-        if path.is_file() and path.suffix.lower() == ".gpkg":
+        if path.suffix.lower() == ".gpkg" and (vector_only or path.is_file()):
             if vector_only:
                 self.model = read_model(self.path)
                 self.metadata = {"parameters": self.model.parameters}
                 self.identity = self.model.identity
                 self.units_path = self.model.path
                 self.network = DrainageNetwork(
-                    self.model.segments, self.model.connections
+                    self.model.segments,
+                    self.model.connections,
+                    keep_endpoint_nodes=keep_endpoint_nodes,
                 )
                 self.coverage = self.model.coverage
                 self.resolution = float(self.model.parameters["resolution_m"])

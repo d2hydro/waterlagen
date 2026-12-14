@@ -408,6 +408,8 @@ def test_basisuitvoer_bewaart_bgt_bewijs_in_gekopieerd_model(tmp_path):
 
 
 def test_gebied_en_afvoer_volgen_hetzelfde_scenario_uit_gekopieerd_model(tmp_path):
+    from afwateringseenheden.area_sets import calculate_area_set
+
     segments, connections = parallel_network()
     network = tmp_path / "net.gpkg"
     segments.to_file(network, layer=SEGMENTS_LAYER)
@@ -480,6 +482,26 @@ def test_gebied_en_afvoer_volgen_hetzelfde_scenario_uit_gekopieerd_model(tmp_pat
         assert result.equals(
             units.loc[units.segment_id.isin(contributing)].geometry.union_all()
         )
+        area_set = calculate_area_set(
+            model, goals, code, label, distribution=source, include_waterways=True
+        )
+        assert (
+            gpd.read_file(area_set, layer="afvoergebied")
+            .geometry.iloc[0]
+            .equals(result)
+        )
+        assert (
+            set(gpd.read_file(area_set, layer="waterlopen").segment_id) == contributing
+        )
+        assert gpd.read_file(area_set, layer="vispassages").status.tolist() == [
+            fish_status
+        ]
+        if code == "zomer":
+            passages = gpd.read_file(area_set, layer="passages").set_index(
+                ["van_segment", "naar_segment"]
+            )
+            assert passages.toestand.to_dict() == {(2, 3): "dicht", (4, 5): "dicht"}
+            assert passages.at[(2, 3), "waarde"] == 0
         analysis = analyse_discharge(
             DischargeOptions(
                 model,
@@ -529,6 +551,17 @@ def test_gebied_en_afvoer_volgen_hetzelfde_scenario_uit_gekopieerd_model(tmp_pat
         )
     calculate("winter", distribution, {1, 2, 3, 4, 5, 6}, 1, 1, "open")
     calculate("zomer", distribution, {3, 5, 6}, 0, 0.5, "dicht")
+    inlaat_doel = tmp_path / "inlaat-doel.gpkg"
+    gpd.GeoDataFrame(geometry=[Point(5, 4)], crs=CRS).to_file(inlaat_doel)
+    tot_de_inlaat = calculate_area_set(
+        model,
+        inlaat_doel,
+        "zomer",
+        "tot-de-inlaat",
+        distribution=distribution,
+        include_waterways=True,
+    )
+    assert set(gpd.read_file(tot_de_inlaat, layer="waterlopen").segment_id) == {1, 2}
     calculate("dicht", distribution, {1, 4, 3, 5, 6}, 0, 1, "open")
     calculate("controle", distribution, {1, 2, 3, 4, 5, 6}, 1.5, 0.5, "open")
     calculate("alles_open", distribution, {1, 2, 3, 4, 5, 6}, 1.5, 0.5, "open")

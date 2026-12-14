@@ -7,7 +7,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from tempfile import NamedTemporaryFile, TemporaryDirectory
+from tempfile import NamedTemporaryFile
 from typing import TYPE_CHECKING, cast
 from uuid import uuid4
 
@@ -34,6 +34,9 @@ def _launcher(project: Path) -> str:
 
 def _input_digest(values: dict) -> str:
     """Signaleer wijzigingen aan gekoppelde invoer voordat de export draait."""
+    from afwateringseenheden.extra_goals import read_extra_goals
+
+    from .drainage_design import area_sets
     from .drainage_reuse import extra_goal_identity
 
     source = values["run"].get("source")
@@ -45,6 +48,14 @@ def _input_digest(values: dict) -> str:
         goals = extra_goal_identity(values["production"])
         if goals is not None:
             digest.update(json.dumps(goals, sort_keys=True).encode())
+    for settings in area_sets(values["run"]):
+        if settings["source"] == "puntenbestand":
+            goals = read_extra_goals(
+                Path(settings["path"]),
+                settings.get("layer"),
+                layer_option="--puntenlaag",
+            )
+            digest.update(json.dumps(goals.identity(), sort_keys=True).encode())
     return digest.hexdigest()
 
 
@@ -121,13 +132,13 @@ def execute(content: bytes, checksum: str, inputs: str | None, project: Path) ->
 
     from .brandlagen import brand_config
     from .browser_app import RunApplication, run_settings
-    from .drainage_design import AnalysisOutputs, _commands, _upstream_targets
+    from .drainage_design import AnalysisOutputs, _commands
     from .drainage_runfile import read_form_bytes
 
     values = read_form_bytes(content)
     if inputs and _input_digest(values) != inputs:
         raise ValueError(
-            "De gekoppelde invoer wijkt af. Controleer de waterverdeling en extra afwateringsdoelen en exporteer opnieuw."
+            "De gekoppelde invoer wijkt af. Controleer de waterverdeling en afwateringsdoelen en exporteer opnieuw."
         )
     if values.get("datastore"):
         os.environ["WATERLAGEN_DATASTORE"] = values["datastore"]
@@ -151,15 +162,6 @@ def execute(content: bytes, checksum: str, inputs: str | None, project: Path) ->
         if words[: len(prefix)] != prefix:
             raise ValueError("Onverwachte Pixi-opdracht.")
         steps.append(words[len(prefix) :])
-    if outputs.goal_file:
-        target, basis, picks = outputs.goal_file
-        target.parent.mkdir(parents=True, exist_ok=True)
-        with TemporaryDirectory(dir=target.parent) as temp:
-            staging = Path(temp) / target.name
-            _upstream_targets(app, basis, picks).to_file(
-                staging, layer="doelen", index=False
-            )
-            staging.rename(target)
     if len(steps) == 1 and steps[0][0] == "afwateringseenheden":
         brand = brand_config(values["run"].get("brand", {}))
         folder = outputs.basis_directory

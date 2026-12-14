@@ -61,5 +61,5 @@ Kies **Bestaande run** en open een configuratie waarvan de afwateringseenheden z
 Kies **Nieuwe run** om opnieuw te beginnen.
 
 - [Waterverdeling invoeren](waterverdeling.md)
-- [Afstroomgebieden berekenen](afstroomgebieden.md)
+- [Afwateringsgebieden berekenen](afstroomgebieden.md)
 - [Afvoerkaarten berekenen](afvoerkaarten.md)

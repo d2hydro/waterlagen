@@ -77,7 +77,7 @@ async function checkScenarios() {
         rules:{proef:{active:false,r:{}}},skip:{proef:["I1"]},
       }];
       S.run.analyses.scenario = "proef";
-      S.run.analyses.sets = [{name:"set",scenario:"proef"}];
+      S.run.analyses.sets = [{name:"set",scenario:"proef",source:"alle-stuwen"}];
       render();
     });
     assert.ok(await available("Inlaten dicht").isEnabled());
@@ -117,7 +117,7 @@ async function checkScenarios() {
 
     await panel.locator('[data-step="3A"]').click();
     await panel.locator('[data-go="upstream"]').click();
-    await page.getByRole("radio", {name: "Alle stuwen", exact: true}).check();
+    assert.equal(await page.getByLabel("Afwateringsdoelen").inputValue(), "alle-stuwen");
     const upstream = page.getByLabel("Scenario", {exact: true});
     assert.equal(await upstream.inputValue(), "");
     assert.equal(await upstream.locator('option[value="peil"]').count(), 0);

@@ -63,13 +63,17 @@ Gebruik `write_duiker_signaalkaart(run_dir)` om de signaalkaart van een bestaand
 
 ## Bovenstrooms afvoergebied
 
-Gebruik `analyze` met de map van een voltooide basisrun en een GeoPackage met een
-puntenlaag. De functie geeft het pad naar het resultaat terug.
+Gebruik `calculate_area_set` met het zelfstandige model, de doelbron en het
+scenario. De functie geeft het pad naar het GeoPackage van de set terug.
 
 ```python
 from pathlib import Path
 
-from afwateringseenheden.upstream import analyze
+from afwateringseenheden.area_sets import calculate_area_set
 
-afvoergebied = analyze(Path("basisrun"), Path("doelen.gpkg"))
+afvoergebied = calculate_area_set(
+    Path("afwateringseenheden.gpkg"), "alle-stuwen", "alles_open", "alle_stuwen-alles_open"
+)
 ```
+
+::: afwateringseenheden.area_sets.calculate_area_set

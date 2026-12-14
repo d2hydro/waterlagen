@@ -12,6 +12,7 @@ from shapely.geometry import Point
 
 pytest.importorskip("afwateringseenheden")
 from test_afwateringseenheden_upstream import completed_run as completed_run
+from test_afwateringseenheden_watersysteem import standalone_model as standalone_model
 from test_runscript_browser import app
 
 drainage_design = importlib.import_module("runscript_tool_tests.drainage_design")
@@ -1786,34 +1787,8 @@ def test_scenario_verwijderen_pruimt_de_velden_en_metadata(tmp_path, recreate):
             assert "zomer" not in overrides
 
 
-def test_runmaker_bewaart_lijndoel_en_gekoppeld_kunstwerk(tmp_path, request):
-    import geopandas as gpd
-    from afwateringseenheden.upstream import resolve_goals
-    from afwateringseenheden.upstream_network import CompletedRun
-    from pyproj import Transformer
-
+def test_runmaker_weigert_oude_kaartpunten(tmp_path, request):
     basis = request.getfixturevalue("completed_run")
-    transform = Transformer.from_crs(28992, 4326, always_xy=True)
-    picks = [
-        {
-            "doel_id": "half-segment",
-            "name": "Punt 1 op Aa",
-            "xy": transform.transform(7.5, 2.5),
-            "segment_id": 50,
-        },
-        {
-            "doel_id": "stuw",
-            "name": "stuw S1",
-            "xy": transform.transform(9.5, 2.5),
-            "work": {"kind": "stuw", "code": "S1"},
-        },
-    ]
-    dialogs = Mock()
-    dialogs.save.return_value = tmp_path / "doelen.bat"
-    app_instance = app.RunApplication(tmp_path, dialogs)
-    folder = basis / "bovenstrooms"
-    folder.mkdir()
-    (folder / "doelen-basis.gpkg").touch()
     run = {
         "basis": str(basis),
         "name": "basis",
@@ -1824,25 +1799,111 @@ def test_runmaker_bewaart_lijndoel_en_gekoppeld_kunstwerk(tmp_path, request):
         "analyses": {
             "upstream": True,
             "upstreamTargets": "punten",
-            "goals": picks,
+            "goals": [{"doel_id": "half-segment", "segment_id": 50}],
             "withLines": False,
             "withSub": False,
         },
     }
     form = {"run": run, "production": {}, "when": "analyse"}
-    named_goals = folder / "doelen-basis-2.gpkg"
-    assert (
-        "doelen-basis-2.gpkg"
-        in drainage_design.dispatch(app_instance, "preview", form)["script"]
+    with pytest.raises(ValueError, match="Oude kaartpunten"):
+        drainage_design.dispatch(Mock(project=tmp_path), "preview", form)
+    assert not (basis / "bovenstrooms").exists()
+
+
+def test_twee_sets_uit_run_toml_en_export_zonder_bronmap(tmp_path, request):
+    from hashlib import sha256
+
+    from tools.runscript_maken.drainage_runfile import encode_form, read_form
+    from tools.runscript_maken.run_execution import _input_digest, execute, export_run
+    from tools.runscript_maken.script import read_commands
+
+    model = request.getfixturevalue("standalone_model")
+    goals = tmp_path / "Eigen doelen.gpkg"
+    gpd.GeoDataFrame(geometry=[Point(2, 0), Point(0, 0)], crs=28992).to_file(
+        goals, layer="uitlaten"
     )
-    assert not named_goals.exists()
-    drainage_design.dispatch(app_instance, "save", form)
-    goals = gpd.read_file(named_goals, layer="doelen")
-    resolved = resolve_goals(CompletedRun(basis), goals)
-    assert resolved.doel_id.tolist() == ["half-segment", "stuw"]
-    assert resolved.segment_id.tolist() == [50, 50]
-    assert resolved.heel_segment.tolist() == [False, True]
-    assert resolved.cel_x.tolist() == [7.5, 9.5]
-    assert "doelen-basis-2.gpkg" in dialogs.save.return_value.read_text(
-        encoding="utf-8"
+    gpd.GeoDataFrame(geometry=[Point(-3, 0)], crs=28992).to_file(
+        goals, layer="andere_punten"
     )
+    reference = {
+        "name": "alle_stuwen-alles_open",
+        "scenario": "alles_open",
+        "source": "alle-stuwen",
+        "withLines": True,
+        "withSub": True,
+    }
+    own = {
+        "name": "eigen-punten-winter",
+        "scenario": "winter",
+        "source": "puntenbestand",
+        "path": str(goals),
+        "layer": "uitlaten",
+    }
+    inactive = own | {
+        "name": "uitgeschakeld",
+        "scenario": "zomer",
+        "path": str(tmp_path / "ontbreekt.gpkg"),
+    }
+    form = {
+        "run": {
+            "name": "sets",
+            "basis": str(model),
+            "points": [],
+            "groups": [],
+            "discharge": {"root": "", "replay": []},
+            "scenarios": [
+                {"code": code, "calc": False, "available": available}
+                for code, available in [
+                    ("alles_open", True),
+                    ("winter", True),
+                    ("zomer", False),
+                ]
+            ],
+            "analyses": {"sets": [reference, own, inactive]},
+        },
+        "production": {},
+        "when": "analyse",
+    }
+    script = tmp_path / "Gebied opnieuw.ps1"
+    content = encode_form(form, snapshot=True)
+    export_run(script, tmp_path, content)
+    reopened = read_form(script.with_suffix(".toml"))
+    assert reopened["run"]["analyses"]["sets"] == [reference, own, inactive]
+    commands = [
+        read_commands(command)[0]
+        for command in drainage_design._commands(Mock(project=tmp_path), reopened)
+    ]
+    assert len(commands) == 2
+    assert "--met-waterlopen" in commands[0] and "--met-deelvlakken" in commands[0]
+    assert commands[1][commands[1].index("--puntenlaag") + 1] == "uitlaten"
+    assert commands[1][commands[1].index("--waterdoelen") + 1] == str(goals)
+    digest = _input_digest(reopened)
+    model_before = model.read_bytes()
+    execute(content, sha256(content).hexdigest(), digest, Path.cwd())
+
+    root = model.parent / "afwateringsgebieden"
+    assert {path.name for path in root.iterdir()} == {
+        "alle_stuwen-alles_open.gpkg",
+        "eigen-punten-winter.gpkg",
+    }
+    all_weirs = root / "alle_stuwen-alles_open.gpkg"
+    weirs = gpd.read_file(all_weirs, layer="doelen")
+    assert weirs.aanvoersegmenten.tolist() == ["[1, 2]", "[4]"]
+    assert weirs.geometry.nunique() == 1
+    own_areas = root / "eigen-punten-winter.gpkg"
+    controls = gpd.read_file(own_areas, layer="controle").set_index("doel_id")
+    assert controls.at["punt-2", "reden"] == "Meerdere even nabije waterlopen."
+    assert model.read_bytes() == model_before
+    assert not (model.parent / "run.json").exists()
+    assert not (model.parent / "berekening").exists()
+
+    gpd.GeoDataFrame(geometry=[Point(2.1, 0)], crs=28992).to_file(
+        goals, layer="uitlaten"
+    )
+    assert _input_digest(reopened) != digest
+    with pytest.raises(ValueError, match="gekoppelde invoer wijkt af"):
+        execute(content, sha256(content).hexdigest(), digest, Path.cwd())
+    goals.unlink()
+    with pytest.raises(ValueError, match="GeoPackage"):
+        drainage_design._commands(Mock(project=tmp_path), reopened, preview=True)
+    assert weirs.equals(gpd.read_file(all_weirs, layer="doelen"))

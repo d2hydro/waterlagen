@@ -607,6 +607,7 @@ async function runWaterverdeling(){
    'drainage-design-confirm-area':{confirmed:true},
    'drainage-design-import-input':{path:'D:/locaties-waterverdeling.gpkg',owned:true,scenarios:[],groups:[],
     points:[{id:'P0',code:'DL-001',xy:[5.49,51.57],klass:'doorlaat',aansl:'',van:'',naar:'',vals:{}}]},
+   'drainage-design-area-goal-layer':values,
    'drainage-design-choose':{path:'D:/eigen.gpkg',layers:['meetlocaties','innamepunten']},
    'drainage-design-preview':{script:'pixi run --locked afvoeranalyses afvoeranalyse-oud.json',
     steps:'pixi run --locked bovenstrooms --bestaande-run "D:\\basis"'},
@@ -774,14 +775,27 @@ async function runWaterverdeling(){
   assert.match($('#run-note').textContent,/3A of 3B/);
   $('[data-go=upstream]').click();
   assert.match($('#body h2').textContent,/Afwateringsgebieden/);
-  $('[name=up][value=punten]').click();
-  assert.ok(run('S.goalPick'));
-  $('[name=up][value=bestand]').click();await settle();
-  [...win.document.querySelectorAll('#dlgfoot button')].find(b=>b.textContent==='innamepunten').click();
-  assert.ok($('[name=up][value=bestand]').checked);
-  assert.equal(run('S.run.analyses.goalLayer'),'innamepunten');
+
+  assert.equal($('[name=up][value=punten]'),null);
+  assert.equal(run('S.run.analyses.sets.length'),0);
+  run('const scenariosBeforeAreaSets=JSON.stringify(S.run.scenarios);if(!S.run.scenarios.some(s=>s.code==="alles_open"))S.run.scenarios.push(scenarioRow("alles_open",null,{}));S.run.scenarios.find(s=>s.code==="alles_open").available=true;');
+  $('#add-area-set').click();
+  assert.equal(run('S.run.analyses.sets[0].scenario'),'alles_open');
+  assert.equal($('[data-set-name]').value,'alle_stuwen-alles_open');
+  assert.equal($('[data-set-lines]').checked,false);
+  assert.equal($('[data-set-parts]').checked,false);
+  $('[data-set-copy]').click();
+  const own='[data-area-set="1"]';
+  assert.equal($(own+' [data-set-name]').value,'alle_stuwen-alles_open-2');
+  $(own+' [data-set-source]').value='puntenbestand';
+  $(own+' [data-set-source]').dispatchEvent(new win.Event('change',{bubbles:true}));
+  $(own+' [data-set-file]').click();await settle();
+  [...win.document.querySelectorAll('#dlgfoot button')].find(b=>b.textContent==='innamepunten').click();await settle();
+  assert.equal(run('S.run.analyses.sets[1].layer'),'innamepunten');
   assert.match($('#body').textContent,/eigen.gpkg/);
-  $('[name=up][value=alle-stuwen]').click();$('#foot [data-go=home]').click();
+  $(own+' [data-set-remove]').click();
+  assert.equal(run('S.run.analyses.sets.length'),1);
+  $('#body .back').click();
   assert.match($('[data-go=upstream]').textContent,/Alle stuwen/);
   assert.equal($('#step-3B').hidden,true);
   assert.ok(!$('.run-action [data-act=script]').disabled);
@@ -790,20 +804,20 @@ async function runWaterverdeling(){
   assert.match($('#scriptText').textContent,/bovenstrooms/);
   assert.doesNotMatch($('#scriptText').textContent,/afvoeranalyse-oud/);
   assert.equal(requests.filter(x=>x.action==='drainage-design-preview').at(-1).values.run.run_file,'D:/basis/run.toml');
-  assert.equal(requests.filter(x=>x.action==='drainage-design-preview').at(-1).values.run.analyses.upstreamTargets,'alle-stuwen');
+  assert.equal(requests.filter(x=>x.action==='drainage-design-preview').at(-1).values.run.analyses.sets[0].source,'alle-stuwen');
   assert.match($('.run-check-items').textContent,/Afwateringsgebieden.*Alle stuwen/s);
   run('S.run.wvSaved=false;render()');await settle();
   assert.match($('#run-checks .warn').textContent,/gewijzigde waterverdeling/);
   assert.equal($('#foot [data-act=start]').textContent,'Starten');
   const close=new win.Event('beforeunload',{cancelable:true});
   assert.equal(win.dispatchEvent(close),false);
-  run('S.run.analyses.upstreamTargets="punten";render()');
+  run('S.run.analyses.sets[0].source="puntenbestand";render()');
   assert.equal($('#run-checks .bad button').textContent,'Bekijken');
   assert.ok($('#foot [data-act=start]').disabled);
   assert.ok($('#foot [data-act=export]').disabled);
   $('#run-checks .bad button').click();
   assert.match($('#body h2').textContent,/Afwateringsgebieden/);
-  run('S.run.analyses.upstreamTargets="alle-stuwen";S.run.wvSaved=true;go("home")');
+  run('S.run.analyses.sets=[];S.run.scenarios=JSON.parse(scenariosBeforeAreaSets);S.run.wvSaved=true;go("home")');
   expand('2');
   $('[data-go=points]').click();
   assert.match($('#body h2').textContent,/Waterverdeling/);
@@ -1200,16 +1214,16 @@ async function runWaterverdeling(){
   assert.equal($('#run-existing'),null);
   assert.doesNotMatch($('.run-check-items').textContent,/Basisrun/);
 
+
   const upstreamDraft=run("freshRun('new')");
   upstreamDraft.basis=network.path;
-  Object.assign(upstreamDraft.analyses,{upstream:true,inlets:'inherit'});
+  upstreamDraft.analyses={upstream:true,upstreamTargets:'punten',goals:[{name:'Klik'}]};
   win.openedRun={run:upstreamDraft};
   await reopenRun();
   $('[data-go=upstream]').click();
-  assert.ok($('[name=inlets][value=inherit]').checked);
-  $('#foot [data-go=home]').click();
-  $('[data-act=script]').click();await settle();
-  assert.equal(requests.filter(x=>x.action==='drainage-design-preview').at(-1).values.run.analyses.inlets,'inherit');
+  assert.match($('#body').textContent,/Oude kaartpunten/);
+  assert.equal(run('S.run.analyses.sets.length'),0);
+  $('#body .back').click();
 
   const brandDraft=run("freshRun('new')");
   brandDraft.settings.metRws=true;

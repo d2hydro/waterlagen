@@ -52,6 +52,177 @@ def _raster(path, data, xmin, nodata):
         dataset.write(data, 1)
 
 
+@pytest.mark.parametrize("cut", [False, True])
+def test_afwateringsgebied_gebruikt_180_meter_of_het_extra_knippunt(tmp_path, cut):
+    from afwateringseenheden import workflow, write_watersysteem
+    from afwateringseenheden.area_sets import calculate_area_set
+    from afwateringseenheden.extra_goals import read_extra_goals, split_at_extra_goals
+    from afwateringseenheden.lines import WatersysteemResult
+    from afwateringseenheden.model import SEGMENTS_LAYER, UNITS_LAYER, append_model_data
+
+    source = tmp_path / "uitstroompunten.gpkg"
+    _write(
+        source,
+        "punten",
+        {},
+        [
+            Point(320, -1),
+            Point(500, -2),
+            Point(500, -2.01),
+            Point(100, 1.5),
+            Point(0, 3),
+        ],
+    )
+    points = read_extra_goals(source).points
+    lines = gpd.GeoDataFrame(
+        {
+            "segment_key": ["a", "b", "c", "los"],
+            "bron_id": ["a", "b", "c", "los"],
+            "afwateringsdoel": True,
+            "brandgeschikt": True,
+        },
+        geometry=[
+            LineString([(0, 0), (500, 0)]),
+            LineString([(300, 30), (500, 0)]),
+            LineString([(500, 0), (700, 0)]),
+            LineString([(0, 3), (250, 3)]),
+        ],
+        crs=CRS,
+    )
+    links = gpd.GeoDataFrame(
+        {
+            "van_segment_key": ["a", "b"],
+            "naar_segment_key": ["c", "c"],
+            "van_bron_id": ["a", "b"],
+            "naar_bron_id": ["c", "c"],
+            "objecttype": [None, None],
+            "punt_bron_id": [None, None],
+            "punt_code": [None, None],
+            "punt_naam": [None, None],
+            "waterbeheercode": [None, None],
+        },
+        geometry=[Point(500, 0)] * 2,
+        crs=CRS,
+    )
+    segments, connections = lines, links
+    if cut:
+        segments, connections, findings = split_at_extra_goals(
+            lines, links, points.iloc[:1]
+        )
+        assert findings.empty
+    basis = tmp_path / "basis"
+    network = write_watersysteem(
+        hydroobject_primair=lines,
+        hydroobject_secundair=lines.iloc[:0],
+        watersysteem=WatersysteemResult(segments, connections),
+        output_path=basis / workflow.CALCULATION_NETWORK,
+    )
+    numbered = gpd.read_file(network, layer=SEGMENTS_LAYER)
+    geometry = {
+        "a": box(0, -2, 500, -1),
+        "a.1": box(0, -2, 320, -1),
+        "a.2": box(320, -2, 500, -1),
+        "b": box(300, 1, 500, 2),
+        "c": box(500, -2, 700, -1),
+        "los": box(0, 3, 250, 4),
+    }
+    model = basis / "afwateringseenheden.gpkg"
+    _write(
+        model,
+        UNITS_LAYER,
+        numbered[["segment_id", "segment_key", "bron_id"]],
+        [geometry[key] for key in numbered.segment_key],
+    )
+    append_model_data(
+        model,
+        network,
+        box(0, -10, 800, 40),
+        {
+            "area_name": "Gebied",
+            "run_id": "test",
+            "scope": "gebied",
+            "created": "2026-12-14T00:00:00Z",
+            "software_version": "1.0.0",
+            "inputs": {},
+            "source_versions": {},
+            "parameters": {"crs": CRS, "resolution_m": 2, "max_segment_length_m": 500},
+        },
+    )
+    portable = tmp_path / "overdracht" / model.name
+    portable.parent.mkdir()
+    portable.write_bytes(model.read_bytes())
+    source_bytes = source.read_bytes()
+    output = calculate_area_set(
+        portable,
+        source,
+        "alles_open",
+        "eigen-punten",
+        include_parts=True,
+        include_waterways=True,
+    )
+    from_original = basis / "andere naam.gpkg"
+    command = [
+        sys.executable,
+        "-m",
+        "afwateringseenheden.upstream_cli",
+        "--bestaande-run",
+        str(basis),
+        "--waterdoelen",
+        str(source),
+        "--uitvoer",
+        str(from_original),
+    ]
+    result = subprocess.run(command, capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+    result = subprocess.run(command, capture_output=True, text=True, timeout=30)
+    assert result.returncode != 0
+    assert "Kies een nieuw uitvoer-GeoPackage" in result.stderr
+    assert output == portable.parent / "afwateringsgebieden/eigen-punten.gpkg"
+    assert source.read_bytes() == source_bytes
+
+    goals = gpd.read_file(output, layer="doelen").set_index("doel_id")
+    first = goals.loc["punt-1"]
+    assert first.geometry.equals(Point(320 if cut else 500, 0))
+    assert first.langs_waterloop_m == (0 if cut else 180)
+    assert first.afstand_waterloop_m == 1
+    assert first.afstand_m == pytest.approx((1 + (0 if cut else 180) ** 2) ** 0.5)
+    assert (first.origineel_x, first.origineel_y) == (320, -1)
+    assert goals.at["punt-2", "afstand_waterloop_m"] == 2
+    assert goals.at["punt-3", "geometry"] is None
+    controls = gpd.read_file(output, layer="controle")
+    assert controls.query("doel_id == 'punt-3'").reden.tolist() == [
+        "Geen waterloop binnen 2 m."
+    ]
+    assert "Beperkte modeldekking" in set(controls.reden)
+    assert controls.query("doel_id == 'punt-4'").reden.tolist() == [
+        "Meerdere even nabije waterlopen."
+    ]
+    assert controls.query("doel_id == 'punt-5'").reden.tolist() == [
+        "geen bijdragende eenheden"
+    ]
+
+    areas = gpd.read_file(output, layer="afvoergebied").set_index("doel_id")
+    expected = geometry["a"] | geometry["b"]
+    assert areas.geometry["punt-1"].equals(geometry["a.1"] if cut else expected)
+    assert areas.geometry["punt-2"].equals(expected)
+    assert areas.geometry["punt-1"].intersection(areas.geometry["punt-2"]).area > 0
+    assert gpd.read_file(from_original, layer="afvoergebied").equals(
+        areas.reset_index()
+    )
+    parts = gpd.read_file(output, layer="bijdragen")
+    rivers = gpd.read_file(output, layer="waterlopen")
+    for frame in parts, rivers:
+        assert not frame.duplicated(["doel_id", "segment_id"]).any()
+        assert set(frame.query("doel_id == 'punt-2'").bron_id) == {"a", "b"}
+
+    bulk = tmp_path / "veel-doelen.gpkg"
+    _write(bulk, "punten", {}, [Point(500, 0)] * 33)
+    batched_output = calculate_area_set(portable, bulk, "alles_open", "veel-doelen")
+    batched_areas = gpd.read_file(batched_output, layer="afvoergebied")
+    assert batched_areas.doel_id.tolist() == [f"punt-{i}" for i in range(1, 34)]
+    assert batched_areas.geometry.geom_equals(expected).all()
+
+
 @pytest.fixture
 def completed_run(tmp_path):
     run = tmp_path / "basis"

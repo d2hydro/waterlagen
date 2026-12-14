@@ -2,6 +2,7 @@
 
 import argparse
 import os
+import re
 import sys
 from contextlib import ExitStack
 from pathlib import Path
@@ -10,7 +11,9 @@ from time import monotonic
 
 from waterlagen_run_script import format_command
 
+from afwateringseenheden.area_sets import calculate_area_set
 from afwateringseenheden.classificatiebron import BASIS_BESTAND
+from afwateringseenheden.model import MODEL_FILENAME, run_network_path
 from afwateringseenheden.upstream import (
     area_routing,
     calculate_areas,
@@ -63,16 +66,17 @@ def _parser() -> argparse.ArgumentParser:
         "--bestaande-run",
         required=True,
         type=Path,
-        help="Map van een voltooide basisrun",
+        help="Zelfstandig afwateringseenhedenmodel of map van een basisrun",
     )
     parser.add_argument(
         "--waterdoelen",
         required=True,
         metavar="BESTAND|alle-stuwen",
-        help="GeoPackage met punten, of alle beschikbare HyDAMO-stuwen",
+        help="GeoPackage met punten, of alle gekoppelde stuwen",
     )
     parser.add_argument("--puntenlaag", help="Naam van de puntenlaag in het GeoPackage")
     parser.add_argument("--kies-scenario", help="Code of ID van het gekozen scenario")
+    parser.add_argument("--setnaam", help="Naam voor de afwateringsgebiedenset")
     parser.add_argument(
         "--waterverdeling", type=Path, help="GeoPackage met de gekozen regels"
     )
@@ -100,7 +104,7 @@ def _parser() -> argparse.ArgumentParser:
         "--uitvoer",
         type=Path,
         metavar="BESTAND",
-        help="Nieuw resultaat-GeoPackage (standaard: eerstvolgende scenariomap onder bovenstrooms)",
+        help="Nieuw resultaat-GeoPackage (zelfstandig model: afwateringsgebieden/<setnaam>.gpkg)",
     )
     parser.add_argument(
         "--met-waterlopen",
@@ -162,12 +166,61 @@ def _lock_scenario(
     return info
 
 
+def _run_area_set(args: argparse.Namespace) -> Path:
+    if (
+        args.inlaten is not None
+        or args.zonder_inlaten
+        or args.classificatielaag
+        or args.classificatieveld
+    ):
+        raise ValueError(
+            "Gebruik --waterverdeling en --kies-scenario bij het zelfstandige model."
+        )
+    if args.qgis_project:
+        raise ValueError("Open het GeoPackage van de set rechtstreeks in QGIS.")
+    scenario = args.kies_scenario
+    if scenario is None and args.waterverdeling is not None:
+        raise ValueError("Gebruik --kies-scenario bij --waterverdeling.")
+    scenario = scenario or "alles_open"
+    source_name = (
+        "alle_stuwen" if args.waterdoelen == ALL_WEIRS else Path(args.waterdoelen).stem
+    )
+    default_name = re.sub(r"[^a-z0-9_-]+", "_", f"{source_name}-{scenario}".lower())
+    return calculate_area_set(
+        args.bestaande_run,
+        args.waterdoelen,
+        scenario,
+        args.setnaam or default_name.strip("_-")[:100],
+        layer=args.puntenlaag,
+        distribution=args.waterverdeling,
+        output=args.uitvoer,
+        include_waterways=args.met_waterlopen,
+        include_parts=args.met_deelvlakken,
+    )
+
+
 def _run(
     args: argparse.Namespace,
     *,
     project: Path | None = None,
     command: tuple[str, ...] = ("bovenstrooms",),
 ) -> Path:
+    basis = args.bestaande_run
+    has_model = (
+        basis.is_file()
+        or basis.suffix.casefold() == ".gpkg"
+        or basis.is_dir()
+        and run_network_path(basis).name == MODEL_FILENAME
+    )
+    has_set = getattr(args, "setnaam", None) is not None
+    legacy_options = (
+        basis.is_dir()
+        and getattr(args, "kies_scenario", None) is None
+        and getattr(args, "waterverdeling", None) is None
+        and (args.inlaten is not None or args.zonder_inlaten or args.qgis_project)
+    )
+    if has_set or has_model and not legacy_options:
+        return _run_area_set(args)
     started = monotonic()
     selection_code = getattr(args, "kies_scenario", None)
     distribution = getattr(args, "waterverdeling", None)

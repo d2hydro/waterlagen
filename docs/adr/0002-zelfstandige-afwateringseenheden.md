@@ -69,7 +69,9 @@ Bij een eigen doelpunt zoekt de berekening de dichtstbijzijnde waterloop
 binnen 2 meter. Op die waterloop kiest ze het dichtstbijzijnde bestaande
 knooppunt langs de lijn. Alle verbonden aanvoertakken tellen mee.
 De uitvoer vermeldt de opgegeven locatie, het gekozen knooppunt en de afstand
-ertussen. Punten buiten de zoekafstand komen in `controle.gpkg`.
+ertussen. Punten buiten de zoekafstand en onduidelijke koppelingen staan in de
+laag `controle` van `afwateringsgebieden/<setnaam>.gpkg`. De controles van de
+basisberekening staan in het afzonderlijke `controle.gpkg`.
 
 Een doel op 1 meter van een waterloop kan zo 180 meter langs die waterloop
 verschuiven. De eerdere afbakening per rastercel kon een deel van een

@@ -68,13 +68,18 @@ def extra_goal_layers(path: Path) -> tuple[list[str], bool]:
     return names, len(layers) > 1
 
 
-def read_extra_goals(path: Path, layer: str | None = None) -> ExtraGoals:
+def read_extra_goals(
+    path: Path,
+    layer: str | None = None,
+    *,
+    layer_option: str = "--extra-afwateringsdoelen-laag",
+) -> ExtraGoals:
     """Read an unambiguous GeoPackage point layer and validate its CRS and points."""
     path = path.resolve()
     layers, requires_layer = extra_goal_layers(path)
     if layer is None and requires_layer:
         raise ValueError(
-            f"{path.name}: kies een puntenlaag met --extra-afwateringsdoelen-laag "
+            f"{path.name}: kies een puntenlaag met {layer_option} "
             f"({', '.join(layers)})."
         )
     layer = layers[0] if layer is None else layer
