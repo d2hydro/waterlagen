@@ -6,6 +6,8 @@ import pandas as pd
 import pyogrio
 from shapely.geometry import Point
 
+from .model import CONNECTIONS_LAYER, SEGMENTS_LAYER, run_network_path
+
 
 def _free_end(segments, incoming, outgoing, source, target):
     seen = set()
@@ -52,25 +54,27 @@ def external_intake_targets(run, links, graph, blocked, rules):
         return {}
 
     file = run.path / "watersysteem.gpkg"
-    layers = set(pyogrio.list_layers(file)[:, 0])
-    if (
-        not {"hydroobject_primair", "hydroobject_segment", "hydroobject_verbinding"}
-        <= layers
-    ):
+    network_file = run_network_path(run.path)
+    if not file.is_file() or not network_file.is_file():
+        return {}
+    layers = set(pyogrio.list_layers(network_file)[:, 0])
+    if not {SEGMENTS_LAYER, CONNECTIONS_LAYER} <= layers:
         return {}
     layer = "hydroobject_primair"
+    if layer not in pyogrio.list_layers(file)[:, 0]:
+        return {}
     fields = set(pyogrio.read_info(file, layer=layer)["fields"])
     if "waterbeheercode" not in fields:
         return {}
     if (
         "waterbeheercode"
-        not in pyogrio.read_info(file, layer="hydroobject_segment")["fields"]
+        not in pyogrio.read_info(network_file, layer=SEGMENTS_LAYER)["fields"]
     ):
         return {}
     managers = (
         pyogrio.read_dataframe(
-            file,
-            layer="hydroobject_segment",
+            network_file,
+            layer=SEGMENTS_LAYER,
             columns=["waterbeheercode"],
             read_geometry=False,
         )
@@ -95,8 +99,8 @@ def external_intake_targets(run, links, graph, blocked, rules):
     # De fysieke verbindingen kunnen ook een aanvoerlijn bevatten die de
     # rekenroutering wegens de digitaliseerrichting niet als ouder gebruikt.
     edges = pyogrio.read_dataframe(
-        file,
-        layer="hydroobject_verbinding",
+        network_file,
+        layer=CONNECTIONS_LAYER,
         columns=["van_segment", "naar_segment"],
         read_geometry=False,
     )

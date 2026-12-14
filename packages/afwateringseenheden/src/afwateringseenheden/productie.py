@@ -13,6 +13,7 @@ from waterlagen._production import (
     validate_run_target,
 )
 from waterlagen._sources import SourcePreparation, source_options
+from waterlagen.administratieve_gebieden import DEFAULT_BESTUURLIJKE_GEBIEDEN_YEAR
 from waterlagen.ahn.productie import prepare_ahn
 from waterlagen.areas import (
     Area,
@@ -24,7 +25,7 @@ from waterlagen.areas import (
     resolve_workers,
 )
 from waterlagen.datastore import DataStore
-from waterlagen.hydamo import download_hydamo
+from waterlagen.hydamo import HYDAMO_URL, download_hydamo
 from waterlagen.logger import get_logger
 from waterlagen.rijkswateren.download import RIJKSWATEREN_URL, download_rijkswateren
 from waterlagen.settings import settings
@@ -35,6 +36,7 @@ from afwateringseenheden import (
     write_watersysteem,
 )
 from afwateringseenheden.brand_sources import (
+    _manifest,
     prepare_bgt_signal_source,
     prepare_brand_sources,
 )
@@ -61,8 +63,14 @@ from .brandlagen import _empty_brandlagen
 from .brandlagen_overzicht import _write_brandlagen_overzicht
 from .complexen import COMPLEX_POLICY, validate_complex_length
 from .duikers import CULVERT_POLICY, _validate_culvert_options
+from .model import MODEL_FILENAME
 from .signalen import BGT_SOURCE, write_duiker_signaalkaart
 from .waternet import WATERNET_POLICY, prepare_waternet
+from .workflow import (
+    CALCULATION_NETWORK,
+    _publish_watersysteem,
+    _write_unlinked_structures,
+)
 
 logger = get_logger(__name__)
 _DEFAULT_TILE_BUFFER_M = 2000
@@ -511,9 +519,39 @@ def main(
             hydroobject_secundair=sources.secondary,
             hydroobject_zonder_categorie=sources.missing_category,
             watersysteem=network,
-            output_path=run.path / "watersysteem.gpkg",
+            output_path=run.path / CALCULATION_NETWORK,
             overwrite=overwrite,
         )
+        _publish_watersysteem(network_path, run.path / "watersysteem.gpkg")
+        # A delivery may have no publisher version. Keep its file identity in
+        # inputs and record the absence of a published version explicitly.
+        versions: dict[str, object] = {
+            name: None
+            for name, path in inputs.items()
+            if path is not None and not name.endswith("_wal")
+        }
+        versions.update(run.metadata.get("source_provenance", {}))
+        versions["landsgrens"] = {"jaar": DEFAULT_BESTUURLIJKE_GEBIEDEN_YEAR}
+        bgt_manifest = _manifest(bgt_duikers)
+        if bgt_manifest.is_file():
+            versions["bgt_duikers"] = json.loads(
+                bgt_manifest.read_text(encoding="utf-8")
+            )
+        for name, path in public_sources.inputs.items():
+            versions[name] = json.loads(path.read_text(encoding="utf-8"))
+        model_metadata = {
+            **run.metadata,
+            "area_name": selected.value,
+            "source_versions": versions,
+            "inputs": {
+                **run.metadata["inputs"],
+                "hydamo": {**run.metadata["inputs"]["hydamo"], "url": HYDAMO_URL},
+                "rijkswateren": {
+                    **run.metadata["inputs"]["rijkswateren"],
+                    "url": rijkswateren_url,
+                },
+            },
+        }
         optional = (
             read_file(prepared_brandlagen.path, layer="brandlagen")
             if prepared_brandlagen is not None
@@ -538,7 +576,8 @@ def main(
             landsgrens_path=boundary,
             watersysteem_path=network_path,
             output_dir=run.path / "berekening" / "tegels",
-            merged_output_path=run.path / "afwateringseenheden.gpkg",
+            merged_output_path=run.path / MODEL_FILENAME,
+            model_metadata=model_metadata,
             tile_size_m=tile_size,
             tile_buffer_m=tile_buffer,
             workers=workers,
@@ -548,6 +587,7 @@ def main(
         )
         if result.merged_path is None:
             raise ValueError("Geen afwateringseenheden geproduceerd voor dit gebied")
+        _write_unlinked_structures(sources.points, network, run.path / "controle.gpkg")
         write_duiker_signaalkaart(run.path)
         run.metadata["tegels_zonder_doelcellen"] = list(result.skipped_tile_ids)
         logger.info("Afwateringseenheden voltooid: %s", result.merged_path)

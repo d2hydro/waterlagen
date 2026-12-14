@@ -3,6 +3,7 @@ import sqlite3
 import xml.etree.ElementTree as ET
 from contextlib import closing
 from pathlib import Path
+from shutil import copy2
 from types import SimpleNamespace
 
 import geopandas as gpd
@@ -17,7 +18,17 @@ from afwateringseenheden import (
     workflow,
     write_watersysteem,
 )
-from afwateringseenheden.lines import create_hydroobject_verbindingen
+from afwateringseenheden.lines import (
+    WatersysteemResult,
+    create_hydroobject_verbindingen,
+)
+from afwateringseenheden.model import (
+    CONNECTIONS_LAYER,
+    SEGMENTS_LAYER,
+    UNITS_LAYER,
+    append_model_data,
+    read_model,
+)
 from afwateringseenheden.upstream_classes import lees_opgeslagen_classificaties
 from afwateringseenheden.upstream_network import DrainageNetwork
 from shapely.geometry import LineString, MultiLineString, Point, box
@@ -917,6 +928,154 @@ def test_connection_validation_rejects_missing_segment(tmp_path, invalid_id):
         )
     with pytest.raises(ValueError, match="Invalid numeric van_segment link"):
         workflow._validate_segment_numbers(path)
+
+
+@pytest.fixture
+def standalone_model(tmp_path):
+    """Write two independent connection groups at one coordinate."""
+    segments = _segmenten(
+        ["a", "b", "c", "d", "e"],
+        [
+            LineString([(-3, 0), (0, 0)]),
+            LineString([(0, -3), (0, 0)]),
+            LineString([(0, 0), (3, 0)]),
+            LineString([(-3, -3), (0, 0)]),
+            LineString([(0, 0), (3, 3)]),
+        ],
+    ).assign(afwateringsdoel=True, brandgeschikt=True)
+    segments["code"] = segments.bron_id
+    connections = gpd.GeoDataFrame(
+        {
+            # The intermediate branch joins via an ordinary directed edge.
+            "van_segment_key": ["a", "b", "d"],
+            "naar_segment_key": ["c", "c", "e"],
+            "van_bron_id": ["a", "b", "d"],
+            "naar_bron_id": ["c", "c", "e"],
+            "objecttype": ["stuw", None, "stuw"],
+            "punt_bron_id": ["stuw:38.1", None, "stuw:38.1"],
+            "punt_code": ["S1", None, "S1"],
+            "punt_naam": ["Stuw 1", None, "Stuw 1"],
+            "waterbeheercode": ["38", None, "38"],
+        },
+        geometry=[Point(0, 0)] * 3,
+        crs=CRS,
+    )
+    run = tmp_path / "run"
+    network = write_watersysteem(
+        hydroobject_primair=segments,
+        hydroobject_secundair=segments.iloc[:0],
+        watersysteem=WatersysteemResult(segments, connections),
+        output_path=run / workflow.CALCULATION_NETWORK,
+    )
+    coverage = box(-4, -4, 4, 4)
+    units = gpd.GeoDataFrame(
+        {"segment_id": [1, 4], "segment_key": ["a", "d"]},
+        geometry=[box(-3, -1, 0, 1), box(-3, -3, 0, -1)],
+        crs=CRS,
+    )
+    path = run / "afwateringseenheden.gpkg"
+    units.to_file(path, layer=UNITS_LAYER)
+    append_model_data(
+        path,
+        network,
+        coverage,
+        {
+            "area_name": "Testgebied",
+            "run_id": "basis",
+            "scope": "testgebied",
+            "created": "2026-12-14T00:00:00Z",
+            "software_version": "1.0.0",
+            "inputs": {"ahn": {"path": "oorspronkelijke-bron/AHN.vrt"}},
+            "source_versions": {"ahn": {"version": "AHN5"}},
+            "parameters": {
+                "crs": str(CRS),
+                "resolution_m": 2,
+                "max_segment_length_m": 500,
+                "waterbeheercode": "38",
+                "met_rijkswateren": False,
+            },
+        },
+    )
+    folder = tmp_path / "overdracht"
+    folder.mkdir()
+    return Path(copy2(path, folder / path.name))
+
+
+def test_standalone_model_keeps_separate_networks_at_same_coordinates(standalone_model):
+    from afwateringseenheden.upstream_scenario import select_weirs
+    from tools.runscript_maken.drainage_design import _network
+
+    model = read_model(standalone_model)
+    assert list(standalone_model.parent.iterdir()) == [standalone_model]
+    assert model.area_name == "Testgebied"
+    assert model.identity == "testgebied|basis|2026-12-14T00:00:00Z"
+    assert model.software_version == "1.0.0"
+    assert model.source_versions["ahn"] == {"version": "AHN5"}
+    assert model.coverage.equals(box(-4, -4, 4, 4))
+    assert model.segments.segment_id.tolist() == model.segments.index.tolist()
+    with closing(sqlite3.connect(standalone_model)) as db:
+        styles = dict(db.execute("SELECT f_table_name, styleQML FROM layer_styles"))
+    assert {SEGMENTS_LAYER, CONNECTIONS_LAYER} <= styles.keys()
+    stuwen = model.linked_structures("stuw")
+    assert [stuw.code for stuw in stuwen] == ["S1", "S1"]
+    assert [stuw.incoming_segments for stuw in stuwen] == [(1, 2), (4,)]
+    run = SimpleNamespace(
+        model=model,
+        units_path=model.path,
+        coverage=model.coverage,
+        network=DrainageNetwork(model.segments, model.connections),
+        identity=model.identity,
+    )
+    goals = select_weirs(run, blocked=set()).goals
+    assert sorted(goals.groupby("doel_id").segment_id.apply(tuple)) == [(1, 2), (4,)]
+    card = _network(standalone_model)
+    assert card["name"] == "basis"
+    assert len(card["lines"]["features"]) == 5
+    assert [work[:2] for work in card["works"]] == [["S", "S1"], ["S", "S1"]]
+
+
+@pytest.mark.parametrize(
+    ("damage", "message"),
+    [
+        ("missing_layer", "Ontbrekende.*hydroobject_verbinding"),
+        ("version", "Onbekende formaatversie"),
+        ("bad_key", "Ongeldige naar_segment-verwijzing"),
+        ("bad_crs", "Afwijkend CRS voor hydroobject_verbinding"),
+    ],
+)
+def test_read_model_reports_corruption(standalone_model, damage, message):
+    if damage in {"bad_crs", "bad_key"}:
+        rows = gpd.read_file(standalone_model, layer=CONNECTIONS_LAYER)
+        if damage == "bad_crs":
+            rows = rows.to_crs(3857)
+        else:
+            rows["naar_segment"] = 999
+        rows.to_file(standalone_model, layer=CONNECTIONS_LAYER)
+    else:
+        with closing(sqlite3.connect(standalone_model)) as db, db:
+            if damage == "missing_layer":
+                db.execute(
+                    "DELETE FROM gpkg_contents WHERE table_name = ?",
+                    (CONNECTIONS_LAYER,),
+                )
+                db.execute(
+                    "DELETE FROM gpkg_geometry_columns WHERE table_name = ?",
+                    (CONNECTIONS_LAYER,),
+                )
+                db.execute(f"DROP TABLE {CONNECTIONS_LAYER}")
+            elif damage == "version":
+                db.execute("UPDATE metadata SET formaatversie = 999")
+    with pytest.raises(ValueError, match=message):
+        read_model(standalone_model)
+
+
+def test_read_model_asks_for_new_basis_calculation_for_legacy_units(tmp_path):
+    path = tmp_path / "afwateringseenheden.gpkg"
+    gpd.GeoDataFrame(geometry=[box(0, 0, 1, 1)], crs=CRS).to_file(
+        path, layer=UNITS_LAYER
+    )
+    with pytest.raises(ValueError, match="nieuwe basisberekening"):
+        read_model(path)
 
 
 def test_write_watersysteem_places_connected_secondary_in_connected_layer(tmp_path):

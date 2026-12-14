@@ -6,6 +6,12 @@ editorial_status: ai
 
 Voor een volledige berekening gebruikt u de [productiefunctie voor afwateringseenheden](productie.md#afwateringseenheden). [Uitvoer bekijken in QGIS](../produceren/afwateringseenheden.md#controle-in-qgis).
 
+## Een model lezen
+
+Open `afwateringseenheden.gpkg` met `read_model` om het netwerk, de modeldekking en de herkomst te lezen. Lees de vlakken uit `afvoergebiedaanvoergebied`.
+
+::: afwateringseenheden.model.read_model
+
 ## Zelf tegels berekenen
 
 <a id="rekenbuffer-instellen"></a>

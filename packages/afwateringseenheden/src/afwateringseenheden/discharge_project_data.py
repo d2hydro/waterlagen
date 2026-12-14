@@ -15,6 +15,12 @@ from afwateringseenheden.distribution_archive import (
     manifest_hash,
     raster_file_pairs,
 )
+from afwateringseenheden.model import (
+    MODEL_FILENAME,
+    SEGMENTS_LAYER,
+    UNITS_LAYER,
+    run_network_path,
+)
 from afwateringseenheden.upstream_network import CompletedRun
 
 _SCENARIO_LABELS = {"zomer_hoogwater": "zomer", "winter_hoogwater": "winter"}
@@ -192,15 +198,19 @@ def comparison_data(scenario_areas: Sequence[Path], map_base: Path) -> dict:
             raise ValueError(
                 "Doelsegmenten of lokale oppervlakten verschillen tussen basisvarianten."
             )
-    for file, table in (
-        ("watersysteem.gpkg", "hydroobject_segment"),
-        ("afwateringseenheden.gpkg", "afvoergebiedaanvoergebied"),
-    ):
+    for table in (SEGMENTS_LAYER, UNITS_LAYER):
         hashes = {
-            _physical_geometry(Path(data["base"]), file, table) for data in inputs
+            _physical_geometry(
+                base,
+                run_network_path(base).name
+                if table == SEGMENTS_LAYER
+                else MODEL_FILENAME,
+                table,
+            )
+            for base in (Path(data["base"]) for data in inputs)
         }
         if len(hashes) != 1:
-            raise ValueError(f"De fysieke basis verschilt in {file}/{table}.")
+            raise ValueError(f"De fysieke basis verschilt in {table}.")
     return {
         **reference,
         "scenarios": scenarios,

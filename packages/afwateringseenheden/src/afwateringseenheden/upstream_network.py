@@ -18,6 +18,14 @@ from .lines import (
     connect_near_endpoints,
     restore_exact_structure_nodes,
 )
+from .model import (
+    CONNECTIONS_LAYER,
+    MODEL_FILENAME,
+    SEGMENTS_LAYER,
+    connected_segment_groups,
+    read_model,
+    run_network_path,
+)
 from .raster import DEM_FILENAME, has_target_cells
 
 
@@ -71,15 +79,7 @@ class DrainageNetwork:
             by_node[x, y].append((a, b))
         # Separate disconnected groups at the same XY (e.g. culvert cuts).
         for xy, pairs in by_node.items():
-            groups: list[set[int]] = []
-            for a, b in pairs:
-                group = {int(a), int(b)}
-                for other in groups.copy():
-                    if group & other:
-                        group.update(other)
-                        groups.remove(other)
-                groups.append(group)
-            for group in groups:
+            for group in connected_segment_groups(pairs):
                 incoming, outgoing = [], []
                 for identifier in group:
                     start, end = endpoints[identifier]
@@ -177,34 +177,23 @@ class CompletedRun:
         self.identity = "|".join(
             self.metadata.get(k, "") for k in ("scope", "run_id", "created")
         )
-        gpkg = path / "watersysteem.gpkg"
+        gpkg = run_network_path(path)
         if not gpkg.is_file():
             raise ValueError(f"Het watersysteem ontbreekt: {gpkg}")
-        try:
-            segments = read_file(
-                gpkg,
-                layer="hydroobject_segment",
-                fid_as_index=True,
-                columns=[
-                    "segment_id",
-                    "bron_id",
-                    "afwateringsdoel",
-                    "duiker_knip_start",
-                    "duiker_knip_eind",
-                    "duiker_ids",
-                    "aansluit_duiker_ids",
-                    "brandcategorie",
-                    "categorieoppwaterlichaam",
-                    "code",
-                ],
-            )
-            connections = read_file(gpkg, layer="hydroobject_verbinding")
-        except (OSError, RuntimeError) as error:
-            raise ValueError(
-                f"Kan het watersysteem niet lezen: {gpkg}. {error}"
-            ) from error
+        self.model = read_model(gpkg) if gpkg.name == MODEL_FILENAME else None
+        if self.model is not None:
+            segments = self.model.segments
+            connections = self.model.connections
+        else:
+            try:
+                segments = read_file(gpkg, layer=SEGMENTS_LAYER, fid_as_index=True)
+                connections = read_file(gpkg, layer=CONNECTIONS_LAYER)
+            except (OSError, RuntimeError) as error:
+                raise ValueError(
+                    f"Kan het watersysteem niet lezen: {gpkg}. {error}"
+                ) from error
         self.network = DrainageNetwork(segments, connections)
-        self.units_path = path / "afwateringseenheden.gpkg"
+        self.units_path = path / MODEL_FILENAME
         if not self.units_path.is_file():
             raise ValueError(f"Ontbreekt: {self.units_path}")
         self.tile_dir = path / "berekening" / "tegels"

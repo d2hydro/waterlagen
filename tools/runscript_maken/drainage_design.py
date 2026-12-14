@@ -13,6 +13,13 @@ import pandas as pd
 import pyogrio
 from afwateringseenheden.config import read_brandlagen_config
 from afwateringseenheden.discharge_supply import validate_discharge_raster
+from afwateringseenheden.model import (
+    CONNECTIONS_LAYER,
+    MODEL_FILENAME,
+    SEGMENTS_LAYER,
+    read_model,
+    run_network_path,
+)
 from afwateringseenheden.upstream import goal_layers
 from afwateringseenheden.upstream_classes import MissingHydamoSource, structures
 from afwateringseenheden.upstream_files import analysis_arguments
@@ -322,28 +329,52 @@ def _commands(
 
 
 def _network(path: Path) -> dict:
-    meta = basis_metadata(path)
-    parameters = meta.get("parameters") or {}
-    gpkg = path / "watersysteem.gpkg"
-    layers = dict(pyogrio.list_layers(gpkg))
-    segment_layer = "hydroobject_segment"
-    fields = pyogrio.read_info(gpkg, layer=segment_layer)["fields"]
-    categories = [
-        c
-        for c in ("categorieoppervlaktewater", "categorieoppwaterlichaam")
-        if c in fields
-    ]
-    lines = pyogrio.read_dataframe(
-        gpkg,
-        layer=segment_layer,
-        columns=[
-            "bron_id",
-            "code",
-            "segment_id",
-            "naam",
-            *categories,
-        ],
-    )
+    if path.is_file():
+        gpkg = path
+        path = gpkg.parent
+        model = read_model(gpkg)
+        meta = {}
+    else:
+        gpkg = run_network_path(path)
+        meta = basis_metadata(path) if (path / "run.json").is_file() else {}
+        model = read_model(gpkg) if gpkg.name == MODEL_FILENAME else None
+        if model is None and not meta:
+            meta = basis_metadata(path)
+    if model is not None:
+        parameters = model.parameters
+        lines = model.segments[
+            [
+                name
+                for name in (
+                    "bron_id",
+                    "code",
+                    "segment_id",
+                    "naam",
+                    "categorieoppervlaktewater",
+                    "categorieoppwaterlichaam",
+                    "geometry",
+                )
+                if name in model.segments
+            ]
+        ].copy()
+    else:
+        parameters = meta.get("parameters") or {}
+        fields = pyogrio.read_info(gpkg, layer=SEGMENTS_LAYER)["fields"]
+        lines = pyogrio.read_dataframe(
+            gpkg,
+            layer=SEGMENTS_LAYER,
+            columns=[
+                "bron_id",
+                "code",
+                "segment_id",
+                "naam",
+                *[
+                    c
+                    for c in ("categorieoppervlaktewater", "categorieoppwaterlichaam")
+                    if c in fields
+                ],
+            ],
+        )
     source_ids = lines["bron_id"].fillna("").str.casefold()
     for column, end in (("ambigu_begin", 0), ("ambigu_einde", -1)):
         endpoints = get_point(lines.geometry.to_numpy(), end)
@@ -359,6 +390,27 @@ def _network(path: Path) -> dict:
         lines.iloc[left[ambiguous], lines.columns.get_loc(column)] = True
     lines.geometry = lines.simplify(1)
     works = []
+    symbols = {
+        "stuw": "S",
+        "gemaal": "G",
+        "gemaal beheerregister": "G",
+        "duiker": "D",
+        "duiker/sifon/hevel": "D",
+        "afsluitmiddel": "A",
+    }
+    if model is not None:
+        to_map = Transformer.from_crs(lines.crs, 4326, always_xy=True)
+        for structure in model.linked_structures():
+            x, y = to_map.transform(structure.point.x, structure.point.y)
+            works.append(
+                [
+                    symbols.get(structure.object_type, "K"),
+                    structure.code or structure.source_id or "",
+                    x,
+                    y,
+                ]
+            )
+    layers = dict(pyogrio.list_layers(gpkg)) if model is None else {}
     for layer, kind in (
         ("stuw", "S"),
         ("gemaal", "G"),
@@ -402,15 +454,17 @@ def _network(path: Path) -> dict:
                 }
                 if len(kinds) == 1:
                     classes_by_code[str(code).casefold()] = kinds.pop()
-    for gp, layer, code, typ in (
-        (gpkg, "hydroobject_verbinding", "kunstwerk_code", "objecttype"),
+    sources = [
         (
             path / "inlaten-en-doorlaten.gpkg",
             "kunstwerkclassificaties",
             "kunstwerkcode",
             "kunstwerktype",
         ),
-    ):
+    ]
+    if model is None:
+        sources.insert(0, (gpkg, CONNECTIONS_LAYER, "kunstwerk_code", "objecttype"))
+    for gp, layer, code, typ in sources:
         if not gp.exists() or layer not in dict(pyogrio.list_layers(gp)):
             continue
         frame = pyogrio.read_dataframe(gp, layer=layer, columns=[code, typ]).dropna(
@@ -426,20 +480,15 @@ def _network(path: Path) -> dict:
                 and geom is not None
                 and geom.geom_type == "Point"
             ):
-                symbol = {
-                    "stuw": "S",
-                    "gemaal": "G",
-                    "gemaal beheerregister": "G",
-                    "duiker": "D",
-                    "duiker/sifon/hevel": "D",
-                    "afsluitmiddel": "A",
-                }.get(str(kind).strip().lower(), "K")
+                symbol = symbols.get(str(kind).strip().lower(), "K")
                 works.append([symbol, str(key), geom.x, geom.y])
                 known.add(key)
     return {
         "path": str(path),
-        "name": meta.get("run_id") or path.name,
-        "scope": meta.get("scope") or path.parent.name,
+        "name": model.run_id if model is not None else meta.get("run_id") or path.name,
+        "scope": model.scope
+        if model is not None
+        else meta.get("scope") or path.parent.name,
         "basis_inlets": class_file.is_file(),
         "basis_settings": {
             name: parameters[name]

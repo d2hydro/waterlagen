@@ -15,6 +15,7 @@ from ._primaire_signaalverbindingen import (
     read_primary_routes,
 )
 from ._signaalnetwerk import read_used_network
+from .model import SEGMENTS_LAYER, run_network_path
 
 logger = get_logger(__name__)
 NETWORK_BUFFER_DISTANCE_M = 2.0
@@ -40,7 +41,7 @@ def _read_used_primary_waterlines(
         or not primary.geom_type.isin(["LineString", "MultiLineString"]).all()
     ):
         raise ValueError("Signaalkaart: ongeldige geometrie van primaire waterlopen")
-    segments = read_file(run_dir / "watersysteem.gpkg", layer="hydroobject_segment")
+    segments = read_file(run_network_path(run_dir), layer=SEGMENTS_LAYER)
     targets = segments.loc[segments.segment_key.isin(areas.segment_key)]
     if primary.empty or targets.empty:
         return primary.iloc[:0]

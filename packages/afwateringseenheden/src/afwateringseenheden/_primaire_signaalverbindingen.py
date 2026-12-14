@@ -15,6 +15,8 @@ from waterlagen._crs import same_crs
 from waterlagen._geopandas import read_file
 from waterlagen.settings import settings
 
+from .model import CONNECTIONS_LAYER, SEGMENTS_LAYER, run_network_path
+
 
 @dataclass(frozen=True)
 class PrimaryRoutes:
@@ -57,13 +59,13 @@ class PrimaryRoutes:
 
 def read_primary_routes(run_dir: Path) -> PrimaryRoutes:
     """Read existing topology, retaining intermediate segments without own areas."""
-    path = run_dir / "watersysteem.gpkg"
+    path = run_network_path(run_dir)
     if not path.is_file():
         raise FileNotFoundError(
             f"Primaire waterlopen voor signaalkaart ontbreken: {path}"
         )
-    segments = read_file(path, layer="hydroobject_segment")
-    connections = read_file(path, layer="hydroobject_verbinding")
+    segments = read_file(path, layer=SEGMENTS_LAYER)
+    connections = read_file(path, layer=CONNECTIONS_LAYER)
     for features, columns in (
         (segments, ("segment_id", "segment_key")),
         (connections, ("van_segment", "naar_segment")),

@@ -54,11 +54,37 @@ def select_weirs(
     previous_goals: gpd.GeoDataFrame | None = None,
 ) -> WeirSelection:
     """Kies stuwen met minstens één aanvoertak en bijdragende rastercellen."""
-    if objects is None:
-        objects = structures(run)
-    weirs = objects.loc[
-        objects.kunstwerktype.eq("stuw") & objects.geometry.covered_by(run.coverage)
-    ].sort_values("kunstwerkcode", kind="stable")
+    if run.model is not None:
+        weirs = [
+            (
+                pd.Series(
+                    {
+                        "kunstwerktype": structure.object_type,
+                        "kunstwerkcode": structure.code,
+                        "waterbeheercode": structure.authority,
+                        "nen3610id": (
+                            "NL.WBHCODE." + structure.source_id.removeprefix("stuw:")
+                            if structure.source_id
+                            and structure.source_id.startswith("stuw:")
+                            else None
+                        ),
+                        "geometry": structure.point,
+                    }
+                ),
+                list(structure.incoming_segments),
+            )
+            for structure in sorted(
+                run.model.linked_structures("stuw"), key=lambda item: item.code or ""
+            )
+            if run.coverage.covers(structure.point)
+        ]
+    else:
+        if objects is None:
+            objects = structures(run)
+        selected = objects.loc[
+            objects.kunstwerktype.eq("stuw") & objects.geometry.covered_by(run.coverage)
+        ].sort_values("kunstwerkcode", kind="stable")
+        weirs = [(obj, incoming_segments(run, obj)) for _, obj in selected.iterrows()]
     unit_ids = set(
         read_file(
             run.units_path,
@@ -74,8 +100,7 @@ def select_weirs(
                 previous_ids[_structure_key(row)].append(str(row.doel_id))
     goals = []
     excluded = []
-    for _, obj in weirs.iterrows():
-        segments = incoming_segments(run, obj)
+    for obj, segments in weirs:
         code = obj.kunstwerkcode if pd.notna(obj.kunstwerkcode) else obj.nen3610id
         name = str(code) if pd.notna(code) else "Stuw zonder code"
         fields = obj[list(OBJECT_FIELDS)].to_dict()

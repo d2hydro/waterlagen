@@ -33,7 +33,7 @@ Kies **Extra waterlopen en duikers** om bijvoorbeeld BGT-duikers in te branden. 
 
 ## Uitvoer openen of hervatten
 
-Open `afwateringseenheden.gpkg` in QGIS en bekijk meldingen in `controle.gpkg`. [Bekijk welke bestanden je nodig hebt](afwateringseenheden-qgis.md).
+Open `afwateringseenheden.gpkg` in QGIS. Deel dit bestand om de afwateringseenheden en het netwerk op een andere machine te bekijken. [Bekijk de controlebestanden](afwateringseenheden-qgis.md).
 
 Kies bovenaan **Opslaan** om de instellingen en alle scenario’s te bewaren in één `run.toml` in de datastore. Dit kan ook als je nog niet alles hebt ingevuld. Met **Runmap openen** bekijk je de bestanden.
 
