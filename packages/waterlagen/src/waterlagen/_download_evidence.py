@@ -137,6 +137,9 @@ def finish_download(
             details={"conversion": conversion} if conversion else None,
             unknown_conversion=bool(conversion and not active.inputs),
         )
+        if evidence.reference is not None:
+            # Een CRS-controle kan de ontvangen bytes op het tijdelijke pad intact laten.
+            evidence = evidence.with_verified_location(evidence.reference)
         write_json(
             target.with_name(target.name + ".source.json"),
             evidence.model_dump(mode="json"),

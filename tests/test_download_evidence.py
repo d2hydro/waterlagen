@@ -172,3 +172,47 @@ def test_unchanged_geopackage_bytes_can_be_archived_after_download(
     public = prepare_public_source_files(store, {"cbs_inputs": sources})
 
     assert public["cbs_inputs"]["bag"]["reference"]["sha256"] == sha256_file(supplied)
+
+
+def test_reprojected_geopackage_keeps_original_download_bytes(tmp_path, monkeypatch):
+    store = DataStore(_env_file=(), data_dir=tmp_path / "data")
+    supplied = tmp_path / "geleverd.gpkg"
+    gpd.GeoDataFrame(geometry=[box(4.5, 52.0, 4.5001, 52.0001)], crs=4326).to_file(
+        supplied, layer="pand"
+    )
+    target = store.bag_dir / "bag-light.gpkg"
+
+    def download(*, url, target_path, **kwargs):
+        temporary = target_path.with_name(".ontvangen.gpkg")
+        shutil.copyfile(supplied, temporary)
+        return FileDownload(url, temporary, temporary.stat().st_size, True)
+
+    monkeypatch.setattr("waterlagen._downloads.stream_download_to_temp", download)
+    origin = SourceOrigin(
+        source="BAG Light",
+        supplier="PDOK",
+        reference_date="2025-01-01",
+        license="CC0-1.0",
+        rights="Interne archivering toegestaan",
+        archive_allowed=True,
+    )
+    preparation = SourcePreparation(store=store)
+    preparation.ensure(target, lambda: download_bag_light(store.bag_dir), origin=origin)
+    run = ProductionRun(tmp_path, {"source_files": {}})
+    sources = run.record_source_files(
+        store, "cbs_inputs", {"bag": target}, download_conversions=("bag",)
+    )
+    converted = sources["bag"]
+    original = converted.parents["acquisition"].parents["input_1"]
+    assert gpd.read_file(target).crs.to_epsg() == 28992
+    assert (
+        original.reference.sha256 == sha256_file(supplied) != converted.reference.sha256
+    )
+    assert (
+        resolve_source_file(store, original.reference).read_bytes()
+        == supplied.read_bytes()
+    )
+    assert resolve_source_file(store, converted.reference) == target
+    assert prepare_public_source_files(store, {"cbs_inputs": sources})["cbs_inputs"][
+        "bag"
+    ]

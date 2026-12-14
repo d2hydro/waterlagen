@@ -63,6 +63,21 @@ class SourceFile(BaseModel):
         for parent in self.parents.values():
             yield from parent.files()
 
+    def with_verified_location(self, reference: FileReference) -> "SourceFile":
+        """Gebruik een geverifieerde vindplaats voor bestanden met dezelfde SHA-256."""
+        current = self.reference
+        if current is not None and current.sha256 == reference.sha256:
+            current = reference
+        return self.model_copy(
+            update={
+                "reference": current,
+                "parents": {
+                    name: parent.with_verified_location(reference)
+                    for name, parent in self.parents.items()
+                },
+            }
+        )
+
 
 def sha256_file(path: Path) -> str:
     """Bereken de SHA-256 van het hele bestand."""
@@ -333,8 +348,8 @@ def relocate_evidence(
     """Schrijf hetzelfde ontvangstbewijs bij de verplaatste, geverifieerde bytes."""
     record = read_evidence(staged, verified_sha256=verified_sha256)
     if record is not None:
-        final = record.model_copy(
-            update={"reference": _reference(store, target.resolve(), verified_sha256)}
+        final = record.with_verified_location(
+            _reference(store, target.resolve(), verified_sha256)
         )
         write_json(
             target.with_name(target.name + ".source.json"),

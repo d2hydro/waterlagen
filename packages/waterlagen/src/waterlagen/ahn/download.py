@@ -29,7 +29,6 @@ from waterlagen import datastore, settings
 from waterlagen._crs import same_crs
 from waterlagen._download_evidence import (
     collect_download,
-    collecting_download,
     finish_download,
     record_http_input,
 )
@@ -385,7 +384,13 @@ def create_download_dir(
 
 
 def _download_with_retries(
-    tile: _TileDownload, retries: int, timeout: float, batch: DownloadBatch
+    tile: _TileDownload,
+    retries: int,
+    timeout: float,
+    batch: DownloadBatch,
+    *,
+    store: DataStore | None,
+    origin: SourceOrigin,
 ) -> tuple[int, Exception | None]:
     """Download, convert and validate one tile, replacing it only when valid.
 
@@ -421,14 +426,16 @@ def _download_with_retries(
                 "Validated temporary AHN tile %s at %s", tile_index, temporary_path
             )
             temporary_path.replace(file_path)
-            if collecting_download():
-                record_http_input(response.content, url=url)
-                finish_download(
-                    file_path,
-                    url=url,
-                    filename=file_path.name,
-                    conversion="TIFF voorbereiden en overviews opbouwen",
-                )
+            if store is not None:
+                # De volgende poging begint zonder downloadouders van deze poging.
+                with collect_download(store, origin):
+                    record_http_input(response.content, url=url)
+                    finish_download(
+                        file_path,
+                        url=url,
+                        filename=file_path.name,
+                        conversion="TIFF voorbereiden en overviews opbouwen",
+                    )
             logger.info(
                 "Successfully validated AHN tile %s at %s", tile_index, file_path
             )
@@ -505,6 +512,8 @@ def _download_tile(
     retries: int,
     timeout: float,
     batch: DownloadBatch,
+    store: DataStore | None,
+    origin: SourceOrigin,
 ) -> _TileResult:
     """Reuse a valid local tile or download its replacement."""
     name, url, path = tile.name, tile.url, tile.path
@@ -532,7 +541,9 @@ def _download_tile(
                 )
                 return _TileResult(failure=_TileFailure(name, url, reason))
 
-    attempt, error = _download_with_retries(tile, retries, timeout, batch)
+    attempt, error = _download_with_retries(
+        tile, retries, timeout, batch, store=store, origin=origin
+    )
     if error is None and attempt:
         return _TileResult(retried=invalid_existing_tile or attempt > 1)
 
@@ -587,11 +598,13 @@ def _download_index_tiles(
         retries=retries,
         timeout=timeout,
         batch=batch,
+        store=store,
+        origin=origin,
     )
 
     def download(tile: _TileDownload) -> _TileResult:
         lock = cache_lock(tile.path) if store is not None else nullcontext()
-        with lock, collect_download(store, origin):
+        with lock:
             return download_tile(tile)
 
     if workers == 1:
