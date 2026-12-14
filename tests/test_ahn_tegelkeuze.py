@@ -9,10 +9,11 @@ import geopandas as gpd
 import numpy as np
 import pytest
 import rasterio
+import requests
 from rasterio.transform import from_origin
 from shapely.geometry import box
 
-from waterlagen._production import production_run
+from waterlagen._production import ProductionRun, production_run
 from waterlagen._sources import SourcePreparation
 from waterlagen.ahn import dekking, productie
 from waterlagen.ahn import download as ahn_download
@@ -20,7 +21,11 @@ from waterlagen.ahn.gti import LAYER
 from waterlagen.ahn.provenance import AHNSelection
 from waterlagen.areas import area_from_bounds
 from waterlagen.datastore import DataStore
-from waterlagen.source_provenance import sha256_file
+from waterlagen.source_provenance import (
+    prepare_public_source_files,
+    resolve_source_file,
+    sha256_file,
+)
 from wswo_lagen.dem import workflow
 
 FIELDS = {4: "url", 5: "AHN5_05M_M", 6: "dtm_05"}
@@ -144,6 +149,91 @@ def version_strip(index, path):
     with rasterio.open(path, "w", **profile):
         pass
     return productie.export_ahn_versions(index, [path], path.parent / "export")
+
+
+def test_ahn_revision_proof_survives_download_staging(tmp_path, monkeypatch):
+    store = DataStore(_env_file=(), data_dir=tmp_path / "data")
+    tile = tmp_path / "supplier.tif"
+    with rasterio.open(
+        tile,
+        "w",
+        driver="GTiff",
+        width=32,
+        height=32,
+        count=1,
+        dtype="float32",
+        crs=28992,
+        transform=from_origin(12000, 377016, 0.5, 0.5),
+        nodata=-9999,
+        tiled=True,
+        blockxsize=16,
+        blockysize=16,
+    ) as raster:
+        raster.write(np.ones((32, 32), dtype=np.float32), 1)
+    cached = store.ahn_tiles(4) / "M_01.tif"
+    cached.parent.mkdir(parents=True)
+    cached.write_bytes(tile.read_bytes())
+    with rasterio.open(tile, "r+") as raster:
+        raster.write(np.full((32, 32), 2, dtype=np.float32), 1)
+    raw = tile.read_bytes()
+    download_sha256 = hashlib.sha256(raw).hexdigest()
+    url = "https://example.org/M_01.tif"
+    area = box(12000, 377000, 12016, 377016)
+    index = gpd.GeoDataFrame({"url": [url]}, geometry=[area], index=["M_01"], crs=28992)
+    monkeypatch.setattr(productie, "get_tiles_features", lambda **kwargs: index)
+
+    def get(requested, **kwargs):
+        assert requested == url
+        response = requests.Response()
+        response.status_code = 200
+        response.headers["Content-Type"] = "image/tiff"
+        response._content = raw
+        return response
+
+    monkeypatch.setattr(ahn_download, "http_get", get)
+    register = store.source_data_dir / "source_metadata.json"
+    register.parent.mkdir(parents=True, exist_ok=True)
+    policy = {"license": "CC0-1.0", "rights": "Intern archiveren toegestaan"}
+    register.write_text(
+        json.dumps(
+            {
+                "source:AHN4": policy,
+                download_sha256: {"archive_allowed": True},
+            }
+        ),
+        encoding="utf-8",
+    )
+    selection = productie._prepare_version(
+        store, area, SourcePreparation(refresh=True, store=store), 4
+    )
+    [sheet] = selection.sheets
+    assert ".revisies" in sheet.path.parts and sheet.path.is_file()
+    run = ProductionRun(tmp_path, {"source_files": {}})
+    sources = productie.AHNSelection(publications=[selection]).register(run, store)
+    received = sources["ahn4_M_01_tif"]
+    assert received.reference is not None
+    assert received.reference.sha256 != download_sha256
+    downloaded = received.parents["acquisition"].parents["input_1"].reference
+    assert downloaded is not None and downloaded.sha256 == download_sha256
+    assert resolve_source_file(store, downloaded).read_bytes() == raw
+    assert resolve_source_file(store, received.reference) == sheet.path
+    register.write_text(
+        json.dumps(
+            {
+                "source:AHN4": policy,
+                download_sha256: {"archive_allowed": True},
+                received.reference.sha256: {"archive_allowed": True},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    public = prepare_public_source_files(store, {"ahn_selection": sources})
+
+    assert (
+        public["ahn_selection"]["ahn4_M_01_tif"]["reference"]["sha256"]
+        == received.reference.sha256
+    )
 
 
 def test_selected_generations_pin_sha256_before_mosaic_reuse(tmp_path, monkeypatch):
