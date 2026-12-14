@@ -1,5 +1,6 @@
 import json
 from dataclasses import replace
+from shutil import copy2
 
 import geopandas as gpd
 import numpy as np
@@ -10,7 +11,11 @@ from shapely.geometry import box
 
 from waterlagen import _geopandas as wgpd
 from waterlagen.ahn import interpolate
+from waterlagen.ahn import productie as ahn
+from waterlagen.ahn.gti import verify_snapshot
+from waterlagen.ahn.migratie import migrate_vrt
 from wswo_lagen.dem import DemConfig, bouw_dem_tiles
+from wswo_lagen.dem import productie as dem
 from wswo_lagen.dem.gebouwen import calculate_building_elevations
 from wswo_lagen.dem.productie import _tile_paths
 from wswo_lagen.functioneel_landgebruik import landgebruik_berekenen as landuse
@@ -1492,3 +1497,61 @@ def test_checked_fixed_script_can_be_resaved_after_a_new_buffer_gap(
     with pytest.raises(ValueError, match="oorspronkelijke dekkingsrapport"):
         workflow.main(**kwargs, resume=True)
     assert json.loads((run / "run.json").read_text("utf-8"))["status"] == "complete"
+
+
+def test_retry_after_rejected_hydrodem_build(tmp_path, landuse_inputs, monkeypatch):
+    sheet = write_ahn(
+        tmp_path / "M_01AA1.tif", np.full((64, 64), 1000, dtype="int16"), scale=0.01
+    )
+    vrt = create_vrt_file(tmp_path / "terrain.vrt", files=[sheet])
+    index = migrate_vrt(
+        vrt,
+        tmp_path / "ahn.gti.gpkg",
+        selection=None,
+        generation=4,
+        version_lut=ahn._version_lut,
+    )
+    assert verify_snapshot(index) == vrt
+    options = dict(
+        ahn_vrt_path=index,
+        landuse_tiles=[landuse_inputs[0]],
+        workers=1,
+        building_workers=1,
+    )
+
+    def metres(path):
+        with rasterio.open(path) as raster:
+            return raster.read(1)[0, 0] * raster.scales[0] + raster.offsets[0]
+
+    clean = dem.bouw_dem_tiles(tmp_path / "clean", **options)
+    assert metres(clean) == 10
+    original = tmp_path / "original.tif"
+    prepare_heights = dem._prepare_heights
+
+    def build_after_source_replacement(*args, **kwargs):
+        sheet.replace(original)
+        copy2(original, sheet)
+        with rasterio.open(sheet, "r+") as changed:
+            changed.write(changed.read(1) + 500, 1)
+        return prepare_heights(*args, **kwargs)
+
+    output = tmp_path / "retry"
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(dem, "_prepare_heights", build_after_source_replacement)
+            with pytest.raises(ValueError, match=r"AHN-bronbestand gewijzigd: .*\.tif"):
+                dem.bouw_dem_tiles(output, **options)
+        product = output / "dem.tif"
+        if product.exists():
+            print(f"Na afwijzing staat {metres(product):g} m op schijf.")
+        print(
+            f"Voltooiing aanwezig na afwijzing: {(output / 'dem_complete.json').exists()}."
+        )
+    finally:
+        if original.exists():
+            original.replace(sheet)
+
+    assert verify_snapshot(index) == vrt
+    resumed = dem.bouw_dem_tiles(output, **options)
+    print(f"Na terugzetten en opnieuw uitvoeren blijft {metres(resumed):g} m.")
+    assert metres(resumed) == metres(clean)

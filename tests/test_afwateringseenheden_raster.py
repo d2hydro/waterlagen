@@ -1,6 +1,7 @@
 import json
 from hashlib import sha256
 from pathlib import Path
+from shutil import copy2
 
 import geopandas as gpd
 import numpy as np
@@ -869,3 +870,63 @@ def test_invalid_dem_resampling_fails_before_outputs(tmp_path, method):
             dem_resampling=method,
         )
     assert not (tmp_path / "absent").exists()
+
+
+def test_retry_after_rejected_drainage_build(source_paths, tmp_path, monkeypatch):
+    vrt, watersysteem = source_paths
+    sheet = vrt.with_suffix(".tif")
+    index = migrate_vrt(
+        vrt,
+        tmp_path / "ahn.gti.gpkg",
+        selection=None,
+        generation=4,
+        version_lut=ahn._version_lut,
+    )
+    grid = box(0, 0, 8, 8)
+    options = dict(ahn_vrt_path=index, watersysteem_path=watersysteem)
+
+    def metres(path):
+        with rasterio.open(path) as raster:
+            return raster.read(1)[0, 0] * raster.scales[0] + raster.offsets[0]
+
+    clean = prepare_watersysteem_rasters(
+        grid, burn_depth_m=0, output_dir=tmp_path / "clean", **options
+    )
+    assert metres(clean.dem_path) == 10
+    assert verify_snapshot(index) == vrt
+
+    original = tmp_path / "original.tif"
+    prepare = raster_module._prepare_rasters
+
+    def build_after_source_replacement(**kwargs):
+        sheet.replace(original)
+        copy2(original, sheet)
+        with rasterio.open(sheet, "r+") as changed:
+            values = changed.read(1)
+            values[values != changed.nodata] += 500
+            changed.write(values, 1)
+        return prepare(**kwargs)
+
+    output = tmp_path / "retry"
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                raster_module, "_prepare_rasters", build_after_source_replacement
+            )
+            with pytest.raises(ValueError, match=r"AHN-bronbestand gewijzigd: .*\.tif"):
+                prepare_watersysteem_rasters(
+                    grid, burn_depth_m=0, output_dir=output, **options
+                )
+        rejected = output / raster_module.DEM_FILENAME
+        if rejected.exists():
+            print(f"Na afwijzing staat {metres(rejected):g} m op schijf.")
+    finally:
+        if original.exists():
+            original.replace(sheet)
+
+    assert verify_snapshot(index) == vrt
+    resumed = prepare_watersysteem_rasters(
+        grid, burn_depth_m=0, output_dir=output, **options
+    )
+    print(f"Na terugzetten en opnieuw uitvoeren blijft {metres(resumed.dem_path):g} m.")
+    assert metres(resumed.dem_path) == metres(clean.dem_path)
