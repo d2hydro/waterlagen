@@ -1,0 +1,174 @@
+import json
+import shutil
+from importlib import import_module
+
+import geopandas as gpd
+import numpy as np
+import pytest
+import rasterio
+import requests
+from rasterio.transform import from_origin
+from shapely.geometry import box
+
+from waterlagen import _download_evidence
+from waterlagen._downloads import FileDownload
+from waterlagen._production import ProductionRun
+from waterlagen._sources import SourcePreparation
+from waterlagen.ahn import productie
+from waterlagen.bag import download_bag_light
+from waterlagen.datastore import DataStore
+from waterlagen.source_provenance import (
+    SourceOrigin,
+    prepare_public_source_files,
+    resolve_source_file,
+    sha256_file,
+)
+
+
+def _write_tile(path, height):
+    with rasterio.open(
+        path,
+        "w",
+        driver="GTiff",
+        width=32,
+        height=32,
+        count=1,
+        dtype="float32",
+        crs=28992,
+        transform=from_origin(12000, 377016, 0.5, 0.5),
+        nodata=-9999,
+        tiled=True,
+        blockxsize=16,
+        blockysize=16,
+    ) as raster:
+        raster.write(np.full((32, 32), height, dtype=np.float32), 1)
+
+
+def test_ahn_retry_records_only_the_successful_download(tmp_path, monkeypatch):
+    store = DataStore(_env_file=(), data_dir=tmp_path / "data")
+    cached = store.ahn_tiles(4) / "M_01.tif"
+    cached.parent.mkdir(parents=True)
+    _write_tile(cached, 1)
+    first = tmp_path / "first.tif"
+    final = tmp_path / "final.tif"
+    _write_tile(first, 2)
+    _write_tile(final, 3)
+    final_sha256 = sha256_file(final)
+    original_responses = iter((first.read_bytes(), final.read_bytes()))
+    url = "https://example.org/M_01.tif"
+    area = box(12000, 377000, 12016, 377016)
+    index = gpd.GeoDataFrame({"url": [url]}, geometry=[area], index=["M_01"], crs=28992)
+    monkeypatch.setattr(productie, "get_tiles_features", lambda **kwargs: index)
+
+    def get(requested, **kwargs):
+        assert requested == url
+        response = requests.Response()
+        response.status_code = 200
+        response.headers["Content-Type"] = "image/tiff"
+        response._content = next(original_responses)
+        return response
+
+    def reject_network(*args, **kwargs):
+        pytest.fail("Deze proef gebruikt geen netwerk.")
+
+    download = import_module("waterlagen.ahn.download")
+    monkeypatch.setattr(download, "http_get", get)
+    monkeypatch.setattr(download, "RETRY_DELAY_S", 0)
+    monkeypatch.setattr("requests.sessions.Session.request", reject_network)
+    write_json = _download_evidence.write_json
+    attempted_receipts = []
+
+    def fail_first_receipt(path, payload):
+        attempted_receipts.append(path)
+        if len(attempted_receipts) == 1:
+            raise OSError("Eenmalige fout bij opslaan ontvangstbewijs")
+        write_json(path, payload)
+
+    monkeypatch.setattr(_download_evidence, "write_json", fail_first_receipt)
+    register = store.source_data_dir / "source_metadata.json"
+    policy = {"license": "CC0-1.0", "rights": "Intern archiveren toegestaan"}
+    metadata = {"source:AHN4": policy, final_sha256: {"archive_allowed": True}}
+    register.write_text(json.dumps(metadata), encoding="utf-8")
+
+    preparation = SourcePreparation(refresh=True, store=store)
+    selection = productie._prepare_version(store, area, preparation, 4)
+    [sheet] = selection.sheets
+    assert ".revisies" in sheet.path.parts
+    assert len(attempted_receipts) == 2
+    with rasterio.open(sheet.path) as raster:
+        assert raster.read(1)[0, 0] * raster.scales[0] + raster.offsets[0] == 3
+    metadata[sha256_file(sheet.path)] = {"archive_allowed": True}
+    register.write_text(json.dumps(metadata), encoding="utf-8")
+    run = ProductionRun(tmp_path, {"source_files": {}})
+    sources = productie.AHNSelection(publications=[selection]).register(run, store)
+    acquisition = sources["ahn4_M_01_tif"].parents["acquisition"]
+    download_hashes = [item.reference.sha256 for item in acquisition.parents.values()]
+    print(f"Eerste SHA-256={sha256_file(first)}, geslaagde SHA-256={final_sha256}")
+    print(f"Vastgelegde downloadouders={download_hashes}")
+
+    public = prepare_public_source_files(store, {"ahn_selection": sources})
+
+    assert download_hashes == [final_sha256]
+    assert public["ahn_selection"]["ahn4_M_01_tif"]["reference"][
+        "sha256"
+    ] == sha256_file(sheet.path)
+
+
+def test_unchanged_geopackage_bytes_can_be_archived_after_download(
+    tmp_path, monkeypatch
+):
+    store = DataStore(_env_file=(), data_dir=tmp_path / "data")
+    supplied = tmp_path / "geleverd.gpkg"
+    gpd.GeoDataFrame(geometry=[box(0, 0, 50, 50)], crs=28992).to_file(
+        supplied, layer="pand"
+    )
+    target = store.bag_dir / "bag-light.gpkg"
+    register = store.source_data_dir / "source_metadata.json"
+    temporary = target.parent / ".ontvangen.gpkg"
+
+    def download(*, url, target_path, **kwargs):
+        assert target_path == target
+        shutil.copyfile(supplied, temporary)
+        return FileDownload(url, temporary, temporary.stat().st_size, True)
+
+    def reject_network(*args, **kwargs):
+        pytest.fail("Deze proef gebruikt geen netwerk.")
+
+    monkeypatch.setattr("waterlagen._downloads.stream_download_to_temp", download)
+    monkeypatch.setattr("requests.sessions.Session.request", reject_network)
+    origin = SourceOrigin(
+        source="BAG Light", supplier="PDOK", reference_date="2025-01-01"
+    )
+    preparation = SourcePreparation(store=store)
+    preparation.ensure(target, lambda: download_bag_light(store.bag_dir), origin=origin)
+    assert supplied.read_bytes() == target.read_bytes()
+    assert not temporary.exists()
+    run = ProductionRun(tmp_path, {"source_files": {}})
+    sources = run.record_source_files(
+        store, "cbs_inputs", {"bag": target}, download_conversions=("bag",)
+    )
+    used = sources["bag"]
+    assert used.reference is not None
+    assert resolve_source_file(store, used.reference) == target
+    received = used.parents["acquisition"].parents["input_1"]
+    assert received.reference is not None
+    assert received.reference.sha256 == used.reference.sha256 == sha256_file(supplied)
+    print(
+        f"Beschikbaar gebruikt bestand={used.reference.relative_path}; ontvangen geregistreerd als={received.reference.relative_path}"
+    )
+    register.write_text(
+        json.dumps(
+            {
+                used.reference.sha256: {
+                    "license": "CC0-1.0",
+                    "rights": "Intern archiveren toegestaan",
+                    "archive_allowed": True,
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    public = prepare_public_source_files(store, {"cbs_inputs": sources})
+
+    assert public["cbs_inputs"]["bag"]["reference"]["sha256"] == sha256_file(supplied)
