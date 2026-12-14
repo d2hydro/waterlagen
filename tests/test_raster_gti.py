@@ -138,6 +138,8 @@ def _read(path: Path):
             "offsets": dataset.offsets,
             "units": dataset.units,
             "colormap": colormap,
+            "descriptions": dataset.descriptions,
+            "colorinterp": dataset.colorinterp,
         }, dataset.read(1)
 
 
@@ -177,6 +179,37 @@ def test_01a_gti_matches_vrt_at_tile_boundary_overlap_and_nodata(tmp_path, kind)
     )
     # A lower floor level (high) still replaces the terrain beneath it.
     assert np.array_equal(values, expected, equal_nan=True)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_01a_band_description_of_the_first_tile_is_kept(tmp_path, kind):
+    """GTI-03-F1: the mosaic and its COG keep the band name, as a VRT in 3.13."""
+    tiles = _kind_tiles(tmp_path, kind)
+    for tile in tiles:
+        with rasterio.open(tile, "r+") as dataset:
+            dataset.set_band_description(1, "Landgebruik")
+    reference = _reference_vrt(tmp_path / "referentie.vrt", list(tiles), None)
+    with gdal.Open(str(reference), gdal.GA_Update) as dataset:
+        # GDAL 3.12 drops the description of the first source; 3.13 keeps it.
+        if not dataset.GetRasterBand(1).GetDescription():
+            dataset.GetRasterBand(1).SetDescription("Landgebruik")
+    unit = KINDS[kind].get("unit")
+    if unit:
+        with gdal.Open(str(reference), gdal.GA_Update) as dataset:
+            dataset.GetRasterBand(1).SetUnitType(unit)
+
+    index = create_gti_file(
+        tmp_path / "mozaiek.gti.gpkg",
+        [MosaicTile(tiles[2], priority=1), MosaicTile(tiles[1]), MosaicTile(tiles[0])],
+        unit=unit,
+    )
+    _assert_same_raster(index, reference)
+    cog = create_cog_file(index, tmp_path / "mozaiek.tif", show_progress=False)
+    reference_cog = create_cog_file(
+        reference, tmp_path / "referentie.tif", show_progress=False
+    )
+    _assert_same_raster(cog, reference_cog)
+    assert _read(cog)[0]["descriptions"] == ("Landgebruik",)
 
 
 def test_01a_tiles_with_equal_priority_must_not_overlap(tmp_path):
@@ -422,3 +455,48 @@ def test_same_index_ignores_write_time_but_not_tiles_or_priority(tmp_path):
     single = create_gti_file(tmp_path / "een.gti.gpkg", tiles[:1])
     assert not gti.same_index(single, index)
     assert not gti.same_index(tmp_path / "ontbreekt.gti.gpkg", index)
+
+
+def test_validated_cog_of_a_rewritten_unchanged_gti_is_published_without_conversion(
+    tmp_path, monkeypatch
+):
+    """GTI-03-F3: a run writes the GTI again; its validated COG is still reused."""
+    from waterlagen import _filesystem
+    from waterlagen.raster import vrt as vrt_mod
+
+    index, tiles, _ = _publish_two_tiles(tmp_path)
+    target = tmp_path / "mozaiek.tif"
+    target.write_bytes(b"vorige uitvoer")
+    replace = Path.replace
+
+    def locked(self, destination):
+        if destination == target:
+            raise PermissionError(13, "simulated sharing violation", str(destination))
+        return replace(self, destination)
+
+    monkeypatch.setattr(Path, "replace", locked)
+    monkeypatch.setattr(_filesystem, "sleep", lambda _: None)
+    with pytest.raises(PermissionError):
+        create_cog_file(index, target, overwrite=True, show_progress=False)
+    assert target.read_bytes() == b"vorige uitvoer"
+    temporary = tmp_path / "mozaiek.tmp.tif"
+    before = temporary.read_bytes()
+    monkeypatch.setattr(Path, "replace", replace)
+
+    # The next run publishes the same tiles again: new file, same content.
+    rewritten = index.stat().st_mtime_ns
+    create_gti_file(index, tiles)
+    assert index.stat().st_mtime_ns != rewritten
+
+    def must_not_convert(*args, **kwargs):
+        pytest.fail("De gevalideerde COG mag niet opnieuw worden omgezet")
+
+    monkeypatch.setattr(vrt_mod.gdal, "Translate", must_not_convert)
+    create_cog_file(index, target, overwrite=True, show_progress=False)
+    assert target.read_bytes() == before
+    assert not temporary.exists()
+
+    # A changed tile changes the identity, so its export is not reused.
+    identity = gti.index_identity(index)
+    _tile(tmp_path / "tiles" / "b.tif", 1, [[5, 6]], **KINDS["int16-hoogte"])
+    assert gti.index_identity(index) != identity

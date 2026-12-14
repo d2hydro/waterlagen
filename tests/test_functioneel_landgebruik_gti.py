@@ -12,6 +12,7 @@ import geopandas as gpd
 import numpy as np
 import pytest
 import rasterio
+from osgeo import gdal
 from shapely.geometry import box
 
 from waterlagen.areas import area_from_bounds
@@ -40,7 +41,13 @@ NAMES = list(productie.MOZAIEKEN)
 COGS = ("functioneel_landgebruik.tif", "functioneel_landgebruik_bronnen.tif")
 # Above UInt16 and Int32: only a full UInt32 keeps this building ID.
 LARGE_ID = 4_000_000_000
-TILE_IDS = ("t00", "t01", "t10", "t11")
+# Tile ID: bounds, column and row of the production grid.
+GRID = {
+    "t00": ((0, 0, 32, 32), 0, 1),
+    "t01": ((32, 0, 64, 32), 1, 1),
+    "t10": ((0, 32, 32, 64), 0, 0),
+    "t11": ((32, 32, 64, 64), 1, 0),
+}
 
 
 class _InlineExecutor:
@@ -117,12 +124,12 @@ def produce(tmp_path, monkeypatch):
 
     def grid(*, target_path, **kwargs):
         if not target_path.exists():
-            bounds = [(x, y, x + 32, y + 32) for y in (0, 32) for x in (0, 32)]
+            bounds = [value[0] for value in GRID.values()]
             gpd.GeoDataFrame(
                 {
-                    "tile_id": list(TILE_IDS),
-                    "column": [0, 1, 0, 1],
-                    "row": [1, 1, 0, 0],
+                    "tile_id": list(GRID),
+                    "column": [value[1] for value in GRID.values()],
+                    "row": [value[2] for value in GRID.values()],
                     "xmin": [b[0] for b in bounds],
                     "ymin": [b[1] for b in bounds],
                     "xmax": [b[2] for b in bounds],
@@ -168,9 +175,7 @@ def produce(tmp_path, monkeypatch):
 
 
 def _tiles(run: Path) -> list[Path]:
-    return [
-        run / "tiles" / tile_id / "functioneel_landgebruik.tif" for tile_id in TILE_IDS
-    ]
+    return [run / "tiles" / tile_id / "functioneel_landgebruik.tif" for tile_id in GRID]
 
 
 def _companions(tile: Path) -> dict[str, Path]:
@@ -185,12 +190,30 @@ def _tile_files(run: Path) -> list[Path]:
     ]
 
 
+def _reference_vrt(path: Path, files: list[Path]) -> Path:
+    """Build a mosaic as the VRT route did, as under GDAL 3.13.
+
+    GDAL 3.13 copies the band description of the first tile into the VRT;
+    3.12 drops it. The tiles name their band on purpose (``Landgebruik``,
+    ``Bron:laag``), so the expected product keeps it in both versions.
+    Declare it afterwards, as the GTI-01 reference does for the unit.
+    """
+    create_vrt_file(path, files=files)
+    with rasterio.open(files[0]) as first:
+        description = first.descriptions[0]
+    with gdal.Open(str(path), gdal.GA_Update) as dataset:
+        band = dataset.GetRasterBand(1)
+        if description and not band.GetDescription():
+            band.SetDescription(description)
+    return path
+
+
 def _vrt_reference(run: Path, target: Path) -> dict[str, Path]:
     """Publish the run as the VRT route before #177 did, in a separate folder."""
     target.mkdir()
     mosaics = {}
     for name in NAMES:
-        mosaics[name] = create_vrt_file(
+        mosaics[name] = _reference_vrt(
             target / f"{name}.vrt",
             files=[_companions(tile)[name] for tile in _tiles(run)],
         )
@@ -294,6 +317,17 @@ def test_03b_uint32_ids_legend_rat_colours_and_style(produce, tmp_path):
         with rasterio.open(run / f"{name}.gti.gpkg") as mosaic:
             assert mosaic.crs.to_epsg() == 28992
             assert mosaic.res == (1.0, 1.0)
+    # The band names of the tiles, in every GDAL version (GTI-03-F1).
+    descriptions = {
+        "functioneel_landgebruik.gti.gpkg": ("Landgebruik",),
+        "functioneel_landgebruik.tif": ("Landgebruik",),
+        "functioneel_landgebruik_bronnen.gti.gpkg": ("Bron:laag",),
+        "functioneel_landgebruik_bronnen.tif": ("Bron:laag",),
+        "functioneel_landgebruik_gebouw_ids.gti.gpkg": (None,),
+    }
+    for name, expected in descriptions.items():
+        with rasterio.open(run / name) as dataset:
+            assert dataset.descriptions == expected, name
     tif = run / "functioneel_landgebruik.tif"
     rat = _build_raster_attribute_table(run / "functioneel_landgebruik.qml")
     validate_raster_attribute_table(tif, rat, embedded=True)
@@ -348,7 +382,7 @@ def _make_vrt_run(run: Path) -> dict[str, Path]:
     mosaics = {}
     for name in NAMES:
         (run / f"{name}.gti.gpkg").unlink()
-        mosaics[name] = create_vrt_file(
+        mosaics[name] = _reference_vrt(
             run / f"{name}.vrt",
             files=[_companions(tile)[name] for tile in _tiles(run)],
         )
@@ -407,15 +441,17 @@ def test_03c_missing_building_id_tile_is_named_and_keeps_publication(produce):
     lost = building_paths(_tiles(run)[1])[0]
     lost.unlink()
 
-    with pytest.raises(ValueError, match="Building companions missing") as error:
+    with pytest.raises(ValueError, match="Gebouwbestanden ontbreken") as error:
         produce(resume=True)
-    assert str(lost) in str(error.value)
+    message = str(error.value)
+    assert lost.name in message
+    assert f"Verwijder de tegelmap {lost.parent} en hervat" in message
     assert _identities(published) == before
     status = json.loads((run / "status.json").read_text(encoding="utf-8"))
     assert status["stage"] == "Mislukt"
 
     # Resuming again reports the same tile and still publishes nothing.
-    with pytest.raises(ValueError, match="Building companions missing"):
+    with pytest.raises(ValueError, match="Gebouwbestanden ontbreken"):
         produce(resume=True)
     assert _identities(published) == before
 
@@ -509,3 +545,66 @@ def test_03c_second_unchanged_run_keeps_all_products(produce):
     assert _identities(products) == before
     assert not list(run.glob("*.publish.*"))
     assert not list(run.glob(".*.gti.gpkg"))
+
+
+def _cog_from_full_resolution(mosaic: Path, target: Path) -> Path:
+    """Apply the COG rule to the full-resolution cells only, without overviews."""
+    with rasterio.open(mosaic) as source:
+        profile = source.profile | {"driver": "GTiff", "tiled": False}
+        plain = target.with_suffix(".plain.tif")
+        with rasterio.open(plain, "w", **profile) as copy:
+            copy.write(source.read(1), 1)
+            try:
+                copy.write_colormap(1, source.colormap(1))
+            except ValueError:
+                pass
+    return create_cog_file(plain, target, show_progress=False)
+
+
+def _assert_overviews_equal(actual: Path, expected: Path) -> None:
+    with gdal.Open(str(actual)) as left, gdal.Open(str(expected)) as right:
+        band, wanted = left.GetRasterBand(1), right.GetRasterBand(1)
+        assert band.GetOverviewCount() == wanted.GetOverviewCount() > 0
+        for level in range(wanted.GetOverviewCount()):
+            np.testing.assert_array_equal(
+                band.GetOverview(level).ReadAsArray(),
+                wanted.GetOverview(level).ReadAsArray(),
+            )
+
+
+def test_03a_single_tile_cogs_compute_overviews_from_full_resolution(
+    produce, tmp_path, monkeypatch
+):
+    """GTI-03-F2: one tile with production overviews, as in an area within 5 km.
+
+    With one tile the VRT route copied that tile's overviews (land use with
+    mode, factors 4..256); with more tiles it computed them from the full
+    resolution. The GTI route always follows the rule of the COG export:
+    overviews from the full resolution, nearest for classes and sources.
+    """
+    monkeypatch.setitem(globals(), "GRID", {"t00": ((0, 0, 32, 32), 0, 0)})
+    monkeypatch.setattr(productie, "RESOLUTION_M", 1 / 32)
+    run = produce()
+    [tile] = _tiles(run)
+    with rasterio.open(tile) as stored:
+        assert stored.shape == (1024, 1024)
+        assert stored.overviews(1)[:2] == [4, 8]
+    reference = _vrt_reference(run, tmp_path / "vrt")
+
+    (tmp_path / "regel").mkdir()
+    for name in COGS:
+        cog = run / name
+        mosaic = run / name.replace(".tif", ".gti.gpkg")
+        old = reference[name.removesuffix(".tif")]
+        # Same cells as the VRT route; the mosaic itself offers no tile overviews.
+        for current, previous in ((mosaic, old), (cog, tmp_path / "vrt" / name)):
+            with rasterio.open(current) as left, rasterio.open(previous) as right:
+                assert _metadata(left)[:9] == _metadata(right)[:9]
+                np.testing.assert_array_equal(left.read(1), right.read(1))
+        with rasterio.open(mosaic) as current:
+            assert current.overviews(1) == []
+        with rasterio.open(cog) as actual:
+            assert actual.tags(ns="IMAGE_STRUCTURE")["OVERVIEW_RESAMPLING"] == "NEAREST"
+        _assert_overviews_equal(
+            cog, _cog_from_full_resolution(mosaic, tmp_path / "regel" / name)
+        )

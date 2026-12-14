@@ -7,18 +7,21 @@ value in the priority field is drawn on top; its NoData cells let lower tiles
 show through, as in a VRT with later sources taking precedence.
 """
 
+import hashlib
+import json
 import os
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from math import isclose, isnan
 from pathlib import Path
 from uuid import uuid4
+from xml.etree import ElementTree
 
 import geopandas as gpd
 import numpy as np
 import pyogrio
 import rasterio
-from osgeo import gdal, gdal_array
+from osgeo import gdal, gdal_array, ogr
 from rasterio.enums import MaskFlags
 from rasterio.errors import RasterioError
 from rasterio.windows import Window
@@ -26,6 +29,7 @@ from shapely import STRtree, box
 
 from waterlagen._crs import same_crs
 from waterlagen._filesystem import replace_file
+from waterlagen._production import _file_identity
 from waterlagen.logger import get_logger
 from waterlagen.raster.grid import RasterGrid
 
@@ -35,6 +39,9 @@ GTI_SUFFIX = ".gti.gpkg"
 TILE_LAYER = "tegels"
 LOCATION_FIELD = "location"
 PRIORITY_FIELD = "priority"
+# Layer metadata domain with an XML GTI description, for band properties that
+# have no plain metadata item, such as the band description.
+XML_DOMAIN = "xml:GTI"
 
 
 @dataclass(frozen=True)
@@ -122,6 +129,7 @@ def publish_index(
     grid: RasterGrid,
     band: RasterBand,
     validate: Callable[[Path], None] | None = None,
+    xml: str | None = None,
 ) -> None:
     """Write a GTI beside its target, check it and then replace the target.
 
@@ -139,6 +147,9 @@ def publish_index(
         Grid, CRS and band values the new index must expose.
     validate : callable, optional
         Additional check of the new, not yet published index.
+    xml : str, optional
+        XML GTI description stored in the layer metadata domain ``xml:GTI``,
+        see :func:`described_index_xml`.
 
     Raises
     ------
@@ -157,6 +168,9 @@ def publish_index(
             layer_options={"SPATIAL_INDEX": "YES"},
             layer_metadata=metadata,
         )
+        if xml is not None:
+            with ogr.Open(str(temporary), update=1) as dataset:
+                dataset.GetLayerByName(layer).SetMetadata([xml], XML_DOMAIN)
         with rasterio.open(temporary) as result:
             if (
                 result.driver != "GTI"
@@ -174,29 +188,114 @@ def publish_index(
         temporary.unlink(missing_ok=True)
 
 
+def _index_content(path: Path) -> dict | None:
+    """Return what a GTI describes, or None if it cannot be read.
+
+    This is the layer metadata, the XML GTI description, the CRS and every
+    footprint with its location and priority, not the file bytes: a
+    GeoPackage also stores when it was written.
+    """
+    try:
+        info = pyogrio.read_info(path, layer=TILE_LAYER)
+        frame = pyogrio.read_dataframe(path, layer=TILE_LAYER)
+        with ogr.Open(str(path)) as dataset:
+            xml = dataset.GetLayerByName(TILE_LAYER).GetMetadata(XML_DOMAIN)
+    except (
+        OSError,
+        RuntimeError,
+        pyogrio.errors.DataSourceError,
+        pyogrio.errors.DataLayerError,
+    ):
+        return None
+    return {
+        "metadata": dict(sorted(info["layer_metadata"].items())),
+        "xml": list(xml or []),
+        "crs": info["crs"],
+        "tiles": [
+            [str(location), int(priority), geometry.hex()]
+            for location, priority, geometry in zip(
+                frame[LOCATION_FIELD],
+                frame[PRIORITY_FIELD],
+                frame.geometry.to_wkb(),
+                strict=True,
+            )
+        ],
+    }
+
+
 def same_index(first: Path, second: Path) -> bool:
     """Tell whether two GTIs list the same tiles on the same grid.
 
-    Compares the layer metadata, CRS and every footprint with its location and
-    priority, not the file bytes: a GeoPackage also stores when it was written.
     A missing or unreadable index is never the same.
     """
-    try:
-        infos = [pyogrio.read_info(path, layer=TILE_LAYER) for path in (first, second)]
-        frames = [
-            pyogrio.read_dataframe(path, layer=TILE_LAYER) for path in (first, second)
-        ]
-    except (OSError, pyogrio.errors.DataSourceError, pyogrio.errors.DataLayerError):
-        return False
-    if infos[0]["layer_metadata"] != infos[1]["layer_metadata"] or not same_crs(
-        infos[0]["crs"], infos[1]["crs"]
+    content = _index_content(first)
+    return content is not None and content == _index_content(second)
+
+
+def index_identity(path: Path) -> dict[str, object]:
+    """Identify a GTI by its content and the size and time of each tile.
+
+    Unlike the file identity, this stays the same when an unchanged index is
+    written again, so a validated export of it can be reused.
+    """
+    path = Path(path).resolve()
+    content = _index_content(path)
+    if content is None:
+        return _file_identity(path)
+    return {
+        "path": str(path),
+        "sha256": hashlib.sha256(
+            json.dumps(content, sort_keys=True).encode("utf-8")
+        ).hexdigest(),
+        "sources": [
+            _file_identity(path.parent / location)
+            for location, _, _ in content["tiles"]
+        ],
+    }
+
+
+def described_index_xml(
+    metadata: dict[str, str],
+    description: str,
+    colormap: dict[int, tuple[int, ...]] | None,
+    color_interpretation: str,
+) -> str:
+    """Describe a GTI as XML, so its band can carry a description.
+
+    GTI layer metadata have no item for the band description. With an XML
+    description in the layer, GDAL no longer reads every metadata item, such
+    as the sort field, data type and NoData. So the XML repeats the grid and
+    every band property of ``metadata``, see :func:`index_metadata`.
+    """
+    root = ElementTree.Element("GDALTileIndexDataset")
+    for tag, key in (
+        ("SortField", "SORT_FIELD"),
+        ("XSize", "XSIZE"),
+        ("YSize", "YSIZE"),
+        ("GeoTransform", "GEOTRANSFORM"),
     ):
-        return False
-    tiles = [
-        frame[[LOCATION_FIELD, PRIORITY_FIELD]].assign(wkb=frame.geometry.to_wkb())
-        for frame in frames
-    ]
-    return tiles[0].equals(tiles[1])
+        ElementTree.SubElement(root, tag).text = metadata[key]
+    band = ElementTree.SubElement(
+        root, "Band", band="1", dataType=metadata["DATA_TYPE"]
+    )
+    ElementTree.SubElement(band, "Description").text = description
+    for tag, key in (
+        ("NoDataValue", "NODATA"),
+        ("UnitType", "BAND_1_UNITTYPE"),
+        ("Offset", "BAND_1_OFFSET"),
+        ("Scale", "BAND_1_SCALE"),
+    ):
+        if key in metadata:
+            ElementTree.SubElement(band, tag).text = metadata[key]
+    ElementTree.SubElement(band, "ColorInterp").text = color_interpretation
+    if colormap is not None:
+        table = ElementTree.SubElement(band, "ColorTable")
+        for value in range(max(colormap) + 1):
+            red, green, blue, alpha = colormap.get(value, (0, 0, 0, 0))
+            ElementTree.SubElement(
+                table, "Entry", c1=str(red), c2=str(green), c3=str(blue), c4=str(alpha)
+            )
+    return ElementTree.tostring(root, encoding="unicode")
 
 
 @dataclass(frozen=True)
@@ -217,6 +316,8 @@ class _CheckedTile:
     grid: RasterGrid
     band: RasterBand
     colormap: dict[int, tuple[int, ...]] | None
+    description: str = ""
+    color_interpretation: str = "Gray"
 
 
 def create_gti_file(
@@ -233,7 +334,8 @@ def create_gti_file(
         All expected tiles: single-band rasters on one grid with the same CRS,
         data type, NoData, scale, offset, unit and colour table. Where tiles
         overlap, a valid cell of the highest priority wins; tiles with equal
-        priority may touch but not overlap.
+        priority may touch but not overlap. Like a VRT, the mosaic takes the
+        band description of the first tile.
     unit : str, optional
         Unit to declare for the mosaic, such as ``"m"``. Tiles must declare
         the same unit or none.
@@ -274,7 +376,8 @@ def create_gti_file(
         raise ValueError(message)
 
     # Fix grid and band values in the index; band count and colour table
-    # follow the first tile because BAND_COUNT is left out.
+    # follow the first tile because BAND_COUNT is left out. A band description
+    # needs an XML band definition, as a VRT copies it from its first source.
     reference = checked[0]
     grid = mosaic_grid([tile.grid for tile in checked], reference.grid.crs)
     band = replace(reference.band, unit=unit or reference.band.unit)
@@ -297,17 +400,29 @@ def create_gti_file(
             raise ValueError(f"GTI verwijst naar andere tegels: {gti_file}")
         with rasterio.open(index) as mosaic:
             colormap = mosaic.colormap(1) if reference.colormap is not None else None
+            description = mosaic.descriptions[0] or ""
         if colormap != reference.colormap:
             raise ValueError(f"GTI heeft een afwijkende kleurentabel: {gti_file}")
+        if description != reference.description:
+            raise ValueError(f"GTI heeft een afwijkende bandomschrijving: {gti_file}")
 
+    metadata = index_metadata(grid, band)
     publish_index(
         gti_file,
         frame,
-        index_metadata(grid, band),
+        metadata,
         layer=TILE_LAYER,
         grid=grid,
         band=band,
         validate=check_new_index,
+        xml=described_index_xml(
+            metadata,
+            reference.description,
+            reference.colormap,
+            reference.color_interpretation,
+        )
+        if reference.description
+        else None,
     )
     logger.info("Tegelmozaïek gepubliceerd: %s (%s tegels)", gti_file, len(checked))
     return gti_file
@@ -355,6 +470,8 @@ def _check_tile(tile: MosaicTile, index_folder: Path) -> _CheckedTile:
                 ),
                 RasterBand.from_raster(source),
                 colormap,
+                source.descriptions[0] or "",
+                gdal.GetColorInterpretationName(source.colorinterp[0].value),
             )
     except RasterioError as error:
         raise ValueError(f"onleesbaar ({error})") from error

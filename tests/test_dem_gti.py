@@ -5,6 +5,7 @@ import os
 import shutil
 from pathlib import Path
 
+import geopandas as gpd
 import numpy as np
 import pyogrio
 import pytest
@@ -71,6 +72,7 @@ def _metadata(dataset) -> tuple:
         dataset.scales,
         dataset.offsets,
         dataset.units,
+        dataset.descriptions,
     )
 
 
@@ -544,3 +546,112 @@ def test_02d_no_stray_files_after_publication(floor_below_terrain):
     assert not [name for name in names if name.startswith(".") and "gti" in name]
     assert not [name for name in names if ".publish." in name]
     assert not [name for name in names if name.endswith(".vrt")]
+
+
+def test_02b_single_tile_cogs_follow_the_cog_rule(tmp_path, monkeypatch):
+    """GTI-03-F2: one tile with production overviews, as in an area within 5 km.
+
+    ``dem.vrt`` always had two sources per tile (terrain and floor levels), so
+    ``dem.tif`` is unchanged. ``dem_bron.vrt`` had one source per tile; with one
+    tile the VRT route copied its overviews (factors 4..256). The GTI route
+    computes them from the full resolution with nearest, as with more tiles.
+    """
+    from test_functioneel_landgebruik_gti import (
+        _assert_overviews_equal,
+        _cog_from_full_resolution,
+    )
+    from wswo_lagen.functioneel_landgebruik import landgebruik_berekenen as landuse
+    from wswo_lagen.functioneel_landgebruik.gebouwen import ensure_building_index
+
+    size, resolution = 256, 0.25
+    buildings = gpd.GeoDataFrame(
+        {"identificatie": ["1"], "code": [20], "source_code": [10]},
+        geometry=[box(100.1, 100.1, 140.9, 130.9)],
+        crs=28992,
+    )
+    buildings.to_file(tmp_path / "bag.gpkg", layer="pand")
+    index = ensure_building_index(tmp_path / "bag.gpkg", tmp_path / "index.sqlite")
+    ground = gpd.GeoDataFrame(
+        {"code": [78], "source_code": [2]}, geometry=[box(0, 0, size, size)], crs=28992
+    )
+    monkeypatch.setattr(landuse, "_validate_sources_exist", lambda *args: None)
+    monkeypatch.setattr(
+        landuse, "_read_buitendijks_area", lambda *args: box(1e5, 1e5, 1e5 + 1, 1e5 + 1)
+    )
+    monkeypatch.setattr(
+        landuse, "_prepare_priority_sources", lambda *a, **k: [ground, buildings]
+    )
+    tile = tmp_path / "landgebruik" / "t" / "functioneel_landgebruik.tif"
+    landuse.bouw_functioneel_landgebruik(
+        tile,
+        bounds=(0, 0, size, size),
+        resolution_m=resolution,
+        gap_fill_distance_m=0,
+        download_missing=False,
+        building_index_path=index,
+    )
+    cells = int(size / resolution)
+    heights = np.random.default_rng(1).integers(100, 400, (cells, cells))
+    heights = heights.astype("int16")
+    heights[200:260, 300:500] = -9999
+    ahn_tile = tmp_path / "ahn.tif"
+    with rasterio.open(
+        ahn_tile,
+        "w",
+        driver="GTiff",
+        height=cells,
+        width=cells,
+        count=1,
+        dtype="int16",
+        nodata=-9999,
+        crs=28992,
+        transform=rasterio.transform.from_origin(0, size, resolution, resolution),
+    ) as output:
+        output.write(heights, 1)
+        output.scales = (0.01,)
+    run = tmp_path / "dem"
+    bouw_dem_tiles(
+        run,
+        ahn_vrt_path=ahn_tile,
+        landuse_tiles=[tile],
+        config=DemConfig(interpolation_max_distance_m=3),
+    )
+    [paths] = _tiles(run, [tile])
+    with rasterio.open(paths.provenance) as stored:
+        assert stored.overviews(1)[:2] == [4, 8]
+    reference = _vrt_reference(run, tmp_path / "referentie", [tile])
+
+    # dem.tif: two sources per tile, so the VRT route already followed the rule.
+    height_rat = build_elevation_rat(
+        configured_elevation_style(), exports.elevation_bounds_m(reference["dem"])
+    )
+    old_dem = create_cog_file(
+        reference["dem"],
+        tmp_path / "referentie" / "dem.tif",
+        show_progress=False,
+        overview_resampling="average",
+        raster_attribute_table=height_rat,
+    )
+    _assert_same_mosaic(run / "dem.tif", old_dem)
+    _assert_overviews_equal(run / "dem.tif", old_dem)
+
+    # dem_bron.tif: same cells; overviews from the full resolution, nearest.
+    old_provenance = create_cog_file(
+        reference["dem_bron"],
+        tmp_path / "referentie" / "dem_bron.tif",
+        show_progress=False,
+        raster_attribute_table=build_palette_rat(herkomst.PALETTE),
+    )
+    _assert_same_mosaic(run / "dem_bron.tif", old_provenance)
+    _assert_same_mosaic(run / "dem_bron.gti.gpkg", reference["dem_bron"])
+    with rasterio.open(run / "dem_bron.gti.gpkg") as mosaic:
+        assert mosaic.overviews(1) == []
+    with rasterio.open(run / "dem_bron.tif") as cog:
+        assert cog.tags(ns="IMAGE_STRUCTURE")["OVERVIEW_RESAMPLING"] == "NEAREST"
+    (tmp_path / "regel").mkdir()
+    _assert_overviews_equal(
+        run / "dem_bron.tif",
+        _cog_from_full_resolution(
+            run / "dem_bron.gti.gpkg", tmp_path / "regel" / "dem_bron.tif"
+        ),
+    )
