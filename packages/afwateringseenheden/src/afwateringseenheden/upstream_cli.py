@@ -14,6 +14,7 @@ from afwateringseenheden.upstream import (
     calculate_areas,
     logger,
     read_analysis_classifications,
+    read_goals,
     resolve_goals,
 )
 from afwateringseenheden.upstream_network import CompletedRun
@@ -55,8 +56,9 @@ def _parser() -> argparse.ArgumentParser:
         "--waterdoelen",
         required=True,
         metavar="BESTAND|alle-stuwen",
-        help="GeoPackage met de laag doelen, of alle beschikbare HyDAMO-stuwen",
+        help="GeoPackage met punten, of alle beschikbare HyDAMO-stuwen",
     )
+    parser.add_argument("--puntenlaag", help="Naam van de puntenlaag in het GeoPackage")
     inlets = parser.add_mutually_exclusive_group()
     inlets.add_argument(
         "--inlaten",
@@ -194,7 +196,7 @@ def _run(
             goal_file = Path(args.waterdoelen)
             if not goal_file.is_file():
                 raise ValueError(f"Het waterdoelenbestand bestaat niet: {goal_file}")
-            goals = read_file(goal_file, layer="doelen")
+            goals = read_goals(goal_file, args.puntenlaag)
             if goals.empty:
                 raise ValueError("Geen bruikbare waterdoelen voor deze analyse.")
         if not goals.empty:

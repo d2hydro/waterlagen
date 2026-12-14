@@ -4,11 +4,11 @@ editorial_status: ai
 
 # Actuele BGT-vlakken voor QGIS
 
-[Landgebruikproductie](landgebruik.md) downloadt en prepareert BGT automatisch.
+Open een bestaand `bgt.gpkg` van een [landgebruikrun](landgebruik.md) als je alleen de vlakken wilt bekijken. Maak het bestand met de onderstaande stappen als het nog ontbreekt.
 
 ## Voorbereiden
 
-Download voor losse voorbereiding de landelijke GML-light-ZIP via de
+Download de landelijke GML-light-ZIP via de
 [BGT-bronpagina](../bronlagen/bgt.md#externe-verwijzingen). Bewaar deze bij
 standaardopslag als `data/source_data/bgt/bgt-gmllight-nl-nopbp.zip`.
 
@@ -49,8 +49,10 @@ De lagen hebben geometrie `MultiPolygon` en CRS `EPSG:28992`. De ruimtelijke ind
     Tijdelijke lagen worden bij normaal afsluiten, ook na een fout, opgeruimd.
     Bij geforceerd stoppen kunnen tijdelijke bestanden achterblijven.
 
-Een bestaand gezamenlijk bestand wordt gecontroleerd en hergebruikt als
-`bgt_actuele_vlakken.status.json` alle kandidaatlagen verantwoordt en `Gereed` vermeldt.
-Voor hergebruik is de oorspronkelijke ZIP niet nodig.
-De losse conversiefunctie vergelijkt geen ZIP-versies; gebruik daar `overwrite=True`
-bij een gewijzigde ZIP. Volledige productie vergelijkt de bronidentiteit wel. Zonder afgerond eindbestand begint conversie opnieuw.
+??? info "Een bestaande BGT-conversie opnieuw gebruiken"
+
+    Een bestaand gezamenlijk bestand wordt gecontroleerd en hergebruikt als
+    `bgt_actuele_vlakken.status.json` alle kandidaatlagen verantwoordt en `Gereed` vermeldt.
+    Voor hergebruik is de oorspronkelijke ZIP niet nodig.
+    De losse conversiefunctie vergelijkt geen ZIP-versies; gebruik daar `overwrite=True`
+    bij een gewijzigde ZIP. Volledige productie vergelijkt de bronidentiteit wel. Zonder afgerond eindbestand begint conversie opnieuw.

@@ -69,6 +69,33 @@ def test_bovenstrooms_alle_stuwen_bewaart_scenario(completed_run, details, expec
     assert "--waterdoelen alle-stuwen" in script and "--zonder-inlaten" in script
 
 
+@pytest.mark.parametrize("meerdere_lagen", [False, True])
+def test_bovenstrooms_met_eigen_puntenlaag(
+    completed_run, tmp_path, meerdere_lagen, monkeypatch
+):
+    from afwateringseenheden.upstream_files import analysis_arguments
+    from afwateringseenheden.upstream_cli import cli
+
+    bestand = tmp_path / "locaties.gpkg"
+    if meerdere_lagen:
+        test_afwateringseenheden_upstream._write(
+            bestand, "andere_punten", {"naam": ["Ander punt"]}, [Point(1.5, 2.5)]
+        )
+    test_afwateringseenheden_upstream._write(
+        bestand, "meetlocaties", {"naam": ["Meetpunt"]}, [Point(8.5, 2.5)]
+    )
+    args = analysis_arguments(
+        completed_run, bestand, goal_layer="meetlocaties" if meerdere_lagen else None
+    )
+    monkeypatch.setattr(sys, "argv", [str(arg) for arg in args])
+    cli()
+    resultaat = completed_run / "bovenstrooms" / "scenario-1" / "afvoergebied.gpkg"
+    doelen = gpd.read_file(resultaat, layer="doelen")
+    assert doelen.naam.tolist() == ["Meetpunt"]
+    assert doelen.doel_id.tolist() == ["punt-1"]
+    assert doelen.segment_id.tolist() == [50]
+
+
 def test_bovenstrooms_accepteert_eigen_uitvoer_zonder_bestaand_resultaat_te_wissen(
     completed_run, tmp_path
 ):

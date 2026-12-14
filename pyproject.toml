@@ -10,6 +10,7 @@ source = [
   "waterlagen_run_script",
 ]
 concurrency = ["multiprocessing", "thread"]
+patch = ["subprocess"]
 parallel = true
 relative_files = true
 

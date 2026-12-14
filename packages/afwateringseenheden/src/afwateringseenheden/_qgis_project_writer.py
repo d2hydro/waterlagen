@@ -15,6 +15,8 @@ from qgis.core import (
     QgsAction,
     QgsApplication,
     QgsCategorizedSymbolRenderer,
+    QgsCoordinateReferenceSystem,
+    QgsDatumTransform,
     QgsExpression,
     QgsFeature,
     QgsFeatureRequest,
@@ -58,10 +60,16 @@ def show_area():
         return
     project = QgsProject.instance()
     layer = project.mapLayer("__AREAS_LAYER__")
-    if layer is None or not layer.setSubsetString('"doel_id" = ' + "'" + goal.replace("'", "''") + "'"):
+    where = '"doel_id" = ' + "'" + goal.replace("'", "''") + "'"
+    if layer is None or not layer.setSubsetString(where):
         return
-    node = project.layerTreeRoot().findLayer(layer.id())
+    root = project.layerTreeRoot()
+    node = root.findLayer(layer.id())
     node.setItemVisibilityCheckedParentRecursive(True)
+    for result_id in __DETAIL_LAYER_IDS__:
+        result = project.mapLayer(result_id)
+        if result is not None:
+            result.setSubsetString(where)
     name = fields.get("name", [goal])[0]
     layer.setName(f"Afvoergebied bij {name}")
     feature = next(layer.getFeatures(), None)
@@ -83,14 +91,45 @@ show_area()
 """
 
 
-def _layer(path: Path, layer: str, title: str) -> QgsVectorLayer:
-    result = QgsVectorLayer(f"{path}|layername={layer}", title, "ogr")
+def _layer(
+    path: Path, layer: str, title: str, *, read_only: bool = False
+) -> QgsVectorLayer:
+    options = QgsVectorLayer.LayerOptions()
+    options.forceReadOnly = read_only
+    result = QgsVectorLayer(f"{path}|layername={layer}", title, "ogr", options)
     if not result.isValid():
         raise ValueError(f"Kan laag {layer} niet openen in {path.name}.")
     return result
 
 
-def _add_backgrounds(project: QgsProject) -> None:
+def _set_rd_background_transform(
+    project: QgsProject, background_crs: QgsCoordinateReferenceSystem
+) -> None:
+    """Leg de beschikbare RD-transformatie naar en vanuit de achtergrond vast."""
+    rd = project.crs()
+    if rd.authid() != "EPSG:28992" or background_crs.authid() != "EPSG:3857":
+        return
+
+    context = project.transformContext()
+    if context.hasTransform(rd, background_crs):
+        return
+
+    # QGIS uses the stored pipeline in reverse when it transforms RD to Web Mercator.
+    operation = next(
+        (
+            candidate
+            for candidate in QgsDatumTransform.operations(background_crs, rd)
+            if candidate.isAvailable and "Amersfoort to WGS 84 (4)" in candidate.name
+        ),
+        None,
+    )
+    if operation is not None and context.addCoordinateOperation(
+        background_crs, rd, operation.proj, False
+    ):
+        project.setTransformContext(context)
+
+
+def _add_backgrounds(project: QgsProject, *, opacity: float = 0.65) -> None:
     group = project.layerTreeRoot().addGroup("Achtergrondkaarten")
     for title, template, maximum in (
         ("OpenStreetMap", "https://tile.openstreetmap.org/{z}/{x}/{y}.png", 19),
@@ -105,7 +144,8 @@ def _add_backgrounds(project: QgsProject) -> None:
         uri = f"type=xyz&url={template}&zmin=0&zmax={maximum}"
         layer = QgsRasterLayer(uri, title, "wms")
         if layer.isValid():
-            layer.renderer().setOpacity(0.65)
+            _set_rd_background_transform(project, layer.crs())
+            layer.renderer().setOpacity(opacity)
             project.addMapLayer(layer, False)
             group.addLayer(layer).setItemVisibilityChecked(False)
     group.setIsMutuallyExclusive(True, -1)
@@ -118,9 +158,14 @@ def _add_backgrounds(project: QgsProject) -> None:
     )
 
 
-def _model_waterways(project: QgsProject, base: Path, folder: Path) -> None:
+def _model_waterways(
+    project: QgsProject, base: Path, folder: Path, inlet_ids: set[str]
+) -> None:
     model = _layer(
-        base / "watersysteem.gpkg", "hydroobject_segment", "Waterlopen in het model"
+        base / "watersysteem.gpkg",
+        "hydroobject_segment",
+        "Waterlopen in het model",
+        read_only=True,
     )
     source_fields = model.fields()
     names = [
@@ -187,10 +232,12 @@ def _model_waterways(project: QgsProject, base: Path, folder: Path) -> None:
     layer = _layer(destination, options.layerName, model.name())
     style_model_waterways(layer)
     project.addMapLayer(layer)
-    add_model_structures(project, destination)
+    add_model_structures(project, destination, inlet_ids=inlet_ids)
 
 
-def _optional_layer(path: Path, table: str) -> QgsVectorLayer | None:
+def _optional_layer(
+    path: Path, table: str, *, read_only: bool = False
+) -> QgsVectorLayer | None:
     if not path.is_file():
         return None
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
@@ -199,13 +246,15 @@ def _optional_layer(path: Path, table: str) -> QgsVectorLayer | None:
         ).fetchone()
     if not present:
         return None
-    return _layer(path, table, table)
+    return _layer(path, table, table, read_only=read_only)
 
 
 def _connected_points(
     base: Path,
 ) -> Iterator[tuple[QgsGeometry, str, str | None, str, str | None]]:
-    connections = _optional_layer(base / "watersysteem.gpkg", "hydroobject_verbinding")
+    connections = _optional_layer(
+        base / "watersysteem.gpkg", "hydroobject_verbinding", read_only=True
+    )
     if connections is None:
         return
     names = connections.fields().names()
@@ -246,7 +295,7 @@ def _connected_culverts(
     if not identifiers:
         return
 
-    hydamo = _optional_layer(base / "brandlagen.gpkg", "hydamo_duikers")
+    hydamo = _optional_layer(base / "brandlagen.gpkg", "hydamo_duikers", read_only=True)
     codes = {}
     if hydamo is not None and {"bron_id", "code"}.issubset(hydamo.fields().names()):
         request = QgsFeatureRequest().setFlags(Qgis.FeatureRequestFlag.NoGeometry)
@@ -258,7 +307,9 @@ def _connected_culverts(
             and not QgsVariantUtils.isNull(row["code"])
         }
 
-    culverts = _optional_layer(base / "controle.gpkg", "duikers_waternet")
+    culverts = _optional_layer(
+        base / "controle.gpkg", "duikers_waternet", read_only=True
+    )
     if culverts is None:
         culverts = hydamo
     if culverts is None or "bron_id" not in culverts.fields().names():
@@ -331,14 +382,15 @@ def write_model_structures(
         del writer
 
 
-def add_model_structures(project: QgsProject, path: Path) -> None:
-    """Toon de kunstwerkenlaag als uitgeschakelde puntlaag."""
+def add_model_structures(
+    project: QgsProject, path: Path, *, inlet_ids: set[str] | None = None
+) -> None:
+    """Toon gekoppelde kunstwerken boven de modelwaterlopen."""
     layer = _layer(path, "kunstwerken", "Kunstwerken in het model")
-    _style_structure_markers(layer, inlet=False)
+    style_base_structures(layer, inlet_ids or set())
     layer.setDisplayExpression('coalesce("kunstwerkcode", "bron_id")')
     project.addMapLayer(layer, False)
     node = project.layerTreeRoot().insertLayer(0, layer)
-    node.setItemVisibilityChecked(False)
     node.setExpanded(False)
 
 
@@ -372,6 +424,18 @@ def style_model_waterways(layer: QgsVectorLayer) -> None:
     layer.setRenderer(renderer)
 
 
+def _show_polygon_area(layer: QgsVectorLayer, name: str, label: str) -> None:
+    index = layer.fields().indexFromName(name)
+    if index < 0:
+        index = layer.addExpressionField(
+            "area($geometry) / 10000", QgsField(name, QMetaType.Type.Double)
+        )
+    layer.setFieldAlias(index, label)
+    table = layer.attributeTableConfig()
+    table.update(layer.fields())
+    layer.setAttributeTableConfig(table)
+
+
 def organize_analysis_layers(
     project: QgsProject, base: Path, goals: QgsVectorLayer, areas: QgsVectorLayer
 ) -> None:
@@ -380,16 +444,21 @@ def organize_analysis_layers(
     order = root.layerOrder()
     group = root.insertGroup(0, "Bovenstrooms afvoergebied")
     group.setExpanded(True)
+    _show_polygon_area(
+        areas, "oppervlak_bovenstrooms_ha", "Oppervlak bovenstrooms (ha)"
+    )
     for result in (goals, areas):
         node = root.findLayer(result.id())
         group.addChildNode(node.clone())
         node.parent().removeChildNode(node)
 
     units = _optional_layer(
-        base / "afwateringseenheden.gpkg", "afvoergebiedaanvoergebied"
+        base / "afwateringseenheden.gpkg", "afvoergebiedaanvoergebied", read_only=True
     )
     if units is not None:
+        units.setReadOnly(True)
         units.setName("Afwateringseenheden (hele gebied)")
+        _show_polygon_area(units, "oppervlak_ha", "Oppervlak lokaal (ha)")
         units.renderer().setSymbol(
             QgsFillSymbol.createSimple(
                 {
@@ -418,15 +487,20 @@ def organize_analysis_layers(
     root.setHasCustomLayerOrder(True)
 
 
-def set_show_area_action(goals: QgsVectorLayer, areas: QgsVectorLayer) -> None:
-    """Toon alleen het bovenstroomse vlak dat bij het aangeklikte doel hoort."""
+def set_show_area_action(
+    goals: QgsVectorLayer, areas: QgsVectorLayer, details: list[QgsVectorLayer]
+) -> None:
+    """Filter het gebied en de detailresultaten op het aangeklikte doel."""
+    script = _ACTION.replace("__AREAS_LAYER__", areas.id()).replace(
+        "__DETAIL_LAYER_IDS__", repr([layer.id() for layer in details])
+    )
     previous = goals.actions().defaultAction("Canvas")
     if previous.name() == "Toon afvoergebied":
         goals.actions().removeAction(previous.id())
     action = QgsAction(
         QgsAction.GenericPython,
         "Toon afvoergebied",
-        _ACTION.replace("__AREAS_LAYER__", areas.id()),
+        script,
     )
     action.setActionScopes({"Canvas", "Feature"})
     goals.actions().addAction(action)
@@ -689,7 +763,50 @@ def _property_by_scale(detail: float, overview: float) -> QgsProperty:
     )
 
 
+def weir_face(fill: str, outline: str) -> str:
+    """Teken het bestaande stuwteken in een cirkel van 32 SVG-eenheden."""
+    return (
+        f'<circle cx="16" cy="16" r="13" fill="{fill}" stroke="{outline}" stroke-width="2.4"/>'
+        '<path d="M10 9V23M22 9V23M10 16H22" stroke="#10383C" stroke-width="3.2" stroke-linecap="round"/>'
+    )
+
+
+def _inlet_marker(kind: str) -> QgsMarkerSymbol:
+    """Toon het inlaatkunstwerk op elke schaal met hetzelfde SVG-symbool."""
+    overview = 5.0
+    if kind == "stuw":
+        icon = weir_face("#FFD253", "#774400")
+    elif kind in {"gemaal", "gemaal beheerregister"}:
+        overview = 5.5
+        icon = (
+            '<path d="M16 2L30 16L16 30L2 16Z" fill="#FFD253" stroke="#872661" stroke-width="2.5"/>'
+            '<path d="M12 9L23 16L12 23Z" fill="#872661"/>'
+        )
+    elif kind == "afsluitmiddel":
+        icon = (
+            '<rect x="4" y="4" width="24" height="24" rx="3" stroke="#774400" fill="#FFD253" stroke-width="2.5"/>'
+            '<path d="M8 16H24M18 10L24 16L18 22" fill="none" stroke="#593500" stroke-width="3"/>'
+        )
+    else:
+        icon = '<circle cx="16" cy="16" r="12" fill="#FFD253" stroke="#774400" stroke-width="2.5"/>'
+    svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">'
+        + icon
+        + '<circle cx="26" cy="6" r="4.3" stroke="white" stroke-width="1.4" fill="#9E4A00"/></svg>'
+    )
+    embedded = "base64:" + b64encode(svg.encode("utf-8")).decode("ascii")
+    marker = QgsMarkerSymbol([QgsSvgMarkerSymbolLayer(embedded, 8.0)])
+    marker.setDataDefinedSize(
+        QgsProperty.fromExpression(
+            f"scale_exp(clamp(26000,@map_scale,250000),26000,250000,8.0,{overview},0.42)"
+        )
+    )
+    return marker
+
+
 def _structure_marker(kind: str, *, inlet: bool, goal: bool) -> QgsMarkerSymbol:
+    if inlet:
+        return _inlet_marker(kind)
     # Every occurrence of a structure type uses the same centre symbol.
     centre_fill = "none" if goal else "white"
     if kind == "stuw":
@@ -720,31 +837,25 @@ def _structure_marker(kind: str, *, inlet: bool, goal: bool) -> QgsMarkerSymbol:
             'stroke="#4b5a65" stroke-width="1.6"/>'
         )
 
-    ring = ""
-    if inlet:
-        ring = (
-            '<circle cx="12" cy="12" r="9.9" fill="none" stroke="white" stroke-width="3.6"/>'
-            '<circle cx="12" cy="12" r="9.9" fill="none" stroke="#164ec5" stroke-width="2.4"/>'
-        )
     background = ""
     if goal:
         background = '<circle cx="12" cy="12" r="10.8" fill="#e8b87b" stroke="white" stroke-width="1"/>'
     svg = (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
-        f"{background}{ring}{icon}</svg>"
+        f"{background}{icon}</svg>"
     )
     embedded = "base64:" + b64encode(svg.encode("utf-8")).decode("ascii")
-    culvert = kind == "duiker/sifon/hevel" and not (inlet or goal)
-    if inlet:
-        size, overview_size = 6.2, 3.8
-    elif goal:
-        size, overview_size = 6.2, 2.4
+    culvert = kind == "duiker/sifon/hevel" and not goal
+    if goal:
+        size, overview_size = 5.4, 1.5
     elif culvert:
-        size, overview_size = 4.1, 0.65
+        size, overview_size = 4.5, 0.8
     elif kind in {"gemaal", "gemaal beheerregister"}:
-        size, overview_size = 6.2, 2.8
+        size, overview_size = 6.0, 2.9
+    elif kind == "stuw":
+        size, overview_size = 5.4, 2.5
     else:
-        size, overview_size = 6.2, 2.35
+        size, overview_size = 5.4, 1.5
 
     marker = QgsMarkerSymbol([QgsSvgMarkerSymbolLayer(embedded, size)])
     marker.setDataDefinedSize(_property_by_scale(size, overview_size))
@@ -851,14 +962,80 @@ def _style_structure_markers(
     layer.setRenderer(renderer)
 
 
+def base_inlet_ids(base: Path) -> set[str]:
+    """Lees de gekoppelde inlaten uit de classificatie van de basisrun."""
+    layer = _optional_layer(
+        base / "inlaten-en-doorlaten.gpkg", "kunstwerkclassificaties", read_only=True
+    )
+    fields = {"nen3610id", "classificatie", "koppelstatus"}
+    if layer is None or not fields.issubset(layer.fields().names()):
+        return set()
+    request = QgsFeatureRequest().setFlags(Qgis.FeatureRequestFlag.NoGeometry)
+    request.setFilterExpression(
+        "classificatie = 'Inlaat' AND koppelstatus = 'gekoppeld'"
+    )
+    request.setSubsetOfAttributes(["nen3610id"], layer.fields())
+    return {
+        str(row["nen3610id"]).strip().lower()
+        for row in layer.getFeatures(request)
+        if not QgsVariantUtils.isNull(row["nen3610id"])
+        and str(row["nen3610id"]).strip()
+    }
+
+
+def style_base_structures(
+    layer: QgsVectorLayer, inlet_ids: set[str], *, goal: bool = False
+) -> None:
+    """Markeer gekoppelde basisinlaten op hun oorspronkelijke locatie."""
+    _style_structure_markers(layer, inlet=False, goal=goal)
+    if not inlet_ids or "kunstwerktype" not in layer.fields().names():
+        return
+    if "nen3610id" in layer.fields().names():
+        field = 'lower(trim("nen3610id"))'
+        values = inlet_ids
+    elif "bron_id" in layer.fields().names():
+        # HyDAMO encodes bron_id as objectlaag:nen3610id without NL.WBHCODE.
+        field = """regexp_replace(lower(trim("bron_id")), '^[^:]+:', '')"""
+        values = {value.removeprefix("nl.wbhcode.") for value in inlet_ids}
+    else:
+        return
+    keys = ", ".join(QgsExpression.quotedString(value) for value in sorted(values))
+    condition = f"{field} IN ({keys})"
+    request = QgsFeatureRequest().setFilterExpression(condition)
+    request.setFlags(Qgis.FeatureRequestFlag.NoGeometry)
+    request.setSubsetOfAttributes(["kunstwerktype"], layer.fields())
+    kinds = {
+        _structure_kind(row["kunstwerktype"]) for row in layer.getFeatures(request)
+    }
+    if not kinds:
+        return
+    renderer = layer.renderer()
+    renderer.setClassAttribute(
+        f"CASE WHEN {condition} THEN {_STRUCTURE_TYPE} || '|inlaat' ELSE {_STRUCTURE_TYPE} END"
+    )
+    for kind in sorted(kinds):
+        renderer.addCategory(
+            QgsRendererCategory(
+                kind + "|inlaat", _inlet_marker(kind), f"{kind.capitalize()} als inlaat"
+            )
+        )
+    order = renderer.orderBy().list()
+    order.insert(
+        0, QgsFeatureRequest.OrderByClause(f"CASE WHEN {condition} THEN 1 ELSE 0 END")
+    )
+    renderer.setOrderBy(QgsFeatureRequest.OrderBy(order))
+    renderer.setOrderByEnabled(True)
+    layer.triggerRepaint()
+
+
 def style_applied_inlets(layer: QgsVectorLayer, goals: QgsVectorLayer) -> None:
-    """Behoud de blauwe inlaatring ook als hetzelfde kunstwerk een doel is."""
+    """Toon het inlaatsymbool ook wanneer het kunstwerk een afwateringsdoel is."""
     _style_structure_markers(layer, inlet=True, goals=goals)
 
 
-def style_goals(layer: QgsVectorLayer) -> None:
-    """Markeer het vaste kunstwerksymbool van ieder doel met een zachtoranje achtergrond."""
-    _style_structure_markers(layer, inlet=False, goal=True)
+def style_goals(layer: QgsVectorLayer, inlet_ids: set[str] | None = None) -> None:
+    """Toon afwateringsdoelen met het kunstwerksymbool en hun eventuele inlaatrol."""
+    style_base_structures(layer, inlet_ids or set(), goal=True)
 
 
 def main() -> None:
@@ -898,10 +1075,11 @@ def main() -> None:
         )
     ) as db:
         base = Path(db.execute("SELECT basisrun FROM scenario").fetchone()[0])
-    _model_waterways(project, base, destination.parent)
+    inlet_ids = base_inlet_ids(base)
+    _model_waterways(project, base, destination.parent, inlet_ids)
     _load_applied_inlets(project, source, goals)
 
-    style_goals(goals)
+    style_goals(goals, inlet_ids)
     name = 'coalesce("kunstwerkcode", "naam")'
     goals.setDisplayExpression(name)
     labels = QgsPalLayerSettings()
@@ -913,7 +1091,41 @@ def main() -> None:
     goals.setLabelsEnabled(True)
     project.addMapLayer(goals)
     organize_analysis_layers(project, base, goals, areas)
-    set_show_area_action(goals, areas)
+    root = project.layerTreeRoot()
+    group = root.findLayer(areas.id()).parent()
+    order = root.customLayerOrder()
+    details = []
+    for table, title, symbol in (
+        (
+            "waterlopen",
+            "Waterlopen bij gekozen doel",
+            QgsLineSymbol.createSimple({"line_color": "#176678", "line_width": "0.9"}),
+        ),
+        (
+            "bijdragen",
+            "Afwateringseenheden bij gekozen doel",
+            QgsFillSymbol.createSimple(
+                {
+                    "color": "106,156,182,32",
+                    "outline_color": "#436879",
+                    "outline_width": "0.2",
+                }
+            ),
+        ),
+    ):
+        layer = _optional_layer(source, table)
+        if layer is not None and "doel_id" in layer.fields().names():
+            layer.setName(title)
+            layer.setReadOnly(True)
+            if not layer.setSubsetString("1 = 0"):
+                raise ValueError(f"{title} kunnen niet worden gefilterd.")
+            layer.renderer().setSymbol(symbol)
+            project.addMapLayer(layer, False)
+            group.addLayer(layer)
+            details.append(layer)
+    index = order.index(areas)
+    root.setCustomLayerOrder([*order[:index], *details, *order[index:]])
+    set_show_area_action(goals, areas, details)
 
     project.setFileName(str(destination))
     if not project.write():

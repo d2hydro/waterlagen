@@ -8,7 +8,6 @@ import geopandas as gpd
 import pandas as pd
 import pyogrio
 from shapely.geometry.base import BaseGeometry
-
 from waterlagen import _geopandas as wgpd
 from waterlagen._production import _file_identity
 from waterlagen.areas import parse_authority_codes
@@ -24,7 +23,7 @@ from .objects import (
 from .own_hydamo import qualify_local_ids
 
 logger = get_logger(__name__)
-SOURCE_POLICY = "replace_authority_exclude_gkw80_compact_ids_v4"
+SOURCE_POLICY = "hydamo_optional_sluices_v5"
 CONNECTION_POLICY = "all_selected_full_lines_components_v1"
 
 
@@ -42,7 +41,7 @@ class WatersysteemSources:
     points_context : geopandas.GeoDataFrame, optional
         Point context before target-authority filtering, for parallel routes.
     points : geopandas.GeoDataFrame
-        Gemaal and stuw objects of participating authorities.
+        Pump, weir and available sluice points of participating authorities.
     missing_category : geopandas.GeoDataFrame, optional
         GKW lines without a category, excluded from burning and targets and
         retained with provenance for inspection.
@@ -67,9 +66,14 @@ class WatersysteemSources:
 
 
 def validate_authority_options(
-    waterbeheercode: str | None, overige_waterschappen: bool, eigen_hydamo: Path | None
+    waterbeheercode: str | None,
+    overige_waterschappen: bool,
+    eigen_hydamo: Path | None,
+    met_rijkswateren: bool = False,
 ) -> None:
     """Reject authority-specific options without an authority selection."""
+    if waterbeheercode is None and met_rijkswateren:
+        raise ValueError("--met-rijkswateren vereist een waterschapselectie")
     if waterbeheercode is None and (overige_waterschappen or eigen_hydamo is not None):
         raise ValueError(
             "overige_waterschappen en eigen_hydamo vereisen een waterbeheercode"
@@ -115,7 +119,9 @@ def _validate_own_source(path: Path, code: str) -> None:
         raise ValueError(
             f"{path}: missing required layers: {', '.join(sorted(missing))}"
         )
-    for layer in ("hydroobject", "gemaal", "stuw", "duikersifonhevel"):
+    for layer in sorted(
+        {"hydroobject", "gemaal", "stuw", "duikersifonhevel"} | (available & {"sluis"})
+    ):
         features = wgpd.read_file(path, layer=layer, fid_as_index=True)
         if features.crs is None:
             raise ValueError(f"{path} / {layer}: missing CRS")
@@ -194,6 +200,7 @@ def read_watersysteem_sources(
     spatial_selection: BaseGeometry,
     waterbeheercode: str | None = None,
     overige_waterschappen: bool = False,
+    met_rijkswateren: bool = False,
     eigen_hydamo: Path | None = None,
 ) -> WatersysteemSources:
     """Read full source geometries and select participating drainage targets.
@@ -207,9 +214,11 @@ def read_watersysteem_sources(
     waterbeheercode : str, optional
         One or more comma-separated authority codes. Without a code, all
         authorities including RWS supply primary targets. With selected codes,
-        RWS supplies only burn context.
+        RWS supplies burn context by default.
     overige_waterschappen : bool, optional
         Include other water authorities as targets, default False. Requires a code.
+    met_rijkswateren : bool, optional
+        Include primary RWS waterways as drainage targets for the selected authority area.
     eigen_hydamo : pathlib.Path, optional
         Completely replaces the selected authorities' hydroobject, gemaal, stuw
         and required duikersifonhevel
@@ -229,7 +238,9 @@ def read_watersysteem_sources(
     ValueError
         Invalid identifiers, categories, missing CRS or own-source layers.
     """
-    validate_authority_options(waterbeheercode, overige_waterschappen, eigen_hydamo)
+    validate_authority_options(
+        waterbeheercode, overige_waterschappen, eigen_hydamo, met_rijkswateren
+    )
     codes = (
         parse_authority_codes(waterbeheercode) if waterbeheercode is not None else ()
     )
@@ -317,10 +328,12 @@ def read_watersysteem_sources(
     targets = primary.copy()
     if waterbeheercode is not None:
         if overige_waterschappen:
-            targets = targets.loc[targets.waterbeheercode.ne("80")].copy()
+            if not met_rijkswateren:
+                targets = targets.loc[targets.waterbeheercode.ne("80")].copy()
             points = points.loc[points.waterbeheercode.ne("80")].copy()
         else:
-            targets = targets.loc[targets.waterbeheercode.isin(codes)].copy()
+            target_codes = (*codes, "80") if met_rijkswateren else codes
+            targets = targets.loc[targets.waterbeheercode.isin(target_codes)].copy()
             points = points.loc[points.waterbeheercode.isin(codes)].copy()
     logger.info(
         "Selected %s primary burn lines, %s secondary lines, %s targets and %s points",

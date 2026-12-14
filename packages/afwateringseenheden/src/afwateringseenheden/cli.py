@@ -3,12 +3,13 @@
 import sys
 from pathlib import Path
 
-from afwateringseenheden import productie, read_brandlagen_config
-from afwateringseenheden._resampling import DEM_RESAMPLING_METHODS
-from afwateringseenheden.sources import validate_authority_options
 from waterlagen._cli import production_parser, run_cli
 from waterlagen.areas import area_authority_codes
 from waterlagen.rijkswateren.download import RIJKSWATEREN_URL
+
+from afwateringseenheden import productie, read_brandlagen_config
+from afwateringseenheden._resampling import DEM_RESAMPLING_METHODS
+from afwateringseenheden.sources import validate_authority_options
 
 
 def _config(arguments: dict) -> dict:
@@ -25,18 +26,11 @@ def _config(arguments: dict) -> dict:
         arguments["ahn_version"] = int(arguments["ahn_version"])
     code = ",".join(area_authority_codes(area)) or None
     validate_authority_options(
-        code, arguments["overige_waterschappen"], arguments["eigen_hydamo"]
+        code,
+        arguments["overige_waterschappen"],
+        arguments["eigen_hydamo"],
+        arguments["met_rijkswateren"],
     )
-    classification_options = (
-        "inlaten_doorlaten",
-        "classificatielaag",
-        "classificatieveld",
-    )
-    provided = [arguments.get(name) is not None for name in classification_options]
-    if any(provided) and not all(provided):
-        raise ValueError(
-            "--inlaten-doorlaten, --classificatielaag en --classificatieveld horen bij elkaar"
-        )
     path = arguments.pop("brandlagen_config")
     if path is not None:
         try:
@@ -60,6 +54,11 @@ def cli() -> None:
         "--overige-waterschappen",
         action="store_true",
         help="Ook overige waterschappen als doelen; vereist een waterschapscode",
+    )
+    parser.add_argument(
+        "--met-rijkswateren",
+        action="store_true",
+        help="Neem primaire Rijkswateren mee als afwateringsdoel; vereist een waterschapscode",
     )
     parser.add_argument(
         "--eigen-hydamo",
@@ -103,12 +102,12 @@ def cli() -> None:
     parser.add_argument(
         "--inlaten-doorlaten",
         type=Path,
-        help="Optioneel GeoPackage met classificatiepunten voor de basisproductie",
+        help="Verouderd. Geef het GeoPackage op bij de analyse.",
     )
-    parser.add_argument("--classificatielaag", help="Puntenlaag in --inlaten-doorlaten")
+    parser.add_argument("--classificatielaag", help="Verouderd voor de basisrun.")
     parser.add_argument(
         "--classificatieveld",
-        help="Attribuut met Inlaat, Doorlaat of Uitlaat in de puntenlaag",
+        help="Verouderd voor de basisrun.",
     )
     goal_flags = ("--waterdoelen", "--bovenstrooms-gebied")
     goal_help = "GeoPackage met de laag doelen voor de bovenstroomse analyse"
@@ -161,8 +160,9 @@ def cli() -> None:
     if any(arg.split("=")[0] in analysis_flags for arg in sys.argv[1:]):
         import argparse
 
-        from afwateringseenheden.upstream import analyze
         from waterlagen._run_logging import production_logging
+
+        from afwateringseenheden.upstream import analyze
 
         analysis = argparse.ArgumentParser(
             description="Bovenstrooms afvoergebied op een bestaande run",

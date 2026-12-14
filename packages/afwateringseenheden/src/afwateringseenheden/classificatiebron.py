@@ -6,11 +6,11 @@ from uuid import NAMESPACE_URL, uuid5
 import geopandas as gpd
 import pandas as pd
 import pyogrio
-
 from waterlagen._geopandas import read_file
 
 KLASSEN = {naam.casefold(): naam for naam in ("Inlaat", "Doorlaat", "Uitlaat")}
 CLASS_LAYER = "kunstwerkclassificaties"
+MANAGEMENT_POINTS_LAYER = "inlaten_doorlaten"
 BASIS_BESTAND = "inlaten-en-doorlaten.gpkg"
 
 
@@ -116,11 +116,22 @@ def lees_classificaties(
             rows[target] = rows[columns[source]]
             if target == "kunstwerktype":
                 rows[target] = rows[target].astype("string").str.strip().str.lower()
+    if (
+        layer == MANAGEMENT_POINTS_LAYER
+        and "code" in rows
+        and "kunstwerkcode" not in rows
+    ):
+        rows["kunstwerkcode"] = rows["code"]
     if "bronbestand" not in rows:
         rows["bronbestand"] = str(path.resolve())
         rows["bronlaag"] = info["layer_name"]
     if "bron_fid" not in rows:
         rows["bron_fid"] = rows.index
+    if layer == MANAGEMENT_POINTS_LAYER and "code" in rows and "punt_id" not in rows:
+        rows["punt_id"] = [
+            uuid5(NAMESPACE_URL, f"waterlagen:inlaten_doorlaten:{code.casefold()}").hex
+            for code in rows["code"].astype("string").fillna("").str.strip()
+        ]
     if "punt_id" not in rows:
         prefix = f"{path.resolve().as_uri()}#{layer}/"
         rows["punt_id"] = [

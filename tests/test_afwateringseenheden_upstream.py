@@ -1170,24 +1170,26 @@ def _register_classifications(run, *, old_policy=None):
 
 
 @pytest.mark.parametrize(
-    ("registered", "skip_flag"),
+    ("present", "registered", "skip_flag"),
     [
-        (False, None),
-        (True, None),
-        (True, "--zonder-inlaten"),
-        (True, "--zonder-basisclassificaties"),
+        (False, False, None),
+        (True, False, None),
+        (True, True, None),
+        (True, True, "--zonder-inlaten"),
+        (True, True, "--zonder-basisclassificaties"),
     ],
 )
 def test_cli_erft_classificaties_uit_basisrun(
-    completed_run, tmp_path, registered, skip_flag
+    completed_run, tmp_path, present, registered, skip_flag
 ):
     classes = completed_run / "inlaten-en-doorlaten.gpkg"
-    _write(
-        classes,
-        "kunstwerkclassificaties",
-        {"classificatie": [" iNLAAT ", " uItLaAt "]},
-        [Point(6.5, 2.5), Point(9.5, 2.5)],
-    )
+    if present:
+        _write(
+            classes,
+            "kunstwerkclassificaties",
+            {"classificatie": [" iNLAAT ", " uItLaAt "]},
+            [Point(6.5, 2.5), Point(9.5, 2.5)],
+        )
     goals = tmp_path / "doelen.gpkg"
     _write(
         goals,
@@ -1199,7 +1201,7 @@ def test_cli_erft_classificaties_uit_basisrun(
     script = Path(__file__).resolve().parents[1] / "scripts" / "afwateringseenheden.py"
     if registered:
         _register_classifications(completed_run)
-    source_contents = classes.read_bytes()
+    source_contents = classes.read_bytes() if present else None
     skip_options = [skip_flag] if skip_flag is not None else []
 
     result = subprocess.run(
@@ -1222,7 +1224,7 @@ def test_cli_erft_classificaties_uit_basisrun(
 
     assert result.returncode == 0, result.stdout + result.stderr
     lines = set(gpd.read_file(output, layer="waterlopen").segment_id)
-    if registered and skip_flag is None:
+    if present and skip_flag is None:
         assert "Inlaten uit de basisrun. Afgesloten passages:" in result.stderr
         assert lines == {50, 60}
         assert gpd.read_file(
@@ -1235,7 +1237,7 @@ def test_cli_erft_classificaties_uit_basisrun(
             assert "Geen inlaten opgeslagen in de basisrun." in result.stderr
         assert lines == {10, 20, 30, 50, 60}
         assert "kunstwerkclassificaties" not in gpd.list_layers(output)["name"].tolist()
-    assert classes.read_bytes() == source_contents
+    assert (classes.read_bytes() if classes.exists() else None) == source_contents
 
 
 def test_classificatiebron_bewaart_ongeldige_regels_als_signaal(
@@ -1278,30 +1280,7 @@ def test_classificatiebron_stopt_als_geen_waarde_geldig_is(tmp_path):
         [Point(0, 0), Point(1, 0)],
     )
 
-    script = Path(__file__).resolve().parents[1] / "scripts" / "afwateringseenheden.py"
-    process = subprocess.run(
-        [
-            sys.executable,
-            str(script),
-            "--waterbeheercode",
-            "38",
-            "--data-dir",
-            str(tmp_path),
-            "--offline",
-            "--run-id",
-            "ongeldig",
-            "--inlaten-doorlaten",
-            str(source),
-            "--classificatielaag",
-            "invoer",
-            "--classificatieveld",
-            "functie",
-        ],
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=False,
-    )
-    assert process.returncode != 0
-    assert "Inlaat, Doorlaat of Uitlaat" in process.stdout + process.stderr
-    assert "Traceback" not in process.stderr
+    from afwateringseenheden.classificatiebron import lees_classificaties
+
+    with pytest.raises(ValueError, match="Inlaat, Doorlaat of Uitlaat"):
+        lees_classificaties(source, "invoer", "functie")

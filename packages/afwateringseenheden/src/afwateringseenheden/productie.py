@@ -1,13 +1,36 @@
 """Complete afwateringseenheden production for a shared input area."""
 
-import hashlib
 import json
 from dataclasses import replace
 from pathlib import Path
 from typing import Literal, cast
 
-import geopandas as gpd
 from shapely.ops import unary_union
+from waterlagen._geopackage import write_geopackage_layer_atomically
+from waterlagen._geopandas import read_file
+from waterlagen._production import (
+    _file_identity,
+    production_run,
+    validate_run_target,
+)
+from waterlagen._sources import SourcePreparation, source_options
+from waterlagen.ahn.dekking import AHNVersion
+from waterlagen.ahn.gti import verify_snapshot
+from waterlagen.ahn.productie import LATEST_AHN, prepare_ahn
+from waterlagen.areas import (
+    Area,
+    ProductionArea,
+    area_authority_codes,
+    area_name,
+    ensure_land_boundary,
+    resolve_area,
+    resolve_workers,
+)
+from waterlagen.datastore import DataStore
+from waterlagen.hydamo import download_hydamo
+from waterlagen.logger import get_logger
+from waterlagen.rijkswateren.download import RIJKSWATEREN_URL, download_rijkswateren
+from waterlagen.settings import settings
 
 from afwateringseenheden import (
     calculate_afwateringseenheden_tiles,
@@ -35,38 +58,11 @@ from afwateringseenheden.tiles import (
     _calculation_geometry,
     _tiles_for_gebied,
 )
-from waterlagen._geopackage import write_geopackage_layer_atomically
-from waterlagen._geopandas import read_file
-from waterlagen._production import (
-    ProductionRun,
-    _file_identity,
-    production_run,
-    validate_run_target,
-)
-from waterlagen._sources import SourcePreparation, source_options
-from waterlagen.ahn.dekking import AHNVersion
-from waterlagen.ahn.gti import verify_snapshot
-from waterlagen.ahn.productie import LATEST_AHN, prepare_ahn
-from waterlagen.areas import (
-    Area,
-    ProductionArea,
-    area_authority_codes,
-    area_name,
-    ensure_land_boundary,
-    resolve_area,
-    resolve_workers,
-)
-from waterlagen.datastore import DataStore
-from waterlagen.hydamo import download_hydamo
-from waterlagen.logger import get_logger
-from waterlagen.rijkswateren.download import RIJKSWATEREN_URL, download_rijkswateren
-from waterlagen.settings import settings
 
 from ._coverage import _land_area
 from ._resampling import _validate_dem_resampling
 from .brandlagen import _empty_brandlagen
 from .brandlagen_overzicht import _write_brandlagen_overzicht
-from .classificatiebron import BASIS_BESTAND, CLASS_LAYER, lees_classificaties
 from .complexen import COMPLEX_POLICY, validate_complex_length
 from .duikers import CULVERT_POLICY, _validate_culvert_options
 from .signalen import BGT_SOURCE, write_duiker_signaalkaart
@@ -74,6 +70,11 @@ from .waternet import WATERNET_POLICY, prepare_waternet
 
 logger = get_logger(__name__)
 _DEFAULT_TILE_BUFFER_M = 2000
+_CLASSIFICATION_DEPRECATION = (
+    "Inlaten, doorlaten en uitlaten veranderen de afwateringseenheden niet en "
+    "worden niet meer bij de basisrun opgegeven. Geef ze op bij de analyse "
+    "(--inlaten of --waterverdeling)."
+)
 
 
 def _compatible_run_parameters(
@@ -94,17 +95,10 @@ def _compatible_run_parameters(
         compatible.pop("dem_resampling")
     if parameters["ahn_version"] == 4 and "ahn_version" not in previous:
         compatible.pop("ahn_version")
-    recorded_source = previous.get("kunstwerkclassificaties")
-    source = parameters.get("kunstwerkclassificaties")
-    if (
-        isinstance(recorded_source, dict)
-        and "beleid" in recorded_source
-        and isinstance(source, dict)
-    ):
-        compatible["kunstwerkclassificaties"] = {
-            **source,
-            "beleid": recorded_source["beleid"],
-        }
+    # Gebruik de oude waarde alleen om de bestaande run onder het productieslot
+    # te openen. De niet meer gebruikte sleutel verdwijnt daarna uit parameters.
+    if "kunstwerkclassificaties" in previous:
+        compatible["kunstwerkclassificaties"] = previous["kunstwerkclassificaties"]
     return compatible
 
 
@@ -131,6 +125,7 @@ def _run_parameters(
     tile_buffer: int,
     code: str | None,
     overige_waterschappen: bool,
+    met_rijkswateren: bool = False,
     eigen_hydamo: Path | None,
     rijkswateren_url: str,
     duiker_tolerance: float,
@@ -152,6 +147,8 @@ def _run_parameters(
         "random_seed": 12345,
         "waterbeheercode": code,
         "overige_waterschappen": overige_waterschappen,
+        # Preserve the identity of runs created before RWS targets were optional.
+        **({"met_rijkswateren": True} if met_rijkswateren else {}),
         "eigen_hydamo": str(Path(eigen_hydamo).resolve())
         if eigen_hydamo is not None
         else None,
@@ -159,6 +156,8 @@ def _run_parameters(
         "source_policy": SOURCE_POLICY,
         "source_layers": {
             "gkw": ["hydroobject", "gemaal", "stuw", "duikersifonhevel"],
+            "gkw_optional": ["sluis"],
+            "own_optional": ["sluis"] if eigen_hydamo is not None else [],
             "rws": ["hydroobject"],
             "rws_optional": ["duikersifonhevel"],
             "own": ["hydroobject", "gemaal", "stuw", "duikersifonhevel"]
@@ -182,88 +181,6 @@ def _run_parameters(
         "waternet_policy": WATERNET_POLICY,
         "brandlagen": _brand_identity(brandlagen),
     }
-
-
-def _sha256(path: Path) -> str:
-    with path.open("rb") as source:
-        return hashlib.file_digest(source, "sha256").hexdigest()
-
-
-def _classification_source(
-    path: Path | None, layer: str | None, field: str | None
-) -> tuple[gpd.GeoDataFrame | None, dict[str, object] | None]:
-    """Read the selected layer and pin the source content in the run signature."""
-    if path is None and layer is None and field is None:
-        return None, None
-    if path is None or not layer or not field:
-        raise ValueError(
-            "--inlaten-doorlaten, --classificatielaag en --classificatieveld horen bij elkaar"
-        )
-    path = Path(path).resolve()
-    wal = path.with_name(path.name + "-wal")
-    source_hash = _sha256(path)
-    wal_hash = _sha256(wal) if wal.is_file() else None
-    points = lees_classificaties(path, layer, field)
-    if source_hash != _sha256(path) or wal_hash != (
-        _sha256(wal) if wal.is_file() else None
-    ):
-        raise ValueError(f"Classificatiebron gewijzigd tijdens het lezen: {path}")
-    return points, {
-        "path": str(path),
-        "sha256": source_hash,
-        "wal_sha256": wal_hash,
-        "laag": layer,
-        "veld": field,
-    }
-
-
-def _write_classifications(
-    run: ProductionRun,
-    points: gpd.GeoDataFrame,
-    network_path: Path,
-    *,
-    overwrite: bool,
-) -> None:
-    """Save assessed passages without changing the original network or raster."""
-    from .upstream_classes import assess
-    from .upstream_network import CompletedRun
-
-    snapshot = run.path / BASIS_BESTAND
-    network_identity = _file_identity(network_path)
-    previous = run.metadata.get("kunstwerkclassificaties", {})
-    if (
-        not overwrite
-        and previous.get("bestand") == BASIS_BESTAND
-        and previous.get("laag") == CLASS_LAYER
-        and previous.get("netwerk") == network_identity
-        and snapshot.is_file()
-        and previous.get("sha256") == _sha256(snapshot)
-    ):
-        logger.info("Classificaties hergebruikt: %s", snapshot)
-        return
-    assessed, blocked = assess(CompletedRun(run.path, allow_running=True), points)
-    write_geopackage_layer_atomically(assessed, snapshot, layer_name=CLASS_LAYER)
-    counts = assessed.koppelstatus.value_counts()
-    run.metadata["kunstwerkclassificaties"] = {
-        "bestand": BASIS_BESTAND,
-        "laag": CLASS_LAYER,
-        "sha256": _sha256(snapshot),
-        "netwerk": network_identity,
-        "aantal": len(assessed),
-        "gekoppeld": int(counts.get("gekoppeld", 0)),
-        "overgeslagen": int(counts.get("overgeslagen", 0)),
-        "te_beoordelen": int(counts.get("te beoordelen", 0)),
-        "ongekoppeld": int(counts.get("ongekoppeld", 0)),
-        "geblokkeerde_passages": len(blocked),
-    }
-    logger.info(
-        "Classificaties geschreven naar %s (%s punten, %s gekoppeld, %s overgeslagen, %s geblokkeerde passages)",
-        snapshot,
-        len(assessed),
-        counts.get("gekoppeld", 0),
-        counts.get("overgeslagen", 0),
-        len(blocked),
-    )
 
 
 def _prepare_water_sources(
@@ -305,6 +222,7 @@ def main(
     preparation: SourcePreparation | None = None,
     brandlagen: BrandlagenConfig | None = None,
     overige_waterschappen: bool = False,
+    met_rijkswateren: bool = False,
     eigen_hydamo: Path | None = None,
     rijkswateren_url: str = RIJKSWATEREN_URL,
     duiker_tolerance: float = 0.5,
@@ -345,7 +263,9 @@ def main(
         Recorded source identities and defaults must match when resuming a run.
     overige_waterschappen : bool, optional
         Include surrounding water authorities as targets, default False. Requires
-        an authority area. RWS remains burn context when an authority is chosen.
+        an authority area.
+    met_rijkswateren : bool, optional
+        Include primary RWS waterways as drainage targets for the selected authority area.
     eigen_hydamo : pathlib.Path, optional
         Complete hydroobject/gemaal/stuw/duikersifonhevel replacement for the selected authority.
         Validated before AHN preparation. Requires an authority area.
@@ -371,11 +291,8 @@ def main(
         existing run (AHN4 for legacy runs) or ``latest`` for a new run.
         Require coverage of the full buffered calculation tiles within the
         Dutch land boundary.
-    inlaten_doorlaten : pathlib.Path, optional
-        GeoPackage with classification points to assess against this run.
-    classificatielaag, classificatieveld : str, optional
-        Point layer and attribute containing Inlaat, Doorlaat or Uitlaat. Both are
-        required when inlaten_doorlaten is provided.
+    inlaten_doorlaten, classificatielaag, classificatieveld : optional
+        Verouderde opties. Geef classificaties op bij de analyse.
 
     Returns
     -------
@@ -386,12 +303,16 @@ def main(
     if ahn_version not in (None, "latest", *LATEST_AHN):
         raise ValueError("Kies voor AHN latest, 4, 5 of 6.")
     code = ",".join(area_authority_codes(area)) or None
-    validate_authority_options(code, overige_waterschappen, eigen_hydamo)
+    validate_authority_options(
+        code, overige_waterschappen, eigen_hydamo, met_rijkswateren
+    )
     validate_complex_length(max_complex_routelengte)
     _validate_culvert_options(duiker_tolerance, max_aansluitlengte)
-    points, classification_source = _classification_source(
-        inlaten_doorlaten, classificatielaag, classificatieveld
-    )
+    if any(
+        value is not None
+        for value in (inlaten_doorlaten, classificatielaag, classificatieveld)
+    ):
+        logger.warning(_CLASSIFICATION_DEPRECATION)
     require_pcraster()
     store = data_store or DataStore()
     validate_run_target(
@@ -472,6 +393,7 @@ def main(
         tile_buffer=tile_buffer,
         code=code,
         overige_waterschappen=overige_waterschappen,
+        met_rijkswateren=met_rijkswateren,
         eigen_hydamo=eigen_hydamo,
         rijkswateren_url=rijkswateren_url,
         duiker_tolerance=duiker_tolerance,
@@ -481,8 +403,6 @@ def main(
         ahn_version=ahn_version,
         brandlagen=brandlagen,
     )
-    if classification_source is not None:
-        parameters["kunstwerkclassificaties"] = classification_source
     if requested_public_sources:
         parameters["openbare_brandbronnen"] = requested_public_sources
         parameters["openbare_brandbron_metadata"] = {
@@ -503,21 +423,17 @@ def main(
         parameters=run_parameters,
         producer="afwateringseenheden",
     ) as run:
-        if (
-            inlaten_doorlaten is not None
-            and Path(inlaten_doorlaten).resolve()
-            == (run.path / BASIS_BESTAND).resolve()
-        ):
-            raise ValueError("Gebruik een classificatiebron buiten het basisrunbestand")
-        if "dem_resampling" not in run.metadata["parameters"]:
+        saved_parameters = run.metadata["parameters"]
+        save_parameters = "kunstwerkclassificaties" in saved_parameters
+        saved_parameters.pop("kunstwerkclassificaties", None)
+        if "dem_resampling" not in saved_parameters:
             logger.info("Interpreting legacy DEM-resampling metadata as bilinear")
-            run.metadata["parameters"] = {
-                **run.metadata["parameters"],
-                "dem_resampling": dem_resampling,
-            }
-            run._save()
-        if "ahn_version" not in run.metadata["parameters"]:
-            run.metadata["parameters"]["ahn_version"] = ahn_version
+            saved_parameters["dem_resampling"] = dem_resampling
+            save_parameters = True
+        if "ahn_version" not in saved_parameters:
+            saved_parameters["ahn_version"] = ahn_version
+            save_parameters = True
+        if save_parameters:
             run._save()
         prepared_brandlagen = _prepare_brandlagen(
             brandlagen,
@@ -564,6 +480,7 @@ def main(
             spatial_selection=context,
             waterbeheercode=code,
             overige_waterschappen=overige_waterschappen,
+            met_rijkswateren=met_rijkswateren,
             eigen_hydamo=eigen_hydamo,
         )
         run.metadata["rws_duikersifonhevel_present"] = sources.rws_culverts_present
@@ -677,9 +594,6 @@ def main(
             raise ValueError("Geen afwateringseenheden geproduceerd voor dit gebied")
         write_duiker_signaalkaart(run.path)
         run.metadata["tegels_zonder_doelcellen"] = list(result.skipped_tile_ids)
-        if points is not None:
-            run._save()
-            _write_classifications(run, points, network_path, overwrite=overwrite)
         verify_snapshot(ahn)
         logger.info("Afwateringseenheden voltooid: %s", result.merged_path)
         return result.merged_path

@@ -35,23 +35,25 @@ pixi run --locked --environment afwateringseenheden run-maken
 
 De controle meldt **Imports en rastercontrole OK**. Start de Runmaker ook via `run-maken.bat` (Windows) of `sh run-maken.sh` (Linux). Kies uw datastoreprofiel en gebied. Bekijk de resultaten in QGIS. [Produceren via de terminal](cli.md) beschrijft de productcommando’s en uitvoerpaden.
 
-## Bijwerken
+<span id="bijwerken"></span>
 
-Rond actieve producties af. Start `code_bijwerken.bat` (Windows) of `sh code_bijwerken.sh` (Linux) en bevestig de update. De updater kiest de zip voor uw product uit de nieuwste complete, stabiele productielevering. De gedeelde productierevisie kan wijzigen terwijl de versie van uw eigen Python-package gelijk blijft. Instellingen, broncache en resultaten blijven behouden; gewijzigde softwarebestanden worden vooraf gecontroleerd en een mislukte installatie wordt teruggedraaid.
+??? info "Productiepakket bijwerken"
 
-Kies desgewenst expliciet de volledige package-releasetag:
+    Rond actieve producties af. Start `code_bijwerken.bat` (Windows) of `sh code_bijwerken.sh` (Linux) en bevestig de update. De updater kiest de zip voor uw product uit de nieuwste complete, stabiele productielevering. De gedeelde productierevisie kan wijzigen terwijl de versie van uw eigen Python-package gelijk blijft. Instellingen, broncache en resultaten blijven behouden; gewijzigde softwarebestanden worden vooraf gecontroleerd en een mislukte installatie wordt teruggedraaid.
 
-```console
-pixi exec --spec python=3.13 -- python tools/code_bijwerken.py --versie afwateringseenheden-v0.1.1
-```
+    Kies desgewenst expliciet de volledige package-releasetag:
 
-Hervat onderbroken runs met de oorspronkelijke versie. [Overstappen vanaf de gecombineerde zip](overstappen.md) gebeurt eenmalig handmatig.
+    ```console
+    pixi exec --spec python=3.13 -- python tools/code_bijwerken.py --versie afwateringseenheden-v0.1.1
+    ```
 
-## Als een opdracht niet werkt
+    Hervat onderbroken runs met de oorspronkelijke versie. [Overstappen vanaf de gecombineerde zip](overstappen.md) gebeurt eenmalig handmatig.
 
 <span id="als-een-opdracht-niet-werkt"></span>
 
-- Open een nieuw terminalvenster als Pixi na installatie niet wordt gevonden.
-- Open de map waarin `pixi.toml` en `pixi.lock` samen staan.
-- Kies bij een niet-schrijfbare gegevensmap een [andere opslaglocatie](configuratie.md).
-- Zie bij certificaatfouten [HTTPS-certificaatproblemen](https-certificaatproblemen.md).
+??? info "Een installatieprobleem oplossen"
+
+    - Open een nieuw terminalvenster als Pixi na installatie niet wordt gevonden.
+    - Open de map waarin `pixi.toml` en `pixi.lock` samen staan.
+    - Kies bij een niet-schrijfbare gegevensmap een [andere opslaglocatie](configuratie.md).
+    - Zie bij certificaatfouten [HTTPS-certificaatproblemen](https-certificaatproblemen.md).

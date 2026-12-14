@@ -10,10 +10,10 @@ from uuid import uuid4
 import geopandas as gpd
 import pandas as pd
 import pyogrio
-
 from waterlagen._geopandas import read_file
 
 from .classificatiebron import BASIS_BESTAND
+from .omwegen import write_omwegen
 from .upstream_classes import incoming_segments, structures
 from .upstream_network import CompletedRun
 
@@ -204,11 +204,13 @@ def write_control(
     excluded: gpd.GeoDataFrame | None = None,
     *,
     goals: gpd.GeoDataFrame | None = None,
+    omwegen: gpd.GeoDataFrame | None = None,
 ) -> None:
     """Schrijf de scenario-informatie en kaartlagen voor controle."""
     pyogrio.write_dataframe(
         pd.DataFrame([metadata]), path, layer=CONTROL_TABLE, driver="GPKG"
     )
+    write_omwegen(path, omwegen)
     if excluded is not None and not excluded.empty:
         pyogrio.write_dataframe(
             excluded, path, layer=EXCLUDED_LAYER, driver="GPKG", append=True

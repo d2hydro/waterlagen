@@ -1285,6 +1285,7 @@ function openRun(useRecent = false) {
     setScenario(undefined);
     setTask();
     showRunPath(result.path);
+    get("run-path").textContent += " · " + result.networkSelection;
     get("open-run").textContent = "Ander bestand kiezen…";
     get("choose-run").hidden = true;
     classOptions.open = false;

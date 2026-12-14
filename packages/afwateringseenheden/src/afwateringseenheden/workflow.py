@@ -9,7 +9,6 @@ from contextlib import closing
 from pathlib import Path
 
 import geopandas as gpd
-
 from waterlagen import datastore
 from waterlagen._crs import read_layer_crs_info, same_crs
 from waterlagen._downloads import validate_geopackage
@@ -31,6 +30,7 @@ from .duikers import (
     _validate_culvert_options,
 )
 from .lines import (
+    ENDPOINT_GAP_M,
     WatersysteemResult,
     _ensure_bron_id,
     _prepare_hydroobjecten,
@@ -201,6 +201,7 @@ def prepare_watersysteem(
             {
                 "policy": COMPLEX_POLICY,
                 "schema_style": 2,
+                "endpoint_gap_m": ENDPOINT_GAP_M,
                 "maximum": max_complex_routelengte,
                 "primary": _frame_identity(context),
                 "points": _frame_identity(context_points),

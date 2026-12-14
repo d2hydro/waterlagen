@@ -1,1 +1,1 @@
-{"private":true,"devDependencies":{"jsdom":"26.1.0","acorn":"8.14.1"}}
+{"private":true,"devDependencies":{"jsdom":"26.1.0","acorn":"8.14.1","playwright-core":"1.62.1"}}

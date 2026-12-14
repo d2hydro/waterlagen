@@ -12,7 +12,11 @@ SOURCES = {
     "streets": "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
     "aerial": "https://service.pdok.nl/hwh/luchtfotorgb/wmts/v1_0/Actueel_orthoHR/EPSG:3857/{z}/{x}/{y}.jpeg",
 }
-MAX_LEVEL = {"streets": 19, "aerial": 21}
+for variant, style in (("brt", "standaard"), ("grijs", "grijs")):
+    SOURCES[variant] = (
+        f"https://service.pdok.nl/brt/achtergrondkaart/wmts/v2_0/{style}/EPSG:3857/{{z}}/{{x}}/{{y}}.png"
+    )
+MAX_LEVEL = {"streets": 19, "aerial": 21, "brt": 19, "grijs": 19}
 MERCATOR_HALF = math.pi * 6378137
 LIMIT = threading.Semaphore(4)
 

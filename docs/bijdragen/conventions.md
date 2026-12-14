@@ -15,6 +15,12 @@ Gebruikt u een AI-assistent? [Geef de projectinstructies mee](ai-agents.md).
 
 ## Documentatie bijwerken
 
+Begin een handleidingstaak met de eerste handeling. Gebruik herkenbare knopnamen
+en geef alleen de uitleg die de gebruiker daar nodig heeft. Richt op ongeveer één
+scherm of A4 per taak. Een taak mag iets langer zijn als de stappen bij elkaar
+horen. Zet uitzonderingen, technische uitleg en alternatieve werkwijzen bij de
+bijbehorende vervolgtaak of in uitklapbare naslag.
+
 Werk de betreffende bronpagina, laagbeschrijving of productie-instructie bij wanneer de werking verandert. De API-referentie haalt parameters en resultaten uit de docstrings.
 
 ??? info "Een Python-voorbeeld toevoegen"

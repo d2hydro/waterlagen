@@ -8,14 +8,14 @@ from typing import Any
 from dotenv import dotenv_values
 from pydantic import Field, ValidationInfo, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
-
-from waterlagen.logger import get_logger
 from waterlagen_paths import (
     ahn_generation_directory,
     ahn_tile_directory,
     profile_path,
     resolve_profile_values,
 )
+
+from waterlagen.logger import get_logger
 
 logger = get_logger(__name__)
 
@@ -80,6 +80,7 @@ class DataStore(BaseSettings):
     osm_data_dir: Path | None = None
     liwo_data_dir: Path | None = None
     brandlagen_data_dir: Path | None = None
+    waterverdeling_data_dir: Path | None = None
     ahn_data_dir: Path | None = None
     ahn4_data_dir: Path | None = None
     ahn5_data_dir: Path | None = None

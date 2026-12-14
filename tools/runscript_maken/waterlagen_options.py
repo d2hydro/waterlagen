@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import json
 from dataclasses import asdict, dataclass
+from importlib.util import find_spec
 from math import isfinite
 from pathlib import Path
 from typing import Literal
 
-from importlib.util import find_spec
 from waterlagen.rijkswateren.download import RIJKSWATEREN_URL
 from waterlagen.settings import settings
 
@@ -59,11 +59,6 @@ class OptionValue:
 
 
 CLASSIFICATION_FLAGS = ("inlaten-doorlaten", "classificatielaag", "classificatieveld")
-CLASSIFICATION_HELP = HelpText(
-    "Gebruik een puntlaag met een attribuut dat Inlaat, Doorlaat of Uitlaat bevat.",
-    "afwateringseenheden",
-    "inlaten-en-doorlaten-instellen",
-)
 
 
 # Only load product configuration when that product is installed.
@@ -291,25 +286,6 @@ EXTRA_OPTIONS = {
             authority_only=True,
         ),
         ExtraOption(
-            "inlaten-doorlaten",
-            "Inlaten en doorlaten (.gpkg)",
-            CLASSIFICATION_HELP,
-            "file",
-            file_pattern="*.gpkg",
-        ),
-        ExtraOption(
-            "classificatielaag",
-            "Puntlaag",
-            CLASSIFICATION_HELP,
-            "text",
-        ),
-        ExtraOption(
-            "classificatieveld",
-            "Attribuut",
-            CLASSIFICATION_HELP,
-            "text",
-        ),
-        ExtraOption(
             "dem-resampling",
             "Hoogte kiezen per rekencel",
             HelpText(
@@ -381,6 +357,18 @@ EXTRA_OPTIONS = {
             RIJKSWATEREN_URL,
         ),
         ExtraOption(
+            "met-rijkswateren",
+            "Rijkswateren meenemen in het rekennetwerk",
+            HelpText(
+                "Gebruik de RWS-waterlopen ook voor bovenstroomse afvoergebieden en de afvoerkaart.",
+                "afwateringseenheden",
+                "aanvullende-instellingen",
+            ),
+            "boolean",
+            False,
+            authority_only=True,
+        ),
+        ExtraOption(
             "overige-waterschappen",
             "Ook afwateren naar waterlopen van andere waterschappen",
             HelpText(
@@ -434,6 +422,20 @@ def _validate_geopackage(path: Path, flag: str) -> None:
     missing = required.difference(layers[:, 0])
     if missing:
         raise ValueError("Ontbrekende lagen: " + ", ".join(sorted(missing)) + ".")
+    if flag == "eigen-hydamo":
+        for name in sorted(required | ({"sluis"} & set(layers[:, 0]))):
+            info = pyogrio.read_info(path, layer=name)
+            if not info["crs"]:
+                raise ValueError(f"{name}: het coördinatenstelsel ontbreekt.")
+            fields = set(info["fields"])
+            if name == "hydroobject" and fields.isdisjoint(
+                {"categorieoppwaterlichaam", "categorieoppervlaktewater"}
+            ):
+                raise ValueError(
+                    "hydroobject: geef de waterloopcategorie op in categorieoppwaterlichaam of categorieoppervlaktewater."
+                )
+            if info["features"] != 0 and "nen3610id" not in fields:
+                raise ValueError(f"{name}: het veld nen3610id ontbreekt.")
 
 
 def _validate_landuse_folder(path: Path) -> None:
@@ -511,11 +513,15 @@ def extra_arguments(
 ) -> list[str | Path]:
     """Controleer gekozen opties en maak alleen de bijbehorende CLI-argumenten."""
     options = {option.flag: option for option in EXTRA_OPTIONS[layer]}
-    selected = [value for value in values if value.layer == layer]
+    selected = [
+        value
+        for value in values
+        if value.layer == layer
+        and not (layer == "afwateringseenheden" and value.flag in CLASSIFICATION_FLAGS)
+    ]
     seen = set()
     arguments: list[str | Path] = []
     dem_numbers = {}
-    classifications: dict[str, str | Path] = {}
     for choice in selected:
         if choice.flag not in options or choice.flag in seen:
             raise ValueError(f"Onbekende of dubbele optie voor {layer}: {choice.flag}")
@@ -551,21 +557,8 @@ def extra_arguments(
                 raise ValueError(f"{option.label}: {error}") from error
         elif option.kind == "choice" and value not in option.choices:
             raise ValueError(f"Kies een geldige waarde voor {option.label.lower()}.")
-        if option.flag in CLASSIFICATION_FLAGS:
-            classifications[option.flag] = argument
         if not is_default or option.flag == "building-workers":
             arguments.extend(["--" + option.flag, argument])
-    if classifications:
-        from afwateringseenheden.classificatiebron import lees_classificaties
-
-        if set(classifications) != set(CLASSIFICATION_FLAGS):
-            raise ValueError(
-                "Kies bij Inlaten en doorlaten een GeoPackage, puntlaag en attribuut."
-            )
-        path, point_layer, field = (
-            classifications[flag] for flag in CLASSIFICATION_FLAGS
-        )
-        lees_classificaties(Path(path), str(point_layer), str(field))
     if layer == "dem":
         if "--ahn-version" in arguments and "--ahn-vrt" in arguments:
             raise ValueError("Kies één hoogtebron voor het DEM.")

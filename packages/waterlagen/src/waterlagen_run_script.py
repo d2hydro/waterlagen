@@ -37,10 +37,29 @@ def _batch_argument(value: str) -> str:
     return '"' + value.replace("%", "%%") + '"'
 
 
-def build_batch_script(commands: Sequence[str], project: Path) -> str:
+def batch_argument(value: str, paths: dict[str, Path]) -> str:
+    """Gebruik een padvariabele voor dit pad of een bestand daaronder."""
+    for name, path in paths.items():
+        prefix = str(path)
+        if value == prefix or value.startswith(prefix + "\\"):
+            suffix = value[len(prefix) :]
+            if not any(char in suffix for char in '"\r\n') and not value.endswith("\\"):
+                return f'"%{name}%{suffix.replace("%", "%%")}"'
+    return _batch_argument(value)
+
+
+def build_batch_script(
+    commands: Sequence[str], project: Path, *, paths: dict[str, Path] | None = None
+) -> str:
     """Maak een zelfstandig BAT-bestand met de gekozen commando's."""
     if not commands:
         raise ValueError("Kies minstens één opdracht.")
+    paths = paths or {}
+    for name, path in paths.items():
+        if not re.fullmatch(r"[A-Z][A-Z0-9_]*", name) or any(
+            c in str(path) for c in '"\r\n'
+        ):
+            raise ValueError("Ongeldige padvariabele in het batchbestand.")
     folder = str(project.resolve()).replace("%", "%%")
     lines = [
         "@echo off",
@@ -49,11 +68,15 @@ def build_batch_script(commands: Sequence[str], project: Path) -> str:
         f'cd /d "{folder}"',
         "if errorlevel 1 goto einde",
         "",
+        *(
+            f'set "{name}={str(path).replace("%", "%%")}"'
+            for name, path in paths.items()
+        ),
         "@echo on",
     ]
     for command in commands:
         words = read_commands(command.removeprefix("& "))[0]
-        lines.append(" ".join(_batch_argument(word) for word in words))
+        lines.append(" ".join(batch_argument(word, paths) for word in words))
         lines.append("@if errorlevel 1 goto einde")
     lines.extend(
         [

@@ -1,11 +1,9 @@
 """Controleer het QGIS-project met een lokale PyQGIS-installatie."""
 
-import importlib.util
 import os
-import shutil
 import sqlite3
-import subprocess
 import sys
+from base64 import b64decode
 from contextlib import closing
 from pathlib import Path
 from time import monotonic
@@ -17,7 +15,7 @@ import pytest
 from afwateringseenheden import qgis_project
 from afwateringseenheden.classificatiebron import lees_classificaties
 from shapely.geometry import LineString, Point, box
-
+from test_qgis_scenario_settings import _check_qgis
 from waterlagen._geopandas import read_file
 
 
@@ -58,90 +56,10 @@ with (project.parent / "writer-started").open("w"):
     assert not list(tmp_path.glob("*.qgz"))
 
 
-def _record_writer_coverage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Voeg de meting van de externe PyQGIS-interpreter toe aan pytest-cov."""
-    if importlib.util.find_spec("coverage") is None:
-        return
-    import coverage
-
-    active = coverage.Coverage.current()
-    if active is None:
-        return
-
-    writer = Path(qgis_project.__file__).with_name("_qgis_project_writer.py").resolve()
-    library = tmp_path / "trace-library"
-    # De QGIS-interpreter kan een andere Python-versie hebben dan pytest.
-    shutil.copytree(
-        Path(coverage.__file__).parent,
-        library / "coverage",
-        ignore=shutil.ignore_patterns("__pycache__", "*.pyd", "*.so"),
-    )
-    trace_file = tmp_path / ".coverage.qgis"
-    root = Path(__file__).resolve().parents[1]
-    launch = qgis_project._run_qgis
-
-    def trace(
-        command: str | list[str], env: dict[str, str], directory: Path, script: bytes
-    ) -> None:
-        wrapper = f"""
-import sys
-sys.path.insert(0, {str(library)!r})
-from coverage import Coverage
-coverage = Coverage(
-    data_file={str(trace_file)!r},
-    config_file=False,
-    include=[{str(writer)!r}],
-    timid=True,
-    branch={active.config.branch!r},
-)
-coverage.start()
-try:
-    exec(compile({script!r}, {str(writer)!r}, "exec"), {{"__name__": "__main__"}})
-finally:
-    coverage.stop()
-    coverage.save()
-"""
-        launch(command, env, directory, wrapper.encode("utf-8"))
-        qgis_data = coverage.CoverageData(trace_file)
-        qgis_data.read()
-        assert qgis_data.lines(str(writer)), "De QGIS-schrijver is niet gemeten"
-        active.get_data().update(
-            qgis_data, map_path=lambda name: os.path.relpath(name, root)
-        )
-
-    monkeypatch.setattr(qgis_project, "_run_qgis", trace)
-
-
 @pytest.mark.parametrize("multiple_source_layers", [False, True])
 def test_qgis_project_contains_only_linked_structures_and_quiet_basemaps(
-    tmp_path, monkeypatch, multiple_source_layers
+    tmp_path, monkeypatch, multiple_source_layers, pyqgis
 ):
-    env = os.environ.copy()
-    require_qgis = os.environ.get("WATERLAGEN_REQUIRE_PYQGIS") == "1"
-    try:
-        command = qgis_project._qgis_command(env)
-    except RuntimeError as error:
-        if require_qgis:
-            pytest.fail(str(error))
-        pytest.skip(str(error))
-    pyqgis = subprocess.run(
-        command,
-        input=(
-            b"from qgis.core import QgsApplication, QgsField\n"
-            b"from qgis.PyQt.QtCore import QMetaType\n"
-            b"QgsField('test', QMetaType.Type.QString)\n"
-        ),
-        env=env,
-        cwd=tmp_path,
-        capture_output=True,
-        check=False,
-        timeout=15,
-    )
-    if pyqgis.returncode:
-        if require_qgis:
-            pytest.fail(pyqgis.stderr.decode("utf-8", errors="replace"))
-        pytest.skip("Geen bruikbare lokale PyQGIS-installatie.")
-
     start = Point(175_000, 410_000)
     end = Point(175_020, 410_000)
     line = LineString([start, end])
@@ -256,8 +174,30 @@ def test_qgis_project_contains_only_linked_structures_and_quiet_basemaps(
         [start],
         classificatie=["Inlaat"],
     )
-    _record_writer_coverage(tmp_path, monkeypatch)
+    if multiple_source_layers:
+        _write(
+            base / "inlaten-en-doorlaten.gpkg",
+            "kunstwerkclassificaties",
+            [start, end, end],
+            classificatie=["Inlaat", "Inlaat", "Inlaat"],
+            koppelstatus=["gekoppeld", "gekoppeld", "te beoordelen"],
+            nen3610id=[
+                "NL.WBHCODE.38.Stuw.108TDE",
+                "NL.WBHCODE.38.Gemaal.01",
+                "NL.WBHCODE.12.Stuw.108TDE",
+            ],
+        )
+    base_sources = {
+        file: (file.read_bytes(), file.stat().st_mtime_ns)
+        for file in (
+            base / "afwateringseenheden.gpkg",
+            base / "inlaten-en-doorlaten.gpkg",
+        )
+        if file.is_file()
+    }
     project = qgis_project.create_qgis_project(source)
+    for file, before in base_sources.items():
+        assert (file.read_bytes(), file.stat().st_mtime_ns) == before
     model = scenario / "modelwaterlopen.gpkg"
     structures = read_file(model, layer="kunstwerken").set_index("bron_id")
     assert set(structures.index) == {stuw, gemaal, culvert, "bgt:456"}
@@ -275,7 +215,7 @@ def test_qgis_project_contains_only_linked_structures_and_quiet_basemaps(
         root = ElementTree.fromstring(archive.read(qgs))
     node = root.find(".//layer-tree-layer[@name='Kunstwerken in het model']")
     assert node is not None
-    assert node.get("checked") == "Qt::Unchecked"
+    assert node.get("checked") == "Qt::Checked"
     group = root.find(".//layer-tree-group[@name='Bovenstrooms afvoergebied']")
     assert group is not None
     assert [item.get("name") for item in group.findall("layer-tree-layer")] == [
@@ -318,10 +258,42 @@ def test_qgis_project_contains_only_linked_structures_and_quiet_basemaps(
         "./projectlayers/maplayer[layername='Kunstwerken in het model']/renderer-v2"
     )
     assert model_renderer is not None
-    assert [
-        category.get("label")
-        for category in model_renderer.findall("categories/category")
-    ] == ["Gemaal", "Stuw", "Duiker/sifon/hevel"]
+    labels = [c.get("label") for c in model_renderer.findall("categories/category")]
+    assert labels[:3] == ["Gemaal", "Stuw", "Duiker/sifon/hevel"]
+    assert labels[3:] == (
+        ["Gemaal als inlaat", "Stuw als inlaat"] if multiple_source_layers else []
+    )
+    if multiple_source_layers:
+        goals = root.find(
+            "./projectlayers/maplayer[layername='Afwateringsdoelen']/renderer-v2"
+        )
+        assert goals is not None
+        assert goals.find("categories/category[@value='stuw|inlaat']") is not None
+        assert "12.stuw.108tde" not in model_renderer.attrib["attr"]
+        for kind, minimum, shape in (
+            ("stuw", "5.0", "circle"),
+            ("gemaal", "5.5", "path"),
+        ):
+            category = model_renderer.find(
+                f"categories/category[@value='{kind}|inlaat']"
+            )
+            assert category is not None
+            svg_layer = model_renderer.find(
+                f"symbols/symbol[@name='{category.get('symbol')}']/layer"
+            )
+            assert svg_layer is not None and svg_layer.get("class") == "SvgMarker"
+            svg = svg_layer.find("Option/Option[@name='name']")
+            assert svg is not None
+            root_svg = ElementTree.fromstring(
+                b64decode(svg.attrib["value"].removeprefix("base64:"))
+            )
+            assert root_svg[0].tag.endswith("}" + shape)
+            assert root_svg[0].get("fill") == "#FFD253"
+            size = svg_layer.find(".//Option[@name='size']/Option[@name='expression']")
+            assert size is not None
+            assert size.attrib["value"] == (
+                f"scale_exp(clamp(26000,@map_scale,250000),26000,250000,8.0,{minimum},0.42)"
+            )
     area = group.find("./layer-tree-layer[@name='Afvoergebied bij gekozen doel']")
     waterways = root.find(
         "./layer-tree-group/layer-tree-layer[@name='Waterlopen in het model']"
@@ -396,6 +368,23 @@ def test_qgis_project_contains_only_linked_structures_and_quiet_basemaps(
         "OpenStreetMap",
         "PDOK-luchtfoto",
     }
+    operations = root.findall("./transformContext/srcDest")
+    assert {
+        (
+            item.findtext("src/spatialrefsys/authid"),
+            item.findtext("dest/spatialrefsys/authid"),
+        )
+        for item in operations
+    } == {
+        ("EPSG:3857", "EPSG:28992"),
+    }
+    assert all(
+        "+proj=helmert" in item.attrib["coordinateOp"]
+        and "+proj=webmerc" in item.attrib["coordinateOp"]
+        and item.get("allowFallback") == "0"
+        for item in operations
+    )
+
     for raster in raster_layers:
         renderer = raster.find(".//rasterrenderer")
         assert renderer is not None
@@ -410,3 +399,54 @@ def test_qgis_project_contains_only_linked_structures_and_quiet_basemaps(
         "254B",
         "TEST",
     ]
+
+    _check_qgis(tmp_path, _CHECK_READONLY_LAYER, TEST_PROJECT=str(relocated_project))
+    for file, before in base_sources.items():
+        moved = relocated / file.name
+        assert (moved.read_bytes(), moved.stat().st_mtime_ns) == before
+
+
+_CHECK_READONLY_LAYER = r"""
+import os
+
+from qgis.core import (
+    QgsApplication,
+    QgsExpression,
+    QgsExpressionContext,
+    QgsExpressionContextUtils,
+    QgsProject,
+)
+
+app = QgsApplication([], False)
+app.initQgis()
+project = QgsProject.instance()
+assert project.read(os.environ["TEST_PROJECT"]), "De verplaatste kaart opent niet."
+
+units, = project.mapLayersByName("Afwateringseenheden (hele gebied)")
+assert units.readOnly(), "De basislaag is na heropenen niet alleen-lezen."
+assert not units.startEditing(), "De basislaag laat bewerken toe."
+unit, = units.getFeatures()
+assert unit["segment_id"] == 1
+units.selectByIds([unit.id()])
+assert set(units.selectedFeatureIds()) == {unit.id()}, "Het basisvlak kan niet worden geselecteerd."
+
+goals, = project.mapLayersByName("Afwateringsdoelen")
+area, = project.mapLayersByName("Afvoergebied bij gekozen doel")
+assert area.featureCount() == 0, "De kaart toont een gebied v??r de selectie."
+stuw, = goals.getFeatures()
+assert stuw["kunstwerkcode"] == "108TDE", "De afwateringsstuw ontbreekt."
+goals.selectByIds([stuw.id()])
+assert set(goals.selectedFeatureIds()) == {stuw.id()}, "De stuw kan niet worden geselecteerd."
+action = goals.actions().defaultAction("Canvas")
+assert action.name() == "Toon afvoergebied", "De stuwactie ontbreekt."
+context = QgsExpressionContext()
+context.appendScopes(QgsExpressionContextUtils.globalProjectLayerScopes(goals))
+context.setFeature(stuw)
+exec(QgsExpression.replaceExpressionText(action.command(), context), {})
+shown = {feature["doel_id"] for feature in area.getFeatures()}
+assert shown == {"1"}, (shown, area.subsetString(), area.name())
+assert area.name() == "Afvoergebied bij 108TDE"
+assert units.featureCount() == 1, "De stuwactie heeft de basislaag gefilterd."
+project.clear()
+os._exit(0)
+"""

@@ -9,7 +9,6 @@ import geopandas as gpd
 import pandas as pd
 from shapely.geometry import Point
 from shapely.ops import nearest_points
-
 from waterlagen.logger import get_logger
 
 from .classificatiebron import (
@@ -487,12 +486,14 @@ def basisclassificaties(
     run: CompletedRun, objects: gpd.GeoDataFrame | None = None
 ) -> tuple[gpd.GeoDataFrame | None, set[tuple[int, int]]]:
     """Lees de vastgelegde afvoerbeslissingen uit de geopende basisrun."""
+    path = run.path / BASIS_BESTAND
     info = run.metadata.get("kunstwerkclassificaties")
     if info is None:
+        if path.is_file():
+            return lees_opgeslagen_classificaties(run, path, objects)
         return None, set()
     if info.get("bestand") != BASIS_BESTAND or info.get("laag") != CLASS_LAYER:
         raise ValueError("Ongeldige verwijzing naar inlaten en doorlaten in run.json.")
-    path = run.path / BASIS_BESTAND
     if not path.is_file():
         raise ValueError(
             f"Het bestand met inlaten en doorlaten van de basisrun ontbreekt: {path}"
@@ -698,9 +699,23 @@ def lees_opgeslagen_classificaties(
         except (TypeError, ValueError) as cause:
             raise ValueError(error) from cause
         if not isinstance(values, list) or any(
-            type(source) is not int
-            or type(target) is not int
-            or source not in run.network.parents.get(target, ())
+            type(source) is not int or type(target) is not int
+            for source, target in passages
+        ):
+            raise ValueError(error)
+        if passages:
+            restored = run.network.old_structure_passages.get(
+                (str(getattr(row, "kunstwerkcode", "")), frozenset(passages))
+            )
+            if restored is not None:
+                encoded = json.dumps(sorted(restored))
+                candidates = getattr(row, "kandidaten", None)
+                if isinstance(candidates, str) and candidates == row.passages:
+                    points.at[row.Index, "kandidaten"] = encoded
+                passages = restored
+                points.at[row.Index, "passages"] = encoded
+        if any(
+            source not in run.network.parents.get(target, ())
             for source, target in passages
         ):
             raise ValueError(error)
