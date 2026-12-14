@@ -1610,17 +1610,17 @@ def test_new_coverage_policy_reuses_unpublished_legacy_tiles(
     ahn = write_ahn(tmp_path / "coverage_ahn.tif", data)
     output = tmp_path / "coverage_dem"
     config = DemConfig(interpolation_max_distance_m=2)
-    original_cog = production.create_cog_file
+    original_export = production.publish_cog_with_rat
 
     def fail_export(*args, **kwargs):
         raise RuntimeError("Interrupted before export")
 
-    monkeypatch.setattr(production, "create_cog_file", fail_export)
+    monkeypatch.setattr(production, "publish_cog_with_rat", fail_export)
     with pytest.raises(RuntimeError, match="Interrupted before export"):
         bouw_dem_tiles(
             output, ahn_vrt_path=ahn, landuse_tiles=landuse_inputs, config=config
         )
-    monkeypatch.setattr(production, "create_cog_file", original_cog)
+    monkeypatch.setattr(production, "publish_cog_with_rat", original_export)
     # Simulate the previous diagnostic schema without invalidating tile rasters.
     for tile in landuse_inputs:
         paths = _tile_paths(output, tile)
