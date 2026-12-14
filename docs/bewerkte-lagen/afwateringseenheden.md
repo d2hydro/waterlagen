@@ -17,22 +17,26 @@ maaiveldhoogtes, waterlopen en duikers. Het resultaat is een modelmatige afbaken
 
 ## Uitvoer
 
-Het eindresultaat staat in `afwateringseenheden.gpkg`. De bijbehorende waterlopen en segmenten staan in `watersysteem.gpkg`.
+De afwateringseenheden, waterloopsegmenten en hun verbindingen staan in
+`afwateringseenheden.gpkg`. De onderliggende waterlopen staan in `watersysteem.gpkg`.
 
 `afwateringseenheden.gpkg` bevat de laag `afvoergebiedaanvoergebied` met Polygon-
 en MultiPolygon-geometrie. Koppel het `segment_id` van een vlak aan hetzelfde
-`segment_id` in `watersysteem.gpkg`, laag `hydroobject_segment`, om het
+`segment_id` in de laag `hydroobject_segment` van hetzelfde bestand om het
 bijbehorende waterloopsegment te vinden. Deze koppeling geldt **binnen dezelfde run**.
 
 ??? info "Kaartlagen en velden in de GeoPackages"
+
+    Het rekennetwerk staat in `afwateringseenheden.gpkg`.
+
+    - `hydroobject_segment`: primaire waterlopen van de geselecteerde doelbeheerders, opgeknipt bij aansluitingen en duikertrajecten en op maximaal 500 m lengte.
+    - `hydroobject_verbinding`: gerichte verbindingen tussen de waterloopsegmenten.
 
     `watersysteem.gpkg` bevat de volgende lagen:
 
     - `hydroobject_primair`: primaire waterloopdelen uit HYDAMO en Rijkswateren die voor inbranding zijn geselecteerd.
     - `hydroobject_secundair`: secundaire watergangen die ruimtelijk verbonden zijn met het primaire systeem.
     - `hydroobject_secundair_niet_verbonden`: secundaire watergangen zonder ruimtelijke verbinding met het primaire systeem.
-    - `hydroobject_segment`: primaire waterlopen van de geselecteerde doelbeheerders, opgeknipt bij aansluitingen en duikertrajecten en op maximaal 500 m lengte.
-    - `hydroobject_verbinding`: gerichte verbindingen tussen de waterloopsegmenten.
 
     | Laag | Veld | Betekenis |
     | --- | --- | --- |
