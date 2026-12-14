@@ -37,6 +37,7 @@ from afwateringseenheden import (
 )
 from afwateringseenheden.brand_sources import (
     _manifest,
+    bgt_kunstwerkdeel_source,
     prepare_bgt_signal_source,
     prepare_brand_sources,
 )
@@ -518,6 +519,16 @@ def main(
         if eigen_hydamo is not None:
             local_sources.add("eigen_hydamo")
         run.record_inputs(inputs, local_sources=local_sources)
+        bgt_structures = bgt_kunstwerkdeel_source(bgt_duikers, context.bounds)
+        bgt_evidence = (
+            {
+                **_file_identity(bgt_structures),
+                "wal": _file_identity(Path(str(bgt_structures) + "-wal")),
+            }
+            if bgt_structures is not None
+            else {"path": None}
+        )
+        run.record_source("bgt_kunstwerkdeel", bgt_evidence)
         if extra_goals is not None:
             run.record_local_source(EXTRA_GOALS, extra_goals.path)
         if inlaten_doorlaten is not None:
@@ -579,6 +590,7 @@ def main(
                     else {}
                 ),
                 "hydamo": {**run.metadata["inputs"]["hydamo"], "url": HYDAMO_URL},
+                "bgt_kunstwerkdeel": bgt_evidence,
                 "rijkswateren": {
                     **run.metadata["inputs"]["rijkswateren"],
                     "url": rijkswateren_url,

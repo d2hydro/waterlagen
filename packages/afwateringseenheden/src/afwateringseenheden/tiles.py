@@ -44,7 +44,7 @@ from ._duiker_inbranding import _read_burn_counts
 from ._resampling import _validate_dem_resampling
 from .brandlagen import _burn_signature, _prepare_brandlagen, _PreparedBrandlagen
 from .config import DEFAULT_TILE_SIZE_M, BrandlagenConfig
-from .model import append_model_data, read_model
+from .model import VISPASSAGES_LAYER, append_model_data, read_model
 from .pcraster import (
     SUBCATCHMENTS_FILENAME,
     SUBCATCHMENTS_GPKG_FILENAME,
@@ -61,6 +61,7 @@ from .raster import (
     has_target_cells,
     prepare_watersysteem_rasters,
 )
+from .vispassages import recognize_model_vispassages
 from .workflow import _network_run_dir
 
 logger = get_logger(__name__)
@@ -606,6 +607,7 @@ def _write_merged_subcatchments(
     watersysteem_path: Path | None = None,
     coverage: BaseGeometry | None = None,
     model_metadata: dict | None = None,
+    vispassages: gpd.GeoDataFrame | None = None,
 ) -> None:
     output_path.parent.mkdir(parents=True, exist_ok=True)
     temporary_path = _temporary_path(output_path, suffix=".gpkg")
@@ -627,7 +629,11 @@ def _write_merged_subcatchments(
             if watersysteem_path is None or coverage is None:
                 raise ValueError("A model requires a network and coverage")
             append_model_data(
-                temporary_path, watersysteem_path, coverage, model_metadata
+                temporary_path,
+                watersysteem_path,
+                coverage,
+                model_metadata,
+                vispassages=vispassages,
             )
             read_model(temporary_path)
         temporary_path.replace(output_path)
@@ -1021,12 +1027,27 @@ def _write_merged_outputs(
                 how="left",
                 validate="many_to_one",
             )
+    vispassages = None
+    if model_metadata is not None:
+        selection = recognize_model_vispassages(
+            watersysteem_path,
+            model_metadata,
+            2**0.5 * model_metadata["parameters"]["resolution_m"],
+        )
+        vispassages = selection.routes
+        write_geopackage_layer_atomically(
+            selection.controls,
+            control_path,
+            layer_name=VISPASSAGES_LAYER,
+            preserve_other_layers=True,
+        )
     _write_merged_subcatchments(
         merged_path,
         merged_subcatchments,
         watersysteem_path=watersysteem_path,
         coverage=coverage,
         model_metadata=model_metadata,
+        vispassages=vispassages,
     )
     logger.info(
         "Wrote merged afwateringseenheden with %s feature(s) to %s",

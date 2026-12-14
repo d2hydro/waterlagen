@@ -4,7 +4,12 @@ import geopandas as gpd
 import pytest
 from afwateringseenheden import SubcatchmentResult
 from afwateringseenheden import tiles as tiles_module
-from afwateringseenheden.model import CONNECTIONS_LAYER, SEGMENTS_LAYER, read_model
+from afwateringseenheden.model import (
+    CONNECTIONS_LAYER,
+    SEGMENTS_LAYER,
+    VISPASSAGES_LAYER,
+    read_model,
+)
 from shapely.geometry import LineString, Point, Polygon, box
 
 from waterlagen.raster.tiles import Tile
@@ -167,13 +172,14 @@ def test_gap_filling_uses_safe_neighbour_and_preserves_existing_assignment(
         gpd.list_layers(result.merged_path).query("geometry_type.notna()")["name"]
     )
     if portable:
-        assert layers == {
+        assert layers - {VISPASSAGES_LAYER} == {
             "afvoergebiedaanvoergebied",
             SEGMENTS_LAYER,
             CONNECTIONS_LAYER,
             "modeldekking",
         }
         model = read_model(result.merged_path)
+        assert model.vispassages.empty
         assert model.coverage.equals(domain)
         assert model.connections[["van_segment", "naar_segment"]].values.tolist() == [
             [1, 3]

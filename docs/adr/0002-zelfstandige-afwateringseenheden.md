@@ -23,6 +23,7 @@ De basisberekening brengt de gekoppelde lagen samen in `afwateringseenheden.gpkg
 | `hydroobject_segment` | Waterloopsegmenten met hun richting en unieke `segment_id` binnen het model. |
 | `hydroobject_verbinding` | Verbindingen tussen `van_segment` en `naar_segment`, met type, bron-ID, code, naam en beheerder van gekoppelde kunstwerken. |
 | `modeldekking` | Gebiedsgrens voor meldingen over beperkte dekking in vervolgberekeningen. |
+| `vispassages` | Eenduidige routes met de gerichte ingangen, de betrokken netwerkverbindingen, de bron en de herkenningsgrond. |
 
 De twee netwerklagen verhuizen uit `watersysteem.gpkg`. **Alle stuwen** gebruikt
 de gekoppelde stuwen uit de verbindingen. Eén stuw met meerdere aanvoertakken

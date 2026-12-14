@@ -36,6 +36,7 @@ NEW_PRODUCT_MODULES = {
     "omwegen.py",
     "source_version.py",
     "specific_discharge.py",
+    "vispassages.py",
     "water_distribution.py",
 }
 CONFIG_FILES = ("pixi.toml", "pixi.lock", "pyproject.toml")

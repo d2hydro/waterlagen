@@ -27,6 +27,7 @@ UNITS_LAYER = "afvoergebiedaanvoergebied"
 SEGMENTS_LAYER = "hydroobject_segment"
 CONNECTIONS_LAYER = "hydroobject_verbinding"
 COVERAGE_LAYER = "modeldekking"
+VISPASSAGES_LAYER = "vispassages"
 NETWORK_LAYERS = (SEGMENTS_LAYER, CONNECTIONS_LAYER)
 _SPATIAL_LAYERS = (UNITS_LAYER, *NETWORK_LAYERS, COVERAGE_LAYER)
 _NodeMember = TypeVar("_NodeMember")
@@ -86,6 +87,7 @@ class DrainageModel:
     coverage: BaseGeometry
     segments: gpd.GeoDataFrame
     connections: gpd.GeoDataFrame
+    vispassages: gpd.GeoDataFrame | None = None
 
     @property
     def identity(self) -> str:
@@ -271,7 +273,10 @@ def read_model(path: Path) -> DrainageModel:
                 raise ValueError(
                     f"Het model vereist een geprojecteerd CRS: {expected_crs}."
                 )
-            for name in _SPATIAL_LAYERS:
+            spatial_layers = list(_SPATIAL_LAYERS)
+            if VISPASSAGES_LAYER in layers:
+                spatial_layers.append(VISPASSAGES_LAYER)
+            for name in spatial_layers:
                 layer = layers[name]
                 if layer.crs is None or not same_crs(layer.crs, expected_crs):
                     raise ValueError(
@@ -306,6 +311,10 @@ def read_model(path: Path) -> DrainageModel:
                 or frame.geometry.is_empty.any()
             ):
                 raise ValueError(f"Ongeldige geometrie in {name}.")
+        vispassages = None
+        if VISPASSAGES_LAYER in layers:
+            vispassages = read_file(path, layer=VISPASSAGES_LAYER)
+            _validate_vispassages(vispassages, segments, connections)
         return DrainageModel(
             path,
             metadata["gebiedsnaam"],
@@ -319,6 +328,7 @@ def read_model(path: Path) -> DrainageModel:
             coverage,
             segments,
             connections,
+            vispassages,
         )
     except (OSError, RuntimeError, sqlite3.Error, KeyError, TypeError) as error:
         raise ValueError(
@@ -331,6 +341,8 @@ def append_model_data(
     network_path: Path,
     coverage: BaseGeometry,
     metadata: dict,
+    *,
+    vispassages: gpd.GeoDataFrame | None = None,
 ) -> None:
     """Add the network, coverage and provenance to a temporary unit GeoPackage."""
     segments = read_file(
@@ -347,6 +359,10 @@ def append_model_data(
         layer_name=COVERAGE_LAYER,
         mode="a",
     )
+    if vispassages is not None:
+        write_geopackage_layer(
+            vispassages, path, layer_name=VISPASSAGES_LAYER, mode="a"
+        )
     params = metadata["parameters"]
     authorities = segments.get("waterbeheercode", pd.Series(dtype=str))
     selected_authorities = sorted(authorities.dropna().astype(str).unique())
@@ -378,3 +394,55 @@ def append_model_data(
         "rekeninstellingen": json.dumps(params, ensure_ascii=False),
     }
     pyogrio.write_dataframe(pd.DataFrame([record]), path, layer="metadata", append=True)
+
+
+def _validate_vispassages(
+    routes: gpd.GeoDataFrame,
+    segments: gpd.GeoDataFrame,
+    connections: gpd.GeoDataFrame,
+) -> None:
+    """Check that proven entrances refer to directed passages in this model."""
+    required = {"ingangen", "verbindingen", "bron", "reden"}
+    if missing := required - set(routes.columns):
+        raise ValueError(
+            f"{VISPASSAGES_LAYER} mist velden {', '.join(sorted(missing))}."
+        )
+    if routes.empty:
+        return
+    if (
+        not routes.geom_type.isin({"LineString", "MultiLineString"}).all()
+        or routes.geometry.is_empty.any()
+    ):
+        raise ValueError(f"Ongeldige geometrie in {VISPASSAGES_LAYER}.")
+
+    from .upstream_network import DrainageNetwork
+
+    network = DrainageNetwork(segments, connections)
+    for row in routes.itertuples(index=False):
+        entrances = _read_directed_pairs(row.ingangen)
+        passages = _read_directed_pairs(row.verbindingen)
+        if (
+            not entrances
+            or not entrances <= passages
+            or not row.bron
+            or not row.reden
+            or any(a not in network.parents.get(b, ()) for a, b in passages)
+        ):
+            raise ValueError(
+                f"Ongeldige gerichte passages of bronbewijs in {VISPASSAGES_LAYER}."
+            )
+
+
+def _read_directed_pairs(value: str) -> set[tuple[int, int]]:
+    try:
+        pairs = json.loads(value)
+        if not isinstance(pairs, list) or any(
+            not isinstance(pair, list)
+            or len(pair) != 2
+            or any(type(segment) is not int for segment in pair)
+            for pair in pairs
+        ):
+            raise ValueError
+    except (TypeError, ValueError) as error:
+        raise ValueError(f"Ongeldige segmentparen in {VISPASSAGES_LAYER}.") from error
+    return {(a, b) for a, b in pairs}

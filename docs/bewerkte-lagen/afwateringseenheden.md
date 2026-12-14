@@ -31,6 +31,7 @@ bijbehorende waterloopsegment te vinden. Deze koppeling geldt **binnen dezelfde 
 
     - `hydroobject_segment`: primaire waterlopen van de geselecteerde doelbeheerders, opgeknipt bij aansluitingen, duikertrajecten en extra afwateringsdoelen. Segmenten zijn maximaal 500 m lang.
     - `hydroobject_verbinding`: gerichte verbindingen tussen de waterloopsegmenten.
+    - `vispassages`: eenduidig herkende vispassageroutes met hun gerichte ingangen, verbindingen en bronbewijs.
 
     `watersysteem.gpkg` bevat de volgende lagen:
 
@@ -86,6 +87,16 @@ Primaire waterloopsegmenten dienen als afwateringsdoel. De stroomrichting wordt 
     Bij korte parallelle routes met ieder een eigen kunstwerk (stuw, gemaal, duiker, sifon of hevel) worden de interne hydroobjecten uitgesloten als afwateringsdoel. Dit geldt alleen als iedere volledige route maximaal 100 m lang is.
 
     De maximale routelengte is instelbaar. Met 0 wordt de uitsluitregel uitgeschakeld.
+
+    **Vispassages vastleggen**
+
+    Bij de basisberekening worden parallelle routes rond gekoppelde kunstwerken
+    onderzocht met aanwijzingen uit [BGT](../bronlagen/bgt.md) en
+    [HyDAMO via GKW](../bronlagen/hydamo.md). Dit werkt ook zonder waterverdeling.
+    Het model legt de gerichte ingangen en verbindingen van bewezen routes vast.
+    Bij een onzekere koppeling of een ingang die ook toegang geeft tot een andere
+    tak blijft de route open. De locatie en de reden staan in `controle.gpkg`,
+    laag `vispassages`.
 
 <span id="waterlopen-en-duikers-inbranden"></span>
 
