@@ -135,9 +135,11 @@ def validate_buildings(target: Path, min_context_m: float = 0.0) -> None:
     import pyogrio
 
     ids_path, geometry_path = building_paths(target)
-    if not ids_path.is_file() or not geometry_path.is_file():
+    missing = [str(path) for path in (ids_path, geometry_path) if not path.is_file()]
+    if missing:
         raise ValueError(
-            "Building companions missing; rebuild land use with building_index_path"
+            f"Building companions missing: {', '.join(missing)}; "
+            "rebuild land use with building_index_path"
         )
     with (
         rasterio.open(target) as landuse,

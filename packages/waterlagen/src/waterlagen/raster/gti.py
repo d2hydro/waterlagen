@@ -174,6 +174,31 @@ def publish_index(
         temporary.unlink(missing_ok=True)
 
 
+def same_index(first: Path, second: Path) -> bool:
+    """Tell whether two GTIs list the same tiles on the same grid.
+
+    Compares the layer metadata, CRS and every footprint with its location and
+    priority, not the file bytes: a GeoPackage also stores when it was written.
+    A missing or unreadable index is never the same.
+    """
+    try:
+        infos = [pyogrio.read_info(path, layer=TILE_LAYER) for path in (first, second)]
+        frames = [
+            pyogrio.read_dataframe(path, layer=TILE_LAYER) for path in (first, second)
+        ]
+    except (OSError, pyogrio.errors.DataSourceError, pyogrio.errors.DataLayerError):
+        return False
+    if infos[0]["layer_metadata"] != infos[1]["layer_metadata"] or not same_crs(
+        infos[0]["crs"], infos[1]["crs"]
+    ):
+        return False
+    tiles = [
+        frame[[LOCATION_FIELD, PRIORITY_FIELD]].assign(wkb=frame.geometry.to_wkb())
+        for frame in frames
+    ]
+    return tiles[0].equals(tiles[1])
+
+
 @dataclass(frozen=True)
 class MosaicTile:
     """A raster tile in a mosaic; a valid cell of the highest priority wins."""

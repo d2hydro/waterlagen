@@ -78,10 +78,11 @@ def create_landuse_cog(
     Parameters
     ----------
     vrt_path, raster_path, style_path : pathlib.Path
-        Land-use mosaic, destination COG and the canonical QGIS palette.
+        Land-use mosaic (GTI or VRT), destination COG and the canonical QGIS
+        palette.
     overwrite : bool
         Rebuild the COG. Otherwise reuse a matching embedded RAT, or upgrade
-        a previous sidecar-only COG using the existing VRT.
+        a previous sidecar-only COG using the mosaic.
 
     Returns
     -------

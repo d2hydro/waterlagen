@@ -408,3 +408,17 @@ def test_01d_failed_publication_keeps_previous_valid_index(
 
     extra.unlink()
     _assert_previous_publication_intact(index, published)
+
+
+def test_same_index_ignores_write_time_but_not_tiles_or_priority(tmp_path):
+    """An unchanged republication can keep the existing index untouched."""
+    index, tiles, _ = _publish_two_tiles(tmp_path)
+    again = create_gti_file(tmp_path / "opnieuw.gti.gpkg", tiles)
+    assert gti.same_index(again, index)
+
+    swapped = [tiles[0], MosaicTile(tiles[1].path, priority=1)]
+    other = create_gti_file(tmp_path / "anders.gti.gpkg", swapped)
+    assert not gti.same_index(other, index)
+    single = create_gti_file(tmp_path / "een.gti.gpkg", tiles[:1])
+    assert not gti.same_index(single, index)
+    assert not gti.same_index(tmp_path / "ontbreekt.gti.gpkg", index)
