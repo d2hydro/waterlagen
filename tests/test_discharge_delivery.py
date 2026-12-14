@@ -12,22 +12,42 @@ from afwateringseenheden.discharge_delivery import package_project
 from shapely.geometry import Point
 
 
-def write_base(base: Path, x: int = 1) -> None:
+def write_base(base: Path, x: int = 1, *, network: str = "watersysteem.gpkg") -> None:
     base.mkdir()
     frame = gpd.GeoDataFrame(
         {"segment_id": [3]}, geometry=[Point(x, 2)], crs="EPSG:28992"
     )
     for file, layer in (
-        ("watersysteem.gpkg", "hydroobject_segment"),
+        (network, "hydroobject_segment"),
         ("afwateringseenheden.gpkg", "afvoergebiedaanvoergebied"),
     ):
         frame.to_file(base / file, layer=layer)
 
 
-def test_twee_bases_delen_alleen_fysieke_geometrie(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    ("networks", "sources"),
+    [
+        (
+            ("watersysteem.gpkg", "watersysteem.gpkg"),
+            "watersysteem.gpkg/hydroobject_segment",
+        ),
+        (
+            ("afwateringseenheden.gpkg", "afwateringseenheden.gpkg"),
+            "afwateringseenheden.gpkg/hydroobject_segment",
+        ),
+        (
+            ("watersysteem.gpkg", "afwateringseenheden.gpkg"),
+            "afwateringseenheden.gpkg/hydroobject_segment, watersysteem.gpkg/hydroobject_segment",
+        ),
+    ],
+    ids=["historisch", "zelfstandig", "gemengd"],
+)
+def test_twee_bases_delen_alleen_fysieke_geometrie(
+    tmp_path, monkeypatch, networks, sources
+):
     bases = [tmp_path / name for name in ("open", "dicht")]
-    for base in bases:
-        write_base(base)
+    for base, network in zip(bases, networks, strict=True):
+        write_base(base, network=network)
 
     def read(paths):
         (path,) = paths
@@ -53,9 +73,10 @@ def test_twee_bases_delen_alleen_fysieke_geometrie(tmp_path, monkeypatch):
     assert merged["reference_identity"] == "dicht"
     assert [s["parents"] for s in merged["scenarios"]] == [{3: [1]}, {}]
     wrong = tmp_path / "verschoven"
-    write_base(wrong, x=42)
-    with pytest.raises(ValueError, match="fysieke basis"):
+    write_base(wrong, x=42, network=networks[1])
+    with pytest.raises(ValueError, match="fysieke basis") as exc:
         data.comparison_data([areas[0], wrong / "afvoerkaart.gpkg"], bases[0])
+    assert str(exc.value) == f"De fysieke basis verschilt in {sources}."
 
 
 def test_klantzip_verplaatst_bronnen_en_behoudt_feature_ids(tmp_path):

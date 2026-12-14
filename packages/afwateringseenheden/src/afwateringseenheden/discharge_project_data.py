@@ -153,10 +153,10 @@ def overview_data(
     return {"scenarios": scenarios, "base": str(base), "goals": _goal_segments(run)}
 
 
-def _physical_geometry(base: Path, file: str, table: str) -> bytes:
+def _physical_geometry(path: Path, table: str) -> bytes:
     """Compare segment IDs, geometry and coordinate system across base runs."""
     digest = sha256()
-    with closing(sqlite3.connect((base / file).as_uri() + "?mode=ro", uri=True)) as db:
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
         crs = db.execute(
             "SELECT org.organization, org.organization_coordsys_id, org.definition "
             "FROM gpkg_geometry_columns geo JOIN gpkg_spatial_ref_sys org USING (srs_id) "
@@ -164,7 +164,9 @@ def _physical_geometry(base: Path, file: str, table: str) -> bytes:
             (table,),
         ).fetchone()
         if crs is None:
-            raise ValueError(f"Geen geometrie of coördinatenstelsel in {file}/{table}.")
+            raise ValueError(
+                f"Geen geometrie of coördinatenstelsel in {path.name}/{table}."
+            )
         digest.update(json.dumps(crs).encode())
         for segment, geom in db.execute(
             f'SELECT segment_id, geom FROM "{table}" ORDER BY segment_id, geom'
@@ -198,19 +200,16 @@ def comparison_data(scenario_areas: Sequence[Path], map_base: Path) -> dict:
             raise ValueError(
                 "Doelsegmenten of lokale oppervlakten verschillen tussen basisvarianten."
             )
+    bases = [Path(data["base"]) for data in inputs]
     for table in (SEGMENTS_LAYER, UNITS_LAYER):
-        hashes = {
-            _physical_geometry(
-                base,
-                run_network_path(base).name
-                if table == SEGMENTS_LAYER
-                else MODEL_FILENAME,
-                table,
-            )
-            for base in (Path(data["base"]) for data in inputs)
-        }
+        paths = [
+            run_network_path(base) if table == SEGMENTS_LAYER else base / MODEL_FILENAME
+            for base in bases
+        ]
+        hashes = {_physical_geometry(path, table) for path in paths}
         if len(hashes) != 1:
-            raise ValueError(f"De fysieke basis verschilt in {table}.")
+            sources = ", ".join(sorted({f"{path.name}/{table}" for path in paths}))
+            raise ValueError(f"De fysieke basis verschilt in {sources}.")
     return {
         **reference,
         "scenarios": scenarios,
