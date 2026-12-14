@@ -3,6 +3,7 @@
 from importlib import import_module
 from pathlib import Path
 from unittest.mock import patch
+from xml.etree import ElementTree as ET
 
 import geopandas as gpd
 import numpy as np
@@ -77,8 +78,18 @@ def test_custom_ahn6_folder_keeps_ahn4_download_in_ahn4_folder(
         ".ahn-bronindexen.guard",
         "ahn4",
         "ahn4_dtm_05_top.gti.gpkg",
+        "ahn4_dtm_05_top.gti.qml",
         "ahn_dtm_05_index.gpkg",
     ]
+    index = store.ahn_cache() / "ahn4_dtm_05_top.gti.gpkg"
+    style = ET.parse(index.with_suffix(".qml"))
+    shader = style.find(".//rasterrenderer[@band='1']/rastershader/colorrampshader")
+    assert shader is not None
+    assert shader.attrib["colorRampType"] == "INTERPOLATED"
+    assert shader.attrib["clip"] == "0"
+    stops = shader.findall("item")
+    assert stops[0].attrib["color"] == "#5e4fa2"
+    assert stops[-1].attrib["color"] == "#9e0142"
 
 
 def test_reuse_validates_existing_tile_once(tmp_path, monkeypatch, tile):
