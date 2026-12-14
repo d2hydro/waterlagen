@@ -93,7 +93,8 @@ def main(
         Fixed-product coverage accepted with the script. Newly missing sheets
         stop source preparation until the updated coverage is accepted.
     workers, building_workers : int, optional
-        Override configured counts for tile and building processes.
+        Limit concurrent tiles and, within that limit, tiles calculating new
+        floor levels.
     config : DemConfig, optional
         Interpolation and building elevation settings.
     run_id : str, optional
@@ -188,7 +189,7 @@ def main(
         selected = dependency.tiles
         workers = min(workers, len(paths))
         run.metadata["workers"] = workers
-        run.metadata["building_workers"] = min(building_workers, len(paths))
+        run.metadata["building_workers"] = min(building_workers, workers)
         run.metadata["tile_ids"] = selected.tile_id.tolist()
         run._save()
         logger.info(

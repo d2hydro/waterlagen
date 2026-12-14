@@ -4,9 +4,11 @@ from shutil import copy2
 from xml.etree import ElementTree as ET
 
 import geopandas as gpd
+from geopandas.testing import assert_geodataframe_equal
 import numpy as np
 import pytest
 import rasterio
+from rasterio.features import rasterize
 from rasterio.transform import from_origin
 from shapely.geometry import box
 from osgeo import gdal
@@ -24,7 +26,9 @@ from wswo_lagen.functioneel_landgebruik import landgebruik_berekenen as landuse
 from wswo_lagen.functioneel_landgebruik.gebouwen import (
     building_paths,
     ensure_building_index,
+    write_buildings,
 )
+from wswo_lagen.functioneel_landgebruik.paths import source_path
 from waterlagen.raster.config import RasterOutputConfig
 from waterlagen.raster.vrt import create_cog_file, create_vrt_file
 from waterlagen.settings import settings
@@ -793,22 +797,31 @@ def test_parallel_tiles_match_sequential_and_resume_with_different_workers(
     assert parallel.stat().st_mtime_ns == before
 
 
-@pytest.fixture
-def height_batches(tmp_path, landuse_inputs, monkeypatch):
-    import wswo_lagen.dem.productie as production
+def write_building_selection(tile, buildings):
+    with rasterio.open(tile) as raster:
+        profile = raster.profile.copy()
+        metadata = raster.tags()
+        ids = rasterize(
+            zip(buildings.geometry, buildings.gebouw_id, strict=True),
+            out_shape=raster.shape,
+            transform=raster.transform,
+            dtype="uint32",
+        )
+    source = source_path(tile)
+    with rasterio.open(source, "r+") as raster:
+        raster.write(np.where(ids, 10, 2).astype("uint8"), 1)
+    write_buildings(tile, ids, buildings, profile, metadata, (2,))
 
+
+@pytest.fixture
+def height_batches(tmp_path, landuse_inputs):
     buildings = gpd.GeoDataFrame(
         {"gebouw_id": [1, 2, 3], "identificatie": ["a", "b", "c"]},
         geometry=[box(30, 30, 34, 34), box(8, 8, 10, 10), box(40, 8, 42, 10)],
         crs=28992,
     )
-    selected = [{1, 2}, {1, 3}, {1}, {1}]
-    selection = dict(zip(landuse_inputs, selected, strict=True))
-    monkeypatch.setattr(
-        production,
-        "_read_buildings",
-        lambda tiles, context_m: (buildings.copy(), selection[tiles[0]]),
-    )
+    for tile in landuse_inputs:
+        write_building_selection(tile, buildings)
     values = np.indices((64, 64)).sum(axis=0).astype("float32")
     # The shared building needs multiple search-buffer iterations.
     values[28:36, 28:36] = -9999
@@ -821,16 +834,19 @@ def test_height_batches_parallel_match_serial_and_assign_ids_once(
 ):
     import pandas as pd
 
-    from wswo_lagen.dem.productie import _prepare_heights
-
     tiles, ahn = height_batches
     outputs = []
-    for workers in (1, 2):
-        folder = tmp_path / f"heights_{workers}"
+    for workers, building_workers in [(1, 1), (2, 2), (2, 1)]:
+        folder = tmp_path / f"heights_{workers}_{building_workers}"
         folder.mkdir()
         target = folder / "gebouwhoogten.gpkg"
-        with rasterio.open(ahn) as source:
-            _prepare_heights(tiles, source, target, DemConfig(), False, workers)
+        bouw_dem_tiles(
+            folder,
+            ahn_vrt_path=ahn,
+            landuse_tiles=tiles,
+            workers=workers,
+            building_workers=building_workers,
+        )
         outputs.append(
             wgpd.read_file(target).sort_values("gebouw_id").reset_index(drop=True)
         )
@@ -841,8 +857,11 @@ def test_height_batches_parallel_match_serial_and_assign_ids_once(
         ids = pd.concat(batches).gebouw_id
         assert ids.is_unique
         assert set(ids) == {1, 2, 3}
-    pd.testing.assert_frame_equal(outputs[0], outputs[1])
-    assert outputs[1].loc[outputs[1].gebouw_id == 1, "zoekafstand_m"].iloc[0] > 1
+        status = json.loads((folder / "gebouwhoogten_status.json").read_text())
+        assert status["workers"] == min(workers, building_workers)
+    for parallel in outputs[1:]:
+        pd.testing.assert_frame_equal(outputs[0], parallel)
+        assert parallel.loc[parallel.gebouw_id == 1, "zoekafstand_m"].iloc[0] > 1
 
 
 def test_height_batches_resume_after_merge_failure(
@@ -865,11 +884,8 @@ def test_height_batches_resume_after_merge_failure(
         return original(path, heights)
 
     monkeypatch.setattr(production, "_append_heights", fail_second_append)
-    with (
-        rasterio.open(ahn) as source,
-        pytest.raises(OSError, match="interrupted merge"),
-    ):
-        production._prepare_heights(tiles, source, target, DemConfig(), False)
+    with pytest.raises(OSError, match="interrupted merge"):
+        bouw_dem_tiles(tmp_path, ahn_vrt_path=ahn, landuse_tiles=tiles)
     assert target.with_suffix(".tmp.gpkg").exists()
     assert not target.exists()
     monkeypatch.setattr(production, "_append_heights", original)
@@ -878,8 +894,8 @@ def test_height_batches_resume_after_merge_failure(
         raise AssertionError("Completed batches must be reused")
 
     monkeypatch.setattr(production, "calculate_building_elevations", no_recalculation)
-    with rasterio.open(ahn) as source:
-        production._prepare_heights(tiles, source, target, DemConfig(), False)
+    monkeypatch.setattr(production._AhnWindow, "read", no_recalculation)
+    bouw_dem_tiles(tmp_path, ahn_vrt_path=ahn, landuse_tiles=tiles)
     heights = wgpd.read_file(target)
     assert set(heights.gebouw_id) == {1, 2, 3}
     assert heights.gebouw_id.is_unique
@@ -887,6 +903,157 @@ def test_height_batches_resume_after_merge_failure(
     assert status["stage"] == "complete"
     assert status["completed_tiles"] == status["total_tiles"] == 4
     assert status["completed_buildings"] == 3
+
+
+def test_verified_tiles_resume_after_partial_publication(
+    tmp_path, height_batches, monkeypatch
+):
+    tiles, source = height_batches
+    output = tmp_path / "out"
+    first = _tile_paths(output, tiles[0])
+    replace = dem.replace_file
+
+    def interrupt_publication(staged, target):
+        if target == first.buildings:
+            assert first.terrain.is_file()
+            raise OSError("interrupted tile publication")
+        return replace(staged, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(dem, "replace_file", interrupt_publication)
+        with pytest.raises(OSError, match="interrupted tile publication"):
+            bouw_dem_tiles(output, ahn_vrt_path=source, landuse_tiles=tiles)
+    assert not first.terrain.with_name("status.json").exists()
+    assert len(list(output.glob(".t-*/verified.json"))) == 1
+    terrain_mtime = first.terrain.stat().st_mtime_ns
+
+    def already_read(*args, **kwargs):
+        pytest.fail("Verified tile or floor levels were read from AHN again")
+
+    monkeypatch.setattr(dem._AhnWindow, "read", already_read)
+    assert bouw_dem_tiles(output, ahn_vrt_path=source, landuse_tiles=tiles).is_file()
+    assert first.terrain.stat().st_mtime_ns == terrain_mtime
+    assert not list(output.glob(".t-*/verified.json"))
+    assert len(wgpd.read_file(output / "gebouwhoogten.gpkg")) == 3
+
+
+def test_overwrite_replaces_verified_tiles_and_floor_levels(tmp_path, landuse_inputs):
+    source = write_ahn(
+        tmp_path / "ahn.tif", np.full((64, 64), 1000, dtype="int16"), scale=0.01
+    )
+    config = DemConfig(interpolation_max_distance_m=2)
+    output = tmp_path / "out"
+    options = dict(ahn_vrt_path=source, landuse_tiles=landuse_inputs, config=config)
+    height_path = output / "gebouwhoogten.gpkg"
+    before = bouw_dem_tiles(output, **options)
+    terrain = _tile_paths(output, landuse_inputs[0]).terrain
+    marker = terrain.with_name("status.json")
+    pair = json.loads(marker.read_text())["output_pair"]
+    values = read(before)
+    heights = wgpd.read_file(height_path).set_index("gebouw_id").sort_index()
+
+    after = bouw_dem_tiles(output, **options, overwrite=True)
+    assert json.loads(marker.read_text())["output_pair"] != pair
+    np.testing.assert_array_equal(read(after), values)
+    assert_geodataframe_equal(
+        wgpd.read_file(height_path).set_index("gebouw_id").sort_index(), heights
+    )
+    assert not list(output.glob(".h-*")) and not list(output.glob(".t-*"))
+
+
+def test_shared_ahn_windows_cover_full_buildings_across_groups(
+    tmp_path, landuse_inputs, monkeypatch
+):
+    buildings = gpd.GeoDataFrame(
+        {"gebouw_id": [1, 2, 3, 4], "identificatie": ["a", "b", "c", "d"]},
+        geometry=[
+            box(29.1, 29.1, 33.9, 33.9),
+            box(20.1, 15.1, 49.9, 17.9),
+            box(50.1, 15.1, 51.9, 18.9),
+            box(45.1, 45.1, 47.9, 47.9),
+        ],
+        crs=28992,
+    )
+    for tile in landuse_inputs:
+        write_building_selection(tile, buildings)
+    data = np.full((64, 64), -9999, dtype="int16")
+    for x, y, value in [(30, 28, 1000), (34, 32, 1400), (49, 14, 2000), (50, 16, 9000)]:
+        data[63 - y, x] = value
+    source = write_ahn(tmp_path / "ahn.tif", data, scale=0.01)
+    config = DemConfig(
+        interpolation_max_distance_m=2,
+        output=RasterOutputConfig(block_size=16, overview_factors=(2,)),
+    )
+    original = rasterio.io.DatasetReader.read
+    windows = []
+
+    def observe_read(dataset, *args, **kwargs):
+        if dataset.name == str(source):
+            window = kwargs["window"]
+            windows.append((window.width, window.height))
+        return original(dataset, *args, **kwargs)
+
+    monkeypatch.setattr(rasterio.io.DatasetReader, "read", observe_read)
+    monkeypatch.setattr(dem, "AHN_CHECK_GROUP_SIZE", 2)
+    output = tmp_path / "out"
+    bouw_dem_tiles(
+        output, ahn_vrt_path=source, landuse_tiles=landuse_inputs, config=config
+    )
+    assert sorted(windows) == [(38, 38)] * 4 + [(40, 13)]
+    heights = wgpd.read_file(output / "gebouwhoogten.gpkg").set_index("gebouw_id")
+    assert heights.index.is_unique and set(heights.index) == {1, 2, 3, 4}
+    fields = ["hoogte_m", "zoekafstand_m", "donor_aantal"]
+    assert heights.loc[1, fields].tolist() == [13.05, 1.0, 2]
+    assert heights.loc[2, fields].tolist() == [20.05, 1.0, 1]
+    assert np.isnan(heights.loc[4, "hoogte_m"])
+    assert heights.loc[4, fields[1:]].tolist() == [5.0, 0]
+    for tile in landuse_inputs:
+        ids = read(building_paths(tile)[0])
+        crossing = read(_tile_paths(output, tile).buildings)[ids == 1]
+        assert crossing.size and (crossing == 1305).all()
+    windows.clear()
+    bouw_dem_tiles(
+        output, ahn_vrt_path=source, landuse_tiles=landuse_inputs, config=config
+    )
+    assert windows == []
+
+
+def test_failed_owner_blocks_only_dependent_tiles(
+    tmp_path, landuse_inputs, monkeypatch
+):
+    owner, dependent, independent = landuse_inputs[:3]
+    buildings = gpd.GeoDataFrame(
+        {"gebouw_id": [1], "identificatie": ["a"]},
+        geometry=[box(29, 8, 35, 12)],
+        crs=28992,
+    )
+    tiles = [owner, dependent, independent]
+    for tile in tiles:
+        write_building_selection(tile, buildings)
+    source = write_ahn(tmp_path / "ahn.tif", np.ones((64, 64), dtype="float32"))
+    output = tmp_path / "out"
+    original = dem._build_tile_worker
+    attempted = []
+    monkeypatch.setattr(dem, "AHN_CHECK_GROUP_SIZE", 2)
+
+    def fail_owner(job):
+        attempted.append(job.tile)
+        if job.tile == owner:
+            raise RuntimeError("synthetic owner failure")
+        return original(job)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(dem, "_build_tile_worker", fail_owner)
+        with pytest.raises(
+            RuntimeError, match="synthetic owner failure.*ontbrekende eigenaarhoogten"
+        ):
+            bouw_dem_tiles(output, ahn_vrt_path=source, landuse_tiles=tiles)
+    assert attempted == [owner, independent]
+    independent_terrain = _tile_paths(output, independent).terrain
+    before = independent_terrain.stat().st_mtime_ns
+    bouw_dem_tiles(output, ahn_vrt_path=source, landuse_tiles=tiles)
+    assert independent_terrain.stat().st_mtime_ns == before
+    assert len(wgpd.read_file(output / "gebouwhoogten.gpkg")) == 1
 
 
 @pytest.mark.parametrize("recovery", [False, True])
@@ -897,7 +1064,7 @@ def test_height_batches_reuse_legacy_partial_table(
 
     tiles, ahn = height_batches
     target = tmp_path / "gebouwhoogten.gpkg"
-    buildings, _ = production._read_buildings([tiles[0]], 5)
+    buildings = production._building_footprints(tiles[0])
     with rasterio.open(ahn) as source:
         cached = calculate_building_elevations(buildings, {1, 2}, source, DemConfig())
     suffix = ".resume.gpkg" if recovery else ".tmp.gpkg"
@@ -905,13 +1072,12 @@ def test_height_batches_reuse_legacy_partial_table(
     original = production.calculate_building_elevations
     sampled = []
 
-    def track(buildings, ids, ahn, config):
+    def track(buildings, ids, ahn, config, **kwargs):
         sampled.extend(ids)
-        return original(buildings, ids, ahn, config)
+        return original(buildings, ids, ahn, config, **kwargs)
 
     monkeypatch.setattr(production, "calculate_building_elevations", track)
-    with rasterio.open(ahn) as source:
-        production._prepare_heights(tiles, source, target, DemConfig(), False)
+    bouw_dem_tiles(tmp_path, ahn_vrt_path=ahn, landuse_tiles=tiles)
     assert sampled == [3]
     heights = wgpd.read_file(target).set_index("gebouw_id")
     np.testing.assert_array_equal(heights.loc[[1, 2], "hoogte_m"], cached.hoogte_m)
@@ -1589,13 +1755,19 @@ def test_tile_failure_finishes_other_dem_tiles_without_publication(
     original = productie._build_tile_worker
     attempted = []
 
-    def build(arguments):
-        attempted.append(arguments[0])
-        if arguments[0] == landuse_inputs[0]:
+    actual_interpolation = interpolate.interpolate_masked
+
+    def fail_first_interpolation(*args, **kwargs):
+        if attempted == [landuse_inputs[0]]:
             raise RuntimeError("synthetic failed tile")
-        return original(arguments)
+        return actual_interpolation(*args, **kwargs)
+
+    def build(job):
+        attempted.append(job.tile)
+        return original(job)
 
     monkeypatch.setattr(productie, "_build_tile_worker", build)
+    monkeypatch.setattr(interpolate, "interpolate_masked", fail_first_interpolation)
     with pytest.raises(RuntimeError, match="synthetic failed tile"):
         bouw_dem_tiles(
             target, ahn_vrt_path=ahn, landuse_tiles=landuse_inputs, workers=1
@@ -1604,6 +1776,10 @@ def test_tile_failure_finishes_other_dem_tiles_without_publication(
     assert not (target / "dem.tif").exists()
     assert not (target / "dem_complete.json").exists()
     assert _tile_paths(target, landuse_inputs[-1]).terrain.is_file()
+    assert not _tile_paths(target, landuse_inputs[0]).terrain.exists()
+    assert all(
+        _tile_paths(target, tile).terrain.is_file() for tile in landuse_inputs[1:]
+    )
 
 
 @pytest.mark.parametrize("landuse_inputs", [0.5], indirect=True)
@@ -1935,31 +2111,39 @@ def test_dem_source_rejection_keeps_only_verified_work(
         with rasterio.open(sheet, "r+") as raster:
             raster.write(raster.read(1) + 500, 1)
 
-    height_worker = dem._height_batch_worker
     tile_worker = dem._build_tile_worker
+    original_interpolation = interpolate.interpolate_masked
 
-    def change_during_heights(batch):
+    def change_after_owner_height(*args, **kwargs):
         replace_sheet()
-        result = height_worker(batch)
-        values = wgpd.read_file(result, layer="gebouwen").hoogte_m.dropna().tolist()
-        assert values and set(values) == {15.05}
-        return result
+        assert read(sheet)[0, 0] == 1500
+        return original_interpolation(*args, **kwargs)
 
-    def change_during_tile(arguments):
-        replace_sheet()
-        result = tile_worker(arguments)
+    def change_during_tile(job):
+        if phase != "tile":
+            replace_sheet()
+        result = tile_worker(job)
         assert result.staged is not None
         if phase != "legacy":
-            assert read(result.staged.terrain)[0, 0] == 1500
-            assert (read(result.staged.buildings) == 1005).any()
+            assert job.height_batch is not None
+            values = wgpd.read_file(
+                job.height_batch, layer="gebouwen"
+            ).hoogte_m.dropna()
+            # Compare both sides of the shared read, before or after substitution.
+            terrain = 1500 if phase == "height" else 1000
+            floor = 15.05 if phase == "height" else 10.05
+            assert not values.empty and values.eq(floor).all()
+            assert read(result.staged.terrain)[0, 0] == terrain
+            assert (read(result.staged.buildings) == terrain + 5).any()
         return result
 
     try:
         with monkeypatch.context() as patch:
-            if phase == "height":
-                patch.setattr(dem, "_height_batch_worker", change_during_heights)
-            else:
-                patch.setattr(dem, "_build_tile_worker", change_during_tile)
+            patch.setattr(dem, "_build_tile_worker", change_during_tile)
+            if phase == "tile":
+                patch.setattr(
+                    interpolate, "interpolate_masked", change_after_owner_height
+                )
             with pytest.raises(ValueError, match=r"AHN-bronbestand gewijzigd: .*\.tif"):
                 bouw_dem_tiles(
                     output, overwrite=previous and phase != "legacy", **options
@@ -1969,10 +2153,12 @@ def test_dem_source_rejection_keeps_only_verified_work(
         if original.exists():
             original.replace(sheet)
 
-    floor_levels = wgpd.read_file(heights, layer="gebouwen").hoogte_m.dropna()
-    assert not floor_levels.empty and floor_levels.eq(10.05).all()
+    if not previous:
+        assert not heights.exists()
     assert verify_snapshot(index) == vrt
     result = bouw_dem_tiles(output, **options)
+    floor_levels = wgpd.read_file(heights, layer="gebouwen").hoogte_m.dropna()
+    assert not floor_levels.empty and floor_levels.eq(10.05).all()
     height, provenance = read(result), read(output / "dem_bron.tif")
     assert provenance[0, 0] == 4 and height[0, 0] == 1000
     assert (provenance == 30).any() and (height[provenance == 30] == 1005).all()
@@ -1994,7 +2180,6 @@ def test_dem_checks_ahn_sources_for_completed_groups(
         version_lut=ahn._version_lut,
     )
     verify = dem.verify_snapshot
-    produce_batch = dem._height_batch_worker
     produce = dem._build_tile_worker
     completed_batches = []
     completed_tiles = 0
@@ -2004,31 +2189,20 @@ def test_dem_checks_ahn_sources_for_completed_groups(
         checks.append((len(completed_batches), completed_tiles))
         return verify(path)
 
-    def finish_batch(batch):
-        result = produce_batch(batch)
-        completed_batches.append(len(batch.selected_ids))
-        return result
-
-    def finish_tile(arguments):
+    def finish_tile(job):
         nonlocal completed_tiles
-        result = produce(arguments)
+        result = produce(job)
+        if job.owned_ids:
+            assert job.height_batch.is_file()
+            completed_batches.append(len(job.owned_ids))
         completed_tiles += 1
         return result
 
     monkeypatch.setattr(dem, "verify_snapshot", record_check)
-    monkeypatch.setattr(dem, "_height_batch_worker", finish_batch)
     monkeypatch.setattr(dem, "_build_tile_worker", finish_tile)
     monkeypatch.setattr(dem, "AHN_CHECK_GROUP_SIZE", 2)
     assert bouw_dem_tiles(
         tmp_path / "output", ahn_vrt_path=index, landuse_tiles=landuse_inputs, workers=1
     ).exists()
     assert sum(completed_batches) == 3
-    batches = len(completed_batches)
-    height_groups = list(range(2, batches + 1, 2))
-    if batches % 2:
-        height_groups.append(batches)
-    expected_checks = [(0, 0)]
-    expected_checks.extend((batch, 0) for batch in height_groups)
-    expected_checks.append((batches, 2))
-    expected_checks.extend([(batches, 4)] * 3)
-    assert checks == expected_checks
+    assert checks == [(0, 0), (1, 2), (1, 4), (1, 4), (1, 4)]

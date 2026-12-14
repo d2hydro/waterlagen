@@ -74,7 +74,7 @@ Publiceer `dem.tif` en `dem.tif.aux.xml` in dezelfde Nextcloud-map. Open de rech
     | --- | --- | --- |
     | `--area` | `nederland` | Nederland, Alkmaar, Alkmaar-centrum of waterschapscode |
     | `--workers` | `DEM_WORKERS`, anders 1 | Gelijktijdige DEM-tegels |
-    | `--building-workers` | `DEM_BUILDING_WORKERS`, anders 4 | Gelijktijdige batches voor gebouwhoogten |
+    | `--building-workers` | `DEM_BUILDING_WORKERS`, anders 4 | Gelijktijdige tegels die nieuwe vloerpeilen bepalen, tot het maximum van `--workers` |
     | `--building-initial-buffer-m` | 1 | Eerste gebouwzoekafstand |
     | `--building-buffer-step-m` | 1 | Toename zonder geldige donor |
     | `--building-percentile` | 75 | Percentiel bij eerste geslaagde zoekactie |
