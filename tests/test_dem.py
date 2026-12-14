@@ -36,7 +36,7 @@ def default_dem_workers(monkeypatch):
     monkeypatch.setattr(settings, "dem_building_workers", 1)
 
 
-def write_ahn(path, data, *, scale=1.0, offset=0.0, x=0):
+def write_ahn(path, data, *, scale=1.0, offset=0.0, x=0, nodata=-9999):
     with rasterio.open(
         path,
         "w",
@@ -45,7 +45,7 @@ def write_ahn(path, data, *, scale=1.0, offset=0.0, x=0):
         width=data.shape[1],
         count=1,
         dtype=data.dtype,
-        nodata=-9999,
+        nodata=nodata,
         crs=28992,
         transform=from_origin(x, data.shape[0], 1, 1),
     ) as dst:
@@ -231,6 +231,30 @@ def test_dem_pipeline_provenance_precedence_cogs_and_resume(
         bouw_dem_tiles(
             result.parent, ahn_vrt_path=ahn, landuse_tiles=landuse_inputs, config=config
         )
+
+
+def test_dem_provenance_marks_interpolation_at_nodata_as_missing(
+    tmp_path, landuse_inputs
+):
+    data = np.zeros((9, 9), dtype="int16")
+    data[4, 3] = -1
+    data[4, 5] = 1
+    source = write_ahn(tmp_path / "external.tif", data, nodata=0)
+    output = bouw_dem_tiles(
+        tmp_path / "dem",
+        ahn_vrt_path=source,
+        landuse_tiles=[landuse_inputs[0]],
+        config=DemConfig(interpolation_max_distance_m=4),
+    )
+    with (
+        rasterio.open(output) as height,
+        rasterio.open(output.with_name("dem_bron.tif")) as provenance,
+    ):
+        row, column = height.index(4.5, 4.5)
+        assert height.read(1)[row, column] == 0
+        assert not height.read_masks(1)[row, column]
+        assert provenance.read(1)[row, column] == 0
+        np.testing.assert_array_equal(provenance.read_masks(1), height.read_masks(1))
 
 
 def test_dem_gti_provenance_and_legacy_export_upgrade(
