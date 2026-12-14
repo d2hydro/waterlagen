@@ -109,7 +109,7 @@ def package_project(project: Path, destination: Path) -> Path:
         for layer in ElementTree.fromstring(xml).findall("./projectlayers/maplayer"):
             uri = layer.findtext("datasource") or ""
             provider = layer.findtext("provider")
-            if provider == "wms" and uri.startswith("type=xyz"):
+            if provider == "wms" and "type=xyz" in uri.split("&"):
                 continue
             filename, *options = uri.split("|")
             source = (project.parent / filename).resolve(strict=True)

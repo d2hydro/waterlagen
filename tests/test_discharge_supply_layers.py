@@ -7,10 +7,11 @@ from sqlite3 import connect
 from xml.etree import ElementTree
 from zipfile import ZipFile
 
+import geopandas as gpd
 import pyogrio
 import test_afwateringseenheden_upstream
 from afwateringseenheden import discharge_cli, qgis_project
-from shapely.geometry import Point
+from shapely.geometry import LineString, Point, box
 from test_management_input import _dry_group, _write_points
 
 completed_run = test_afwateringseenheden_upstream.completed_run
@@ -75,6 +76,15 @@ def test_aanvoerkaart_toont_invoer_en_resultaten_apart_en_rws_alleen_in_legenda(
             },
         ],
     )
+    signals = completed_run / "signaalkaart.gpkg"
+    for table, geom in (
+        ("duikers_afwateringsgrens", LineString([(5, 2), (6, 2)])),
+        ("duikervlakken_afwateringsgrens", box(5, 2, 6, 3)),
+    ):
+        features = gpd.GeoDataFrame(
+            {"id": ["BGT-1"], "bronhouder": ["38"]}, geometry=[geom], crs=points.crs
+        )
+        pyogrio.write_dataframe(features, signals, layer=table)
     edition = _edition(completed_run, tmp_path, package)
     control = edition / "controle.gpkg"
     layer = "koppelingen_waterverdeling"
@@ -89,10 +99,27 @@ def test_aanvoerkaart_toont_invoer_en_resultaten_apart_en_rws_alleen_in_legenda(
     pyogrio.write_dataframe(diagnostic, control, layer=layer, append=True)
     project = qgis_project.create_discharge_project(edition / "afvoerkaart.gpkg")
     root = _project_tree(project)
-    input_group = root.find(
-        "./layer-tree-group/layer-tree-group[@name='05 Invoer voor waterverdeling']"
+    root_groups = root.findall("./layer-tree-group/layer-tree-group")
+    input_group, background_group = root_groups[-2:]
+    assert input_group.get("name") == "05 Invoer voor waterverdeling"
+    assert background_group.get("name") == "06 Achtergrondkaarten"
+    system_group, units_group, signal_group = root_groups[1:4]
+    assert system_group.get("name") == "02 Watersysteem"
+    assert units_group.get("name") == "03 Afwateringseenheden"
+    (units,) = units_group.findall("layer-tree-layer")
+    assert units.get("name") == "Afwateringseenheden"
+    assert units.get("checked") == "Qt::Checked"
+    assert signal_group.get("name") == "04 Signaalkaart"
+    assert signal_group.get("expanded") == "1"
+    assert signal_group.get("checked") == "Qt::Unchecked"
+    signal_layers = signal_group.findall("layer-tree-layer")
+    assert [node.get("name") for node in signal_layers] == [
+        "BGT-duikerlijnen",
+        "BGT-duikervlakken",
+    ]
+    assert all(
+        "signaalkaart.gpkg|layername=" in node.get("source") for node in signal_layers
     )
-    assert input_group is not None
     assert (
         input_group.find("./layer-tree-layer[@name='Inlaten, doorlaten en uitlaten']")
         is not None
@@ -290,7 +317,7 @@ assert point["kunstwerktype"] == "Gemaal beheerregister"
 assert point["q_uitwisseling_m3s"] == 0
 ring = results.renderer().symbol()
 for scale, expected_size in (
-    (10000, 5.7), (138000, 4.4), (400000, 3.1)
+    (10000, 6.1), (138000, 4.75), (400000, 3.4)
 ):
     scope = QgsExpressionContextScope()
     scope.setVariable("map_scale", scale)
@@ -299,7 +326,7 @@ for scale, expected_size in (
     size = ring.dataDefinedSize().valueAsDouble(context)
     assert size[1] and abs(size[0] - expected_size) < 1e-8, size
     external_size, ok = external.renderer().symbol().symbolLayer(0).dataDefinedProperties().property(QgsSymbolLayer.PropertySize).valueAsDouble(context)
-    assert ok and abs(external_size - {10000: 4.4, 138000: 3.55, 400000: 2.7}[scale]) < 1e-8
+    assert ok and abs(external_size - {10000: 4.8, 138000: 3.9, 400000: 3.0}[scale]) < 1e-8
     arrow_layer = external.renderer().symbol().symbolLayer(2)
     arrow_size, ok = arrow_layer.dataDefinedProperties().property(QgsSymbolLayer.PropertySize).valueAsDouble(context)
     assert ok and abs(arrow_size - external_size * 3.5 / 4.6) < 0.0001
@@ -379,16 +406,18 @@ assert center.renderer().symbol().symbolLayer(0).properties()["name"] == "diamon
 outgoing, = project.mapLayersByName("Afvoer vanuit Grote Pand")
 assert not any(row["aansluiting"] == "RWS" for row in outgoing.getFeatures())
 out_labels = {item.label() for item in outgoing.renderer().legendSymbolItems()}
-assert "RWS · 3,00 m³/s" in out_labels
+assert "RWS · 3,0000 m³/s" in out_labels
 scheme, = project.mapLayersByName("Waterverdeling (m\u00b3/s)")
 assert scheme.featureCount() == 4
-for heading, color in zip(scheme.renderer().rootRule().children(), ("#009dff", "#ab4400")):
+for heading, color in zip(scheme.renderer().rootRule().children(), ("#176fbc", "#ab4400")):
     for rule in heading.children():
         symbol = rule.symbol()
         if symbol:
-            assert symbol.symbolLayer(0).color().name() == ("#00406c" if color == "#009dff" else "#ffffff")
+            assert symbol.symbolLayer(0).color().name() == "#ffffff"
+            assert symbol.symbolLayer(0).width() == 1.25
             assert symbol.symbolLayer(1).color().name() == color
-            assert symbol.symbolLayer(1).properties()["line_style"] == ("dot" if color == "#009dff" else "dash")
+            assert symbol.symbolLayer(1).width() == 0.8
+            assert symbol.symbolLayer(1).properties()["line_style"] == "dash"
             from base64 import b64decode
             glyph = symbol.symbolLayer(2).subSymbol().symbolLayer(0)
             assert glyph.layerType() == "SvgMarker"
@@ -412,16 +441,23 @@ for heading, color in zip(scheme.renderer().rootRule().children(), ("#009dff", "
                 props = arrow.dataDefinedProperties()
                 step, ok = props.property(QgsSymbolLayer.PropertyInterval).valueAsDouble(arrow_context)
                 offset, ok_offset = props.property(QgsSymbolLayer.PropertyOffsetAlongLine).valueAsDouble(arrow_context)
-                assert ok and ok_offset and abs(step - length / count) < 1e-8
-                assert abs(offset - step / 2) < 1e-8
-            if color == "#009dff":
-                assert symbol.symbolLayer(1).width() == 1.05
-                assert list(symbol.symbolLayer(1).customDashVector()) == [0.24, 2.1]
+                assert ok and ok_offset
+                if color == "#176fbc":
+                    assert step == 2 * length
+                    assert abs(offset - length * (0.52 if length > 3500 else 0.68)) < 1e-8
+                    assert symbol.symbolLayerCount() == 4
+                    extra = symbol.symbolLayer(3).dataDefinedProperties()
+                    enabled, ok_enabled = extra.property(QgsSymbolLayer.Property.LayerEnabled).valueAsBool(arrow_context)
+                    assert ok_enabled and enabled == (length > 3500)
+                    assert abs(extra.property(QgsSymbolLayer.PropertyOffsetAlongLine).valueAsDouble(arrow_context)[0] - 0.83 * length) < 1e-8
+                else:
+                    assert abs(step - length / count) < 1e-8
+                    assert abs(offset - step / 2) < 1e-8
 context = QgsExpressionContext()
 scope = QgsExpressionContextScope()
 scope.setVariable("map_scale", 300000)
 context.appendScope(scope)
-assert abs(center.renderer().symbol().dataDefinedSize().valueAsDouble(context)[0] - 3.1) < 1e-8
+assert abs(center.renderer().symbol().dataDefinedSize().valueAsDouble(context)[0] - 2.48) < 1e-8
 from qgis.core import QgsPalLayerSettings
 lab = center.labeling().settings()
 assert lab.zIndex == 100 and lab.quadOffset == QgsPalLayerSettings.QuadrantRight
@@ -429,7 +465,7 @@ for scale, expected in ((300000, 8.5), (26000, 10.5)):
     scope.setVariable("map_scale", scale)
     assert lab.dataDefinedProperties().property(QgsPalLayerSettings.Size).valueAsDouble(context) == (expected, True)
 labels = {item.label() for item in scheme.renderer().legendSymbolItems()}
-assert {"RWS \u00b7 3,00 m\u00b3/s", "Aanvoer \u00b7 5,00 m\u00b3/s", "Afvoer \u00b7 5,00 m\u00b3/s"} <= labels
+assert {"RWS \u00b7 3,0000 m\u00b3/s", "Aanvoer \u00b7 5,0000 m\u00b3/s", "Afvoer \u00b7 5,0000 m\u00b3/s"} <= labels
 assert not any(row["aansluiting"] == "RWS" for row in scheme.getFeatures())
 os._exit(0)
 """.encode("utf-8"),
@@ -437,6 +473,8 @@ os._exit(0)
 
     without_supply = _edition(completed_run, tmp_path)
     simple = qgis_project.create_discharge_project(without_supply / "afvoerkaart.gpkg")
+    root_groups = _project_tree(simple).findall("./layer-tree-group/layer-tree-group")
+    assert root_groups[-1].get("name") == "05 Achtergrondkaarten"
     assert (
         _project_tree(simple).find(
             ".//layer-tree-group[@name='Aanvoer en waterverdeling']"

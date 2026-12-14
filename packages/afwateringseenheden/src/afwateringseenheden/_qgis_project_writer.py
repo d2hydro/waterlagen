@@ -442,10 +442,10 @@ def organize_analysis_layers(
     """Groepeer de resultaatlagen en toon de afwateringseenheden als achtergrond."""
     root = project.layerTreeRoot()
     order = root.layerOrder()
-    group = root.insertGroup(0, "Bovenstrooms afvoergebied")
+    group = root.insertGroup(0, "Afwateringsgebieden")
     group.setExpanded(True)
     _show_polygon_area(
-        areas, "oppervlak_bovenstrooms_ha", "Oppervlak bovenstrooms (ha)"
+        areas, "oppervlak_bovenstrooms_ha", "Aanvoerend oppervlak (ha)"
     )
     for result in (goals, areas):
         node = root.findLayer(result.id())
@@ -725,7 +725,7 @@ def _load_original_inlet_sources(project: QgsProject, path: Path) -> None:
                 "size": "3",
             }
         )
-        symbol.setDataDefinedSize(_property_by_scale(3.0, 1.5))
+        symbol.setDataDefinedSize(size_by_scale(3.0, 1.5))
         layer.setRenderer(QgsSingleSymbolRenderer(symbol))
         fields = layer.fields().names()
         for code in ("kunstwerkcode", "CODE_1", "code"):
@@ -744,6 +744,9 @@ def _load_original_inlet_sources(project: QgsProject, path: Path) -> None:
         original.setExpanded(False)
 
 
+WEIR_MARKER_SIZES = (5.4, 2.5)
+
+
 _STRUCTURE_TYPE = """coalesce(nullif(lower(trim("kunstwerktype")), ''), 'punt')"""
 
 
@@ -755,7 +758,7 @@ def _structure_types(layer: QgsVectorLayer) -> list[str]:
     return sorted(types)
 
 
-def _property_by_scale(detail: float, overview: float) -> QgsProperty:
+def size_by_scale(detail: float, overview: float) -> QgsProperty:
     # Interpolate on a logarithmic scale so zoom steps change size gradually.
     return QgsProperty.fromExpression(
         "scale_linear(log10(clamp(20000, @map_scale, 200000)), "
@@ -853,15 +856,15 @@ def _structure_marker(kind: str, *, inlet: bool, goal: bool) -> QgsMarkerSymbol:
     elif kind in {"gemaal", "gemaal beheerregister"}:
         size, overview_size = 6.0, 2.9
     elif kind == "stuw":
-        size, overview_size = 5.4, 2.5
+        size, overview_size = WEIR_MARKER_SIZES
     else:
         size, overview_size = 5.4, 1.5
 
     marker = QgsMarkerSymbol([QgsSvgMarkerSymbolLayer(embedded, size)])
-    marker.setDataDefinedSize(_property_by_scale(size, overview_size))
+    marker.setDataDefinedSize(size_by_scale(size, overview_size))
     if culvert:
         marker.dataDefinedProperties().setProperty(
-            QgsSymbol.PropertyOpacity, _property_by_scale(100, 40)
+            QgsSymbol.PropertyOpacity, size_by_scale(100, 40)
         )
     return marker
 
@@ -1045,9 +1048,9 @@ def main() -> None:
     source = Path(os.environ["WATERLAGEN_QGIS_AREA"])
     destination = Path(os.environ["WATERLAGEN_QGIS_PROJECT"])
     project = QgsProject.instance()
-    project.setTitle("Bovenstrooms afvoergebied")
+    project.setTitle("Afwateringsgebieden")
     project.setFilePathStorage(Qgis.FilePathType.Relative)
-    areas = _layer(source, "afvoergebied", "Afvoergebied bij gekozen doel")
+    areas = _layer(source, "afvoergebied", "Afwateringsgebied bij gekozen doel")
     goals = _layer(source, "doelen", "Afwateringsdoelen")
     project.setCrs(goals.crs())
     extent = QgsRectangle(goals.extent())

@@ -7,15 +7,19 @@ from collections import defaultdict
 from contextlib import closing
 
 from _discharge_project_layers import load, records, write_layer
-from _discharge_project_styles import style_feature_details
-from _qgis_project_writer import weir_face
+from _discharge_project_styles import (
+    STRUCTURE_SIZE_FACTOR,
+    responsive_size,
+    responsive_waterway,
+    style_feature_details,
+)
+from _qgis_project_writer import WEIR_MARKER_SIZES, size_by_scale, weir_face
 from qgis.core import (
     Qgis,
     QgsEditorWidgetSetup,
     QgsExpression,
     QgsField,
     QgsFillSymbol,
-    QgsLineSymbol,
     QgsMapLayerDependency,
     QgsMarkerSymbol,
     QgsProperty,
@@ -29,7 +33,7 @@ from qgis.core import (
 from qgis.PyQt.QtCore import QFile, QIODevice, QMetaType
 
 SELECTOR_TITLE = "Selecteer één stuw op de kaart"
-AREA_TITLE = "Bovenstrooms afvoergebied"
+AREA_TITLE = "Afwateringsgebied bij gekozen stuw"
 
 
 def _goal_key(identifier):
@@ -287,10 +291,8 @@ def scenario_results(selector, memberships, units, flow, scenario):
     if columns is None:
         return
     column, label_column = columns
-    lines = _member_overlay(flow, "Bovenstroomse waterlopen", table, [column])
-    line_symbol = QgsLineSymbol.createSimple(
-        {"line_color": "#008477", "line_width": "1.25"}
-    )
+    lines = _member_overlay(flow, "Waterlopen bij gekozen stuw", table, [column])
+    line_symbol = responsive_waterway("#008477", 1.05, 0.42)
     specs = [("stuwwaterlopen", lines, line_symbol)]
     if units is not None:
         area = _member_overlay(units, AREA_TITLE, table, [column, label_column])
@@ -301,7 +303,7 @@ def scenario_results(selector, memberships, units, flow, scenario):
             }
         )
         result_units = _member_overlay(
-            units, "Bovenstroomse afwateringseenheden", table, [column]
+            units, "Afwateringseenheden bij gekozen stuw", table, [column]
         )
         unit_symbol = QgsFillSymbol.createSimple(
             {
@@ -348,7 +350,7 @@ def _label_area(layer, selector, scenario, label_column):
 def comparison_result(source_path, selector, state):
     """Follow the exact chosen target in one independent reference area layer."""
     layer = load(
-        source_path, "afvoergebied", f"Bovenstrooms gebied met inlaten {state}"
+        source_path, "afvoergebied", f"Afwateringsgebied met inlaten {state}"
     )
     if layer is None:
         return None
@@ -450,7 +452,7 @@ def point_area_layers(path):
             "waterlopen",
             None,
             "Waterlopen bij gekozen doel",
-            QgsLineSymbol.createSimple({"line_color": "#176678", "line_width": "0.9"}),
+            responsive_waterway("#176678", 0.95, 0.39),
         ),
         (
             "bijdragen",
@@ -481,19 +483,13 @@ def bind_result(layer, selector):
     _set_dependency(layer, selector)
 
 
-def _selector_marker(inlet, reference_only):
-    overview, regional, detail = (5.0, 6.0, 8.0) if inlet else (3.4, 4.9, 6.9)
+def _selector_face(inlet: bool, size: QgsProperty) -> QgsSvgMarkerSymbolLayer:
     face = weir_face("#FFD253" if inlet else "#FFFFFF", "#146346")
-    svg = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">{face}</svg>'
+    # Match the visible width of the regular weir's 14-unit mark in a 24-unit SVG.
+    svg = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="-8 -8 48 48">{face}</svg>'
     embedded = "base64:" + b64encode(svg.encode()).decode("ascii")
-    symbol = QgsMarkerSymbol([QgsSvgMarkerSymbolLayer(embedded, regional)])
-    size = (
-        f"CASE WHEN @map_scale <= 100000 THEN scale_linear(@map_scale,26000,100000,{detail},{regional}) "
-        f"ELSE scale_linear(@map_scale,100000,250000,{regional},{overview}) END"
-    )
-    if reference_only:
-        size = f"if({reference_only}, {3.0 if inlet else 2.15}, {size})"
-    symbol.setDataDefinedSize(QgsProperty.fromExpression(size))
+    symbol = QgsSvgMarkerSymbolLayer(embedded, WEIR_MARKER_SIZES[0])
+    symbol.setDataDefinedProperty(QgsSymbolLayer.Property.Size, size)
     return symbol
 
 
@@ -502,44 +498,31 @@ def _visible_layers(ids):
     return f"array_intersect(@map_layer_ids, array({names}))" if names else "false"
 
 
-def configure_selector(selector, groups, project):
+def configure_selector(selector, groups):
     """Style selectable weirs and show the result for the visible scenario."""
     cases = []
-    result_ids = []
     for group in groups:
         name = QgsExpression.quotedString(group.name())
         nodes = [n for n in group.findLayers() if n.layerId() != selector.id()]
         cases.append(f"WHEN {_visible_layers(n.layerId() for n in nodes)} THEN {name}")
-        result_ids.extend(
-            n.layerId()
-            for n in nodes
-            if n.layer().customProperty("waterlagen/rol")
-            in {"stuwgebied", "stuwwaterlopen", "stuweenheden"}
-        )
     active = "CASE " + " ".join(cases) + " END"
-    refs = [
-        n.layerId()
-        for n in project.layerTreeRoot().findLayers()
-        if str(n.layer().customProperty("waterlagen/rol", "")).startswith(
-            "vergelijking-"
-        )
-    ]
-    reference_only = (
-        f"{_visible_layers(refs)} AND NOT {_visible_layers(result_ids)}" if refs else ""
-    )
-    ordinary = _selector_marker(False, reference_only)
-    inlet = _selector_marker(True, reference_only)
-    ring = QgsMarkerSymbol.createSimple(
+    weir_size = size_by_scale(*WEIR_MARKER_SIZES).expressionString()
+    enlarged = f"({weir_size}) * {STRUCTURE_SIZE_FACTOR}"
+    size = responsive_size(enlarged)
+    ordinary = _selector_face(False, size)
+    inlet = _selector_face(True, size)
+    selected = QgsMarkerSymbol.createSimple(
         {
             "name": "circle",
             "color": "0,0,0,0",
             "outline_color": "#005DCC",
-            "outline_width": "0.68",
-            "size": "7.32",
+            "outline_width": "0.34",
+            "size": "4.3",
         }
     )
-    # The stroke extends half its width on either side: outer diameter 8 mm.
-    selected = ring.clone()
+    selected.symbolLayer(0).setDataDefinedProperty(
+        QgsSymbolLayer.Property.Size, responsive_size(f"({enlarged}) * 0.6 + 0.85")
+    )
     available = None
     if selector.customProperty("waterlagen/scenarioafhankelijke_stuwkeuze", False):
         available = (
@@ -549,7 +532,7 @@ def configure_selector(selector, groups, project):
             QgsSymbolLayer.Property.LayerEnabled, QgsProperty.fromExpression(available)
         )
     for source, condition in ((ordinary, 'NOT "is_inlaat"'), (inlet, '"is_inlaat"')):
-        face = source.symbolLayer(0).clone()
+        face = source.clone()
         if available:
             condition = f"({available}) AND ({condition})"
         face.setDataDefinedProperty(
@@ -563,19 +546,13 @@ def configure_selector(selector, groups, project):
     icon_svg = "base64:" + b64encode(bytes(icon.readAll())).decode("ascii")
     icon.close()
     marker = QgsSvgMarkerSymbolLayer(icon_svg, 8)
-    inlet_path = QgsExpression.quotedString(inlet.symbolLayer(0).path())
-    ordinary_path = QgsExpression.quotedString(ordinary.symbolLayer(0).path())
+    inlet_path = QgsExpression.quotedString(inlet.path())
+    ordinary_path = QgsExpression.quotedString(ordinary.path())
     marker.setDataDefinedProperty(
         QgsSymbolLayer.Property.Name,
         QgsProperty.fromExpression(f'if("is_inlaat", {inlet_path}, {ordinary_path})'),
     )
-    marker.setDataDefinedProperty(
-        QgsSymbolLayer.Property.Size,
-        QgsProperty.fromExpression(
-            f'if("is_inlaat", {inlet.dataDefinedSize().expressionString()}, '
-            f"{ordinary.dataDefinedSize().expressionString()})"
-        ),
-    )
+    marker.setDataDefinedProperty(QgsSymbolLayer.Property.Size, size)
     if available:
         marker.setDataDefinedProperty(
             QgsSymbolLayer.Property.LayerEnabled, QgsProperty.fromExpression(available)

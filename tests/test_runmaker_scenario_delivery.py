@@ -120,7 +120,7 @@ def test_eigen_doelen_blijven_selecteerbaar_in_losse_en_verplaatste_kaart(
     assert {"laag", "hoog"} <= groups
     assert "--inlaten-open" not in delivery
     assert "--inlaten-dicht" not in delivery
-    assert "Afstroomgebieden bij eigen punten" in groups
+    assert "Afwateringsgebieden bij eigen punten" in groups
     assert "03 Afvoergebied met inlaten open of dicht" not in groups
 
     results = {}
@@ -175,7 +175,7 @@ portable = os.environ.get("RUNMAKER_PORTABLE") == "1"
 
 def select_action(project_path, extents):
     assert project.read(project_path)
-    group = project.layerTreeRoot().findGroup("Bovenstrooms afvoergebied")
+    group = project.layerTreeRoot().findGroup("Afwateringsgebieden")
     selector, area, lines, units = [node.layer() for node in group.findLayers()]
     action = selector.actions().defaultAction("Canvas")
     assert action.name() == "Toon afvoergebied"
@@ -209,7 +209,7 @@ if portable:
         if layer.providerType() == "ogr":
             assert Path(layer.source().split("|")[0]).resolve().is_relative_to(Path.cwd())
 
-group = project.layerTreeRoot().findGroup("Afstroomgebieden bij eigen punten")
+group = project.layerTreeRoot().findGroup("Afwateringsgebieden bij eigen punten")
 for state, source in results.items():
     branch = group.findGroup(f"Inlaten {state}")
     selector, area, lines, units = [node.layer() for node in branch.findLayers()]

@@ -11,6 +11,7 @@ from qgis.core import (
     Qgis,
     QgsApplication,
     QgsBookmark,
+    QgsColorRampShader,
     QgsDataProvider,
     QgsEditorWidgetSetup,
     QgsExpression,
@@ -19,15 +20,17 @@ from qgis.core import (
     QgsFieldConstraints,
     QgsFillSymbol,
     QgsLayerTreeModel,
-    QgsLineSymbol,
     QgsMapThemeCollection,
     QgsProject,
     QgsProperty,
     QgsProviderRegistry,
     QgsSymbolLayer,
     QgsRasterLayer,
+    QgsRasterShader,
     QgsRectangle,
+    QgsRenderContext,
     QgsReferencedRectangle,
+    QgsSingleBandPseudoColorRenderer,
     QgsSingleSymbolRenderer,
     QgsVectorLayer,
 )
@@ -56,6 +59,10 @@ from _discharge_project_selection import (  # noqa: E402
     selector_layer,
 )
 from _discharge_project_styles import (  # noqa: E402
+    STRUCTURE_SIZE_FACTOR,
+    format_discharge_fields,
+    responsive_size,
+    responsive_waterway,
     style_discharge,
     style_flow_direction,
 )
@@ -194,6 +201,11 @@ def _structure_layer(project, attached, base, waterways, goal_path, excluded):
         fields,
     )
     style_base_structures(layer, set(inlets))
+    for symbol in layer.renderer().symbols(QgsRenderContext()):
+        size = symbol.dataDefinedSize().expressionString()
+        symbol.setDataDefinedSize(
+            responsive_size(f"({size}) * {STRUCTURE_SIZE_FACTOR}")
+        )
     layer.setDisplayExpression('concat("kunstwerkcode" || \' · \', "kunstwerktype")')
     layer.setMapTipTemplate(
         '<b>[% "kunstwerkcode" %]</b> · [% "kunstwerktype" %]<br>[% "functie" %] [% "waterloop" %]<br>[% "opmerkingen" %]'
@@ -257,9 +269,11 @@ def _scenario_tree(
     arrows.setReadOnly(True)
     style_flow_direction(arrows)
     add_layer(project, discharge, arrows, "stroomrichting", scenario=code)
+    if scenario.get("effective_raster"):
+        _add_effective_raster(project, discharge, scenario)
 
     if selector is not None:
-        upstream = group.addGroup("Afvoergebied per stuw")
+        upstream = group.addGroup("Afwateringsgebieden")
         upstream.setCustomProperty("waterlagen/rol", "stuwgroep")
         selector_node = upstream.addLayer(selector)
         selector_node.setExpanded(True)
@@ -348,7 +362,10 @@ def _scenario_tree(
         control_group.setItemVisibilityChecked(False)
         for role, layer in controls:
             layer.setReadOnly(True)
-            add_layer(project, control_group, layer, role, checked=False, scenario=code)
+            node = add_layer(
+                project, control_group, layer, role, checked=False, scenario=code
+            )
+            node.setExpanded(role in {"controle-bron", "controle-afvoer"})
         if equal is not None:
             assumptions = control_group.addGroup("Aangenomen waterverdeling")
             assumptions.setExpanded(False)
@@ -363,21 +380,23 @@ def _scenario_tree(
     return group, flow
 
 
-def _configure_input_table(layer, aliases, allowed=None):
+def _configure_input_table(layer, aliases):
     fields = layer.fields()
-    allowed = allowed or set(aliases)
+    positions = {name: index for index, name in enumerate(aliases)}
     for index, field in enumerate(fields):
         name = field.name()
-        if name not in allowed:
+        if name not in positions:
             layer.setEditorWidgetSetup(index, QgsEditorWidgetSetup("Hidden", {}))
             continue
         label = aliases.get(name, name)
         layer.setFieldAlias(index, label)
     config = layer.attributeTableConfig()
     config.update(fields)
-    columns = config.columns()
+    columns = sorted(
+        config.columns(), key=lambda column: positions.get(column.name, len(positions))
+    )
     for column in columns:
-        column.hidden = column.name not in allowed
+        column.hidden = column.name not in positions
     config.setColumns(columns)
     layer.setAttributeTableConfig(config)
     metadata = layer.metadata()
@@ -457,11 +476,56 @@ def _input_raster(path, title):
     return layer
 
 
-def _add_input(project, distribution, scenarios, class_source, known_functions):
+def _add_effective_raster(project, discharge, scenario):
+    percentage = scenario["raster_percentage"]
+    caption = format(percentage, "g").replace(".", ",")
+    title = f"Specifieke afvoer (mm/dag) \u00b7 {caption}%"
+    layer = _input_raster(scenario["effective_raster"], title)
+    if not layer.isValid():
+        raise ValueError(f"Kan het raster voor {scenario['name']} niet openen.")
+    stops = [
+        (0, "#f3f8fa", "0"),
+        (0.25, "#d0e7f2", "0,25"),
+        (1, "#94c8e2", "1"),
+        (2, "#62a9cf", "2"),
+        (5, "#2d81b1", "5"),
+        (10, "#155888", "10"),
+        (20, "#102f54", "20 en hoger"),
+    ]
+    ramp = QgsColorRampShader(0, 20)
+    ramp.setColorRampType(QgsColorRampShader.Interpolated)
+    ramp.setColorRampItemList(
+        [
+            QgsColorRampShader.ColorRampItem(value, QColor(color), label)
+            for value, color, label in stops
+        ]
+    )
+    ramp.setClip(False)
+    shader = QgsRasterShader(0, 20)
+    shader.setRasterShaderFunction(ramp)
+    renderer = QgsSingleBandPseudoColorRenderer(layer.dataProvider(), 1, shader)
+    renderer.setClassificationMin(0)
+    renderer.setClassificationMax(20)
+    renderer.setOpacity(0.83)
+    layer.setRenderer(renderer)
+    layer.setCustomProperty("waterlagen/rasterpercentage", percentage)
+    add_layer(
+        project,
+        discharge,
+        layer,
+        "specifieke-afvoer-scenario",
+        checked=False,
+        scenario=scenario["name"],
+    )
+
+
+def _add_input(
+    project, distribution, scenarios, class_source, known_functions, first_number
+):
     if distribution is None:
-        return
+        return 0
     root = project.layerTreeRoot()
-    group = root.addGroup("05 Invoer voor waterverdeling")
+    group = root.addGroup(f"{first_number:02d} Invoer voor waterverdeling")
     group.setExpanded(False)
     names = [
         (row["scenario"], row["scenario"])
@@ -486,7 +550,6 @@ def _add_input(project, distribution, scenarios, class_source, known_functions):
                 "functie": "Functie",
                 "classificatie": "Classificatie",
                 "eenheid": "Eenheid",
-                "opmerkingen": "Opmerkingen",
             },
         ),
         (
@@ -507,8 +570,9 @@ def _add_input(project, distribution, scenarios, class_source, known_functions):
         if layer is None:
             continue
         if table == "inlaten_doorlaten":
+            aliases.update({name: name for name, _ in names})
+            aliases["opmerkingen"] = "Opmerkingen"
             for name, _ in names:
-                aliases[name] = name
                 aliases[f"{name}_eenheid"] = f"{name} · eenheid"
                 aliases[f"{name}_functie"] = f"{name} · functie"
                 aliases[f"{name}_status"] = f"{name} · stand"
@@ -544,19 +608,24 @@ def _add_input(project, distribution, scenarios, class_source, known_functions):
         _field_value_map(layer, "eenheid", basic_units)
         add_layer(project, group, layer, f"invoer-{table}", checked=False)
 
+    group_count = int(bool(group.children()))
+    if not group_count:
+        root.removeChildNode(group)
+    sources = root.addGroup(f"{first_number + group_count:02d} Brongegevens")
+    sources.setExpanded(False)
     raster_inputs = {}
     for entry in scenarios:
-        if path := entry.get("raster"):
+        if entry.get("raster") and not entry.get("effective_raster"):
+            path = entry["raster"]
             identity = entry.get("raster_identity") or path
             raster_inputs.setdefault(identity, []).append((entry["name"], path))
-    optional = not raster_inputs
+    optional = not any(entry.get("raster") for entry in scenarios)
     if optional:
         for record, _ in records(load(distribution, "scenario")):
             if path := record.get("rasterpad"):
                 filename = (distribution.parent / path).resolve().as_posix()
                 name = record.get("scenario") or record.get("code") or Path(path).name
                 raster_inputs.setdefault(filename, []).append((name, filename))
-    sources = []
     for entries in raster_inputs.values():
         path = entries[0][1]
         title = "Afvoerraster (mm/dag)"
@@ -573,21 +642,17 @@ def _add_input(project, distribution, scenarios, class_source, known_functions):
                 ) from error
             message = f"Optioneel afvoerraster uit het beheerbestand overgeslagen: {Path(path).name}. Controleer het rasterpad en het bestand."
             print("Waarschuwing: " + message, file=sys.stderr)
-            group.insertGroup(0, message)
-            group.setExpanded(True)
+            sources.insertGroup(0, message)
+            sources.setExpanded(True)
             continue
-        sources.append(raster)
+        add_layer(project, sources, raster, "invoerbron", checked=False)
     if class_source is not None:
         class_source.setReadOnly(True)
-        sources.append(class_source)
-    if sources:
-        refs = group.addGroup("Bronbestanden")
-        refs.setExpanded(False)
-        refs.setItemVisibilityChecked(False)
-        for layer in sources:
-            add_layer(project, refs, layer, "invoerbron", checked=False)
-    if not group.children():
-        root.removeChildNode(group)
+        add_layer(project, sources, class_source, "invoerbron", checked=False)
+    if not sources.children():
+        root.removeChildNode(sources)
+        return group_count
+    return group_count + 1
 
 
 def _secondary_waterways(base, params):
@@ -620,13 +685,7 @@ def _secondary_waterways(base, params):
         source.setReadOnly(True)
         source.setRenderer(
             QgsSingleSymbolRenderer(
-                QgsLineSymbol.createSimple(
-                    {
-                        "line_color": "#257b89",
-                        "line_width": "0.50",
-                        "line_style": stroke,
-                    }
-                )
+                responsive_waterway("#257b89", 0.62, 0.31, stroke=stroke)
             )
         )
         source.setDisplayExpression("""coalesce("naam", "code", "bron_id")""")
@@ -717,6 +776,32 @@ def _group_waterways(project, system, run, primary, secondary):
         system.removeChildNode(group)
 
 
+def _add_signals(project, base, number):
+    """Show the basis run's culvert signals independently of the scenario."""
+    path = base / "signaalkaart.gpkg"
+    lines = load(path, "duikers_afwateringsgrens", "BGT-duikerlijnen", read_only=True)
+    polygons = load(
+        path, "duikervlakken_afwateringsgrens", "BGT-duikervlakken", read_only=True
+    )
+    if lines is None and polygons is None:
+        return False
+
+    group = project.layerTreeRoot().addGroup(f"{number:02d} Signaalkaart")
+    group.setExpanded(True)
+    group.setItemVisibilityChecked(False)
+    if lines is not None:
+        lines.setRenderer(
+            QgsSingleSymbolRenderer(responsive_waterway("#b42318", 1.15, 0.55))
+        )
+        add_layer(project, group, lines, "signaalkaart-duikerlijnen")
+    if polygons is not None:
+        polygons.setRenderer(
+            QgsSingleSymbolRenderer(_polygon("255,214,209,120", "180,35,24", "0.5"))
+        )
+        add_layer(project, group, polygons, "signaalkaart-duikervlakken")
+    return True
+
+
 def _base(project, attached, base, closed, excluded):
     root = project.layerTreeRoot()
     system = root.addGroup("02 Watersysteem")
@@ -732,11 +817,7 @@ def _base(project, attached, base, closed, excluded):
         ways.setReadOnly(True)
         ways.setLabelsEnabled(False)
         ways.setRenderer(
-            QgsSingleSymbolRenderer(
-                QgsLineSymbol.createSimple(
-                    {"line_color": "#176678", "line_width": "1.15"}
-                )
-            )
+            QgsSingleSymbolRenderer(responsive_waterway("#176678", 1.15, 0.53))
         )
         structures = _structure_layer(project, attached, base, ways, closed, excluded)
         if structures is not None:
@@ -750,42 +831,42 @@ def _base(project, attached, base, closed, excluded):
     secondary = _secondary_waterways(base, run.get("parameters", {}))
     if ways is not None or secondary:
         _group_waterways(project, system, run, ways, secondary)
-    units = load(
-        base / "afwateringseenheden.gpkg",
-        "afvoergebiedaanvoergebied",
-        "Afwateringseenheden",
-        read_only=True,
-    )
-    if units is not None:
-        units.setReadOnly(True)
-        symbol = _polygon("135,165,148,3", "70,94,86,24", "0.09")
-        edge = symbol.symbolLayer(0)
-        # Keep regional boundaries quiet. Increase contrast mostly at detail scales.
-        zoom = "log10(250000 / clamp(5000, @map_scale, 250000)), 0, log10(50)"
-        for prop, expression in (
-            (QgsSymbolLayer.PropertyStrokeWidth, f"scale_exp({zoom}, 0.09, 0.23, 1.8)"),
-            (
-                QgsSymbolLayer.PropertyStrokeColor,
-                f"color_rgba(70, 94, 86, scale_exp({zoom}, 24, 155, 1.8))",
-            ),
-            (
-                QgsSymbolLayer.PropertyFillColor,
-                f"color_rgba(135, 165, 148, scale_exp({zoom}, 3, 32, 1.8))",
-            ),
-        ):
-            edge.setDataDefinedProperty(prop, QgsProperty.fromExpression(expression))
-        units.setRenderer(QgsSingleSymbolRenderer(symbol))
-        add_layer(project, system, units, "afwateringseenheden", checked=True)
     if not system.children():
         root.removeChildNode(system)
     return structures
 
 
-def _comparison(project, selector, closed, opened):
-    if selector is None or (closed is None and opened is None):
+def _add_drainage_units(project, units):
+    if units is None:
         return
+    group = project.layerTreeRoot().addGroup("03 Afwateringseenheden")
+    group.setExpanded(False)
+    units.setReadOnly(True)
+    symbol = _polygon("135,165,148,3", "70,94,86,24", "0.09")
+    edge = symbol.symbolLayer(0)
+    # Keep regional boundaries quiet. Increase contrast mostly at detail scales.
+    zoom = "log10(250000 / clamp(5000, @map_scale, 250000)), 0, log10(50)"
+    for prop, expression in (
+        (QgsSymbolLayer.PropertyStrokeWidth, f"scale_exp({zoom}, 0.09, 0.23, 1.8)"),
+        (
+            QgsSymbolLayer.PropertyStrokeColor,
+            f"color_rgba(70, 94, 86, scale_exp({zoom}, 24, 155, 1.8))",
+        ),
+        (
+            QgsSymbolLayer.PropertyFillColor,
+            f"color_rgba(135, 165, 148, scale_exp({zoom}, 3, 32, 1.8))",
+        ),
+    ):
+        edge.setDataDefinedProperty(prop, QgsProperty.fromExpression(expression))
+    units.setRenderer(QgsSingleSymbolRenderer(symbol))
+    add_layer(project, group, units, "afwateringseenheden")
+
+
+def _comparison(project, selector, closed, opened, number):
+    if selector is None or (closed is None and opened is None):
+        return False
     root = project.layerTreeRoot()
-    group = root.addGroup("03 Afvoergebied met inlaten open of dicht")
+    group = root.addGroup(f"{number:02d} Afwateringsgebieden met inlaten open of dicht")
     group.setExpanded(False)
     group.addLayer(selector).setExpanded(True)
     for state, path in (("dicht", closed), ("open", opened)):
@@ -795,15 +876,16 @@ def _comparison(project, selector, closed, opened):
             bind_result(result, selector)
     if len(group.children()) == 1:
         root.removeChildNode(group)
-    else:
-        group.setItemVisibilityChecked(False)
+        return False
+    group.setItemVisibilityChecked(False)
+    return True
 
 
 def _point_areas(project, point_areas):
     if not point_areas:
         return
     root = project.layerTreeRoot()
-    group = root.addGroup("Afstroomgebieden bij eigen punten")
+    group = root.addGroup("Afwateringsgebieden bij eigen punten")
     for state, path in point_areas.items():
         branch = group.addGroup(f"Inlaten {state}")
         selector, layers = point_area_layers(Path(path))
@@ -870,6 +952,12 @@ def _finish_project(project, scenario_group, scenarios, flow):
     scenario_group.setIsMutuallyExclusive(True, 0)
     root = project.layerTreeRoot()
     _draw_points_in_front(root)
+    result_layers = {
+        node.layerId(): node.layer() for node in scenario_group.findLayers()
+    }
+    for layer in result_layers.values():
+        if isinstance(layer, QgsVectorLayer):
+            format_discharge_fields(layer)
     model = QgsLayerTreeModel(root)
     for group in scenarios:
         group.setItemVisibilityChecked(True)
@@ -915,8 +1003,14 @@ def main():
     classification = None
     if base is not None:
         candidate = base / "afwateringseenheden.gpkg"
-        references = load(candidate, "afvoergebiedaanvoergebied", read_only=True)
+        references = load(
+            candidate,
+            "afvoergebiedaanvoergebied",
+            "Afwateringseenheden",
+            read_only=True,
+        )
         structures = _base(project, layer_source, base, closed, excluded)
+        _add_drainage_units(project, references)
         classification = _classification_source(base, closed)
     native = data["native_selection"]
     selector = selector_layer(project, layer_source, structures, native, scenarios)
@@ -947,18 +1041,29 @@ def main():
         scenario_nodes.append(node)
         if first_flow is None:
             first_flow = flow
-    _comparison(project, selector, closed, opened)
+    signal_number = 3 + (references is not None)
+    has_signals = base is not None and _add_signals(project, base, signal_number)
+    comparison_number = signal_number + has_signals
+    has_comparison = _comparison(project, selector, closed, opened, comparison_number)
+    first_input_number = max(4, comparison_number + has_comparison)
     _point_areas(project, data.get("point_areas", {}))
     if selector is not None:
-        configure_selector(selector, scenario_nodes, project)
+        configure_selector(selector, scenario_nodes)
     project.setCrs(first_flow.crs())
+    input_groups = _add_input(
+        project,
+        distribution,
+        scenarios,
+        classification,
+        data["functions"],
+        first_input_number,
+    )
     _add_backgrounds(project, opacity=0.45)
     background = root.findGroup("Achtergrondkaarten")
-    background.setName("04 Achtergrondkaarten")
+    background.setName(f"{first_input_number + input_groups:02d} Achtergrondkaarten")
     background.setExpanded(False)
     if background.children():
         background.children()[0].setItemVisibilityChecked(True)
-    _add_input(project, distribution, scenarios, classification, data["functions"])
     _finish_project(project, scenarios_root, scenario_nodes, first_flow)
     if not project.write():
         raise RuntimeError("Kan het afvoerkaartproject niet schrijven.")

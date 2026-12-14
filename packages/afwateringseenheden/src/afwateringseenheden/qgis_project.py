@@ -11,6 +11,7 @@ import sys
 import tempfile
 import zlib
 from collections.abc import Callable, Mapping, Sequence
+from math import isfinite
 from pathlib import Path
 from xml.etree import ElementTree
 from zipfile import BadZipFile, ZipFile
@@ -167,6 +168,56 @@ def create_discharge_project(area: Path) -> Path:
     )
 
 
+def _effective_rasters(scenarios: list[dict], directory: Path) -> list[Path]:
+    """Make the scaled rasters used by the map without changing the saved scenario."""
+    rasters: dict[tuple[str, float], Path] = {}
+    created = []
+    for index, entry in enumerate(scenarios):
+        percentage = entry["raster_percentage"]
+        if not entry["raster"] or percentage is None:
+            continue
+        if not isfinite(percentage) or percentage < 0:
+            raise ValueError(f"Ongeldig rasterpercentage voor {entry['name']}.")
+        source = Path(entry["raster"])
+        key = entry["raster_identity"] or str(source), percentage
+        if key not in rasters:
+            raster = source
+            if percentage != 100:
+                raster = directory / f"specifieke-afvoer-{index + 1}.tif"
+                _write_effective_raster(source, raster, percentage)
+                created.append(raster)
+            rasters[key] = raster
+        entry["effective_raster"] = str(rasters[key])
+    return created
+
+
+def _write_effective_raster(source_path: Path, target: Path, percentage: float) -> None:
+    """Scale valid pixels, keeping georeferencing and missing pixels in the GeoTIFF."""
+    import numpy as np
+    import rasterio
+
+    with rasterio.open(source_path, driver="GTiff") as source:
+        with rasterio.open(
+            target,
+            "w",
+            driver="GTiff",
+            width=source.width,
+            height=source.height,
+            count=1,
+            dtype="float64",
+            nodata=np.nan,
+            crs=source.crs,
+            transform=source.transform,
+            tiled=True,
+            compress="deflate",
+        ) as raster:
+            for _, window in raster.block_windows(1):
+                values = source.read(1, window=window, masked=True).astype("float64")
+                raster.write(
+                    (values * (percentage / 100)).filled(np.nan), 1, window=window
+                )
+
+
 def create_discharge_overview(
     scenario_areas: Sequence[Path],
     project: Path,
@@ -216,13 +267,17 @@ def create_discharge_overview(
     source_dir = Path(tempfile.mkdtemp(prefix="kaartlagen-", dir=project.parent))
     layer_source = source_dir / "kaartlagen.gpkg"
 
+    generated_sources = [layer_source]
+
     def verify_layer_source(candidate: Path, _area: Path) -> None:
-        if layer_source.is_file() and not _uses_layer_source(candidate, layer_source):
-            raise ValueError(
-                "De verwijzing naar het GeoPackage met kaartlagen ontbreekt."
-            )
+        for source in generated_sources:
+            if source.is_file() and not _uses_layer_source(candidate, source):
+                raise ValueError(
+                    f"De verwijzing naar kaartlaagbestand {source.name} ontbreekt."
+                )
 
     try:
+        generated_sources.extend(_effective_rasters(data["scenarios"], source_dir))
         with tempfile.TemporaryDirectory(prefix="waterlagen-qgis-") as directory:
             config = Path(directory) / "overzicht.json"
             config.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
@@ -242,11 +297,9 @@ def create_discharge_overview(
     finally:
         # If publication was interrupted, only keep a source actually used by
         # the published project. Another generation reserves a different path.
-        if not layer_source.is_file() or not _uses_layer_source(project, layer_source):
-            for suffix in ("", "-wal", "-shm", "-journal"):
-                layer_source.with_name(layer_source.name + suffix).unlink(
-                    missing_ok=True
-                )
+        if not any(_uses_layer_source(project, source) for source in generated_sources):
+            for generated in source_dir.iterdir():
+                generated.unlink(missing_ok=True)
             source_dir.rmdir()
 
 

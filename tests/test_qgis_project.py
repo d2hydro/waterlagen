@@ -216,11 +216,11 @@ def test_qgis_project_contains_only_linked_structures_and_quiet_basemaps(
     node = root.find(".//layer-tree-layer[@name='Kunstwerken in het model']")
     assert node is not None
     assert node.get("checked") == "Qt::Checked"
-    group = root.find(".//layer-tree-group[@name='Bovenstrooms afvoergebied']")
+    group = root.find(".//layer-tree-group[@name='Afwateringsgebieden']")
     assert group is not None
     assert [item.get("name") for item in group.findall("layer-tree-layer")] == [
         "Afwateringsdoelen",
-        "Afvoergebied bij gekozen doel",
+        "Afwateringsgebied bij gekozen doel",
     ]
     units = root.find(
         "./layer-tree-group/layer-tree-layer[@name='Afwateringseenheden (hele gebied)']"
@@ -294,7 +294,7 @@ def test_qgis_project_contains_only_linked_structures_and_quiet_basemaps(
             assert size.attrib["value"] == (
                 f"scale_exp(clamp(26000,@map_scale,250000),26000,250000,8.0,{minimum},0.42)"
             )
-    area = group.find("./layer-tree-layer[@name='Afvoergebied bij gekozen doel']")
+    area = group.find("./layer-tree-layer[@name='Afwateringsgebied bij gekozen doel']")
     waterways = root.find(
         "./layer-tree-group/layer-tree-layer[@name='Waterlopen in het model']"
     )
@@ -431,7 +431,7 @@ units.selectByIds([unit.id()])
 assert set(units.selectedFeatureIds()) == {unit.id()}, "Het basisvlak kan niet worden geselecteerd."
 
 goals, = project.mapLayersByName("Afwateringsdoelen")
-area, = project.mapLayersByName("Afvoergebied bij gekozen doel")
+area, = project.mapLayersByName("Afwateringsgebied bij gekozen doel")
 assert area.featureCount() == 0, "De kaart toont een gebied v??r de selectie."
 stuw, = goals.getFeatures()
 assert stuw["kunstwerkcode"] == "108TDE", "De afwateringsstuw ontbreekt."

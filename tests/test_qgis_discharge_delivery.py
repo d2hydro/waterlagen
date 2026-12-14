@@ -113,13 +113,24 @@ _CHECK = r"""
 import os
 import sys
 from pathlib import Path
-from qgis.core import QgsApplication, QgsProject, QgsVectorLayer
+from qgis.core import QgsApplication, QgsFeatureRequest, QgsProject, QgsVectorLayer
 
 app = QgsApplication([], False)
 app.initQgis()
 project = QgsProject.instance()
 assert project.read(os.environ["TEST_PROJECT"])
 root = project.layerTreeRoot()
+flow, = project.mapLayersByName("Totale afvoer (m³/s)")
+assert flow.isValid() and flow.featureCount() > 0
+assert Path(flow.source().split("|", 1)[0]).is_relative_to(Path(os.environ["TEST_PROJECT"]).parent)
+raw = flow.fields().indexFromName("q_m3s")
+shown = flow.fields().indexFromName("weergave_q_m3s")
+assert flow.editorWidgetSetup(raw).type() == "Hidden"
+assert flow.attributeAlias(shown) == "Totale afvoer (m³/s)"
+feature = next(flow.getFeatures(QgsFeatureRequest().setFilterExpression('"q_m3s" > 0')))
+value = feature["q_m3s"]
+expected = "< 0,0001" if value < 0.0001 else f"{value:.4f}".replace(".", ",")
+assert feature["weergave_q_m3s"] == expected
 waterways = root.findGroup("Waterlopen")
 assert waterways is not None
 gkw = waterways.findGroup("GKW HyDAMO").findGroup("Secundaire waterlopen")
@@ -132,7 +143,7 @@ assert all(layer.isValid() and layer.featureCount() == 1 for layer in connected)
 assert {f["bron_id"] for layer in connected for f in layer.getFeatures()} == {"west", "oost", "onbekend"}
 
 for state, area in (("open", 7.0), ("dicht", 3.0)):
-    layer, = project.mapLayersByName(f"Bovenstrooms gebied met inlaten {state}")
+    layer, = project.mapLayersByName(f"Afwateringsgebied met inlaten {state}")
     assert layer.isValid() and layer.featureCount() == 1
     feature, = layer.getFeatures()
     assert feature.geometry().area() == area

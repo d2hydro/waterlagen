@@ -56,7 +56,9 @@ Open in het scenario **Aanvoer en waterverdeling → Externe aanvoer (m³/s)**. 
 
 Zoek een verdeelgroep aan de goudgele ruit met naam. In de legenda staan per scenario de groene aanvoer en de oranje afvoer, met het totale debiet en de hoeveelheid per aansluiting.
 
-Open in QGIS **05 Invoer voor waterverdeling** en kies **Inlaten, doorlaten en uitlaten** om de ingevoerde waarden te bekijken.
+Open **Invoer voor waterverdeling → Inlaten, doorlaten en uitlaten** om de ingevoerde waarden te bekijken.
+
+De vaste vlakken staan onder **03 Afwateringseenheden**. Zet **04 Signaalkaart** aan om de BGT-duikers uit de basiscontrole te bekijken, als die controle is uitgevoerd.
 
 | Bestand en laag | Inhoud |
 | --- | --- |

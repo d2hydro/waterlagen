@@ -103,10 +103,10 @@ assert marker.dataDefinedProperties().property(QgsSymbolLayer.Property.Name).isA
 assert not selector.mapTipsEnabled()
 assert selector.selectionProperties().selectionRenderingMode() == Qgis.SelectionRenderingMode.CustomSymbol
 group, = project.layerTreeRoot().findGroup("01 Scenario’s").children()
-upstream = group.findGroup("Afvoergebied per stuw")
+upstream = group.findGroup("Afwateringsgebieden")
 assert not upstream.itemVisibilityChecked()
 upstream.setItemVisibilityChecked(True)
-area, = project.mapLayersByName("Bovenstrooms afvoergebied")
+area, = project.mapLayersByName("Afwateringsgebied bij gekozen stuw")
 assert group.customProperty("waterlagen/scenario") in area.labeling().settings().fieldName
 selector.selectByIds([feature.id()])
 assert selector.selectedFeatureIds() == [feature.id()]

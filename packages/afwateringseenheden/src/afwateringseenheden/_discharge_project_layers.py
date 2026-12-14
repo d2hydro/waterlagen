@@ -6,7 +6,6 @@ import sqlite3
 from base64 import b64encode
 from collections import defaultdict
 from contextlib import closing
-from decimal import Decimal
 from pathlib import Path
 
 from _discharge_project_findings import (
@@ -17,6 +16,10 @@ from _discharge_project_findings import (
     unresolved_reason,
 )
 from _discharge_project_styles import (
+    discharge_expression,
+    discharge_number,
+    responsive_size,
+    style_control_point,
     style_feature_details,
     style_group_label,
     style_issue_points,
@@ -42,7 +45,7 @@ from qgis.core import (
     QgsVectorFileWriter,
     QgsVectorLayer,
 )
-from qgis.PyQt.QtCore import QMetaType, Qt
+from qgis.PyQt.QtCore import QMetaType
 from qgis.PyQt.QtGui import QColor
 
 
@@ -391,10 +394,18 @@ def _number(value, digits=3):
     return format(value, f",.{digits}f").translate(str.maketrans(",.", ".,"))
 
 
-_POINT_TOTAL = """
+_POINT_VALUE = discharge_expression('"q_berekend_m3s"')
+_POINT_TRANSFER = discharge_expression('"q_doorvoer_m3s"')
+_POINT_EXTERNAL = discharge_expression('"q_uitwisseling_m3s"')
+_POINT_REQUEST = (
+    "if(trim(\"eenheid\") = '%', format_number(\"waarde\", 3, 'nl'), "
+    + discharge_expression('"waarde"')
+    + ")"
+)
+_POINT_TOTAL = f"""
     CASE WHEN "q_berekend_m3s" IS NULL THEN 'onbekend'
     ELSE concat(if("debietstatus" = 'Ondergrens', 'minstens ', ''),
-        format_number("q_berekend_m3s", 3, 'nl'), ' m³/s') END
+        ({_POINT_VALUE}), ' m³/s') END
 """
 _POINT_LABEL = f""""code" || ' · ' || ({_POINT_TOTAL})"""
 
@@ -403,12 +414,12 @@ _SUPPLY_TIP = f"""
 <br><b>Totale afvoer</b> [% {_POINT_TOTAL} %]
 <br>Waterloop [% coalesce(nullif("waterloop", ''), 'onbekend') %]
 <br>Opgave [% CASE WHEN "waarde" IS NULL THEN 'niet opgegeven'
-    ELSE concat(format_number("waarde", 3, 'nl'), ' ', "eenheid") END %]
+    ELSE concat({_POINT_REQUEST}, ' ', "eenheid") END %]
     [% if("stand" IN ('ontbreekt', 'opgegeven'), '', ' · ' || "stand") %]
 [% if("q_doorvoer_m3s" IS NULL OR "q_doorvoer_m3s" = "q_berekend_m3s", '',
-    '<br>Doorvoer ' || format_number("q_doorvoer_m3s", 3, 'nl') || ' m³/s') %]
+    '<br>Doorvoer ' || ({_POINT_TRANSFER}) || ' m³/s') %]
 [% if("q_uitwisseling_m3s" IS NULL, '',
-    '<br>Externe aanvoer ' || format_number("q_uitwisseling_m3s", 3, 'nl') || ' m³/s') %]
+    '<br>Externe aanvoer ' || ({_POINT_EXTERNAL}) || ' m³/s') %]
 [% '<br>' || "debietreden" %]
 [% '<br>Herkomst ' || "debietbron" %]
 <br>Koppeling [% "koppelstatus" %][% ' · ' || "passages" %]
@@ -590,7 +601,9 @@ def supply_layers(project, attached, prefix, scenario, crs, excluded, report=Non
                 row["debietreden"] = reason
             amount = None
             if row["waarde"] is not None and row["eenheid"]:
-                amount = f"{_number(row['waarde'])} {row['eenheid']}"
+                value, unit = row["waarde"], row["eenheid"]
+                number = _number(value) if unit == "%" else discharge_number(value)
+                amount = f"{number} {unit}"
             issues.append(
                 (
                     {
@@ -799,7 +812,7 @@ def _style_supply_points(discharge, source, external):
     )
     symbol = QgsMarkerSymbol([glyph])
     symbol.setDataDefinedSize(
-        QgsProperty.fromExpression("scale_linear(@map_scale, 26000, 250000, 5.7, 3.1)")
+        responsive_size("scale_linear(@map_scale, 26000, 250000, 6.1, 3.4)")
     )
     discharge.setRenderer(QgsSingleSymbolRenderer(symbol))
     style_feature_details(
@@ -835,8 +848,8 @@ def _style_supply_points(discharge, source, external):
         external_glyph.setDataDefinedProperty(
             QgsSymbolLayer.PropertyLayerEnabled, QgsProperty.fromExpression(known_type)
         )
-        size_by_scale = "scale_linear(@map_scale, 26000, 250000, 4.4, 2.7)"
-        ratio = f"({size_by_scale} / 4.6)"
+        size = responsive_size("scale_linear(@map_scale, 26000, 250000, 4.8, 3.0)")
+        ratio = f"(({size.expressionString()}) / 4.6)"
         arrow_layer = arrow.symbolLayer(0).clone()
         arrow_layer.setDataDefinedProperty(
             QgsSymbolLayer.PropertyOffset,
@@ -846,7 +859,7 @@ def _style_supply_points(discharge, source, external):
         )
         marker.appendSymbolLayer(arrow_layer)
         marker.insertSymbolLayer(1, external_glyph)
-        marker.setDataDefinedSize(QgsProperty.fromExpression(size_by_scale))
+        marker.setDataDefinedSize(size)
         external.setRenderer(QgsSingleSymbolRenderer(marker))
         style_feature_details(
             external,
@@ -882,11 +895,12 @@ def _style_supply_points(discharge, source, external):
                 f"""if(({show_source}), '{color}', '0,0,0,0')"""
             ),
         )
+    diamond.setDataDefinedSize(responsive_size("3.8"))
     source.setRenderer(QgsSingleSymbolRenderer(diamond))
     style_feature_details(
         source,
         f"""if(({show_source}) AND "waarde" IS NOT NULL,
-            concat("code" || ' · ', format_number("waarde", 3, 'nl'), ' ', "eenheid"),
+            concat("code" || ' · ', {_POINT_REQUEST}, ' ', "eenheid"),
             NULL)""",
         _SUPPLY_TIP,
     )
@@ -923,12 +937,7 @@ _ISSUE_FIELDS = (
 def _control_amount(value, *, uncertain=False):
     if value is None or (value == 0 and uncertain):
         return "debiet onbekend"
-    if 0 < abs(value) < 0.001:
-        # Keep small positive flows visible, including the dry-summer results.
-        number = format(Decimal(format(value, ".3g")), "f").replace(".", ",")
-    else:
-        number = _number(value)
-    return f"{'minstens ' if uncertain else ''}{number} m³/s"
+    return f"{'minstens ' if uncertain else ''}{discharge_number(value)} m³/s"
 
 
 def _notice_targets(notice):
@@ -1298,11 +1307,9 @@ def control_layers(project, attached, prefix, scenario, crs, source_issues):
             )
         loops.setSubsetString(subset)
         if loops.featureCount():
-            style_point(
+            style_control_point(
                 loops,
-                "hexagon",
-                "#5242ae",
-                6.5,
+                "Lussen met onzekere stroomroute",
                 """concat('Lus ', "lusgroep", if("kunstwerkcode" IS NOT NULL AND to_string("kunstwerkcode") <> to_string("lusgroep"), ' · ' || "kunstwerkcode", ''))""",
                 """<b>Lus [% "lusgroep" %]</b><br>[% "reden" %]""",
             )
@@ -1373,11 +1380,9 @@ def control_layers(project, attached, prefix, scenario, crs, source_issues):
             Qgis.WkbType.Point,
             _ISSUE_FIELDS,
         )
-        style_point(
+        style_control_point(
             layer,
-            "triangle",
-            "#ad460d",
-            5.3,
+            "Aanvoer deels onbekend",
             '"hoeveelheid"',
             '<b>[% "code" %]</b><br>[% "reden" %]',
         )
@@ -1512,11 +1517,9 @@ def equal_assumption_layer(project, attached, prefix, scenario, crs, notices):
         Qgis.WkbType.Point,
         fields,
     )
-    style_point(
+    style_control_point(
         layer,
-        "diamond",
-        "#686d72",
-        3.8,
+        "Automatisch gelijk verdeelde afvoer",
         '"label"',
         """<b>[% "label" %]</b><br>[% "reden" %]""",
         through_scale=10000,
@@ -1644,7 +1647,7 @@ def group_layers(project, attached, prefix, scenario, crs):
         totals = {"In": f"Aanvoer · {incoming}", "Uit": f"Afvoer · {delivered}"}
         layers_by_direction = []
         tip = """<b>[% "aansluiting" %]</b> · [% "richting" %]<br>[% "label" %] · [% "toestand" %]<br>[% "reden" %]"""
-        direction_colors = {"In": "#009dff", "Uit": "#ab4400"}
+        direction_colors = {"In": "#176fbc", "Uit": "#ab4400"}
         for direction, title, symbol in (
             ("In", f"Aanvoer naar {name}", "triangle"),
             ("Uit", f"Afvoer vanuit {name}", "square"),
@@ -1675,10 +1678,10 @@ def group_layers(project, attached, prefix, scenario, crs):
                 layer.renderer().symbol().symbolLayer(0).setStrokeColor(
                     QColor("#00406c")
                 )
-            sizes = "3.8, 2.6" if direction == "In" else "3.5, 2.4"
+            sizes = "4.1, 2.8" if direction == "In" else "3.5, 2.4"
             layer.renderer().symbol().setDataDefinedSize(
-                QgsProperty.fromExpression(
-                    f"scale_linear(@map_scale, 26000, 250000, {sizes})"
+                responsive_size(
+                    f"0.8 * scale_linear(@map_scale, 26000, 250000, {sizes})"
                 )
             )
             root = QgsRuleBasedRenderer.Rule(None)
@@ -1703,50 +1706,41 @@ def group_layers(project, attached, prefix, scenario, crs):
         root = QgsRuleBasedRenderer.Rule(None)
         for direction, color in direction_colors.items():
             symbol = QgsLineSymbol.createSimple(
-                {
-                    "line_color": "#00406c" if direction == "In" else "white",
-                    "line_width": "1.5" if direction == "In" else "1.25",
-                }
+                {"line_color": "white", "line_width": "1.25"}
             )
             route = QgsLineSymbol.createSimple(
-                {
-                    "line_color": color,
-                    "line_width": "1.05" if direction == "In" else "0.8",
-                    "line_style": "dot" if direction == "In" else "dash",
-                }
+                {"line_color": color, "line_width": "0.8", "line_style": "dash"}
             )
-            if direction == "In":
-                # Both strokes use the same millimetre spacing to keep the gaps clear.
-                for stroke in (symbol.symbolLayer(0), route.symbolLayer(0)):
-                    stroke.setCustomDashVector([0.24, 2.1])
-                    stroke.setUseCustomDashPattern(True)
-                    stroke.setPenCapStyle(Qt.RoundCap)
             symbol.appendSymbolLayer(route.symbolLayer(0).clone())
             arrow = QgsMarkerLineSymbolLayer(True)
-            # Centre the arrows in equally spaced sections of the full RD line.
-            # At overview scale two arrows still fit on a 4.4 km connection.
+            # Keep arrow positions stable when the edge of the map clips a route.
             symbol.setClipFeaturesToExtent(False)
             arrow.setPlacements(Qgis.MarkerLinePlacement.Interval)
             arrow.setIntervalUnit(Qgis.RenderUnit.MapUnits)
             arrow.setOffsetAlongLineUnit(Qgis.RenderUnit.MapUnits)
-            spacing = (
-                "scale_linear(@map_scale, 26000, 250000, 19, 6.8) * @map_scale / 1000"
-            )
-            interval = (
-                f"length($geometry) / max(1, floor(length($geometry) / ({spacing})))"
-            )
+            length = "length($geometry)"
+            long_route = f"{length} > 3500"
+            if direction == "In":
+                interval = f"2 * {length}"
+                offset = f"{length} * if({long_route}, 0.52, 0.68)"
+            else:
+                spacing = (
+                    "scale_linear(@map_scale, 26000, 250000, 19, 6.8) "
+                    "* @map_scale / 1000"
+                )
+                interval = f"{length} / max(1, floor({length} / ({spacing})))"
+                offset = f"({interval}) / 2"
             arrow.setDataDefinedProperty(
                 QgsSymbolLayer.PropertyInterval, QgsProperty.fromExpression(interval)
             )
             arrow.setDataDefinedProperty(
                 QgsSymbolLayer.PropertyOffsetAlongLine,
-                QgsProperty.fromExpression(f"({interval}) / 2"),
+                QgsProperty.fromExpression(offset),
             )
-            outline = "#00406c" if direction == "In" else "white"
             svg = (
                 '<svg xmlns="http://www.w3.org/2000/svg" width="30" height="15" viewBox="0 0 30 15">'
                 f'<path d="M1 5.5 H13 L10.5 1 L29 7.5 L10.5 14 L13 9.5 H1 Z" fill="{color}" '
-                f'stroke="{outline}" stroke-width="1.25" stroke-linejoin="round"/></svg>'
+                'stroke="white" stroke-width="1.25" stroke-linejoin="round"/></svg>'
             )
             glyph = QgsSvgMarkerSymbolLayer(
                 "base64:" + b64encode(svg.encode()).decode(), 5.0
@@ -1759,6 +1753,17 @@ def group_layers(project, attached, prefix, scenario, crs):
             )
             arrow.setSubSymbol(head)
             symbol.appendSymbolLayer(arrow)
+            if direction == "In":
+                second_arrow = arrow.clone()
+                second_arrow.setDataDefinedProperty(
+                    QgsSymbolLayer.PropertyOffsetAlongLine,
+                    QgsProperty.fromExpression(f"0.83 * {length}"),
+                )
+                second_arrow.setDataDefinedProperty(
+                    QgsSymbolLayer.Property.LayerEnabled,
+                    QgsProperty.fromExpression(long_route),
+                )
+                symbol.appendSymbolLayer(second_arrow)
             _add_direction_legend(
                 root, totals[direction], scheme_legend[direction], symbol
             )
@@ -1799,8 +1804,8 @@ def group_layers(project, attached, prefix, scenario, crs):
             symbol = center.renderer().symbol()
             symbol.symbolLayer(0).setStrokeColor(QColor("#155331"))
             symbol.setDataDefinedSize(
-                QgsProperty.fromExpression(
-                    "scale_linear(@map_scale, 26000, 250000, 4.4, 3.1)"
+                responsive_size(
+                    "0.8 * scale_linear(@map_scale, 26000, 250000, 4.4, 3.1)"
                 )
             )
             settings = center.labeling().settings()
@@ -1849,7 +1854,7 @@ def _add_direction_legend(root, total, entries, symbol):
 
 def _discharge_text(value, known=None):
     if value is not None:
-        return f"{_number(value, 2)} m³/s"
+        return f"{discharge_number(value)} m³/s"
     if known is not None and known > 0:
-        return f"minstens {_number(known, 2)} m³/s"
+        return f"minstens {discharge_number(known)} m³/s"
     return "debiet onbekend"

@@ -97,6 +97,7 @@ def overview_data(
                 "run_identity": metadata.get("bronrun"),
                 "base_hash": metadata.get("basismanifest_sha256"),
                 "raster": str(raster) if raster is not None else None,
+                "raster_percentage": metadata.get("rasterpercentage"),
                 "raster_sha": raster_sha,
                 "raster_identity": raster_identity,
                 "snapshot": str(snapshot) if snapshot is not None else None,

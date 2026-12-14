@@ -14,7 +14,7 @@ Een doel op een waterloop rekent tot de aangeklikte rastercel. Bij een kunstwerk
 
 ## Gebied kiezen in QGIS
 
-1. Open `afvoergebied.qgz` en zet **Bovenstrooms afvoergebied** aan.
+1. Open `afvoergebied.qgz` en zet **Afwateringsgebieden** aan.
 2. Selecteer de laag **Afwateringsdoelen**. Kies in de QGIS-werkbalk de objectactie **Toon afvoergebied** en klik op een doel.
 3. Zet **Afwateringseenheden (hele gebied)** aan om ook de basiskaart te zien.
 
