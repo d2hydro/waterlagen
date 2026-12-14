@@ -105,6 +105,52 @@ def _versions(paths):
     return [(path.stat().st_mtime_ns, path.read_bytes()) for path in paths]
 
 
+def test_gestarte_analyse_weigert_inmiddels_gewijzigde_waterverdeling(
+    analysis_run, tmp_path
+):
+    app, form, launcher, folder = analysis_run
+    run_execution.execute(*_prepare(app, form, launcher))
+    paths = _files(folder)
+    previous = _versions(paths)
+    queued = _prepare(app, form, launcher)
+
+    changed = tmp_path / "gewijzigde_waterverdeling.gpkg"
+    form["run"]["points"][0]["vals"]["winter"]["v"] = 60.0
+    drainage_design._write_distribution(changed, form["run"])
+    changed.replace(folder / "waterverdeling.gpkg")
+
+    try:
+        run_execution.execute(*queued)
+    except ValueError as error:
+        assert "gewijzigd" in str(error) or "wijkt af" in str(error)
+    else:
+        assert _versions(paths) == previous, (
+            "De gestarte analyse verving een resultaat met gewijzigde waterverdeling. "
+            f"De kaartselectie meldt '{drainage_results.read_selection(folder)['status']}'."
+        )
+        pytest.fail(
+            "De gestarte analyse heeft de gewijzigde waterverdeling geaccepteerd."
+        )
+    assert _versions(paths) == previous
+
+
+def test_gewijzigde_opslag_toont_eerder_resultaat_als_gewijzigd(analysis_run):
+    app, form, launcher, folder = analysis_run
+    run_execution.execute(*_prepare(app, form, launcher))
+    initial = _versions(_files(folder))
+    calculated = drainage_results.read_selection(folder)
+    assert calculated["status"] == "voltooid"
+
+    form["run"]["scenarios"][1]["load"]["mmd"] = 3
+    saved = drainage_design.dispatch(app, "save-run", form)
+    reopened = drainage_design.dispatch(app, "open-run", {"path": saved["run_file"]})
+
+    assert reopened["run"]["scenarios"][1]["load"]["mmd"] == 3
+    assert saved["config_sha256"] != calculated["revisie"]
+    assert _versions(_files(folder)) == initial
+    assert reopened["analysis_progress"]["status"] == "gewijzigd"
+
+
 def test_alleen_gewijzigde_doelen_belasting_en_doorgangen(analysis_run):
     app, form, launcher, folder = analysis_run
     run_execution.execute(*_prepare(app, form, launcher))
