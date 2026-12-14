@@ -490,6 +490,58 @@ def test_gemaal_bewaart_beide_aansluitingen_van_kort_segment(legacy, tmp_path):
         assert json.loads(points.passages.iloc[0]) == [[13016, 13058]]
 
 
+@pytest.mark.parametrize(
+    "stuw_x, expected_node",
+    [(0, 0), (0.10, 0), (0.345, None)],
+    ids=["exact-op-knoop", "eenduidig-dichtstbij", "gelijke-afstand"],
+)
+def test_stuw_211mor_bewaart_exacte_aansluiting_naast_de_stuw(stuw_x, expected_node):
+    # GKW Aa en Maas: twee knopen op 69 cm, met drie korte segmenten ertussen.
+    ids = [21363, 21392, 21393, 21407, 21408, 21409]
+    a, b = (0, 0), (0.69, 0)
+    segments = _segmenten(
+        [str(identifier) for identifier in ids],
+        [
+            LineString(coords)
+            for coords in [
+                (a, (0, -50)),
+                (b, (1.15, 0)),
+                ((1.15, 0), (30, 0)),
+                (a, (0.07, 0)),
+                ((0.07, 0), (0.44, 0)),
+                ((0.44, 0), b),
+            ]
+        ],
+    ).assign(
+        segment_id=ids,
+        bron_id=["1581", "6689", "6689", "6692", "6692", "6692"],
+        duiker_knip_start=[False, False, True, False, True, True],
+        duiker_knip_eind=[False, True, False, True, True, False],
+    )
+    stuw = _puntobjecten([Point(stuw_x, 0)]).assign(code="211MOR")
+
+    connections = create_hydroobject_verbindingen(segments, stuw, tolerance=2)
+    numbered = connections.assign(
+        van_segment=connections.van_segment_key.astype(int),
+        naar_segment=connections.naar_segment_key.astype(int),
+    ).rename(
+        columns={"punt_code": "kunstwerk_code", "punt_bron_id": "kunstwerk_bron_id"}
+    )
+
+    continuation = numbered.loc[
+        numbered.van_segment.eq(21409) & numbered.naar_segment.eq(21392)
+    ]
+    assert continuation.geometry.tolist() == [Point(b)]
+    assert continuation.kunstwerk_code.isna().all()
+    tagged = numbered.loc[numbered.kunstwerk_code.eq("211MOR")]
+    assert tagged.geometry.tolist() == (
+        [] if expected_node is None else [Point(expected_node, 0)]
+    )
+    network = DrainageNetwork(segments, numbered)
+    assert network.parents[21392] == {21409}
+    assert set(network.select([21392], set())) == {21407, 21408, 21409, 21392}
+
+
 def test_adjacent_structures_tag_their_own_connection_once():
     a, b = (0, 0), (0.2, 0)
     segments = _segmenten(
