@@ -173,7 +173,7 @@ class ProductionRun:
         }
         self._save()
 
-    def check_source_files(self) -> None:
+    def check_source_files(self, labels: Mapping[str, str] | None = None) -> None:
         """Weiger gewijzigde vastgelegde invoer vóór hergebruik en na berekening."""
         hashes: dict[Path, str | None] = {}
         for group, paths in self.metadata.get("source_file_paths", {}).items():
@@ -187,6 +187,11 @@ class ProductionRun:
                         sha256_file(current) if current.is_file() else None
                     )
                 if expected != hashes[current]:
+                    if labels and (label := labels.get(group)):
+                        state = "ontbreekt" if hashes[current] is None else "gewijzigd"
+                        raise ValueError(
+                            f"{label} {state}: {current}. Kies een nieuwe --run-id."
+                        )
                     raise ValueError(
                         f"Vastgelegd bronbestand ontbreekt of is gewijzigd: {current}. Kies een nieuwe --run-id."
                     )
@@ -309,6 +314,7 @@ def production_run(
     parameters: dict[str, object],
     producer: str = "waterlagen",
     track_source_files: bool = False,
+    source_labels: Mapping[str, str] | None = None,
 ) -> Iterator[ProductionRun]:
     """Create or explicitly reuse ``dataset/scope/run_id`` under processed data.
 
@@ -366,7 +372,7 @@ def production_run(
             if track_source_files:
                 metadata["source_files"] = {}
         run = ProductionRun(path, metadata)
-        run.check_source_files()
+        run.check_source_files(source_labels)
         run.metadata.update(
             status="running",
             mode="overwrite" if overwrite else "resume" if resume else "new",
@@ -381,7 +387,7 @@ def production_run(
         try:
             with run_log(path):
                 yield run
-                run.check_source_files()
+                run.check_source_files(source_labels)
         except BaseException as error:
             run.metadata.update(status="failed", error=str(error))
             run._save()

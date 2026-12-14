@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 from pathlib import Path
 
 import geopandas as gpd
@@ -182,8 +183,6 @@ def test_selected_generations_pin_sha256_before_mosaic_reuse(tmp_path, monkeypat
     stat = first.stat()
     with first.open("r+b") as output:
         output.write(b"changed")
-    import os
-
     os.utime(first, ns=(stat.st_atime_ns, stat.st_mtime_ns))
     with pytest.raises(ValueError, match="gewijzigd"):
         with production_run(
@@ -644,6 +643,26 @@ def test_normalized_tiles_retain_their_archive_identity(tmp_path, monkeypatch):
     assert len(first_copy.parent.name) == 16
     np.testing.assert_allclose(read_metres(first_copy), [1.5])
     np.testing.assert_allclose(read_metres(second_copy), [4.5])
+
+
+def test_same_stat_ahn_change_keeps_old_normalized_tile(tmp_path, monkeypatch):
+    store = DataStore(_env_file=(), data_dir=tmp_path)
+    monkeypatch.setattr(productie.settings, "m_to_cm", True)
+    original = write_tile(
+        tmp_path / "M_01.tif", 0, [1.5], dtype="float32", scale=1, nodata=-9999
+    )
+    other = write_tile(tmp_path / "M_02.tif", 0.5, [600])
+    sources = {original: 4, other: 6}
+    old_copy = next(iter(productie._normalize_sources(store, sources)))
+    old_stat = original.stat()
+    with rasterio.open(original, "r+") as dataset:
+        dataset.write(np.full((2, 1), 4.5, dtype="float32"), 1)
+    os.utime(original, ns=(old_stat.st_atime_ns, old_stat.st_mtime_ns))
+    assert original.stat().st_size == old_stat.st_size
+    new_copy = next(iter(productie._normalize_sources(store, sources)))
+    assert old_copy != new_copy
+    np.testing.assert_allclose(read_metres(old_copy), [1.5])
+    np.testing.assert_allclose(read_metres(new_copy), [4.5])
 
 
 def test_dem_refuses_to_resume_with_the_previous_ahn_selection(tmp_path, monkeypatch):

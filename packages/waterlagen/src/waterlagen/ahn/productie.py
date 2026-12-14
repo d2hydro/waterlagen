@@ -62,6 +62,7 @@ from waterlagen.logger import get_logger
 from waterlagen.raster.hoogtestijl import write_elevation_qml
 from waterlagen.raster.vrt import create_cog_file, create_vrt_file
 from waterlagen.settings import settings
+from waterlagen.source_provenance import sha256_file
 
 logger = get_logger(__name__)
 
@@ -369,7 +370,13 @@ def _normalize_sources(
             "overzicht": overview,
         }
         identities = {str(file): originals[str(file)] for file in inputs.values()}
-        key_inputs = json.dumps([3, target, identities], sort_keys=True)
+        hashes = {
+            name: sha256_file(file) if file.is_file() else None
+            for name, file in inputs.items()
+        }
+        # Nieuwe broninhoud krijgt een eigen kopie. Bestaande mozaïeken houden
+        # de eerder vastgelegde genormaliseerde rasters.
+        key_inputs = json.dumps([4, target, identities, hashes], sort_keys=True)
         cache_key = sha256(key_inputs.encode()).hexdigest()[:16]
         copy = (
             store.ahn_cache()
@@ -379,7 +386,12 @@ def _normalize_sources(
             / path.name
         )
         prepare_cached(
-            copy, inputs, partial(_write_normalized, path, copy, target, identities)
+            copy,
+            inputs,
+            partial(_write_normalized, path, copy, target, identities),
+            migration_paths={
+                name: identities[str(file)] for name, file in inputs.items()
+            },
         )
         normalized[copy.resolve()] = version
     check_snapshot_sources(originals)

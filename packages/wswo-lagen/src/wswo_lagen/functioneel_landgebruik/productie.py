@@ -374,7 +374,7 @@ def _produce(
         status["result"] = str(tif)
         if "source_files" in run.metadata:
             # DEM leest deze tussenproducten rechtstreeks uit de landgebruikrun.
-            files = [tiles, csv_path]
+            files = [output / "grid.gpkg", tiles, csv_path]
             for path in result:
                 files.extend((path, source_path(path), *building_paths(path)))
             run.record_output_hashes(files)

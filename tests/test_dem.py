@@ -1156,8 +1156,7 @@ def test_landuse_run_validation_checks_real_companions(
     assert len(selected.paths) == 4
     # Exercise the default Nederland entry point and its pinned resume metadata
     # on small real rasters; no national data or network access is involved.
-    from types import SimpleNamespace
-
+    from waterlagen.datastore import DataStore
     from wswo_lagen.dem import workflow as script
 
     boundary_dir = tmp_path / "boundaries"
@@ -1165,9 +1164,11 @@ def test_landuse_run_validation_checks_real_companions(
     gpd.GeoDataFrame(geometry=[box(0, 0, 64, 64)], crs=28992).to_file(
         boundary_dir / "BestuurlijkeGebieden_2026.gpkg", layer="landgebied"
     )
-    store = SimpleNamespace(
+    store = DataStore(
+        _env_file=(),
+        data_dir=tmp_path,
         processed_data_dir=tmp_path / "processed",
-        administratieve_gebieden_dir=boundary_dir,
+        administratieve_gebieden_data_dir=boundary_dir,
     )
     ahn = write_ahn(tmp_path / "entry_ahn.tif", np.ones((64, 64), dtype="float32"))
     result = script.main(
@@ -1258,6 +1259,7 @@ def test_dem_rejects_changed_original_ahn_with_existing_mosaics(
         vrt_bytes = tuple(path.read_bytes() for path in legacy_vrts)
         run_json = result.parent / "run.json"
         old_metadata = json.loads(run_json.read_text(encoding="utf-8"))
+        del old_metadata["source_files"], old_metadata["source_file_paths"]
         for publication in old_metadata["source_provenance"]["ahn"]["publications"]:
             for sheet in publication["sheets"]:
                 del sheet["pam_identity"], sheet["overview_identity"]

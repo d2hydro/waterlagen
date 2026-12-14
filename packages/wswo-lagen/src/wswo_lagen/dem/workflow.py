@@ -174,6 +174,7 @@ def main(
         parameters=parameters,
         producer="wswo-lagen",
         track_source_files=True,
+        source_labels={"ahn_selection": "AHN-bronbestand"},
     ) as run:
         logger = get_logger(__name__)
         dependency = resolve_landuse(
@@ -213,7 +214,9 @@ def main(
                 path
             )
         run.record_inputs(inputs)
-        register_landuse_dependency(run, store, dependency, inputs)
+        register_landuse_dependency(
+            run, store, dependency, {**inputs, "grid": dependency.path / "grid.gpkg"}
+        )
         local_ahn = ahn_vrt
         use_ahn = ahn_vrt is None
         if ahn_vrt is None:
