@@ -169,6 +169,8 @@ def test_all_layer_cli_options_are_available_and_commands_parse(
             value = "kunstwerken"
         elif option.flag == "classificatieveld":
             value = "functie"
+        elif option.flag == "extra-afwateringsdoelen-laag":
+            value = "gemalen"
         elif option.kind in {"file", "toml", "directory"}:
             value = str(make_input(tmp_path, option))
         else:

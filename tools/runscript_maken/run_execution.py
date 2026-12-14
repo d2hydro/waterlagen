@@ -2,6 +2,7 @@
 
 import argparse
 import hashlib
+import json
 import os
 import subprocess
 import sys
@@ -32,12 +33,18 @@ def _launcher(project: Path) -> str:
 
 
 def _input_digest(values: dict) -> str:
-    """Signaleer wijzigingen aan de gekoppelde waterverdeling."""
+    """Signaleer wijzigingen aan gekoppelde invoer voordat de export draait."""
+    from .drainage_reuse import extra_goal_identity
+
     source = values["run"].get("source")
     digest = hashlib.sha256()
     if source:
         with Path(source).open("rb") as stream:
             digest.update(hashlib.file_digest(stream, "sha256").digest())
+    if not values["run"].get("basis"):
+        goals = extra_goal_identity(values["production"])
+        if goals is not None:
+            digest.update(json.dumps(goals, sort_keys=True).encode())
     return digest.hexdigest()
 
 
@@ -120,7 +127,7 @@ def execute(content: bytes, checksum: str, inputs: str | None, project: Path) ->
     values = read_form_bytes(content)
     if inputs and _input_digest(values) != inputs:
         raise ValueError(
-            "De gekoppelde invoer wijkt af. Controleer de waterverdeling en exporteer de run opnieuw."
+            "De gekoppelde invoer wijkt af. Controleer de waterverdeling en extra afwateringsdoelen en exporteer opnieuw."
         )
     if values.get("datastore"):
         os.environ["WATERLAGEN_DATASTORE"] = values["datastore"]

@@ -62,3 +62,17 @@ Open **Waternetwerk** voor een eigen HyDAMO-levering. Open **Bronnen en rekenins
     Met `--max-complex-routelengte` worden parallelle routes met elk een kunstwerk uitgesloten als afwateringsdoel, mits iedere volledige route maximaal 100 m lang is (instelbaar, 0 schakelt de regel uit).
 
     In de laag `afwateringseenheden.gpkg:hydroobject_segment` zijn afwateringsdoelen blauw en uitgesloten segmenten oranje. Bij complexen met duikers, sifons of hevels worden de interne hydroobjecten ook niet ingebrand. Bij uitsluitend stuwen of gemalen blijft de inbranding behouden. Aansluitende waterlopen buiten de lus blijven ongemoeid.
+
+## Extra afwateringsdoelen kiezen
+
+1. Open **Afwateringseenheden → Waternetwerk → Extra afwateringsdoelen** en kies een GeoPackage. Kies bij meerdere lagen de gewenste puntenlaag. Zorg dat ieder punt een geldige geometrie heeft en dat de laag een coördinatenstelsel heeft.
+2. Bewaar de run om bestand en laag vast te leggen in `run.toml`.
+3. Bekijk na de berekening eventuele niet-gekoppelde punten in de laag `extra_afwateringsdoelen` van `controle.gpkg`. Gebruik bij een gewijzigde puntenlaag of geometrie een nieuwe basisberekening.
+
+Geef de puntenlaag in de terminal mee met `--extra-afwateringsdoelen` en `--extra-afwateringsdoelen-laag`. Laat de tweede optie weg als het GeoPackage één laag bevat.
+
+```powershell
+pixi run --locked --environment afwateringseenheden afwateringseenheden --waterbeheercode 38 --run-id extra-doelen --extra-afwateringsdoelen "doelen.gpkg" --extra-afwateringsdoelen-laag "gemalen"
+```
+
+[Werking van het splitsen](../bewerkte-lagen/afwateringseenheden.md#voorbewerken-watersysteem-uit-hydamo-en-rijkswateren)

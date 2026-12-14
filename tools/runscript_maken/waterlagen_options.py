@@ -262,6 +262,27 @@ EXTRA_OPTIONS = {
             authority_only=True,
         ),
         ExtraOption(
+            "extra-afwateringsdoelen",
+            "Extra afwateringsdoelen",
+            HelpText(
+                "Splits de primaire waterlopen bij punten uit een eigen GeoPackage.",
+                "afwateringseenheden-instellen",
+                "extra-afwateringsdoelen-kiezen",
+            ),
+            "file",
+            file_pattern="*.gpkg",
+        ),
+        ExtraOption(
+            "extra-afwateringsdoelen-laag",
+            "Puntenlaag",
+            HelpText(
+                "Kies de puntenlaag als het GeoPackage meerdere lagen bevat.",
+                "afwateringseenheden-instellen",
+                "extra-afwateringsdoelen-kiezen",
+            ),
+            "text",
+        ),
+        ExtraOption(
             "dem-resampling",
             "Hoogte kiezen per rekencel",
             HelpText(
@@ -452,6 +473,11 @@ def validate_option_path(option: ExtraOption, value: str | Path) -> Path:
         raise ValueError(f"Kies een bestand van het type {suffix}.")
     if option.flag == "inlaten-doorlaten":
         return path
+    if option.flag == "extra-afwateringsdoelen":
+        from afwateringseenheden.extra_goals import extra_goal_layers
+
+        extra_goal_layers(path)
+        return path
     if suffix == ".gpkg":
         _validate_geopackage(path, option.flag)
     elif suffix == ".vrt":
@@ -528,6 +554,8 @@ def extra_arguments(
             raise ValueError(f"Kies een geldige waarde voor {option.label.lower()}.")
         if not is_default or option.flag == "building-workers":
             arguments.extend(["--" + option.flag, argument])
+    if layer == "afwateringseenheden":
+        _extra_goals_from_arguments(arguments)
     if layer == "dem":
         if "--ahn-version" in arguments and "--ahn-vrt" in arguments:
             raise ValueError("Kies één hoogtebron voor het DEM.")
@@ -550,3 +578,21 @@ def extra_arguments(
                 )
         DemConfig(**dem_numbers)
     return arguments
+
+
+def _extra_goals_from_arguments(arguments: list[str | Path]) -> None:
+    path_flag = "--extra-afwateringsdoelen"
+    layer_flag = "--extra-afwateringsdoelen-laag"
+    if path_flag not in arguments:
+        if layer_flag in arguments:
+            raise ValueError(f"{layer_flag} vereist {path_flag}.")
+        return
+    from afwateringseenheden.extra_goals import read_extra_goals
+
+    source = Path(arguments[arguments.index(path_flag) + 1])
+    layer = (
+        str(arguments[arguments.index(layer_flag) + 1])
+        if layer_flag in arguments
+        else None
+    )
+    read_extra_goals(source, layer)

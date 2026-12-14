@@ -176,6 +176,21 @@ function readCompletedBasis(run,data){
   return readNetwork(data);
 }
 ACT.pickhydamo=attempt(async()=>{const v=await call("browse",{layer:"afwateringseenheden",flag:"eigen-hydamo"});if(v.error)throw Error(v.error);if(v.path){S.run.network.hydamo=v.path;render();}});
+ACT["pick-extra-goals"]=attempt(async()=>{
+  const run=S.run;
+  const result=await choose("extra-goals");
+  if(!result.path||S.run!==run)return;
+  const useLayer=attempt(async layer=>{
+    const selection=await command("extra-goal-layer",{path:result.path,layer});
+    if(S.run!==run)return;
+    run.network.extraGoals=selection;
+    render();
+  });
+  if(!result.requires_layer){await useLayer(result.layers[0]);return;}
+  dialog("<h2>Kies een puntenlaag</h2>",
+    [["Annuleren",""],...result.layers.map(layer=>[layer,"",()=>useLayer(layer)])]);
+});
+ACT["clear-extra-goals"]=()=>{S.run.network.extraGoals=null;render();};
 ACT.pickarea=attempt(async()=>{const d=await call("polygon_file");if(d.path){Object.assign(S.run.area,{file:d.path,layers:d.layers,layer:d.layers[0],saved:false});areaLabel();render();}});
 function areaSelection(area){
   if(area.mode==="nl")return JSON.stringify([area.mode]);
@@ -518,11 +533,13 @@ function pickUpstreamPoint(screen){
 }
 function productionOptions(r){
   const a=r.area,st=r.settings;
-  const extra=(r.importedOptions||[]).filter(o=>!["inlaten-doorlaten","classificatielaag","classificatieveld"].includes(o.flag));
+  const extra=(r.importedOptions||[]).filter(o=>!["inlaten-doorlaten","classificatielaag","classificatieveld","extra-afwateringsdoelen","extra-afwateringsdoelen-laag"].includes(o.flag));
   const set=(flag,value)=>{if(value!==""&&value!=null&&value!==false)extra.push({layer:"afwateringseenheden",flag,value});};
   if(r.network.source==="eigen"){
     set("eigen-hydamo",r.network.hydamo);
   }
+  set("extra-afwateringsdoelen",r.network.extraGoals?.path);
+  set("extra-afwateringsdoelen-laag",r.network.extraGoals?.layer);
   if(st.dem!=="min")set("dem-resampling",st.dem);if(st.duiker!=="0.5")set("duiker-tolerance",st.duiker);
   set("max-aansluitlengte",st.aansluit);if(st.complex!=="100")set("max-complex-routelengte",st.complex);
   set("rijkswateren-url",st.rws);

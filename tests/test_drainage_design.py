@@ -1,11 +1,14 @@
 """Controleer dat het kaartformulier dezelfde Waterlagen-invoer bewaart en uitvoert."""
 
 import importlib
+import json
 import tomllib
 from pathlib import Path
 from unittest.mock import Mock
 
+import geopandas as gpd
 import pytest
+from shapely.geometry import Point
 
 pytest.importorskip("afwateringseenheden")
 from test_afwateringseenheden_upstream import completed_run as completed_run
@@ -1219,6 +1222,86 @@ def test_gewijzigde_branddiepte_gebruikt_een_andere_basis(tmp_path):
     values["run"]["brand"]["iso"] = 6
     production = drainage_design._execution_values(values)["production"]
     assert production["run_id"] != "basis"
+    assert production["run_mode"] == "new"
+
+
+def test_extra_doelen_bewaard_heropend_en_gecontroleerd_voor_hergebruik(tmp_path):
+    from afwateringseenheden.extra_goals import EXTRA_GOALS, read_extra_goals
+
+    path = tmp_path / "doelen.gpkg"
+    points = gpd.GeoDataFrame(geometry=[Point(3, 5)], crs=28992)
+    points.to_file(path, layer="gemalen")
+    points.to_file(path, layer="uitlaten")
+    extra_goals = {"path": str(path), "layer": "gemalen"}
+    browser = app.RunApplication(tmp_path, Mock())
+    browser.dialogs.open.return_value = path
+    assert drainage_design.dispatch(browser, "choose", {"kind": "extra-goals"}) == {
+        "path": str(path),
+        "layers": ["gemalen", "uitlaten"],
+        "requires_layer": True,
+    }
+    assert (
+        drainage_design.dispatch(browser, "extra-goal-layer", extra_goals)
+        == extra_goals
+    )
+    values = {
+        "run": {"name": "extra-doelen", "network": {"extraGoals": extra_goals}},
+        "production": {
+            "mode": "authorities",
+            "authorities": ["38"],
+            "layers": ["afwateringseenheden"],
+            "output_root": str(tmp_path),
+            "extra_options": [
+                {
+                    "layer": "afwateringseenheden",
+                    "flag": "extra-afwateringsdoelen",
+                    "value": str(path),
+                },
+                {
+                    "layer": "afwateringseenheden",
+                    "flag": "extra-afwateringsdoelen-laag",
+                    "value": "gemalen",
+                },
+            ],
+        },
+    }
+    basis = tmp_path / "basis"
+    basis.mkdir()
+    (basis / "afwateringseenheden.gpkg").touch()
+    (basis / "run.json").write_text(
+        json.dumps(
+            {
+                "dataset": "afwateringseenheden",
+                "status": "complete",
+                "parameters": {
+                    EXTRA_GOALS: read_extra_goals(path, "gemalen").identity()
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    saved = drainage_design._save_run(values, basis=basis)
+    browser.drainage_run_directory = Path(saved["run_directory"])
+
+    def reopen():
+        return drainage_design.dispatch(
+            browser, "open-run", {"path": saved["run_file"]}
+        )
+
+    reopened = reopen()
+    assert reopened["run"]["network"]["extraGoals"] == extra_goals
+    assert reopened["completed_basis"] == str(basis)
+    assert (
+        drainage_design._execution_values(reopened)["production"]["run_id"]
+        == basis.name
+    )
+
+    points.assign(geometry=[Point(4, 5)]).to_file(path, layer="gemalen")
+    reopened = reopen()
+    assert "completed_basis" not in reopened
+    assert reopened["run"]["network"]["extraGoals"] == extra_goals
+    production = drainage_design._execution_values(reopened)["production"]
+    assert production["run_id"] != basis.name
     assert production["run_mode"] == "new"
 
 

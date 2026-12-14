@@ -55,7 +55,7 @@ function selectedUpstream(run){
 function freshRun(kind){
   const base={
     kind, name:"aa-en-maas-basis", status:"nieuw", area:{mode:"waterschap",codes:["38"],label:"Aa en Maas",how:"teken",draw:[],closed:false,bounds:{xmin:150000,ymin:375000,xmax:175000,ymax:395000},file:null,layer:"gebied"},
-    network:{source:"gkw",hydamo:null}, brand:{iso:10,layers:brandDefaults().map(l=>({...l,on:false})),own:[]},
+    network:{source:"gkw",hydamo:null,extraGoals:null}, brand:{iso:10,layers:brandDefaults().map(l=>({...l,on:false})),own:[]},
     settings:{workers:4,offline:false,refresh:false,debug:false,dem:"min",duiker:"0.5",aansluit:"",complex:"100",rws:"",metRws:false,overige:false},
     analyses:{upstream:false,...(standardScenarios().length?{scenario:"alles_open"}:{}),upstreamTargets:"alle-stuwen",withLines:true,withSub:false,inlets:"allebei",goals:[]},
     discharge:{qgis:false,references:true,zip:false,accept:false,root:"",replay:[]},
@@ -876,6 +876,7 @@ function basisSummary(run){
   }
   if(settings.met_rijkswateren)network.push("Rijkswateren in het rekennetwerk");
   if(settings.overige_waterschappen)network.push("Ook doelen bij andere waterschappen");
+  if(settings.extra_afwateringsdoelen)network.push("Extra afwateringsdoelen · "+settings.extra_afwateringsdoelen.layer);
   const brands=settings.brandlagen?.lagen;
   const brand=brands?.length?brands.map(layer=>layer.layer||layer.bron).filter(Boolean).join(", "):brands?"Geen aanvullende lagen":unknown;
   const calculation=[];
@@ -1049,7 +1050,16 @@ V.network=()=>{
   <label class="radio"><input type="radio" name="nw" value="gkw" ${n.source==="gkw"?"checked":""}><span><b>GKW en rijkswateren</b><br><span class="sub">Landelijke HyDAMO-levering, automatisch opgehaald.</span></span></label>
   <label class="radio"><input type="radio" name="nw" value="eigen" ${n.source==="eigen"?"checked":""}><span><b>Eigen HyDAMO-levering</b><br><span class="sub">Vervangt de GKW-objecten van dit waterschap.</span></span></label>
   <div class="field" ${n.source==="eigen"?"":"hidden"}><div class="file"><code>${esc(n.hydamo||"Geen bestand gekozen")}</code><button class="btn small" data-act="pickhydamo">Kiezen…</button></div>
-  ${S.run.status==="mislukt"?'<div class="box bad">Dit bestand mist de categorie oppervlaktewater. Voeg die toe of kies GKW.</div>':'<div class="h">Bij kiezen controleert de Runmaker direct de verplichte lagen en velden.</div>'}</div>`;
+  ${S.run.status==="mislukt"?'<div class="box bad">Dit bestand mist de categorie oppervlaktewater. Voeg die toe of kies GKW.</div>':'<div class="h">Bij kiezen controleert de Runmaker direct de verplichte lagen en velden.</div>'}</div>
+  <h3>Extra afwateringsdoelen</h3>
+  <div class="field">
+    <div class="file"><code>${esc(n.extraGoals?.path||"Geen GeoPackage gekozen")}</code>
+      <button class="btn small" data-act="pick-extra-goals">GeoPackage kiezen…</button>
+      ${n.extraGoals?'<button class="btn small" data-act="clear-extra-goals">Verwijderen</button>':""}
+    </div>
+    ${n.extraGoals?`<div class="h">Puntenlaag ${esc(n.extraGoals.layer)}</div>`:""}
+    <div class="h">Optioneel. Elk punt splitst de dichtstbijzijnde primaire waterloop binnen 2 m.</div>
+  </div>`;
   $("body").querySelectorAll('[name=nw]').forEach(i=>i.onchange=()=>{n.source=i.value;render();});
   foot(`<button class="btn primary" data-go="home">Gereed</button>`);
 };

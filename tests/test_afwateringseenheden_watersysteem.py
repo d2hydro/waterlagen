@@ -22,6 +22,7 @@ from afwateringseenheden.lines import (
     WatersysteemResult,
     create_hydroobject_verbindingen,
 )
+from afwateringseenheden.extra_goals import read_extra_goals, split_at_extra_goals
 from afwateringseenheden.model import (
     CONNECTIONS_LAYER,
     SEGMENTS_LAYER,
@@ -35,6 +36,251 @@ from shapely.geometry import LineString, MultiLineString, Point, box
 from waterlagen.settings import settings
 
 CRS = settings.crs
+
+
+def test_extra_goals_only_split_nearest_primary_and_report_unmatched(tmp_path):
+    lines = gpd.GeoDataFrame(
+        {"bron_id": ["a", "b"]},
+        geometry=[LineString([(0, y), (1200, y)]) for y in (0, 3)],
+        crs=CRS,
+    )
+    goals = gpd.GeoDataFrame(
+        geometry=[
+            Point(80, 1),
+            Point(120, -2),
+            Point(120, -2),
+            Point(150, 0),
+            Point(180, -2.01),
+            Point(350, 1.5),
+            Point(400, 0),
+            Point(0, 0),
+        ],
+        crs=CRS,
+    )
+    no_works = goals.iloc[:0]
+    original = prepare_watersysteem(lines, no_works)
+    result = prepare_watersysteem(lines, no_works, extra_afwateringsdoelen=goals)
+    segments = result.hydroobject_segmenten
+    assert list(segments.loc[segments.bron_id == "a"].geometry.length) == [
+        80,
+        40,
+        30,
+        250,
+        400,
+        400,
+    ]
+    assert segments.loc[segments.bron_id == "b"].geometry.tolist() == (
+        original.hydroobject_segmenten.query("bron_id == 'b'").geometry.tolist()
+    )
+    assert segments.geometry.length.between(0, 500, inclusive="right").all()
+    links = result.hydroobject_verbinding
+    assert len(links) == len(original.hydroobject_verbinding) + 3
+    assert links.van_bron_id.eq(links.naar_bron_id).all()
+
+    source = tmp_path / "doelen.gpkg"
+    goals.to_file(source, layer="doelen")
+    supplied = read_extra_goals(source)
+    published = prepare_watersysteem(
+        lines, no_works, extra_afwateringsdoelen=supplied.points
+    )
+    target = tmp_path / "watersysteem.gpkg"
+    write_watersysteem(
+        hydroobject_primair=lines,
+        hydroobject_secundair=lines.iloc[:0],
+        watersysteem=published,
+        output_path=target,
+    )
+    controls = gpd.read_file(
+        tmp_path / "controle.gpkg", layer="extra_afwateringsdoelen"
+    )
+    assert controls.bron_fid.tolist() == [5, 6]
+    assert controls.reden.tolist() == [
+        "geen_primaire_waterloop_binnen_2_m",
+        "meerdere_even_nabije_waterlopen",
+    ]
+    assert controls.geometry.tolist() == goals.geometry.iloc[[4, 5]].tolist()
+
+
+def test_extra_goal_at_existing_node_preserves_culvert_bounds():
+    lines = gpd.GeoDataFrame(
+        {"bron_id": ["a", "b"]},
+        geometry=[
+            LineString([(0, 0), (600, 0)]),
+            LineString([(600, 0), (700, 0)]),
+        ],
+        crs=CRS,
+    )
+    culvert = gpd.GeoDataFrame(
+        {"bron_id": ["duiker"]},
+        geometry=[LineString([(20, 0), (30, 0)])],
+        crs=CRS,
+    )
+    goals = gpd.GeoDataFrame(
+        geometry=[Point(20.1, 0), Point(20, 0), Point(600, 0)], crs=CRS
+    )
+    result = prepare_watersysteem(
+        lines, goals.iloc[:0], duikersifonhevel=culvert, extra_afwateringsdoelen=goals
+    )
+    assert result.extra_goal_controls.empty
+    segments = result.hydroobject_segmenten
+    culvert_parts = segments.loc[~segments.afwateringsdoel]
+    assert culvert_parts.geometry.tolist() == [
+        LineString([(20, 0), (20.1, 0)]),
+        LineString([(20.1, 0), (30, 0)]),
+    ]
+    assert culvert_parts.duiker_knip_start.tolist() == [True, False]
+    assert culvert_parts.duiker_knip_eind.tolist() == [False, True]
+    assert not culvert_parts.brandgeschikt.any()
+    assert segments.geometry.length.between(0, 500, inclusive="right").all()
+    assert result.hydroobject_verbinding.query(
+        "van_bron_id != naar_bron_id"
+    ).geometry.tolist() == [Point(600, 0)]
+
+
+def test_extra_goal_preserves_displaced_structure_and_unconnected_ends_in_model(
+    tmp_path,
+):
+    lines = gpd.GeoDataFrame(
+        {
+            "segment_key": ["a", "b", "loose", "d", "e"],
+            "bron_id": ["a", "b", "loose", "d", "e"],
+            "afwateringsdoel": True,
+            "brandgeschikt": True,
+        },
+        geometry=[
+            LineString([(0, 0), (10, 0)]),
+            LineString([(10, 1), (20, 1)]),
+            LineString([(5, -1), (5, -0.0005)]),
+            LineString([(9, -4), (9, 0.6)]),
+            LineString([(9, 0.6), (9, 7)]),
+        ],
+        crs=CRS,
+    )
+    anchor = Point(9, 0.6)
+    links = gpd.GeoDataFrame(
+        {
+            "van_segment_key": ["a", "d"],
+            "naar_segment_key": ["b", "e"],
+            "van_bron_id": ["a", "d"],
+            "naar_bron_id": ["b", "e"],
+            "objecttype": ["stuw", "stuw"],
+            "punt_bron_id": ["stuw:1", "stuw:1"],
+            "punt_code": ["S1", "S1"],
+            "punt_naam": ["Stuw 1", "Stuw 1"],
+            "waterbeheercode": ["38", "38"],
+        },
+        geometry=[anchor, anchor],
+        crs=CRS,
+    )
+    goals = gpd.GeoDataFrame(geometry=[Point(5, 0), Point(9.9, 0)], crs=CRS)
+    segments, connections, controls = split_at_extra_goals(lines, links, goals)
+    path = write_watersysteem(
+        hydroobject_primair=lines,
+        hydroobject_secundair=lines.iloc[:0],
+        watersysteem=WatersysteemResult(segments, connections),
+        output_path=tmp_path / workflow.CALCULATION_NETWORK,
+    )
+    target = tmp_path / "afwateringseenheden.gpkg"
+    coverage = box(-1, -6, 25, 8)
+    gpd.GeoDataFrame(
+        {"segment_id": [1], "segment_key": ["a.1"]}, geometry=[coverage], crs=CRS
+    ).to_file(target, layer=UNITS_LAYER)
+    append_model_data(
+        target,
+        path,
+        coverage,
+        {
+            "area_name": "gebied",
+            "run_id": "test",
+            "scope": "gebied",
+            "created": "2026-12-14T00:00:00Z",
+            "software_version": "1.0.0",
+            "inputs": {},
+            "source_versions": {},
+            "parameters": {"crs": CRS, "resolution_m": 2, "max_segment_length_m": 500},
+        },
+    )
+    model = read_model(target)
+    ids = model.segments.set_index("segment_key").segment_id
+    network = DrainageNetwork(model.segments, model.connections)
+    assert controls.empty
+    assert network.parents[ids["a.2"]] == {ids["a.1"]}
+    assert network.parents[ids["a.3"]] == {ids["a.2"]}
+    assert network.parents[ids["b"]] == {ids["a.3"]}
+    assert network.parents[ids["e"]] == {ids["d"]}
+    assert [work.incoming_segments for work in model.linked_structures("stuw")] == [
+        (ids["a.3"],),
+        (ids["d"],),
+    ]
+
+
+def test_extra_goals_validate_package_layer_and_crs(tmp_path):
+    path = tmp_path / "punten.gpkg"
+    points = gpd.GeoDataFrame(geometry=[Point(4.9, 52.3)], crs=4326)
+    points.to_file(path, layer="gemalen")
+    original_bytes = path.read_bytes()
+    selected = read_extra_goals(path)
+    assert selected.layer == "gemalen"
+    assert selected.points.crs.to_string() == CRS
+    assert path.read_bytes() == original_bytes
+
+    gpd.GeoDataFrame(geometry=[box(0, 0, 1, 1)], crs=CRS).to_file(path, layer="vlak")
+    with pytest.raises(ValueError, match="kies een puntenlaag"):
+        read_extra_goals(path)
+    with pytest.raises(ValueError, match="geen puntenlaag"):
+        read_extra_goals(path, "vlak")
+    with pytest.warns(UserWarning, match="crs.*was not provided"):
+        gpd.GeoDataFrame(geometry=[Point(1, 2)]).to_file(path, layer="geen_crs")
+    with pytest.raises(ValueError, match="coördinatenstelsel ontbreekt"):
+        read_extra_goals(path, "geen_crs")
+    points.assign(geometry=[None]).to_file(path, layer="geen_punt")
+    with pytest.raises(ValueError, match="geldig punt.*FID 1"):
+        read_extra_goals(path, "geen_punt")
+
+
+@pytest.mark.parametrize(
+    ("lines", "column", "part"),
+    [
+        ([[(0, 0), (10, 0)], [(0, 0), (0, 10)]], "van_segment_key", "a:0001.1"),
+        ([[(10, 0), (0, 0)], [(0, 10), (0, 0)]], "naar_segment_key", "a:0001.2"),
+    ],
+)
+def test_extra_goal_keeps_original_side_of_one_way_junction(lines, column, part):
+    watercourses = gpd.GeoDataFrame(
+        {"bron_id": ["a", "b"]},
+        geometry=[LineString(coords) for coords in lines],
+        crs=CRS,
+    )
+    goals = gpd.GeoDataFrame(geometry=[Point(5, 0)], crs=CRS)
+    result = prepare_watersysteem(
+        watercourses, goals.iloc[:0], extra_afwateringsdoelen=goals
+    )
+    links = result.hydroobject_verbinding
+    at_junction = links.loc[links.geometry == Point(0, 0)]
+    assert at_junction[column].tolist() == [part]
+
+
+def test_extra_goal_at_coincident_nodes_does_not_choose_a_separate_network():
+    segments = gpd.GeoDataFrame(
+        {"segment_key": ["a", "b", "c", "d"]},
+        geometry=[
+            LineString([(-8, 0), (0, 0)]),
+            LineString([(0, 0), (8, 0)]),
+            LineString([(0, -8), (0, 0)]),
+            LineString([(0, 0), (0, 8)]),
+        ],
+        crs=CRS,
+    )
+    links = gpd.GeoDataFrame(
+        {"van_segment_key": ["a", "c"], "naar_segment_key": ["b", "d"]},
+        geometry=[Point(0, 0), Point(0, 0)],
+        crs=CRS,
+    )
+    goals = gpd.GeoDataFrame(geometry=[Point(0, 0)], crs=CRS)
+    result, edges, controls = split_at_extra_goals(segments, links, goals)
+    assert result.equals(segments)
+    assert edges.equals(links)
+    assert controls.reden.tolist() == ["meerdere_even_nabije_waterlopen"]
 
 
 def _write_hydamo(path: Path) -> Path:

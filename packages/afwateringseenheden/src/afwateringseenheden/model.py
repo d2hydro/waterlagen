@@ -6,6 +6,7 @@ from collections import defaultdict
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TypeVar
 
 import geopandas as gpd
 import pandas as pd
@@ -18,6 +19,8 @@ from waterlagen._geopackage import write_geopackage_layer
 from waterlagen._geopandas import read_file
 from waterlagen.settings import settings
 
+from .lines import connection_end_sides
+
 MODEL_FILENAME = "afwateringseenheden.gpkg"
 MODEL_VERSION = 1
 UNITS_LAYER = "afvoergebiedaanvoergebied"
@@ -26,6 +29,7 @@ CONNECTIONS_LAYER = "hydroobject_verbinding"
 COVERAGE_LAYER = "modeldekking"
 NETWORK_LAYERS = (SEGMENTS_LAYER, CONNECTIONS_LAYER)
 _SPATIAL_LAYERS = (UNITS_LAYER, *NETWORK_LAYERS, COVERAGE_LAYER)
+_NodeMember = TypeVar("_NodeMember")
 
 
 def run_network_path(run_dir: Path) -> Path:
@@ -38,9 +42,11 @@ def run_network_path(run_dir: Path) -> Path:
     return run_dir / "watersysteem.gpkg"
 
 
-def connected_segment_groups(edges: list[tuple[int, int]]) -> list[set[int]]:
+def connected_segment_groups(
+    edges: list[tuple[_NodeMember, _NodeMember]],
+) -> list[set[_NodeMember]]:
     """Keep disconnected groups of segments at a shared coordinate separate."""
-    groups: list[set[int]] = []
+    groups: list[set[_NodeMember]] = []
     for edge in edges:
         group = set(edge)
         for other in groups[:]:
@@ -93,11 +99,19 @@ class DrainageModel:
         # A compact connection tree can place the structure attributes on only
         # part of a node. Use every incident branch of that connected component.
         directions: dict[tuple[float, float], list[tuple[int, int]]] = defaultdict(list)
+        recorded_incoming: dict[tuple[float, float], set[int]] = defaultdict(set)
+        has_end_sides = "van_eindzijde" in self.connections
         structures = defaultdict(list)
         for row in self.connections.itertuples():
             xy = row.geometry.x, row.geometry.y
             edge = int(row.van_segment), int(row.naar_segment)
             directions[xy].append(edge)
+            if has_end_sides:
+                for identifier, side in zip(
+                    edge, (row.van_eindzijde, row.naar_eindzijde), strict=True
+                ):
+                    if side in ("eind", "beide"):
+                        recorded_incoming[xy].add(identifier)
             if not row.objecttype or (
                 object_type is not None and row.objecttype != object_type
             ):
@@ -120,23 +134,24 @@ class DrainageModel:
             for group in groups_by_node[xy]:
                 if not any(a in group for a, _ in edges):
                     continue
-                incoming = [
-                    identifier
-                    for identifier in sorted(group)
-                    if _is_incoming(self.segments.geometry.loc[identifier], point)
-                ]
+                if has_end_sides:
+                    incoming = sorted(group & recorded_incoming[xy])
+                else:
+                    incoming = [
+                        identifier
+                        for identifier in sorted(group)
+                        if "eind"
+                        in connection_end_sides(
+                            self.segments.geometry.loc[identifier], point
+                        )
+                    ]
                 result.append(CoupledStructure(*identity, point, tuple(incoming)))
         return result
 
 
-def _is_incoming(line: BaseGeometry, point: Point) -> bool:
-    return Point(line.coords[-1]).distance(point) <= Point(line.coords[0]).distance(
-        point
-    )
-
-
 def _validate_references(database: sqlite3.Connection) -> None:
     """Check the integer references actually stored in the GeoPackage."""
+    end_sides = {"van_eindzijde", "naar_eindzijde"}
     for layer, fields in (
         (SEGMENTS_LAYER, {"fid", "segment_id", "segment_key", "bron_id"}),
         (UNITS_LAYER, {"segment_id", "segment_key"}),
@@ -156,6 +171,19 @@ def _validate_references(database: sqlite3.Connection) -> None:
         columns = {row[1] for row in database.execute(f'PRAGMA table_info("{layer}")')}
         if missing := fields - columns:
             raise ValueError(f"{layer} mist velden {', '.join(sorted(missing))}.")
+        if layer != CONNECTIONS_LAYER or not end_sides & columns:
+            continue
+        if (
+            end_sides - columns
+            or database.execute(f"""
+            SELECT 1 FROM {CONNECTIONS_LAYER}
+            WHERE van_eindzijde IS NULL OR naar_eindzijde IS NULL
+               OR van_eindzijde NOT IN ('begin', 'eind', 'beide')
+               OR naar_eindzijde NOT IN ('begin', 'eind', 'beide')
+            LIMIT 1
+        """).fetchone()
+        ):
+            raise ValueError(f"Ongeldige eindzijden in {CONNECTIONS_LAYER}.")
 
     if database.execute(f"""
         SELECT 1 FROM {SEGMENTS_LAYER}

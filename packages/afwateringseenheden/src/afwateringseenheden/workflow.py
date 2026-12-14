@@ -29,6 +29,7 @@ from .duikers import (
     _prepare_culverts,
     _validate_culvert_options,
 )
+from .extra_goals import EXTRA_GOALS, split_at_extra_goals
 from .lines import (
     ENDPOINT_GAP_M,
     WatersysteemResult,
@@ -76,6 +77,7 @@ def prepare_watersysteem(
     max_aansluitlengte: float | None = None,
     max_complex_routelengte: float = 100.0,
     puntobjecten_context: gpd.GeoDataFrame | None = None,
+    extra_afwateringsdoelen: gpd.GeoDataFrame | None = None,
 ) -> WatersysteemResult:
     """Prepare primary hydroobjecten and final segment connections.
 
@@ -126,6 +128,9 @@ def prepare_watersysteem(
         Zero disables complex target exclusion without changing burning.
     puntobjecten_context : geopandas.GeoDataFrame, optional
         Full point context for complex recognition; defaults to puntobjecten.
+    extra_afwateringsdoelen : geopandas.GeoDataFrame, optional
+        Points that split the nearest prepared primary segment within 2 m.
+        Unmatched or ambiguous points are returned as controls.
 
     Returns
     -------
@@ -220,6 +225,11 @@ def prepare_watersysteem(
                 "targets": _frame_identity(hydroobjecten),
                 "segments": _frame_identity(physical_pieces),
                 "max_length": max_length,
+                **(
+                    {EXTRA_GOALS: _frame_identity(extra_afwateringsdoelen)}
+                    if extra_afwateringsdoelen is not None
+                    else {}
+                ),
             },
             sort_keys=True,
         ).encode()
@@ -233,6 +243,11 @@ def prepare_watersysteem(
         puntobjecten,
         tolerance=tolerance,
     )
+    extra_goal_controls = None
+    if extra_afwateringsdoelen is not None:
+        segmenten, verbindingen, extra_goal_controls = split_at_extra_goals(
+            segmenten, verbindingen, extra_afwateringsdoelen
+        )
     logger.info(
         "Prepared watersysteem from %s primary hydroobjecten to %s primary segments and %s connections",
         len(hydroobjecten),
@@ -246,6 +261,7 @@ def prepare_watersysteem(
         hydroobject_primair_delen=primary_pieces,
         duiker_controle=culverts.controls if culverts is not None else None,
         preparation_signature=preparation_signature,
+        extra_goal_controls=extra_goal_controls,
         duiker_signature=hashlib.sha256(
             json.dumps(
                 {
@@ -615,6 +631,11 @@ def _connection_segment_ids(
             "kunstwerk_code",
             "kunstwerk_naam",
             "kunstwerk_waterbeheercode",
+            *(
+                field
+                for field in ("van_eindzijde", "naar_eindzijde")
+                if field in result
+            ),
             "geometry",
         ]
     ]
@@ -707,6 +728,7 @@ def write_watersysteem(
     Source keys remain in the segment layer; connections omit duplicated keys.
     Optional structure attributes include ``kunstwerk_waterbeheercode``. Connections
     without a linked point object have null point attributes.
+    After adding extra goals, connections record which segment ends are linked.
 
     Parameters
     ----------
@@ -741,9 +763,9 @@ def write_watersysteem(
         never included in burning or secondary connectivity.
     controle_path : pathlib.Path, optional
         Inspection GeoPackage, default ``output_path.parent/controle.gpkg``.
-        Its ``duikersifonhevel`` layer is refreshed, including when empty or
-        resuming; other inspection layers are preserved. Also stores source
-        lines without a category. Removed inputs clear old inspection rows. Technical primary
+        Refreshes the culvert and extra goal findings, including on resume, and
+        stores source lines without a category. Removed inputs clear old
+        inspection rows. Technical primary
         source and split layers are kept in ``berekening/watersysteem/watersysteem.gpkg`` beside
         the output. Missing inspection files are rebuilt even on reuse.
         Culvert snapshots are reused only with matching input metadata.
@@ -821,6 +843,7 @@ def write_watersysteem(
         ).hexdigest()
     for features, path, layer in (
         (watersysteem.duiker_controle, controle_path, "duikersifonhevel"),
+        (watersysteem.extra_goal_controls, controle_path, EXTRA_GOALS),
         (hydroobject_zonder_categorie, controle_path, "hydroobject_zonder_categorie"),
         (
             watersysteem.hydroobject_primair_bron,

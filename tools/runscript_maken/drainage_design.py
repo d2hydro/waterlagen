@@ -13,6 +13,11 @@ from tempfile import TemporaryDirectory
 import pandas as pd
 import pyogrio
 from afwateringseenheden.discharge_supply import validate_discharge_raster
+from afwateringseenheden.extra_goals import (
+    EXTRA_GOALS,
+    extra_goal_layers,
+    read_extra_goals,
+)
 from afwateringseenheden.management_input import OVERRIDES, _scenario_code
 from afwateringseenheden.model import (
     CONNECTIONS_LAYER,
@@ -34,7 +39,12 @@ from waterlagen.datastore import DataStore
 from . import drainage_import, drainage_input, drainage_runfile
 from .brandlagen import brand_config, custom_layer_names
 from .browser_app import area_arguments
-from .drainage_reuse import ScenarioReuse, is_completed_basis, same_basis_settings
+from .drainage_reuse import (
+    ScenarioReuse,
+    extra_goal_identity,
+    is_completed_basis,
+    same_basis_settings,
+)
 from .map_data import save_polygon
 from .script import (
     build_batch_script,
@@ -899,13 +909,21 @@ def _matches_started_basis(values: dict, metadata: dict) -> bool:
     production = values["production"]
     previous = metadata.get("basis_production", {})
     try:
-        return (
+        same = (
             (production.get("output_root") or "") == (previous.get("output_root") or "")
             and same_basis_settings(production, previous)
             and brand_config(values["run"].get("brand", {}))
             == brand_config(metadata.get("basis_brand", {}))
         )
-    except (TypeError, ValueError, KeyError):
+        if not same:
+            return False
+        goals = extra_goal_identity(production)
+        if goals is None:
+            return True
+        path = Path(metadata["basis_result"]) / "run.json"
+        actual = json.loads(path.read_text(encoding="utf-8-sig"))
+        return actual["parameters"].get(EXTRA_GOALS) == goals
+    except (OSError, TypeError, ValueError, KeyError):
         return False
 
 
@@ -1461,6 +1479,7 @@ def dispatch(app, action: str, values: dict) -> dict:
             "raster": "*.tif *.tiff",
             "own": "*.gpkg",
             "goals": "*.gpkg",
+            "extra-goals": "*.gpkg",
         }
         kind = values["kind"]
         path = app.dialogs.open("Bestand kiezen", patterns[kind])
@@ -1471,7 +1490,12 @@ def dispatch(app, action: str, values: dict) -> dict:
         result = {"path": str(path)}
         if kind == "goals":
             result["layers"] = goal_layers(path)
+        if kind == "extra-goals":
+            result["layers"], result["requires_layer"] = extra_goal_layers(path)
         if kind == "own":
             result["layers"] = custom_layer_names(path)
         return result
+    if action == "extra-goal-layer":
+        selection = read_extra_goals(Path(values["path"]), values.get("layer"))
+        return {"path": str(selection.path), "layer": selection.layer}
     raise ValueError("Onbekende kaartopdracht.")

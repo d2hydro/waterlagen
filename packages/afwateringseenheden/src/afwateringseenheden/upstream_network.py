@@ -40,13 +40,15 @@ class DrainageNetwork:
         )
         self.raster_ids = dict(zip(segments.segment_id, segments.index, strict=True))
         self.old_structure_passages: StructurePassages = {}
-        connections = restore_exact_structure_nodes(
-            segments,
-            connections,
-            numbered=True,
-            old_passages=self.old_structure_passages,
-        )
-        connections = connect_near_endpoints(segments, connections, numbered=True)
+        has_end_sides = "van_eindzijde" in connections
+        if not has_end_sides:
+            connections = restore_exact_structure_nodes(
+                segments,
+                connections,
+                numbered=True,
+                old_passages=self.old_structure_passages,
+            )
+            connections = connect_near_endpoints(segments, connections, numbered=True)
         self.connections = connections
         if (
             not segments.crs
@@ -69,6 +71,7 @@ class DrainageNetwork:
             zip(segments.segment_id, zip(starts, ends, strict=True), strict=True)
         )
         by_node: dict[tuple[float, float], list[tuple[int, int]]] = defaultdict(list)
+        recorded_sides: dict[tuple[float, float, int], set[str]] = defaultdict(set)
         for x, y, a, b in zip(
             connections.geometry.x,
             connections.geometry.y,
@@ -77,11 +80,23 @@ class DrainageNetwork:
             strict=True,
         ):
             by_node[x, y].append((a, b))
+        if has_end_sides:
+            for row in connections.itertuples(index=False):
+                xy = row.geometry.x, row.geometry.y
+                recorded_sides[*xy, row.van_segment].add(row.van_eindzijde)
+                recorded_sides[*xy, row.naar_segment].add(row.naar_eindzijde)
         # Separate disconnected groups at the same XY (e.g. culvert cuts).
         for xy, pairs in by_node.items():
             for group in connected_segment_groups(pairs):
                 incoming, outgoing = [], []
                 for identifier in group:
+                    if has_end_sides:
+                        sides = recorded_sides[*xy, identifier]
+                        if sides & {"eind", "beide"}:
+                            incoming.append(identifier)
+                        if sides & {"begin", "beide"}:
+                            outgoing.append(identifier)
+                        continue
                     start, end = endpoints[identifier]
                     distance_start = math.dist(start, xy)
                     distance_end = math.dist(end, xy)

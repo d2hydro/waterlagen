@@ -673,6 +673,7 @@ def test_pcraster_classificaties_horen_bij_de_analyse(
     assert manifest["status"] == "complete"
     assert len(manifest["tegels_zonder_doelcellen"]) == 1
     assert "kunstwerkclassificaties" not in manifest["parameters"]
+    assert "extra_afwateringsdoelen" not in manifest["parameters"]
     snapshot = run / "inlaten-en-doorlaten.gpkg"
     assert not snapshot.exists()
     assert not (other.parent / snapshot.name).exists()
@@ -731,6 +732,8 @@ def test_pcraster_classificaties_horen_bij_de_analyse(
     assert production.main(store, resume=True, **options) == output
     assert (run / CALCULATION_NETWORK).stat().st_mtime_ns == network_before_resume
     assert read_model(output).identity == copied_model.identity
+    if not conflict and not own_delivery:
+        _check_extra_goal_production(store, options, area)
     assert (
         production.main(
             store,
@@ -782,3 +785,59 @@ def test_pcraster_classificaties_horen_bij_de_analyse(
         assert management_run.result.flows == legacy_run.result.flows
         assert management_run.result.passages == legacy_run.result.passages
         assert management_run.result.balance_rows == legacy_run.result.balance_rows
+
+
+def _check_extra_goal_production(store, options, area):
+    source = store.source_data_dir / "extra-doelen.gpkg"
+    chosen = gpd.GeoDataFrame(geometry=[Point(7, 11), Point(7, 22)], crs=area.crs)
+    chosen.to_file(source, layer="gemalen")
+    chosen.iloc[[0]].assign(geometry=[Point(15, 11)]).to_file(source, layer="uitlaten")
+    source_bytes = source.read_bytes()
+    extra_options = options | {
+        "run_id": "extra-doelen",
+        "extra_afwateringsdoelen": source,
+        "extra_afwateringsdoelen_laag": "gemalen",
+    }
+    output = production.main(store, **extra_options)
+    model = read_model(output)
+    assert model.parameters["extra_afwateringsdoelen"]["layer"] == "gemalen"
+    assert (
+        model.sources["extra_afwateringsdoelen"]
+        == model.parameters["extra_afwateringsdoelen"]
+    )
+    assert (
+        sum(
+            line.boundary.distance(Point(7, 11)) == 0
+            for line in model.segments.geometry
+        )
+        == 2
+    )
+    assert (
+        sum(
+            line.boundary.distance(Point(15, 11)) == 0
+            for line in model.segments.geometry
+        )
+        == 0
+    )
+    assert model.linked_structures("stuw")[0].code == "S1"
+    controls = gpd.read_file(
+        output.parent / "controle.gpkg", layer="extra_afwateringsdoelen"
+    )
+    assert controls.bron_fid.tolist() == [2]
+    assert controls.geometry.tolist() == [Point(7, 22)]
+    network = output.parent / CALCULATION_NETWORK
+    before_resume = network.stat().st_mtime_ns
+    assert production.main(store, resume=True, **extra_options) == output
+    assert network.stat().st_mtime_ns == before_resume
+    assert source.read_bytes() == source_bytes
+
+    other_layer = extra_options | {"extra_afwateringsdoelen_laag": "uitlaten"}
+    with pytest.raises(ValueError, match="andere instellingen"):
+        production.main(store, resume=True, **other_layer)
+    chosen.assign(geometry=[Point(9, 11), Point(7, 22)]).to_file(
+        source, layer="gemalen"
+    )
+    with pytest.raises(ValueError, match="andere instellingen"):
+        production.main(store, resume=True, **extra_options)
+    assert network.stat().st_mtime_ns == before_resume
+    assert read_model(output).parameters == model.parameters

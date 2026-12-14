@@ -30,6 +30,13 @@ def _config(arguments: dict) -> dict:
         arguments["eigen_hydamo"],
         arguments["met_rijkswateren"],
     )
+    if (
+        arguments["extra_afwateringsdoelen_laag"]
+        and not arguments["extra_afwateringsdoelen"]
+    ):
+        raise ValueError(
+            "--extra-afwateringsdoelen-laag vereist --extra-afwateringsdoelen."
+        )
     return arguments
 
 
@@ -56,6 +63,17 @@ def cli(
         "--eigen-hydamo",
         type=Path,
         help="GeoPackage ter vervanging van hydroobject, gemaal, stuw en duikersifonhevel van alle gekozen waterschappen",
+    )
+    parser.add_argument(
+        "--extra-afwateringsdoelen",
+        type=Path,
+        metavar="GEOPACKAGE",
+        help="Punten die de dichtstbijzijnde primaire waterloop binnen 2 m splitsen",
+    )
+    parser.add_argument(
+        "--extra-afwateringsdoelen-laag",
+        metavar="LAAG",
+        help="Puntenlaag in het GeoPackage; vereist als het bestand meerdere lagen bevat",
     )
     parser.add_argument(
         "--rijkswateren-url",

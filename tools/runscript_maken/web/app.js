@@ -625,6 +625,9 @@ for (const [index, [key, name]] of layers.entries()) {
   }
   if (key === "afwateringseenheden") {
     addOptionGroup(fields, "HyDAMO en Rijkswateren", ["eigen-hydamo", "met-rijkswateren", "rijkswateren-url"]);
+    addOptionGroup(fields, "Extra afwateringsdoelen", [
+      "extra-afwateringsdoelen", "extra-afwateringsdoelen-laag",
+    ]);
     addOptionGroup(fields, "Afstroming en duikers", [
       "dem-resampling", "duiker-tolerance", "max-aansluitlengte",
       "max-complex-routelengte", "overige-waterschappen",

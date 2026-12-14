@@ -64,6 +64,7 @@ from .brandlagen_overzicht import _write_brandlagen_overzicht
 from .runmaker_draft import is_runmaker_draft
 from .complexen import COMPLEX_POLICY, validate_complex_length
 from .duikers import CULVERT_POLICY, _validate_culvert_options
+from .extra_goals import EXTRA_GOALS, read_extra_goals
 from .model import MODEL_FILENAME
 from .signalen import BGT_SOURCE, write_duiker_signaalkaart
 from .waternet import WATERNET_POLICY, prepare_waternet
@@ -225,6 +226,8 @@ def main(
     overige_waterschappen: bool = False,
     met_rijkswateren: bool = False,
     eigen_hydamo: Path | None = None,
+    extra_afwateringsdoelen: Path | None = None,
+    extra_afwateringsdoelen_laag: str | None = None,
     rijkswateren_url: str = RIJKSWATEREN_URL,
     duiker_tolerance: float = 0.5,
     max_aansluitlengte: float | None = None,
@@ -270,6 +273,10 @@ def main(
     eigen_hydamo : pathlib.Path, optional
         Complete hydroobject/gemaal/stuw/duikersifonhevel replacement for the selected authority.
         Validated before AHN preparation. Requires an authority area.
+    extra_afwateringsdoelen : pathlib.Path, optional
+        GeoPackage with points that split the nearest primary waterway within 2 m.
+    extra_afwateringsdoelen_laag : str, optional
+        Point layer. Required when the GeoPackage contains several layers.
     rijkswateren_url : str, optional
         Published RWS source location. Local sources are reused unless refresh
         is requested. Without an authority code, RWS also supplies targets.
@@ -301,6 +308,15 @@ def main(
     )
     validate_complex_length(max_complex_routelengte)
     _validate_culvert_options(duiker_tolerance, max_aansluitlengte)
+    if extra_afwateringsdoelen is None and extra_afwateringsdoelen_laag is not None:
+        raise ValueError(
+            "--extra-afwateringsdoelen-laag vereist --extra-afwateringsdoelen."
+        )
+    extra_goals = (
+        read_extra_goals(Path(extra_afwateringsdoelen), extra_afwateringsdoelen_laag)
+        if extra_afwateringsdoelen is not None
+        else None
+    )
     if any(
         value is not None
         for value in (inlaten_doorlaten, classificatielaag, classificatieveld)
@@ -383,6 +399,8 @@ def main(
         dem_resampling=dem_resampling,
         brandlagen=brandlagen,
     )
+    if extra_goals is not None:
+        parameters[EXTRA_GOALS] = extra_goals.identity()
     if requested_public_sources:
         parameters["openbare_brandbronnen"] = requested_public_sources
         parameters["openbare_brandbron_metadata"] = {
@@ -500,6 +518,8 @@ def main(
         if eigen_hydamo is not None:
             local_sources.add("eigen_hydamo")
         run.record_inputs(inputs, local_sources=local_sources)
+        if extra_goals is not None:
+            run.record_local_source(EXTRA_GOALS, extra_goals.path)
         if inlaten_doorlaten is not None:
             run.record_local_source("inlaten_doorlaten", Path(inlaten_doorlaten))
         bgt_selection = read_file(bgt_duikers, layer="bgt_duiker", bbox=context.bounds)
@@ -518,6 +538,9 @@ def main(
             max_aansluitlengte=max_aansluitlengte,
             max_complex_routelengte=max_complex_routelengte,
             puntobjecten_context=sources.points_context,
+            extra_afwateringsdoelen=extra_goals.points
+            if extra_goals is not None
+            else None,
         )
         network_path = write_watersysteem(
             hydroobject_primair=sources.primary,
@@ -550,6 +573,11 @@ def main(
             "source_versions": versions,
             "inputs": {
                 **run.metadata["inputs"],
+                **(
+                    {EXTRA_GOALS: parameters[EXTRA_GOALS]}
+                    if extra_goals is not None
+                    else {}
+                ),
                 "hydamo": {**run.metadata["inputs"]["hydamo"], "url": HYDAMO_URL},
                 "rijkswateren": {
                     **run.metadata["inputs"]["rijkswateren"],

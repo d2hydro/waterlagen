@@ -16,6 +16,7 @@ from afwateringseenheden.distribution_archive import (
     checksum,
     raster_file_pairs,
 )
+from afwateringseenheden.extra_goals import read_extra_goals
 from afwateringseenheden.management_input import (
     OVERRIDES,
     ManagementInput,
@@ -26,6 +27,21 @@ from geopandas import GeoDataFrame
 from .browser_app import area_arguments
 from .upstream_run import BASIS_FILENAME, basis_metadata
 from .waterlagen import _scope
+
+
+def extra_goal_identity(production: dict) -> dict[str, str] | None:
+    """Read the identity of the point layer used by the production command."""
+    choices = {
+        option["flag"]: option["value"]
+        for option in production.get("extra_options", [])
+        if option["layer"] == "afwateringseenheden"
+    }
+    source = choices.get("extra-afwateringsdoelen")
+    if not source:
+        return None
+    return read_extra_goals(
+        Path(source), choices.get("extra-afwateringsdoelen-laag")
+    ).identity()
 
 
 def _basis_settings(production: dict) -> tuple:

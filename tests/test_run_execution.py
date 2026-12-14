@@ -4,7 +4,9 @@ import hashlib
 from pathlib import Path
 from unittest.mock import Mock
 
+import geopandas as gpd
 import pytest
+from shapely.geometry import Point
 
 pytest.importorskip("afwateringseenheden")
 from afwateringseenheden import analysis_plan
@@ -121,6 +123,70 @@ def test_productie_cli_weigert_losse_brandlagen_toml(capsys):
         drainage_cli.cli(["--brandlagen-config", "brandlagen.toml"])
     assert error.value.code == 2
     assert "unrecognized arguments: --brandlagen-config" in capsys.readouterr().err
+
+
+def test_export_bevriest_de_geselecteerde_extra_doelenlaag(tmp_path, monkeypatch):
+    source = tmp_path / "Eigen extra doelen.gpkg"
+    points = gpd.GeoDataFrame(geometry=[Point(10, 4)], crs=28992)
+    points.to_file(source, layer="gemalen")
+    points.to_file(source, layer="uitlaten")
+    values = _basis(tmp_path)
+    network = {"extraGoals": {"path": str(source), "layer": "gemalen"}}
+    values["run"]["network"] = network
+    values["production"]["extra_options"] = [
+        {
+            "layer": "afwateringseenheden",
+            "flag": "extra-afwateringsdoelen",
+            "value": str(source),
+        },
+        {
+            "layer": "afwateringseenheden",
+            "flag": "extra-afwateringsdoelen-laag",
+            "value": "gemalen",
+        },
+    ]
+    content = encode_form(values, snapshot=True)
+    exported = tmp_path / "run.ps1"
+    run_execution.export_run(exported, tmp_path, content)
+    assert read_form(exported.with_suffix(".toml"))["run"]["network"] == network
+    digest = run_execution._input_digest(values)
+    assert f"--inputs {digest}" in exported.read_text(encoding="utf-8-sig")
+    plan = Mock()
+    monkeypatch.setattr(analysis_plan, "execute_plan", plan)
+    args = content, hashlib.sha256(content).hexdigest(), digest, tmp_path
+
+    changed = points.assign(geometry=[Point(11, 4)])
+    changed.to_file(source, layer="uitlaten")
+    run_execution.execute(*args)
+    step = plan.call_args.args[0][0]
+    assert step[step.index("--extra-afwateringsdoelen") + 1] == str(source)
+    assert step[step.index("--extra-afwateringsdoelen-laag") + 1] == "gemalen"
+
+    changed.to_file(source, layer="gemalen")
+    with pytest.raises(ValueError, match="gekoppelde invoer wijkt af"):
+        run_execution.execute(*args)
+    plan.assert_called_once()
+
+
+def test_basis_cli_geeft_extra_doelen_door(tmp_path, monkeypatch, capsys):
+    source = tmp_path / "doelen.gpkg"
+    workflow = Mock(return_value=tmp_path / "result")
+    monkeypatch.setattr(drainage_cli.productie, "main", workflow)
+    with pytest.raises(SystemExit) as failure:
+        drainage_cli.cli(["--extra-afwateringsdoelen-laag", "gemalen"])
+    assert failure.value.code == 2
+    assert "--extra-afwateringsdoelen-laag vereist" in capsys.readouterr().err
+    workflow.assert_not_called()
+    drainage_cli.cli(
+        [
+            "--extra-afwateringsdoelen",
+            str(source),
+            "--extra-afwateringsdoelen-laag",
+            "gemalen",
+        ]
+    )
+    assert workflow.call_args.kwargs["extra_afwateringsdoelen"] == source
+    assert workflow.call_args.kwargs["extra_afwateringsdoelen_laag"] == "gemalen"
 
 
 def test_eerste_start_neemt_het_opgeslagen_concept_over(tmp_path, monkeypatch):
