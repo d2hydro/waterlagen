@@ -593,6 +593,15 @@ def _legacy_vrt_identity(
     return metadata.get("inputs", {}).get("ahn")
 
 
+def _is_legacy_pdok_run(vrt: Path, run_path: Path, metadata: dict) -> bool:
+    """Recognize the persisted drainage route that used the original PDOK4 TIFFs."""
+    return (
+        vrt == run_path / "berekening" / "ahn" / "ahn.vrt"
+        and metadata.get("dataset") == "afwateringseenheden"
+        and metadata.get("parameters", {}).get("ahn_version", 4) == 4
+    )
+
+
 def _check_saved_coverage(
     index: Path, area: BaseGeometry, version: AHNVersion | None
 ) -> None:
@@ -631,8 +640,20 @@ def prepare_ahn(
     older_selection = selection is not None and selection.has_unrecorded_sidecars()
     if selection is not None:
         selection.check_source_files()
+    legacy_vrt = target_vrt != target and target_vrt.is_file()
+    legacy_pdok_run = (
+        older_selection
+        and pdok
+        and run is not None
+        and _is_legacy_pdok_run(target_vrt, run.path, run.metadata)
+    )
     previous = read_snapshot(target) if run is not None else None
-    if previous is not None and target.is_file():
+    # A cached historical migration needs the same proof as its first build.
+    if (
+        previous is not None
+        and target.is_file()
+        and not (older_selection and legacy_vrt)
+    ):
         verify_snapshot(target)
         if selection is not None:
             captured = previous["sources"]
@@ -652,7 +673,7 @@ def prepare_ahn(
             _check_saved_coverage(target, required_coverage, fixed_version)
         write_elevation_qml(target)
         return target
-    if target_vrt != target and target_vrt.is_file():
+    if legacy_vrt:
         migrated = migrate_vrt(
             target_vrt,
             target,
@@ -664,6 +685,7 @@ def prepare_ahn(
                 if run is not None and older_selection
                 else None
             ),
+            legacy_pdok_run=legacy_pdok_run,
         )
         if required_coverage is not None:
             _check_saved_coverage(migrated, required_coverage, fixed_version)
@@ -796,6 +818,7 @@ def prepare_explicit_ahn(path: Path, migration_dir: Path | Callable[[], Path]) -
         return path
     selection = None
     legacy_identity = None
+    legacy_pdok_run = False
     expected_run_path = {
         ("input", "ahn.vrt"): path.parent.parent,
         ("berekening", "ahn", "ahn.vrt"): path.parent.parent.parent,
@@ -809,11 +832,16 @@ def prepare_explicit_ahn(path: Path, migration_dir: Path | Callable[[], Path]) -
                 selection.check_source_files()
                 if selection.has_unrecorded_sidecars():
                     legacy_identity = _legacy_vrt_identity(path, run_path, saved)
+                    legacy_pdok_run = _is_legacy_pdok_run(path, run_path, saved)
     if selection is None and not has_ahn_sheets(path):
         return path
     directory = migration_dir() if callable(migration_dir) else migration_dir
     return _migrate_local_ahn(
-        path, directory, selection=selection, legacy_identity=legacy_identity
+        path,
+        directory,
+        selection=selection,
+        legacy_identity=legacy_identity,
+        legacy_pdok_run=legacy_pdok_run,
     )
 
 
@@ -824,6 +852,7 @@ def _migrate_local_ahn(
     selection: AHNSelection | None = None,
     generation: int | None = None,
     legacy_identity: dict[str, object] | None = None,
+    legacy_pdok_run: bool = False,
 ) -> Path:
     # A datastore can point to a shared read-only source tree.
     key = sha256(str(path.resolve()).encode()).hexdigest()[:16]
@@ -835,6 +864,7 @@ def _migrate_local_ahn(
         generation=generation,
         version_lut=_version_lut,
         legacy_identity=legacy_identity,
+        legacy_pdok_run=legacy_pdok_run,
     )
 
 

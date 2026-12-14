@@ -13,10 +13,12 @@ from rasterio.enums import MaskFlags
 from rasterio.windows import Window, from_bounds
 from shapely import STRtree, box
 
+from waterlagen._geopandas import read_file
 from waterlagen._production import _file_identity
 from waterlagen._run_lock import cache_lock
 from waterlagen.ahn import dekking
 from waterlagen.ahn.gti import (
+    LAYER,
     HeightBand,
     IndexSheet,
     check_snapshot_sources,
@@ -194,6 +196,25 @@ def _provenance_by_path(
     }
 
 
+def _direct_legacy_pdok_sources(
+    selection: AHNSelection, paths: list[Path], version_path: Path
+) -> bool:
+    """Recognize the original, ordered sources of a fixed PDOK4 VRT."""
+    if len(selection.publications) != 1 or version_path.exists():
+        return False
+    [publication] = selection.publications
+    product = dekking.Product.AHN4_TOP
+    return (
+        publication.generation == 4
+        and publication.product == product
+        and publication.catalog_url == product.url
+        and publication.catalog_checked is None
+        and publication.catalog_etag is None
+        and len(paths) == len(set(paths))
+        and paths == [sheet.path for sheet in publication.sheets]
+    )
+
+
 def _original_path(
     path: Path,
     provenance: dict[Path, tuple[int, str, str]],
@@ -305,26 +326,28 @@ def migrate_vrt(
     generation: int | None,
     version_lut: Callable[[float, str, int], str],
     legacy_identity: dict[str, object] | None = None,
+    legacy_pdok_run: bool = False,
 ) -> Path:
     """Preserve the exact aligned source selection of an existing terrain VRT."""
+    older_selection = selection is not None and selection.has_unrecorded_sidecars()
     index.parent.mkdir(parents=True, exist_ok=True)
     with cache_lock(index):
         previous = read_snapshot(index)
-        if previous is not None and index.is_file():
+        reuse = previous is not None and index.is_file()
+        if reuse and not older_selection:
             verify_snapshot(index)
             write_elevation_qml(index)
             return index
-        if previous is not None:
+        if previous is not None and not reuse:
             check_snapshot_sources(previous["sources"])
         try:
+            if selection is not None:
+                selection.check_source_files()
             version_path = vrt.with_name("ahn_versie.vrt")
             definitions = snapshot_files(
                 [], [*raster_files(vrt), *raster_files(version_path)]
             )
-            require_normalized = (
-                selection is not None and selection.has_unrecorded_sidecars()
-            )
-            if require_normalized and (
+            if older_selection and (
                 definitions[str(vrt.absolute())] != legacy_identity
                 or any(
                     definitions[str(sidecar.absolute())].get("exists") is not False
@@ -338,10 +361,20 @@ def migrate_vrt(
             sources = _sources(vrt)
             known = _provenance_by_path(selection)
             paths = [_source_path(vrt, source) for source in sources]
-            originals = [
-                _original_path(path, known, require_normalized=require_normalized)
-                for path in paths
-            ]
+            direct_pdok = (
+                legacy_pdok_run
+                and older_selection
+                and selection is not None
+                and _direct_legacy_pdok_sources(selection, paths, version_path)
+            )
+            originals = (
+                paths
+                if direct_pdok
+                else [
+                    _original_path(path, known, require_normalized=older_selection)
+                    for path in paths
+                ]
+            )
             identity = (
                 snapshot_files(
                     [],
@@ -353,19 +386,45 @@ def migrate_vrt(
                 )
                 | definitions
             )
-            if require_normalized:
+            if older_selection:
                 for path in paths:
-                    if any(
-                        identity[str(sidecar)].get("exists") is not False
-                        for sidecar in raster_files(path)[1:]
-                    ):
-                        raise ValueError(
-                            f"Historisch genormaliseerd AHN-blad oncontroleerbaar: {path}."
-                        )
+                    for sidecar in raster_files(path)[1:]:
+                        if identity[str(sidecar)].get("exists") is not False:
+                            raise ValueError(
+                                f"Historisch AHN-begeleidend bestand oncontroleerbaar: {sidecar}."
+                            )
             if selection is not None:
-                selection.check_source_files()
                 identity.update(selection.source_identities())
             if previous is not None:
+                if older_selection and (
+                    previous["legacy"] != str(vrt.resolve())
+                    or any(
+                        previous["sources"].get(path) != expected
+                        for path, expected in identity.items()
+                    )
+                ):
+                    raise ValueError(
+                        "De GTI past niet bij de historische AHN-bronregistratie."
+                    )
+                if reuse:
+                    verify_snapshot(index)
+                    if direct_pdok:
+                        sheets = read_file(
+                            index,
+                            layer=LAYER,
+                            columns=["source_path", "generation", "priority"],
+                            read_geometry=False,
+                        ).sort_values("priority")
+                        if (
+                            list(sheets.source_path) != [str(path) for path in paths]
+                            or list(sheets.priority) != list(range(len(paths)))
+                            or not sheets.generation.eq(4).all()
+                        ):
+                            raise ValueError(
+                                "De GTI-bladen en de historische PDOK-selectie verschillen."
+                            )
+                    write_elevation_qml(index)
+                    return index
                 identity.update(previous["sources"])
             with rasterio.open(vrt) as mosaic:
                 if (

@@ -11,10 +11,11 @@ from rasterio.transform import from_origin
 from shapely import box
 from test_ahn_tegelkeuze import write_tile
 
-from waterlagen._production import ProductionRun
+from waterlagen._production import ProductionRun, _file_identity
 from waterlagen._sources import SourcePreparation
 from waterlagen.ahn import download, productie
-from waterlagen.ahn.gti import LAYER, read_snapshot, verify_snapshot
+from waterlagen.ahn.gti import LAYER, gti_path, read_snapshot, verify_snapshot
+from waterlagen.ahn.migratie import migrate_vrt
 from waterlagen.ahn.productie import prepare_ahn
 from waterlagen.ahn.provenance import AHNPublicationSelection, AHNSelection, AHNSheet
 from waterlagen.datastore import DataStore
@@ -22,7 +23,7 @@ from waterlagen.raster.vrt import create_vrt_file
 from wswo_lagen.dem import productie as dem
 
 
-def _pdok_sheet(path):
+def _pdok_sheet(path, left=100000):
     path.parent.mkdir(parents=True, exist_ok=True)
     with rasterio.open(
         path,
@@ -34,7 +35,7 @@ def _pdok_sheet(path):
         dtype="int16",
         nodata=-32768,
         crs=28992,
-        transform=from_origin(100000, 430000, 0.5, 0.5),
+        transform=from_origin(left, 430000, 0.5, 0.5),
     ) as target:
         target.scales = (0.01,)
         target.write(np.full((2, 2), 500, dtype=np.int16), 1)
@@ -312,3 +313,243 @@ def test_legacy_run_requires_proof_for_unrecorded_sidecars(
         ):
             prepare_ahn(*args, run=resumed)
         assert not index.exists()
+
+
+@pytest.fixture
+def legacy_pdok_run(tmp_path, monkeypatch):
+    store = DataStore(_env_file=(), data_dir=tmp_path)
+    paths = [
+        _pdok_sheet(store.ahn_tiles(4) / f"M_01AA{number}.tif", 100000 + number)
+        for number in (1, 2)
+    ]
+    vrt = tmp_path / "run" / "berekening" / "ahn" / "ahn.vrt"
+    create_vrt_file(vrt, files=paths)
+    sheets = [
+        AHNSheet.from_file(path, location=path.stem, name=path.stem, download_url=None)
+        for path in paths
+    ]
+    selection = AHNSelection(
+        publications=[AHNPublicationSelection.from_index(4, sheets)]
+    )
+    provenance = selection.model_dump(mode="json")
+    for sheet in provenance["publications"][0]["sheets"]:
+        del sheet["pam_identity"], sheet["overview_identity"]
+    run = ProductionRun(
+        tmp_path / "run",
+        {
+            "dataset": "afwateringseenheden",
+            "parameters": {},
+            "inputs": {"ahn": _file_identity(vrt)},
+            "source_provenance": {"ahn": provenance},
+        },
+    )
+    monkeypatch.setattr(
+        productie,
+        "prepare_ahn_selection",
+        lambda *a, **k: pytest.fail("nieuwe bronselectie"),
+    )
+    return store, run, vrt, paths
+
+
+def _resume_legacy_pdok(store, run, vrt):
+    return prepare_ahn(
+        store,
+        box(100001, 429999, 100003, 430000),
+        vrt,
+        SourcePreparation(offline=True),
+        run=run,
+    )
+
+
+@pytest.mark.parametrize("original", ["missing", "changed"])
+def test_legacy_pdok_requires_original_vrt_identity(legacy_pdok_run, original):
+    store, run, vrt, _ = legacy_pdok_run
+    if original == "missing":
+        del run.metadata["inputs"]["ahn"]
+    else:
+        vrt.write_bytes(vrt.read_bytes() + b"\n")
+    with pytest.raises(ValueError, match="historische AHN-VRT.*niet verifieerbaar"):
+        _resume_legacy_pdok(store, run, vrt)
+    assert not gti_path(vrt).exists()
+
+
+@pytest.mark.parametrize("sheets", [(1, 0), (0,), (0, 1, 1), (0, 0)])
+def test_legacy_pdok_requires_exact_sheet_order_and_selection(legacy_pdok_run, sheets):
+    store, run, vrt, _ = legacy_pdok_run
+    publication = run.metadata["source_provenance"]["ahn"]["publications"][0]
+    stored = publication["sheets"]
+    publication["sheets"] = [stored[i] for i in sheets]
+    with pytest.raises(ValueError, match="historisch genormaliseerd AHN-blad"):
+        _resume_legacy_pdok(store, run, vrt)
+    assert not gti_path(vrt).exists()
+
+
+@pytest.mark.parametrize(
+    "metadata", [{"dataset": "dem"}, {"parameters": {"ahn_version": 6}}]
+)
+def test_legacy_pdok_requires_fixed_drainage_route(legacy_pdok_run, metadata):
+    store, run, vrt, _ = legacy_pdok_run
+    run.metadata.update(metadata)
+    with pytest.raises(ValueError, match="historisch genormaliseerd AHN-blad"):
+        _resume_legacy_pdok(store, run, vrt)
+    assert not gti_path(vrt).exists()
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("product", "ahn4-km"),
+        ("catalog_url", "https://example.invalid"),
+        ("catalog_etag", "ander"),
+        ("catalog_checked", "2025-01-01T12:00:00+00:00"),
+    ],
+)
+def test_legacy_pdok_requires_unmodified_pdok_publication(
+    legacy_pdok_run, field, value
+):
+    store, run, vrt, _ = legacy_pdok_run
+    run.metadata["source_provenance"]["ahn"]["publications"][0][field] = value
+    with pytest.raises(ValueError, match="historisch genormaliseerd AHN-blad"):
+        _resume_legacy_pdok(store, run, vrt)
+    assert not gti_path(vrt).exists()
+
+
+def test_legacy_pdok_excludes_version_mosaic(legacy_pdok_run):
+    store, run, vrt, _ = legacy_pdok_run
+    vrt.with_name("ahn_versie.vrt").write_bytes(vrt.read_bytes())
+    with pytest.raises(ValueError, match="historisch genormaliseerd AHN-blad"):
+        _resume_legacy_pdok(store, run, vrt)
+    assert not gti_path(vrt).exists()
+
+
+def test_legacy_pdok_does_not_allow_a_separate_vrt_mask(legacy_pdok_run):
+    store, run, vrt, _ = legacy_pdok_run
+    vrt.write_bytes(
+        vrt.read_bytes().replace(b"</VRTDataset>", b"<MaskBand/></VRTDataset>")
+    )
+    run.metadata["inputs"]["ahn"] = _file_identity(vrt)
+    with pytest.raises(ValueError, match="apart masker"):
+        _resume_legacy_pdok(store, run, vrt)
+    assert not gti_path(vrt).exists()
+
+
+_PAM_OFFSET = '<PAMDataset><PAMRasterBand band="1"><Offset>1</Offset></PAMRasterBand></PAMDataset>'
+
+
+@pytest.mark.parametrize("suffix", [".aux.xml", ".ovr", ".msk", ""])
+def test_legacy_pdok_refuses_changed_sources_before_migration(legacy_pdok_run, suffix):
+    store, run, vrt, [first, _] = legacy_pdok_run
+    changed = first.with_suffix(first.suffix + suffix)
+    if suffix:
+        changed.write_text(_PAM_OFFSET, encoding="utf-8")
+    else:
+        before = first.stat()
+        with rasterio.open(first, "r+") as terrain:
+            terrain.write(np.full(terrain.shape, 600, dtype=np.int16), 1)
+        os.utime(first, ns=(before.st_atime_ns, before.st_mtime_ns + 2_000_000_000))
+    for _ in range(2):
+        with pytest.raises(ValueError, match=changed.name.replace(".", r"\.")):
+            _resume_legacy_pdok(store, run, vrt)
+        assert not gti_path(vrt).exists()
+
+
+def test_legacy_pdok_rejects_existing_migration_with_sidecar(legacy_pdok_run):
+    store, run, vrt, [first, _] = legacy_pdok_run
+    auxiliary = first.with_suffix(".tif.aux.xml")
+    auxiliary.write_text(_PAM_OFFSET, encoding="utf-8")
+    index = gti_path(vrt)
+    assert (
+        migrate_vrt(
+            vrt,
+            index,
+            selection=None,
+            generation=4,
+            version_lut=productie._version_lut,
+        )
+        == index
+    )
+    assert verify_snapshot(index) == vrt
+    before = _file_identity(index)
+    with pytest.raises(ValueError, match=r"oncontroleerbaar: .*\.aux\.xml"):
+        _resume_legacy_pdok(store, run, vrt)
+    auxiliary.unlink()
+    with pytest.raises(
+        ValueError, match="GTI past niet bij de historische AHN-bronregistratie"
+    ):
+        _resume_legacy_pdok(store, run, vrt)
+    assert _file_identity(index) == before
+
+
+def test_legacy_pdok_detects_sidecar_change_after_migration(legacy_pdok_run):
+    store, run, vrt, [first, _] = legacy_pdok_run
+    index = _resume_legacy_pdok(store, run, vrt)
+    assert verify_snapshot(index) == vrt
+    before = _file_identity(index)
+    overview = first.with_suffix(".tif.ovr")
+    overview.write_bytes(b"new overview")
+    with pytest.raises(ValueError, match=r"oncontroleerbaar: .*\.ovr"):
+        _resume_legacy_pdok(store, run, vrt)
+    assert _file_identity(index) == before
+
+
+@pytest.mark.parametrize("missing", ["legacy", "source", "legacy-wrong-route"])
+def test_legacy_pdok_requires_lineage_in_cached_manifest(legacy_pdok_run, missing):
+    store, run, vrt, [first, _] = legacy_pdok_run
+    index = _resume_legacy_pdok(store, run, vrt)
+    manifest = index.with_name(index.name + ".inputs.json")
+    snapshot = read_snapshot(index)
+    if missing == "source":
+        del snapshot["sources"][str(first.with_suffix(".tif.ovr"))]
+    else:
+        snapshot["legacy"] = None
+    manifest.write_text(json.dumps(snapshot), encoding="utf-8")
+    assert verify_snapshot(index) == (vrt if missing == "source" else index)
+    before = _file_identity(index)
+    match = "GTI past niet bij de historische AHN-bronregistratie"
+    if missing == "legacy-wrong-route":
+        run.metadata["dataset"] = "dem"
+        match = "historisch genormaliseerd AHN-blad"
+    with pytest.raises(ValueError, match=match):
+        _resume_legacy_pdok(store, run, vrt)
+    assert _file_identity(index) == before
+
+
+def test_legacy_pdok_requires_original_order_in_cached_index(legacy_pdok_run):
+    store, run, vrt, paths = legacy_pdok_run
+    index = _resume_legacy_pdok(store, run, vrt)
+    reversed_vrt = create_vrt_file(vrt.with_name("reversed.vrt"), files=paths[::-1])
+    reversed_index = migrate_vrt(
+        reversed_vrt,
+        gti_path(reversed_vrt),
+        selection=None,
+        generation=4,
+        version_lut=productie._version_lut,
+    )
+    snapshot = read_snapshot(index)
+    snapshot["index_sha256"] = read_snapshot(reversed_index)["index_sha256"]
+    index.with_name(index.name + ".inputs.json").write_text(
+        json.dumps(snapshot), encoding="utf-8"
+    )
+    reversed_index.replace(index)
+    assert verify_snapshot(index) == vrt
+    before = _file_identity(index)
+    with pytest.raises(
+        ValueError, match="GTI-bladen en de historische PDOK-selectie verschillen"
+    ):
+        _resume_legacy_pdok(store, run, vrt)
+    assert _file_identity(index) == before
+
+
+def test_legacy_pdok_explicit_vrt_requires_saved_drainage_route(legacy_pdok_run):
+    store, run, vrt, _ = legacy_pdok_run
+    metadata_file = run.path / "run.json"
+    metadata_file.write_text(json.dumps(run.metadata), encoding="utf-8")
+    index = productie.local_ahn_mosaic(store, vrt)
+    assert verify_snapshot(index) == vrt
+    assert productie.local_ahn_mosaic(store, vrt) == index
+    before = _file_identity(index)
+    run.metadata["dataset"] = "dem"
+    metadata_file.write_text(json.dumps(run.metadata), encoding="utf-8")
+    with pytest.raises(ValueError, match="historisch genormaliseerd AHN-blad"):
+        productie.local_ahn_mosaic(store, vrt)
+    assert _file_identity(index) == before
