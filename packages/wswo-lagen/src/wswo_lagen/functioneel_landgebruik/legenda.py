@@ -2,9 +2,7 @@
 
 import os
 import tempfile
-from dataclasses import dataclass
 from pathlib import Path
-from uuid import uuid4
 from xml.etree import ElementTree as ET
 
 from osgeo import gdal
@@ -12,19 +10,10 @@ from osgeo import gdal
 from waterlagen._filesystem import replace_file
 from wswo_lagen.functioneel_landgebruik.landgebruikstabel import LanduseTable
 from waterlagen.logger import get_logger
+from waterlagen.raster.legenda import PaletteEntry, build_palette_rat, write_rat_sidecar
 from waterlagen.raster.vrt import create_cog_file, validate_raster_attribute_table
 
 logger = get_logger(__name__)
-
-
-@dataclass(frozen=True)
-class PaletteEntry:
-    value: int
-    label: str
-    red: int
-    green: int
-    blue: int
-    alpha: int
 
 
 def _read_qgis_palette(style_path: Path) -> list[PaletteEntry]:
@@ -62,32 +51,11 @@ def _read_qgis_palette(style_path: Path) -> list[PaletteEntry]:
 
 
 def _build_raster_attribute_table(style_path: Path) -> gdal.RasterAttributeTable:
-    entries = _read_qgis_palette(style_path)
-    rat = gdal.RasterAttributeTable()
-    columns = (
-        ("Value", gdal.GFT_Integer, gdal.GFU_MinMax),
-        ("Name", gdal.GFT_String, gdal.GFU_Name),
-        ("Red", gdal.GFT_Integer, gdal.GFU_Red),
-        ("Green", gdal.GFT_Integer, gdal.GFU_Green),
-        ("Blue", gdal.GFT_Integer, gdal.GFU_Blue),
-        ("Alpha", gdal.GFT_Integer, gdal.GFU_Alpha),
-    )
-    for name, field_type, usage in columns:
-        rat.CreateColumn(name, field_type, usage)
-    rat.SetRowCount(len(entries))
-    for row, entry in enumerate(entries):
-        rat.SetValueAsInt(row, 0, entry.value)
-        rat.SetValueAsString(row, 1, entry.label)
-        for column, channel in enumerate(
-            (entry.red, entry.green, entry.blue, entry.alpha), start=2
-        ):
-            rat.SetValueAsInt(row, column, channel)
-
-    return rat
+    return build_palette_rat(_read_qgis_palette(style_path))
 
 
 def write_raster_attribute_table(raster_path: Path, style_path: Path) -> Path:
-    """Atomically write an identical PAM RAT without modifying the raster.
+    """Write the categorical RAT from a QGIS palette to the PAM sidecar.
 
     Parameters
     ----------
@@ -97,47 +65,9 @@ def write_raster_attribute_table(raster_path: Path, style_path: Path) -> Path:
     Returns
     -------
     pathlib.Path
-        The ``.tif.aux.xml`` compatibility sidecar.
+        The atomically written compatibility sidecar.
     """
-    rat = _build_raster_attribute_table(style_path)
-    if not raster_path.is_file():
-        raise ValueError(f"Raster ontbreekt voor RAT: {raster_path}")
-    # Let GDAL serialize the PAM schema using a tiny disposable raster. This
-    # also works when the destination already contains the same embedded RAT.
-    scratch = f"/vsimem/rat-{uuid4().hex}.tif"
-    dataset = None
-    try:
-        with gdal.config_option("GTIFF_WRITE_RAT_TO_PAM", "YES"):
-            dataset = gdal.GetDriverByName("GTiff").Create(scratch, 1, 1, 1)
-            dataset.GetRasterBand(1).SetDefaultRAT(rat)
-            dataset = None
-        validate_raster_attribute_table(Path(scratch), rat)
-        generated = ET.fromstring(
-            bytes(gdal.VSIGetMemFileBuffer_unsafe(scratch + ".aux.xml"))
-        )
-    finally:
-        dataset = None
-        gdal.Unlink(scratch)
-        gdal.Unlink(scratch + ".aux.xml")
-    sidecar = raster_path.with_name(f"{raster_path.name}.aux.xml")
-    root = ET.parse(sidecar).getroot() if sidecar.exists() else ET.Element("PAMDataset")
-    band = root.find("./PAMRasterBand[@band='1']")
-    if band is None:
-        band = ET.SubElement(root, "PAMRasterBand", band="1")
-    for previous in band.findall("GDALRasterAttributeTable"):
-        band.remove(previous)
-    table = generated.find("./PAMRasterBand/GDALRasterAttributeTable")
-    if table is None:
-        raise ValueError("GDAL schreef geen rasterattribuuttabel")
-    band.append(table)
-    temporary = sidecar.with_suffix(".tmp.xml")
-    try:
-        ET.ElementTree(root).write(temporary, encoding="utf-8", xml_declaration=False)
-        replace_file(temporary, sidecar)
-    finally:
-        temporary.unlink(missing_ok=True)
-    logger.info("Rasterattribuuttabel geschreven: %s", sidecar)
-    return sidecar
+    return write_rat_sidecar(raster_path, _build_raster_attribute_table(style_path))
 
 
 def create_landuse_cog(

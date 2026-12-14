@@ -600,9 +600,8 @@ for (const [index, [key, name]] of layers.entries()) {
       status.innerHTML = '<button type="button">Controleer dekking</button> <span role="status"></span>';
       status.querySelector("button").onclick = checkCoverage;
       const hint = document.createElement("div");
-      hint.id = "rm-ahn-provenance";
       hint.className = "hint option-wide";
-      hint.textContent = "Na de run toont ahn_versie.tif per cel de bron: AHN6, AHN5 of AHN4. Code 0 betekent geen bronhoogte.";
+      hint.textContent = "Open na de run dem_bron.tif voor de herkomst van de hoogte per cel.";
       fields.append(status, hint);
       input.onchange = () => { updateDtmField(); updateCoverage(); };
     }
@@ -1549,8 +1548,6 @@ function updateDtmField() {
   const path = q('[data-flag="ahn-vrt"]');
   if (!select || !path) return;
   path.closest("label").hidden = select.value !== "vrt";
-  const hint = q("#rm-ahn-provenance");
-  if (hint) hint.hidden = select.value !== "";
 }
 
 let coverageKey = null;

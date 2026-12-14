@@ -31,7 +31,6 @@ from waterlagen.ahn.gti import gti_path, verify_snapshot
 from waterlagen.ahn.productie import (
     AHNVersion,
     LATEST_AHN,
-    export_ahn_versions,
     local_ahn_mosaic,
     prepare_ahn,
 )
@@ -45,6 +44,7 @@ from waterlagen.areas import (
 )
 from waterlagen.datastore import DataStore
 from wswo_lagen.dem import DemConfig, bouw_dem_tiles
+from wswo_lagen.dem import herkomst
 from wswo_lagen.dem.inputs import resolve_landuse
 from wswo_lagen.functioneel_landgebruik.gebouwen import building_paths
 from wswo_lagen.functioneel_landgebruik.paths import source_path
@@ -263,11 +263,7 @@ def main(
                 download_dir=store.administratieve_gebieden_dir,
             ),
         )
-        names = ["dem", "dem_bron", "ahn_bron"]
-        if use_ahn:
-            export_ahn_versions(ahn_vrt, paths, run.path)
-            names.append("ahn_versie")
-        counts = _verify_products(run.path, names, area.geometry)
+        counts = _verify_products(run.path, area.geometry)
         verify_snapshot(ahn_vrt)
         if use_ahn:
             folders = {f"AHN{v}": str(store.ahn_tiles(v)) for v in versions}
@@ -452,14 +448,12 @@ def _ahn_search_area(
     return unary_union(margins)
 
 
-def _verify_products(run_path: Path, names: list[str], area_geometry) -> np.ndarray:
-    """Require identical VRT and COG products; count AHN generations in the area.
-
-    Returns cell counts indexed by generation code (0 = no source height).
-    """
-    counts = np.zeros(7, dtype=np.int64)
+def _verify_products(run_path: Path, area_geometry: BaseGeometry) -> np.ndarray:
+    """Verify VRT and COG pixels and count final provenance within the area."""
+    counts = np.zeros(256, dtype=np.int64)
     boundary = prep(area_geometry)
-    for name in names:
+    valid_codes = [code for code in herkomst.LABELS if code != herkomst.BATHYMETRY]
+    for name in ("dem", "dem_bron"):
         with (
             rasterio.open(run_path / f"{name}.vrt") as vrt,
             rasterio.open(run_path / f"{name}.tif") as cog,
@@ -480,6 +474,12 @@ def _verify_products(run_path: Path, names: list[str], area_geometry) -> np.ndar
                 cog.units,
             ):
                 raise ValueError(f"VRT/COG metadata wijkt af: {name}")
+            if name == "dem_bron" and (
+                cog.dtypes != ("uint8",)
+                or cog.nodata != 0
+                or cog.compression != rasterio.enums.Compression.zstd
+            ):
+                raise ValueError(f"Ongeldige herkomstmetadata: {cog.name}")
             block_height, block_width = cog.block_shapes[0]
             block_count = ceil(cog.height / block_height) * ceil(
                 cog.width / block_width
@@ -491,7 +491,9 @@ def _verify_products(run_path: Path, names: list[str], area_geometry) -> np.ndar
                 unit="blok",
             ):
                 values = cog.read(1, window=window)
-                if name == "ahn_versie":
+                if name == "dem_bron":
+                    if not np.isin(values, valid_codes).all():
+                        raise ValueError(f"Ongeldige herkomstcodes: {cog.name}")
                     extent = box(*window_bounds(window, cog.transform))
                     if boundary.intersects(extent):
                         inside = values.ravel()
@@ -503,7 +505,7 @@ def _verify_products(run_path: Path, names: list[str], area_geometry) -> np.ndar
                                 invert=True,
                             )
                             inside = values[mask]
-                        counts += np.bincount(inside.astype("uint8"), minlength=7)
+                        counts += np.bincount(inside, minlength=len(counts))
                 if not np.array_equal(
                     vrt.read(1, window=window), values, equal_nan=True
                 ):
@@ -517,7 +519,7 @@ def _write_ahn_summary(
     version: AHNVersion | None,
     tile_folders: dict[str, str],
 ) -> None:
-    """Save cell counts per AHN generation and the tile folders that were used.
+    """Save cell counts by final provenance and the configured AHN tile folders.
 
     The datastore file is recorded only when one was selected explicitly.
     """
@@ -529,24 +531,25 @@ def _write_ahn_summary(
             "cellen": int(counts[v]),
             "percentage": round(100 * int(counts[v]) / total, 3) if total else 0,
         }
-        for v in (6, 5, 4, 0)
+        for v in (6, 5, 4, herkomst.INTERPOLATED, herkomst.BUILDING, 0)
     }
     run.metadata["ahn_herkomst"] = {
         "datastore": profile,
         "tegelmappen": tile_folders,
         "keuze": choice,
+        "raster": "dem_bron.tif",
         "cellen_binnen_gebied": total,
         "verdeling": shares,
     }
     run._save()
     headline = f"{Path(profile).name if profile else 'Standaardopslag'} · {choice}"
     summary = " · ".join(
-        f"{'Geen bronhoogte' if v == '0' else 'AHN' + v} {stats['percentage']:g}%"
+        f"{herkomst.LABELS[int(v)]} {stats['percentage']:g}%"
         for v, stats in shares.items()
     )
     get_logger(__name__).info("%s | %s", headline, summary)
     (run.path / "ahn_overzicht.html").write_text(
         '<!doctype html><meta charset="utf-8"><title>AHN-herkomst</title><style>body{font:18px system-ui;margin:3rem;color:#153446}</style>'
-        + f'<p title="{html.escape(profile or "", quote=True)}"><b>{html.escape(headline)}</b></p><p>{html.escape(summary)} · <a href="ahn_versie.tif">Open versiekaart</a></p>',
+        + f'<p title="{html.escape(profile or "", quote=True)}"><b>{html.escape(headline)}</b></p><p>{html.escape(summary)} · <a href="dem_bron.tif">Open herkomstkaart</a></p>',
         encoding="utf-8",
     )

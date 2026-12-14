@@ -4,7 +4,7 @@ editorial_status: ai
 
 # DEM produceren
 
-Installeer voor zelfstandig gebruik `waterlagen` en `wswo-lagen` in een GIS-omgeving. Afwateringseenheden en PCRaster zijn niet nodig. Start bijvoorbeeld:
+Installeer voor zelfstandig gebruik `waterlagen` en `wswo-lagen` in een GIS-omgeving met GDAL 3.12 of hoger. Afwateringseenheden en PCRaster zijn niet nodig. Start bijvoorbeeld:
 
 ```bash
 dem --datastore team.datastore --area alkmaar_centrum --run-id proef
@@ -41,11 +41,20 @@ Open `dem_float.tif` voor hoogtes direct in meters. `dem.tif` bevat dezelfde hoo
 
 ## Controleren en hervatten
 
-- Klik na een AHN-run in de **Laagopties** van DEM op **AHN-resultaat bekijken** of open `ahn_overzicht.html` in de runmap. Het overzicht toont voor het gekozen gebied het percentage cellen per AHN-versie en zonder bronhoogte. Open `ahn_versie.tif` voor de [bronversie per cel](../bewerkte-lagen/dem.md#bronnen).
-- Bekijk `dem_bron.tif` om te zien of een hoogte uit het terreinmodel, interpolatie of een gebouwschatting komt.
+- Open `dem_bron.tif` voor de herkomst van de uiteindelijke hoogte per cel. Kopieer `dem_bron.tif.aux.xml` mee voor GIS-software die de ingebouwde rasterattribuuttabel niet leest. Bij een mislukte vloerpeilschatting blijft de code van het gebruikte terrein staan.
+- Klik na een AHN-run in de **Laagopties** van DEM op **AHN-resultaat bekijken** of open `ahn_overzicht.html` in de runmap. Het overzicht toont de verdeling van herkomstcodes binnen het gekozen gebied. De gebruikte AHN-bladen staan in `run.json` onder `source_provenance`.
 - Bekijk `nodata.gpkg` voor ontbrekende terrein- en gebouwhoogtes. In `dem_coverage.json` staat hoeveel cellen in het **eindraster** leeg zijn. Een afgeronde productie kan gaten bevatten.
 - Hervat met dezelfde runnaam, invoer en rekeninstellingen. De productie gebruikt de eerder vastgelegde AHN-bladen. Het aantal workers mag wijzigen. Gebruik een nieuwe runnaam bij ontbrekende of gewijzigde bronbestanden of bij een andere AHN-selectiemethode.
 - Bij hervatten of overschrijven blijft de eerder gekoppelde landgebruikrun in gebruik. Kies een nieuwe DEM-runnaam om van landgebruikrun te wisselen.
+
+| Code | Herkomst |
+| --- | --- |
+| 0 | NoData |
+| 4, 5, 6 | Rechtstreeks uit AHN4, AHN5 of AHN6 DTM |
+| 20 | Interpolatie |
+| 30 | Geschat vloerpeil |
+| 40 | Gereserveerd voor bathymetrie |
+| 50 | Extern DTM |
 
 <span id="tijdelijk-vergrendelde-uitvoerbestanden"></span>
 

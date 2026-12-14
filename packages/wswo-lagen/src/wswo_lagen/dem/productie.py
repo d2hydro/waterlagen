@@ -46,10 +46,10 @@ from wswo_lagen.functioneel_landgebruik.paths import source_path
 from waterlagen.logger import get_logger, tile_logging
 from waterlagen.raster.overviews import build_raster_overviews
 from waterlagen.raster.tiles import _tile_id
-from waterlagen.raster.vrt import create_cog_file, create_vrt_file
+from waterlagen.raster.vrt import create_cog_file
 from waterlagen.settings import settings
 
-from . import exports
+from . import exports, herkomst
 from .config import DemConfig
 from .exports import _create_dem_vrt, _validate_dem_metadata, create_float_dem
 from .gebouwen import aligned_window, calculate_building_elevations
@@ -271,6 +271,9 @@ def _write_tile(
             dst.write(values, 1)
             if not provenance:
                 dst.scales, dst.offsets = source.scales, source.offsets
+            else:
+                dst.write_colormap(1, herkomst.COLORMAP)
+                dst.update_tags(provenance_version=herkomst.VERSION)
             dst.update_tags(dem_version=VERSION, output_pair=pair)
             build_raster_overviews(
                 dst,
@@ -312,7 +315,6 @@ class DemTilePaths:
     buildings: Path
     provenance: Path
     diagnostics: Path
-    ahn_provenance: Path
 
     @property
     def files(self) -> tuple[Path, ...]:
@@ -320,7 +322,7 @@ class DemTilePaths:
 
     @property
     def rasters(self) -> tuple[Path, ...]:
-        return self.terrain, self.buildings, self.provenance, self.ahn_provenance
+        return self.terrain, self.buildings, self.provenance
 
 
 def _tile_paths(output: Path, tile: Path) -> DemTilePaths:
@@ -333,33 +335,83 @@ def _tile_paths(output: Path, tile: Path) -> DemTilePaths:
     return DemTilePaths(
         folder / "ahn_aangevuld.tif",
         folder / "gebouwhoogten.tif",
-        folder / "dem_bron.tif",
+        folder / "dem_herkomst.tif",
         folder / "nodata.gpkg",
-        folder / "ahn_bron.tif",
     )
 
 
 def _reuse_tile(
-    paths: DemTilePaths,
-    marker: Path,
+    rasters: tuple[Path, ...],
+    provenance: Path,
+    metadata: dict,
     reference: rasterio.io.DatasetReader,
+    *,
+    provenance_version: str | None,
 ) -> bool:
-    if not marker.is_file() or not all(path.is_file() for path in paths.rasters):
+    pair = metadata.get("output_pair")
+    if (
+        metadata.get("version") != VERSION
+        or not isinstance(pair, str)
+        or not all(p.is_file() for p in rasters)
+    ):
         return False
-    metadata = json.loads(marker.read_text(encoding="utf-8"))
-    for path in paths.rasters:
+    for path in rasters:
         try:
             with rasterio.open(path) as src:
-                if src.tags().get("output_pair") != metadata["output_pair"] or (
+                tags = src.tags()
+                if tags.get("output_pair") != pair or (
                     src.shape,
                     src.transform,
                     src.crs,
                 ) != (reference.shape, reference.transform, reference.crs):
                     return False
+                if path == provenance and (
+                    tags.get("provenance_version") != provenance_version
+                    or src.dtypes != ("uint8",)
+                    or src.nodata != 0
+                ):
+                    return False
                 for _, window in src.block_windows(1):
                     src.read(1, window=window)
         except rasterio.errors.RasterioError:
             return False
+    return True
+
+
+def _upgrade_tile_provenance(
+    paths: DemTilePaths,
+    metadata: dict,
+    ahn: rasterio.io.DatasetReader,
+    reference: rasterio.io.DatasetReader,
+    config: DemConfig,
+) -> bool:
+    """Recode a valid legacy tile pair without redoing the height calculation."""
+    legacy = paths.provenance.with_name("dem_bron.tif")
+    if not _reuse_tile(
+        (paths.terrain, paths.buildings, legacy),
+        legacy,
+        metadata,
+        reference,
+        provenance_version=None,
+    ):
+        return False
+    with rasterio.open(legacy) as dataset:
+        old = dataset.read(1)
+    if (old > 3).any():
+        return False
+    provenance = herkomst.original_codes(ahn, reference, old == 1)
+    provenance[old == 2] = herkomst.BUILDING
+    provenance[old == 3] = herkomst.INTERPOLATED
+    _write_tile(
+        paths.provenance,
+        provenance,
+        ahn,
+        reference.transform,
+        config,
+        metadata["output_pair"],
+        provenance=True,
+    )
+    logger.info("Broncodes van bestaande DEM-tegel bijgewerkt: %s", legacy.parent.name)
     return True
 
 
@@ -470,10 +522,18 @@ def _build_tile(
     marker.parent.mkdir(parents=True, exist_ok=True)
     with rasterio.open(tile) as reference:
         _validate_grid(ahn, reference)
-        if not overwrite and _reuse_tile(paths, marker, reference):
-            logger.info("Reusing DEM tile %s", paths.terrain.parent.name)
-            _refresh_tile_diagnostics(tile, paths, heights, config)
-            return paths
+        if not overwrite and marker.is_file():
+            metadata = json.loads(marker.read_text(encoding="utf-8"))
+            if _reuse_tile(
+                paths.rasters,
+                paths.provenance,
+                metadata,
+                reference,
+                provenance_version=herkomst.VERSION,
+            ) or _upgrade_tile_provenance(paths, metadata, ahn, reference, config):
+                logger.info("Reusing DEM tile %s", paths.terrain.parent.name)
+                _refresh_tile_diagnostics(tile, paths, heights, config)
+                return paths
         marker.unlink(missing_ok=True)
         core = aligned_window(tuple(reference.bounds), ahn.transform)
         margin = ceil(config.interpolation_max_distance_m / ahn.res[0]) + 1
@@ -501,10 +561,8 @@ def _build_tile(
         original = valid[crop]
         terrain[~original & ~filled] = _nodata(ahn)
         del raw, result, valid
-        provenance = np.zeros(terrain.shape, dtype="uint8")
-        provenance[original] = 1
-        provenance[filled] = 3
-        ahn_provenance = provenance.copy()
+        provenance = herkomst.original_codes(ahn, reference, original)
+        provenance[filled] = herkomst.INTERPOLATED
         ids_path, _ = building_paths(tile)
         with rasterio.open(ids_path) as ids_src:
             ids = ids_src.read(1)
@@ -522,7 +580,9 @@ def _build_tile(
                 resolved[index] = True
         building_values[building] = stored[inverse]
         # Failed building estimates leave the underlying terrain intact.
-        provenance[building] = np.where(resolved[inverse], 2, provenance[building])
+        provenance[building] = np.where(
+            resolved[inverse], herkomst.BUILDING, provenance[building]
+        )
         missing_ahn = provenance == 0
         pair = uuid4().hex
         _write_tile(paths.terrain, terrain, ahn, reference.transform, config, pair)
@@ -532,15 +592,6 @@ def _build_tile(
         _write_tile(
             paths.provenance,
             provenance,
-            ahn,
-            reference.transform,
-            config,
-            pair,
-            provenance=True,
-        )
-        _write_tile(
-            paths.ahn_provenance,
-            ahn_provenance,
             ahn,
             reference.transform,
             config,
@@ -558,9 +609,9 @@ def _build_tile(
         logger.info(
             "DEM tile %s: %s original, %s interpolated, %s building, %s unresolved",
             paths.terrain.parent.name,
-            int((provenance == 1).sum()),
-            int((provenance == 3).sum()),
-            int((provenance == 2).sum()),
+            int(original.sum()) - int((original[building] & resolved[inverse]).sum()),
+            int((provenance == herkomst.INTERPOLATED).sum()),
+            int((provenance == herkomst.BUILDING).sum()),
             int((provenance == 0).sum()),
         )
         _refresh_tile_diagnostics(tile, paths, heights, config)
@@ -941,8 +992,8 @@ def bouw_dem_tiles(
     Returns
     -------
     pathlib.Path
-        ``dem.tif`` COG, accompanied by dem.vrt, dem_bron.vrt/tif, ahn_bron.vrt/tif, nodata.gpkg,
-        persistent gebouwhoogten.gpkg and core-only intermediate rasters.
+        ``dem.tif`` COG, accompanied by dem.vrt, dem_bron.vrt/tif with RAT
+        sidecar, nodata.gpkg, persistent gebouwhoogten.gpkg and core-only rasters.
         ``dem_float.tif`` contains decoded Float32 heights in metres.
         Published DEMs declare unit ``m`` and NAP as the vertical CRS
         (EPSG:7415 for the default RD grid). Stored dtype, scale, offset and
@@ -1092,8 +1143,7 @@ def bouw_dem_tiles(
                 "dem.tif",
                 "dem_bron.vrt",
                 "dem_bron.tif",
-                "ahn_bron.vrt",
-                "ahn_bron.tif",
+                "dem_bron.tif.aux.xml",
                 "nodata.gpkg",
             )
         ]
@@ -1111,6 +1161,7 @@ def bouw_dem_tiles(
             },
         ):
             verify_snapshot(ahn_vrt_path)
+            herkomst.archive_legacy_products(target_dir)
             return target_dir / "dem.tif"
         completion.unlink(missing_ok=True)
         base_completion.unlink(missing_ok=True)
@@ -1119,19 +1170,11 @@ def bouw_dem_tiles(
     counts = _check_coverage(paths, landuse_tiles, landgebied_path)
     _save_json(target_dir / "dem_coverage.json", asdict(counts))
     logger.info("DEM: VRT's en COG-eindbestanden samenstellen")
-    ahn_source_vrt = create_vrt_file(
-        target_dir / "ahn_bron.vrt", files=[p.ahn_provenance for p in paths]
-    )
-    create_cog_file(ahn_source_vrt, target_dir / "ahn_bron.tif", overwrite=True)
     dem_vrt = _create_dem_vrt(
         target_dir / "dem.vrt",
         files=[p.terrain for p in paths] + [p.buildings for p in paths],
     )
-    source_vrt = create_vrt_file(
-        target_dir / "dem_bron.vrt", files=[p.provenance for p in paths]
-    )
-    # Repair changed/incomplete products; matching complete products returned above.
-    create_cog_file(source_vrt, target_dir / "dem_bron.tif", overwrite=True)
+    herkomst.publish_provenance(target_dir, [p.provenance for p in paths])
     dem_cog = create_cog_file(
         dem_vrt, target_dir / "dem.tif", overwrite=True, overview_resampling="average"
     )
@@ -1159,5 +1202,6 @@ def bouw_dem_tiles(
             "products": [_file_identity(path) for path in products],
         },
     )
+    herkomst.archive_legacy_products(target_dir)
     logger.info("DEM production complete: %s", dem_cog)
     return dem_cog

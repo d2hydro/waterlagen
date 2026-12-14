@@ -759,6 +759,27 @@ def _migrate_local_ahn(
     )
 
 
+def rasterize_ahn_generations(
+    index: Path, reference: rasterio.io.DatasetReader
+) -> np.ndarray:
+    """Rasterize selected AHN generations on a core grid in GTI priority order.
+
+    The caller masks out cells without an original terrain height.
+    """
+    sheets = read_file(index, layer=LAYER, bbox=tuple(reference.bounds))
+    values = np.zeros(reference.shape, dtype=np.uint8)
+    if not sheets.empty:
+        ordered = sheets.sort_values("priority")
+        if not ordered["generation"].isin(LATEST_AHN).all():
+            raise ValueError(f"Ongeldige AHN-generatie in bronindex: {index}")
+        rasterize(
+            zip(ordered.geometry, ordered["generation"], strict=True),
+            out=values,
+            transform=reference.transform,
+        )
+    return values
+
+
 def _export_gti_versions(index: Path, tiles: list[Path], folder: Path) -> list[Path]:
     """Rasterize selected sheet generations and clear cells without source height."""
     clipped = []
@@ -770,19 +791,9 @@ def _export_gti_versions(index: Path, tiles: list[Path], folder: Path) -> list[P
                     .round_offsets()
                     .round_lengths()
                 )
-                sheets = read_file(index, layer=LAYER, bbox=tuple(reference.bounds))
-                values = np.zeros(reference.shape, dtype=np.uint8)
-                if not sheets.empty:
-                    ordered = sheets.sort_values("priority")
-                    rasterize(
-                        zip(ordered.geometry, ordered["generation"], strict=True),
-                        out=values,
-                        transform=reference.transform,
-                    )
-                    heights = terrain.read(
-                        1, window=window, boundless=True, masked=True
-                    )
-                    values[np.ma.getmaskarray(heights)] = 0
+                values = rasterize_ahn_generations(index, reference)
+                heights = terrain.read(1, window=window, boundless=True, masked=True)
+                values[np.ma.getmaskarray(heights)] = 0
                 profile = dict(
                     driver="GTiff",
                     count=1,

@@ -12,6 +12,7 @@ from afwateringseenheden.brand_sources import _save_manifest
 from productiereferenties import (
     DRAINAGE_AREA,
     DRAINAGE_COVERAGE,
+    assert_dem_run_rasters,
     assert_drainage_run,
     assert_layer,
     assert_raster,
@@ -110,9 +111,7 @@ def test_landgebruik_en_hydrodem(reference_dirs, tmp_path, monkeypatch):
         liwo,
         ["klasse"],
     )
-    for filename in ("ahn_bron.tif", "dem_bron.tif", "dem.tif", "dem_float.tif"):
-        assert_raster(dem_run / filename, expected / "dem" / filename)
-        assert_raster(dem_run / filename, wider_dem / filename, WSWO_INTERIOR)
+    assert_dem_run_rasters(dem_run, expected / "dem", wider_dem, WSWO_INTERIOR)
     heights = dem_run / "gebouwhoogten.gpkg"
     assert_layer(heights, expected / "dem" / heights.name, "gebouwen", ["gebouw_id"])
 

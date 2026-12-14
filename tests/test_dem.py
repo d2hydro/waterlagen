@@ -8,6 +8,7 @@ import pytest
 import rasterio
 from rasterio.transform import from_origin
 from shapely.geometry import box
+from osgeo import gdal
 
 from waterlagen import _geopandas as wgpd
 from waterlagen.ahn import interpolate
@@ -35,7 +36,7 @@ def default_dem_workers(monkeypatch):
     monkeypatch.setattr(settings, "dem_building_workers", 1)
 
 
-def write_ahn(path, data, *, scale=1.0, offset=0.0):
+def write_ahn(path, data, *, scale=1.0, offset=0.0, x=0):
     with rasterio.open(
         path,
         "w",
@@ -46,7 +47,7 @@ def write_ahn(path, data, *, scale=1.0, offset=0.0):
         dtype=data.dtype,
         nodata=-9999,
         crs=28992,
-        transform=from_origin(0, data.shape[0], 1, 1),
+        transform=from_origin(x, data.shape[0], 1, 1),
     ) as dst:
         dst.write(data, 1)
         dst.scales, dst.offsets = (scale,), (offset,)
@@ -155,16 +156,13 @@ def test_dem_pipeline_provenance_precedence_cogs_and_resume(
     )
     assert calls == ["inverse_distance"] * 4
     dem, provenance = read(result), read(result.parent / "dem_bron.tif")
-    assert set(np.unique(provenance)) == {1, 2, 3}
+    assert set(np.unique(provenance)) == {20, 30, 50}
     assert np.all(dem != -9999)
-    ahn_provenance = read(result.parent / "ahn_bron.tif")
-    assert np.all(ahn_provenance[data != -9999] == 1)
-    assert np.all(ahn_provenance[data == -9999] == 3)
-    np.testing.assert_array_equal(dem[provenance == 1], data[provenance == 1])
-    assert np.all(dem[provenance == 2] == 205)
+    np.testing.assert_array_equal(dem[provenance == 50], data[provenance == 50])
+    assert np.all(dem[provenance == 30] == 205)
     assert np.all(dem[provenance == 0] == -9999)
-    assert np.all(provenance[4, 31:34] == 3)
-    for name in ("dem", "dem_bron", "ahn_bron"):
+    assert np.all(provenance[4, 31:34] == 20)
+    for name in ("dem", "dem_bron"):
         np.testing.assert_array_equal(
             read(result.parent / f"{name}.vrt"), read(result.parent / f"{name}.tif")
         )
@@ -180,11 +178,18 @@ def test_dem_pipeline_provenance_precedence_cogs_and_resume(
     assert unresolved.geometry.notna().all()
     # Failed buildings retain terrain provenance and are still diagnosed per tile.
     for tile in landuse_inputs:
-        ids = read(building_paths(tile)[0])
+        with rasterio.open(building_paths(tile)[0]) as source:
+            ids = source.read(1)
+            bounds = source.bounds
+        terrain = data[
+            64 - int(bounds.top) : 64 - int(bounds.bottom),
+            int(bounds.left) : int(bounds.right),
+        ]
         products = _tile_paths(result.parent, tile)
         failed = np.isin(ids, [2, 3])
         np.testing.assert_array_equal(
-            read(products.provenance)[failed], read(products.ahn_provenance)[failed]
+            read(products.provenance)[failed],
+            np.where(terrain[failed] == -9999, 20, 50),
         )
         local = wgpd.read_file(products.diagnostics, layer="nodata")
         assert set(local.loc[local.bron == "Gebouw", "gebouw_id"]) == set(
@@ -226,6 +231,132 @@ def test_dem_pipeline_provenance_precedence_cogs_and_resume(
         bouw_dem_tiles(
             result.parent, ahn_vrt_path=ahn, landuse_tiles=landuse_inputs, config=config
         )
+
+
+def test_dem_gti_provenance_and_legacy_export_upgrade(
+    tmp_path, landuse_inputs, monkeypatch
+):
+    from wswo_lagen.dem import herkomst
+
+    data = np.full((64, 64), 100, dtype="int16")
+    data[:, 28:48] = 200
+    data[:, 48:] = 300
+    data[45:, :23] = -9999
+    data[53:56, 9:15] = 100
+    data[4, 31:34] = -9999
+    sheets = [
+        write_ahn(tmp_path / "M_01AA1.tif", data[:, :28], scale=0.01),
+        write_ahn(tmp_path / "AHN5_M_28_64.tif", data[:, 28:48], scale=0.01, x=28),
+        write_ahn(tmp_path / "AHN6_2026_M_48_64.tif", data[:, 48:], scale=0.01, x=48),
+    ]
+    vrt = create_vrt_file(tmp_path / "terrain.vrt", files=sheets)
+    index = migrate_vrt(
+        vrt,
+        tmp_path / "ahn.gti.gpkg",
+        selection=None,
+        generation=4,
+        version_lut=ahn._version_lut,
+    )
+    config = DemConfig(interpolation_max_distance_m=3)
+    target = tmp_path / "gti"
+    args = dict(ahn_vrt_path=index, landuse_tiles=landuse_inputs, config=config)
+    output = bouw_dem_tiles(target, **args)
+    height, provenance = read(output), read(target / "dem_bron.tif")
+    assert provenance[2, [27, 28, 47, 48]].tolist() == [4, 5, 5, 6]
+    assert height[2, [27, 28, 47, 48]].tolist() == [100, 200, 200, 300]
+    assert provenance[4, 32] == 20 and height[4, 32] == 200
+    assert provenance[32, 32] == 30 and height[32, 32] == 205
+    assert provenance[54, 10] == 4 and height[54, 10] == 100
+    assert provenance[63, 2] == 0 and height[63, 2] == -9999
+    assert not list(target.glob("ahn_bron.*"))
+    assert not list(target.glob("ahn_versie.*"))
+    with rasterio.open(target / "dem_bron.tif") as raster:
+        assert raster.dtypes == ("uint8",)
+        assert raster.compression == rasterio.enums.Compression.zstd
+        assert raster.nodata == 0
+        assert raster.tags(ns="IMAGE_STRUCTURE")["LAYOUT"] == "COG"
+        assert raster.colormap(1)[0] == (0, 0, 0, 0)
+        assert len({raster.colormap(1)[v] for v in (4, 5, 6, 20, 30, 40, 50)}) == 7
+        np.testing.assert_array_equal(raster.read_masks(1) == 0, height == -9999)
+    with gdal.config_option("GDAL_PAM_ENABLED", "NO"):
+        dataset = gdal.Open(str(target / "dem_bron.tif"))
+        embedded = dataset.GetRasterBand(1).GetDefaultRAT().Clone()
+        dataset = None
+    assert embedded.GetTableType() == gdal.GRTT_THEMATIC
+    assert [embedded.GetValueAsInt(i, 0) for i in range(8)] == [
+        0,
+        4,
+        5,
+        6,
+        20,
+        30,
+        40,
+        50,
+    ]
+    sidecar_only = tmp_path / "pam.tif"
+    dataset = gdal.GetDriverByName("GTiff").Create(str(sidecar_only), 1, 1, 1)
+    dataset = None
+    copy2(target / "dem_bron.tif.aux.xml", tmp_path / "pam.tif.aux.xml")
+    from waterlagen.raster.vrt import validate_raster_attribute_table
+
+    validate_raster_attribute_table(sidecar_only, embedded)
+    np.testing.assert_array_equal(read(target / "dem_bron.vrt"), provenance)
+
+    # Restore pre-upgrade provenance on otherwise valid tile and height checkpoints.
+    legacy_tiles = []
+    height_files = [target / "gebouwhoogten.gpkg"]
+    for tile in landuse_inputs:
+        products = _tile_paths(target, tile)
+        legacy = products.provenance.with_name("dem_bron.tif")
+        height_files += [products.terrain, products.buildings, products.diagnostics]
+        with rasterio.open(products.provenance) as current:
+            profile = current.profile
+            tags = current.tags()
+            old_codes = current.read(1)
+        old_codes[np.isin(old_codes, (4, 5, 6))] = 1
+        old_codes[old_codes == 30] = 2
+        old_codes[old_codes == 20] = 3
+        del tags["provenance_version"]
+        with rasterio.open(legacy, "w", **profile) as raster:
+            raster.write(old_codes, 1)
+            raster.update_tags(**tags)
+        products.provenance.unlink()
+        legacy_tiles.append(legacy)
+    old_vrt = create_vrt_file(target / "dem_bron.vrt", files=legacy_tiles)
+    (target / "dem_bron.tif.aux.xml").unlink()
+    create_cog_file(old_vrt, target / "dem_bron.tif", overwrite=True)
+    old_provenance = read(old_vrt)
+    obsolete = create_vrt_file(target / "ahn_bron.vrt", files=legacy_tiles)
+    create_cog_file(obsolete, target / "ahn_bron.tif")
+    ahn.export_ahn_versions(index, landuse_inputs, target)
+    old_versions = read(target / "ahn_versie.vrt")
+    identities = [path.stat().st_mtime_ns for path in height_files]
+
+    def forbid_compute(*args, **kwargs):
+        pytest.fail("Geldige hoogteberekeningen moeten herbruikbaar blijven")
+
+    def fail_sidecar(*args, **kwargs):
+        raise RuntimeError("onderbroken herkomstexport")
+
+    monkeypatch.setattr(interpolate, "interpolate_masked", forbid_compute)
+    monkeypatch.setattr(dem, "calculate_building_elevations", forbid_compute)
+    with monkeypatch.context() as patch:
+        patch.setattr(herkomst, "write_rat_sidecar", fail_sidecar)
+        with pytest.raises(RuntimeError, match="onderbroken herkomstexport"):
+            bouw_dem_tiles(target, **args)
+    np.testing.assert_array_equal(read(target / "dem_bron.vrt"), old_provenance)
+    np.testing.assert_array_equal(read(target / "dem_bron.tif"), old_provenance)
+    assert obsolete.exists()
+
+    assert bouw_dem_tiles(target, **args) == output
+    assert [path.stat().st_mtime_ns for path in height_files] == identities
+    np.testing.assert_array_equal(read(output), height)
+    np.testing.assert_array_equal(read(target / "dem_bron.tif"), provenance)
+    assert not list(target.glob("ahn_bron.*"))
+    assert not list(target.glob("ahn_versie.*"))
+    archive = target / "input" / "legacy-dem-products"
+    np.testing.assert_array_equal(read(archive / "ahn_bron.vrt"), old_provenance)
+    np.testing.assert_array_equal(read(archive / "ahn_versie.vrt"), old_versions)
 
 
 @pytest.mark.parametrize("offset_m", [0.05, 0.0, 0.2, -0.1])
@@ -318,9 +449,9 @@ def test_dem_donor_only_in_neighbouring_tile(tmp_path, landuse_inputs):
     # Upper left core has no donor itself; the right neighbour supplies its edge.
     tile_paths = _tile_paths(output, landuse_inputs[2])
     values = read(tile_paths.terrain)
-    provenance = read(tile_paths.ahn_provenance)
+    provenance = read(tile_paths.provenance)
     assert values[5, 31] == 10
-    assert provenance[5, 31] == 3
+    assert provenance[5, 31] == 20
     assert provenance[5, 29] == 0  # Three metres exceeds the hard two-metre limit.
     whole = interpolate.interpolate_masked(
         data,
@@ -489,7 +620,7 @@ def test_parallel_tiles_match_sequential_and_resume_with_different_workers(
         workers=2,
         building_workers=2,
     )
-    for name in ("dem.tif", "dem_bron.tif", "ahn_bron.tif"):
+    for name in ("dem.tif", "dem_bron.tif"):
         np.testing.assert_array_equal(
             read(serial.parent / name), read(parallel.parent / name)
         )
@@ -792,7 +923,7 @@ def test_dem_rejects_changed_original_ahn_with_existing_mosaics(
     )
     result = workflow.main(**options)
     input_gti = result.parent / "input" / "ahn.gti.gpkg"
-    version_vrt = result.parent / "ahn_versie.vrt"
+    version_vrt = result.parent / "dem_bron.vrt"
     assert input_gti.is_file() and version_vrt.is_file()
     if legacy:
         # Reproduce the input artifacts and checkpoint of the previous release.
@@ -984,7 +1115,7 @@ def test_runmaker_relocated_datastore_preserves_dem(
     assert not (chosen_output / ".waterlagen-cache").exists()
 
     run = Path("dem/nederland/proef")
-    for name in ("dem", "dem_float", "dem_bron", "ahn_bron", "ahn_versie"):
+    for name in ("dem", "dem_float", "dem_bron"):
         with (
             rasterio.open(standard_output / run / f"{name}.tif") as before,
             rasterio.open(chosen_output / run / f"{name}.tif") as after,
@@ -999,7 +1130,7 @@ def test_runmaker_relocated_datastore_preserves_dem(
             np.testing.assert_array_equal(before.read_masks(), after.read_masks())
     heights = read(chosen_output / run / "dem_float.tif")
     np.testing.assert_array_equal(heights[0, [0, 60, 100]], [6.0, 6.0, 6.0])
-    versions = read(chosen_output / run / "ahn_versie.tif")
+    versions = read(chosen_output / run / "dem_bron.tif")
     np.testing.assert_array_equal(versions[0, [0, 60, 100]], [6, 6, 6])
     metadata = json.loads((chosen_output / run / "run.json").read_text("utf-8"))
     assert metadata["ahn_herkomst"]["datastore"] == str(profile)
@@ -1040,7 +1171,7 @@ def test_coverage_counts_water_outside_and_unknown_landuse(tmp_path):
     gpd.GeoDataFrame(geometry=[box(0, 0, 1.6, 4)], crs=28992).to_file(
         boundary, layer="landgebied"
     )
-    paths = DemTilePaths(terrain, buildings, terrain, terrain, terrain)
+    paths = DemTilePaths(terrain, buildings, terrain, terrain)
     counts = _check_coverage([paths], [landuse], boundary)
     assert counts.outside_landgebied == 8
     assert counts.open_water == 2
@@ -1486,12 +1617,15 @@ def test_checked_fixed_script_can_be_resaved_after_a_new_buffer_gap(
     index = run / "input/ahn.gti.gpkg"
     with rasterio.open(index) as raster:
         assert raster.driver == "GTI"
+        row, column = raster.index(39.75, 63.75)
+        edge = rasterio.windows.Window(column, row, 2, 1)
+        assert raster.read_masks(1, window=edge, boundless=True).tolist() == [[255, 0]]
     assert set(gpd.read_file(index, layer="bladen").name) == {"M_01", "M_02"}
-    with rasterio.open(run / "ahn_versie.vrt") as raster:
+    with rasterio.open(run / "dem_bron.vrt") as raster:
         last_row, last_column = raster.index(39.75, 63.75)
         assert raster.read(1)[last_row, last_column : last_column + 2].tolist() == [
             4,
-            0,
+            20,
         ]
     assert "M_05" in (run / "productie.log").read_text("utf-8")
     with pytest.raises(ValueError, match="oorspronkelijke dekkingsrapport"):
