@@ -5,6 +5,8 @@ import sys
 import tempfile
 import zipfile
 from dataclasses import dataclass
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -47,6 +49,32 @@ class FileDownload:
     total_size_known: bool
     total_bytes: int | None = None
     content_type: str | None = None
+
+
+def overload_retry_delay(error: Exception, *, fallback: float) -> float | None:
+    """Return a retry delay for temporary server or connection failures."""
+    if isinstance(
+        error, (requests.Timeout, requests.ConnectionError)
+    ) and not isinstance(error, requests.exceptions.SSLError):
+        return fallback
+    if not isinstance(error, requests.HTTPError) or error.response is None:
+        return None
+    if error.response.status_code not in {429, 500, 502, 503, 504}:
+        return None
+
+    retry_after = error.response.headers.get("Retry-After", "").strip()
+    if not retry_after:
+        return fallback
+    try:
+        if retry_after.isascii() and retry_after.isdecimal():
+            return max(fallback, float(int(retry_after)))
+        retry_at = parsedate_to_datetime(retry_after)
+        if retry_at.tzinfo is None:
+            retry_at = retry_at.replace(tzinfo=UTC)
+        delay = (retry_at - datetime.now(UTC)).total_seconds()
+        return max(fallback, delay)
+    except (ValueError, TypeError, OverflowError):
+        return fallback
 
 
 def _local_name(tag: str) -> str:

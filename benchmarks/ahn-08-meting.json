@@ -1,0 +1,432 @@
+{
+  "invoer": {
+    "ahn_sha256": "14b92684b63c1874f936c6f1b6404e4fbc48a086c56316091f12a84c8274d40f",
+    "stad": {
+      "kern": [
+        101000,
+        422000,
+        111000,
+        432000
+      ],
+      "buffer": [
+        100749.5,
+        421749.5,
+        111250.5,
+        432250.5
+      ],
+      "bladen": {
+        "5": 120,
+        "6": 24
+      },
+      "bag_sha256": "e8b47b0b50af676f70416c3561a600334b74c4df02c73519193a16fe2d664e4b",
+      "bag_rijen": 1927,
+      "bag_geometrie_bereik": [
+        104282.603,
+        424739.8,
+        105264.902,
+        425736.045
+      ],
+      "bag_binnen_kern": 1927,
+      "panden_in_raster": 1927,
+      "invoer_sha256": {
+        "functioneel_landgebruik.tif": "d30ec20c54e1ace45ca5091591da24fec4e3ff21e32bc9225b5db3efaee4bf3d",
+        "functioneel_landgebruik_bronnen.tif": "1c005da5cee6624cd9a097aa6f68552497e76ca9ce2b52ce1ae891799e64805d",
+        "gebouw_ids.tif": "ce75d357d210c52b6c8333a83d5b3b94f9a86e60c301e4f36f82ef38881eee82",
+        "gebouwen.gpkg": "704285b3075a356f82d84a967e62629f3680e7846edef06e60f4f0857d10224b"
+      }
+    },
+    "land": {
+      "kern": [
+        109000,
+        430000,
+        119000,
+        440000
+      ],
+      "buffer": [
+        108749.5,
+        429749.5,
+        119250.5,
+        440250.5
+      ],
+      "bladen": {
+        "6": 120,
+        "5": 24
+      },
+      "bag_sha256": "d152a59618cfc49b3c6f7aa2270261300f8f3c66ae3e334aee40b6abed7460e0",
+      "bag_rijen": 149,
+      "bag_geometrie_bereik": [
+        114772.877,
+        433781.936,
+        117209.135,
+        436240.459
+      ],
+      "bag_binnen_kern": 149,
+      "panden_in_raster": 149,
+      "invoer_sha256": {
+        "functioneel_landgebruik.tif": "6d363610535ba4412632453693a28a93869d64440e04dd022c15e04a272d3aa0",
+        "functioneel_landgebruik_bronnen.tif": "12ca2d09114d1a19e439d10f0caba0644f9abf2269ae3483e5179d1e76fb36ef",
+        "gebouw_ids.tif": "7bd7fdf0125709f036cf824fb83424508c7df5d509ac1135fd9f128201061dce",
+        "gebouwen.gpkg": "fb2415be85b4e135950e94833e78f3f0f62d030a43bdd75cdcc1d975252046cc"
+      }
+    }
+  },
+  "metingen": {
+    "stad": {
+      "voor": {
+        "status": "gereed",
+        "gebied": "stad",
+        "run": "voor",
+        "commit_bij_start": "9daecf80d5f93d802f5d27771900756cfb330011",
+        "platform": "Windows-11-10.0.26300-SP0",
+        "python": "3.13.8",
+        "gdal": "3.12.1",
+        "workers": 1,
+        "building_workers": 1,
+        "gdal_cache_bytes": 268435456,
+        "windows_bytes_rss_start": 148746240,
+        "windows_peak_working_set_bytes": 9513181184,
+        "totaal_seconden": 287.4165625000023,
+        "seconden_per_stap_exclusief": {
+          "bron verifiëren": 4.9451796999783255,
+          "AHN lezen": 43.0820607994101,
+          "panden en hoogteopslag": 7.697865500580519,
+          "interpolatie": 161.06797770000412,
+          "tegelrasters schrijven": 10.48303429997759,
+          "diagnostiek": 9.907826000009663,
+          "tegelbewerking": 7.9679573000757955,
+          "eindproducten schrijven": 41.938945999980206,
+          "overige workflow": 0.3252095000061672
+        },
+        "aanroepen_per_stap": {
+          "bron verifiëren": 6,
+          "AHN lezen": 1940,
+          "panden en hoogteopslag": 2,
+          "interpolatie": 1,
+          "tegelrasters schrijven": 3,
+          "diagnostiek": 3,
+          "tegelbewerking": 2,
+          "eindproducten schrijven": 4,
+          "overige workflow": 1
+        },
+        "aantal_ahn_lezingen": 1940
+      },
+      "na": {
+        "status": "gereed",
+        "gebied": "stad",
+        "run": "na",
+        "commit_bij_start": "1ed1dbdb5f631ec49b098b2143dc587263e5bb30",
+        "platform": "Windows-11-10.0.26300-SP0",
+        "python": "3.13.8",
+        "gdal": "3.12.1",
+        "workers": 1,
+        "building_workers": 1,
+        "gdal_cache_bytes": 268435456,
+        "windows_bytes_rss_start": 148885504,
+        "windows_peak_working_set_bytes": 9511526400,
+        "totaal_seconden": 273.7314446000091,
+        "seconden_per_stap_exclusief": {
+          "bron verifiëren": 4.328588399977889,
+          "panden en hoogteopslag": 6.399518600024749,
+          "AHN lezen": 3.801262699998915,
+          "interpolatie": 188.53033999999752,
+          "tegelrasters schrijven": 11.450207799993223,
+          "diagnostiek": 9.731797400017967,
+          "tegelbewerking": 5.793776400008937,
+          "eindproducten schrijven": 43.38582009996753,
+          "overige workflow": 0.3095570000295993
+        },
+        "aanroepen_per_stap": {
+          "bron verifiëren": 5,
+          "panden en hoogteopslag": 5,
+          "AHN lezen": 1,
+          "interpolatie": 1,
+          "tegelrasters schrijven": 3,
+          "diagnostiek": 3,
+          "tegelbewerking": 2,
+          "eindproducten schrijven": 4,
+          "overige workflow": 1
+        },
+        "aantal_ahn_lezingen": 1
+      },
+      "na-vast": {
+        "status": "gereed",
+        "gebied": "stad",
+        "run": "na-vast",
+        "commit_bij_start": "1ed1dbdb5f631ec49b098b2143dc587263e5bb30",
+        "productcode_sha256": {
+          "productie.py": "f0d167e223709f70828533a1b89122d1d9f0b5d719cf99b54dfa66b7b247759b",
+          "gebouwen.py": "b1bb28e75a0728b78fff563dfb292d7a64e39399c422f6f9d9c2f1aa9c8e87a9"
+        },
+        "platform": "Windows-11-10.0.26300-SP0",
+        "python": "3.13.8",
+        "gdal": "3.12.1",
+        "workers": 1,
+        "building_workers": 1,
+        "gdal_cache_bytes": 268435456,
+        "windows_bytes_rss_start": 149635072,
+        "windows_peak_working_set_bytes": 9510625280,
+        "totaal_seconden": 227.73690960000386,
+        "seconden_per_stap_exclusief": {
+          "bron verifiÃ«ren": 4.0037818000419065,
+          "panden en hoogteopslag": 7.035503000020981,
+          "AHN lezen": 3.801598099991679,
+          "interpolatie": 149.52139129998977,
+          "tegelrasters schrijven": 10.58392430000822,
+          "diagnostiek": 8.516822499979753,
+          "tegelbewerking": 5.155905299965525,
+          "eindproducten schrijven": 38.8109950000071,
+          "overige workflow": 0.3058856999850832
+        },
+        "aanroepen_per_stap": {
+          "bron verifiÃ«ren": 5,
+          "panden en hoogteopslag": 5,
+          "AHN lezen": 1,
+          "interpolatie": 1,
+          "tegelrasters schrijven": 3,
+          "diagnostiek": 3,
+          "tegelbewerking": 2,
+          "eindproducten schrijven": 4,
+          "overige workflow": 1
+        },
+        "aantal_ahn_lezingen": 1
+      }
+    },
+    "land": {
+      "voor": {
+        "status": "gereed",
+        "gebied": "land",
+        "run": "voor",
+        "commit_bij_start": "9daecf80d5f93d802f5d27771900756cfb330011",
+        "platform": "Windows-11-10.0.26300-SP0",
+        "python": "3.13.8",
+        "gdal": "3.12.1",
+        "workers": 1,
+        "building_workers": 1,
+        "gdal_cache_bytes": 268435456,
+        "windows_bytes_rss_start": 150323200,
+        "windows_peak_working_set_bytes": 9511895040,
+        "totaal_seconden": 169.24094469999545,
+        "seconden_per_stap_exclusief": {
+          "bron verifiëren": 5.6744108999555465,
+          "AHN lezen": 6.854191200109199,
+          "panden en hoogteopslag": 3.680742099881172,
+          "interpolatie": 79.1365233999968,
+          "tegelrasters schrijven": 10.912981900037266,
+          "diagnostiek": 10.949856000050204,
+          "tegelbewerking": 7.062026100000367,
+          "eindproducten schrijven": 44.625756900029955,
+          "overige workflow": 0.34400689994799905
+        },
+        "aanroepen_per_stap": {
+          "bron verifiëren": 6,
+          "AHN lezen": 151,
+          "panden en hoogteopslag": 2,
+          "interpolatie": 1,
+          "tegelrasters schrijven": 3,
+          "diagnostiek": 3,
+          "tegelbewerking": 2,
+          "eindproducten schrijven": 4,
+          "overige workflow": 1
+        },
+        "aantal_ahn_lezingen": 151
+      },
+      "na": {
+        "status": "gereed",
+        "gebied": "land",
+        "run": "na",
+        "commit_bij_start": "1ed1dbdb5f631ec49b098b2143dc587263e5bb30",
+        "platform": "Windows-11-10.0.26300-SP0",
+        "python": "3.13.8",
+        "gdal": "3.12.1",
+        "workers": 1,
+        "building_workers": 1,
+        "gdal_cache_bytes": 268435456,
+        "windows_bytes_rss_start": 148545536,
+        "windows_peak_working_set_bytes": 9505411072,
+        "totaal_seconden": 185.93324069998926,
+        "seconden_per_stap_exclusief": {
+          "bron verifiëren": 4.441705900011584,
+          "panden en hoogteopslag": 3.7903576999960933,
+          "AHN lezen": 3.6967438000137918,
+          "interpolatie": 102.14571909999358,
+          "tegelrasters schrijven": 11.265032499999506,
+          "diagnostiek": 11.801003699976718,
+          "tegelbewerking": 5.408781200036174,
+          "eindproducten schrijven": 43.07029479998164,
+          "overige workflow": 0.3131108999950811
+        },
+        "aanroepen_per_stap": {
+          "bron verifiëren": 5,
+          "panden en hoogteopslag": 5,
+          "AHN lezen": 1,
+          "interpolatie": 1,
+          "tegelrasters schrijven": 3,
+          "diagnostiek": 3,
+          "tegelbewerking": 2,
+          "eindproducten schrijven": 4,
+          "overige workflow": 1
+        },
+        "aantal_ahn_lezingen": 1
+      },
+      "na-vast": {
+        "status": "gereed",
+        "gebied": "land",
+        "run": "na-vast",
+        "commit_bij_start": "1ed1dbdb5f631ec49b098b2143dc587263e5bb30",
+        "productcode_sha256": {
+          "productie.py": "f0d167e223709f70828533a1b89122d1d9f0b5d719cf99b54dfa66b7b247759b",
+          "gebouwen.py": "b1bb28e75a0728b78fff563dfb292d7a64e39399c422f6f9d9c2f1aa9c8e87a9"
+        },
+        "platform": "Windows-11-10.0.26300-SP0",
+        "python": "3.13.8",
+        "gdal": "3.12.1",
+        "workers": 1,
+        "building_workers": 1,
+        "gdal_cache_bytes": 268435456,
+        "windows_bytes_rss_start": 149467136,
+        "windows_peak_working_set_bytes": 9507893248,
+        "totaal_seconden": 142.33294710001792,
+        "seconden_per_stap_exclusief": {
+          "bron verifiÃ«ren": 3.7275090000475757,
+          "panden en hoogteopslag": 3.0149318000185303,
+          "AHN lezen": 3.1925280999857932,
+          "interpolatie": 69.70734799999627,
+          "tegelrasters schrijven": 10.577485799993156,
+          "diagnostiek": 8.893947600008687,
+          "tegelbewerking": 4.758606899966253,
+          "eindproducten schrijven": 38.199597099999664,
+          "overige workflow": 0.25986289998400025
+        },
+        "aanroepen_per_stap": {
+          "bron verifiÃ«ren": 5,
+          "panden en hoogteopslag": 5,
+          "AHN lezen": 1,
+          "interpolatie": 1,
+          "tegelrasters schrijven": 3,
+          "diagnostiek": 3,
+          "tegelbewerking": 2,
+          "eindproducten schrijven": 4,
+          "overige workflow": 1
+        },
+        "aantal_ahn_lezingen": 1
+      }
+    }
+  },
+  "vergelijkingen": {
+    "stad": {
+      "gebied": "stad",
+      "runs": [
+        "voor",
+        "na-vast"
+      ],
+      "gebouwhoogten": {
+        "panden": 1927,
+        "onopgelost": 0
+      },
+      "nodata_gpkg_records": 3,
+      "dem.tif": {
+        "pixels_sha256": "9f8703bf93423437d5e8c2e72ec0b317605833fc854df40d323f76755ede73b8",
+        "masker_sha256": "8b0e96d8d2d821f18cf4c00c878c8bb2647d21a080758f7f7881b58c6d03e5b6",
+        "broncodes": {}
+      },
+      "dem_bron.tif": {
+        "pixels_sha256": "b6c9c502699c611ffca30ec0bb5442439565f0deb8af70c0634c9628ab9cebad",
+        "masker_sha256": "8b0e96d8d2d821f18cf4c00c878c8bb2647d21a080758f7f7881b58c6d03e5b6",
+        "broncodes": {
+          "6": 31605734,
+          "20": 114372448,
+          "5": 252980381,
+          "0": 224548,
+          "30": 816889
+        }
+      },
+      "dem_float.tif": {
+        "pixels_sha256": "0edf045baab1ff296c50cd44c1bcb0532f16cc8e0421ba4cfde7de961ce691c9",
+        "masker_sha256": "8b0e96d8d2d821f18cf4c00c878c8bb2647d21a080758f7f7881b58c6d03e5b6",
+        "broncodes": {}
+      },
+      "dem.vrt": {
+        "pixels_sha256": "9f8703bf93423437d5e8c2e72ec0b317605833fc854df40d323f76755ede73b8",
+        "masker_sha256": "8b0e96d8d2d821f18cf4c00c878c8bb2647d21a080758f7f7881b58c6d03e5b6",
+        "broncodes": {}
+      },
+      "dem_bron.vrt": {
+        "pixels_sha256": "b6c9c502699c611ffca30ec0bb5442439565f0deb8af70c0634c9628ab9cebad",
+        "masker_sha256": "8b0e96d8d2d821f18cf4c00c878c8bb2647d21a080758f7f7881b58c6d03e5b6",
+        "broncodes": {}
+      },
+      "tiles\\101000_422000_111000_432000\\ahn_aangevuld.tif": {
+        "pixels_sha256": "8e9773a4aaeb5ceef16a36ae93d8beff0ebd0aa29ff05fc8c1687a1d1e224f9c",
+        "masker_sha256": "8b0e96d8d2d821f18cf4c00c878c8bb2647d21a080758f7f7881b58c6d03e5b6",
+        "broncodes": {}
+      },
+      "tiles\\101000_422000_111000_432000\\dem_herkomst.tif": {
+        "pixels_sha256": "b6c9c502699c611ffca30ec0bb5442439565f0deb8af70c0634c9628ab9cebad",
+        "masker_sha256": "8b0e96d8d2d821f18cf4c00c878c8bb2647d21a080758f7f7881b58c6d03e5b6",
+        "broncodes": {}
+      },
+      "tiles\\101000_422000_111000_432000\\gebouwhoogten.tif": {
+        "pixels_sha256": "1a36cd2178e6e453479f808eb524464b50bf73c4fc99fb0fb3d346b3a7dcf94c",
+        "masker_sha256": "d286b339a60bfb6f2558b77ade7d18a49546bd981b1f3a986da56f33e849aef7",
+        "broncodes": {}
+      }
+    },
+    "land": {
+      "gebied": "land",
+      "runs": [
+        "voor",
+        "na-vast"
+      ],
+      "gebouwhoogten": {
+        "panden": 149,
+        "onopgelost": 0
+      },
+      "nodata_gpkg_records": 0,
+      "dem.tif": {
+        "pixels_sha256": "bf98573f47345676d72c3cc080ccc93b7c89653d6b4b7b3a7cdbf13fcab84984",
+        "masker_sha256": "88b865ad670a89db2692743f8f17eb9d7da32d326205fbd261ebc3cc10fb09a1",
+        "broncodes": {}
+      },
+      "dem_bron.tif": {
+        "pixels_sha256": "0fe7ca8d44ed1efe7343fed180348ac96e3b0e18031a4ba070f8eb7920c12e43",
+        "masker_sha256": "88b865ad670a89db2692743f8f17eb9d7da32d326205fbd261ebc3cc10fb09a1",
+        "broncodes": {
+          "6": 295110091,
+          "20": 67705440,
+          "30": 152288,
+          "5": 37032181
+        }
+      },
+      "dem_float.tif": {
+        "pixels_sha256": "09ec3c8691f0660c863faf7e3caf31df37021628bbfbdb0ca51181ed4c4835fc",
+        "masker_sha256": "88b865ad670a89db2692743f8f17eb9d7da32d326205fbd261ebc3cc10fb09a1",
+        "broncodes": {}
+      },
+      "dem.vrt": {
+        "pixels_sha256": "bf98573f47345676d72c3cc080ccc93b7c89653d6b4b7b3a7cdbf13fcab84984",
+        "masker_sha256": "88b865ad670a89db2692743f8f17eb9d7da32d326205fbd261ebc3cc10fb09a1",
+        "broncodes": {}
+      },
+      "dem_bron.vrt": {
+        "pixels_sha256": "0fe7ca8d44ed1efe7343fed180348ac96e3b0e18031a4ba070f8eb7920c12e43",
+        "masker_sha256": "88b865ad670a89db2692743f8f17eb9d7da32d326205fbd261ebc3cc10fb09a1",
+        "broncodes": {}
+      },
+      "tiles\\109000_430000_119000_440000\\ahn_aangevuld.tif": {
+        "pixels_sha256": "f5b0f30cd598af1e5c0d973e505a4f8ea81149651af928b8ecf62743488a2197",
+        "masker_sha256": "88b865ad670a89db2692743f8f17eb9d7da32d326205fbd261ebc3cc10fb09a1",
+        "broncodes": {}
+      },
+      "tiles\\109000_430000_119000_440000\\dem_herkomst.tif": {
+        "pixels_sha256": "0fe7ca8d44ed1efe7343fed180348ac96e3b0e18031a4ba070f8eb7920c12e43",
+        "masker_sha256": "88b865ad670a89db2692743f8f17eb9d7da32d326205fbd261ebc3cc10fb09a1",
+        "broncodes": {}
+      },
+      "tiles\\109000_430000_119000_440000\\gebouwhoogten.tif": {
+        "pixels_sha256": "d576f0505b4d1669514679debcf3404dd3a3616ee30cdc9e46295d27fdb226da",
+        "masker_sha256": "f122cd4b2e7824b137bc875bc058c222e9d3da42d19d8fc057ec71bc4f4bb919",
+        "broncodes": {}
+      }
+    }
+  }
+}

@@ -25,6 +25,21 @@ editorial_status: ai
 
 Kies **Extra waterlopen en duikers** om bijvoorbeeld BGT-duikers in te branden. Bekijk de [basisinstellingen](afwateringseenheden-instellen.md) voor de brandwaarde, hoogtebron en eisen aan eigen HyDAMO.
 
+## Hoogtebron
+
+Open in Runmaker bij **Afwateringseenheden → Laagopties** de optie **Hoogtebron**. Standaard kiest een nieuwe run per kilometerblad de nieuwste gepubliceerde [AHN-generatie](../bronlagen/ahn.md), in de volgorde AHN6, AHN5, AHN4. Kies **AHN4**, **AHN5** of **AHN6** om één generatie te gebruiken. Een expliciete keuze wordt bewaard in het runscript.
+
+Start een standaardrun vanuit het productiepakket of geef AHN4 expliciet op.
+
+```console
+pixi run --locked --environment afwateringseenheden afwateringseenheden --area waterschap_38 --run-id eerste-run
+pixi run --locked --environment afwateringseenheden afwateringseenheden --area waterschap_38 --run-id met-ahn4 --ahn-version 4
+```
+
+Voor de berekening wordt gecontroleerd of de volledige rekentegels met hun buffer van 2 km binnen de Nederlandse landsgrens door AHN-bladen worden gedekt. De productie stopt als een blad ontbreekt en vermeldt welk blad nodig is. Ontbreken er bladen bij een vaste generatie, kies dan **Nieuwste beschikbare AHN** of `--ahn-version latest` en gebruik een nieuwe runnaam.
+
+Een bestaand script zonder versiekeuze kan bij een nieuwe run andere uitkomsten geven. Kies **AHN4** of voeg `--ahn-version 4` toe om de eerdere PDOK-bron te blijven gebruiken. Laat bij hervatten de oorspronkelijke keuze staan of gebruik **Standaard**. Zo blijven de vastgelegde bronbladen in gebruik, ook als inmiddels nieuwere bladen zijn gepubliceerd.
+
 <span id="uitvoer-en-hervatten"></span>
 <span id="controle-in-qgis"></span>
 <span id="brandlagen-controleren-in-qgis"></span>

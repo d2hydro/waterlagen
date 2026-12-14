@@ -228,4 +228,5 @@ scripts/data/*
 /run-dem-alkmaar.ps1
 
 # Temporary development work stays local, outside release commits.
+/.tmp/
 /dev-workdocs/

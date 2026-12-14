@@ -102,8 +102,9 @@ def test_one_area_product_with_full_tiles_and_selected_authorities(
     hydamo = store.hydamo_dir / "hydamo.gpkg"
     boundary = tmp_path / "boundary.gpkg"
     ahn = tmp_path / "ahn.vrt"
-    for path in (boundary, ahn):
-        path.write_text("existing")
+    gpd.GeoDataFrame(
+        geometry=[box(149000, 399000, 161000, 411000)], crs=area.crs
+    ).to_file(boundary, layer="landgebied")
     ahn.write_text("<VRTDataset />")
     hydro = gpd.GeoDataFrame(
         {
@@ -214,6 +215,7 @@ def test_one_area_product_with_full_tiles_and_selected_authorities(
     metadata_path = result.parent / "run.json"
     metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
     assert metadata["parameters"]["dem_resampling"] == dem_resampling
+    assert metadata["parameters"]["ahn_version"] == "latest"
     assert metadata["parameters"]["tile_size_m"] == 10000
     assert calculate.call_args.kwargs["brandlagen"] == (config or BrandlagenConfig())
     assert calculate.call_args.kwargs["output_dir"] == (
@@ -250,6 +252,13 @@ def test_one_area_product_with_full_tiles_and_selected_authorities(
     context = prepare_ahn.call_args.args[1]
     assert context.covers(box(150000, 400000, 160000, 410000))
     assert context.bounds == (148000, 398000, 162000, 412000)
+    assert prepare_ahn.call_args.kwargs["versions"] == (6, 5, 4)
+    assert prepare_ahn.call_args.kwargs["required_coverage"].bounds == (
+        149000,
+        399000,
+        161000,
+        411000,
+    )
     for mode in ("resume", "overwrite"):
         production.main(
             store,

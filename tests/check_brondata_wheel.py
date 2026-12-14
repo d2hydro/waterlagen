@@ -85,7 +85,7 @@ def check_installation() -> None:
 
 
 def check_ahn(work: Path) -> None:
-    """Maak offline een VRT van AHN4 uit een bestaande bronmap."""
+    """Maak offline een GTI van AHN4 uit een bestaande bronmap."""
     import numpy as np
     import rasterio
     from shapely import box
@@ -114,10 +114,11 @@ def check_ahn(work: Path) -> None:
     target = datastore.processed_data_dir / "meting.vrt"
     preparation = SourcePreparation(offline=True)
     with patch("socket.socket.connect", side_effect=AssertionError("Netwerkverzoek")):
-        assert prepare_ahn(datastore, geometry, target, preparation) == target
-        assert prepare_ahn(DataStore(), geometry, target, preparation) == target
+        index = prepare_ahn(datastore, geometry, target, preparation)
+        assert index == target.with_suffix(".gti.gpkg")
+        assert prepare_ahn(DataStore(), geometry, target, preparation) == index
 
-    with rasterio.open(terrain) as reference, rasterio.open(target) as result:
+    with rasterio.open(terrain) as reference, rasterio.open(index) as result:
         assert result.crs == reference.crs
         assert result.transform == reference.transform
         assert result.nodata == reference.nodata

@@ -1,6 +1,7 @@
 import json
 from hashlib import sha256
 from pathlib import Path
+from shutil import copy2
 
 import geopandas as gpd
 import numpy as np
@@ -12,15 +13,49 @@ from afwateringseenheden import (
     prepare_watersysteem_rasters,
 )
 from afwateringseenheden import raster as raster_module
+from afwateringseenheden import tiles as drainage_tiles
 from afwateringseenheden._coverage import _file_version
 from osgeo import gdal
 from rasterio.transform import from_origin
 from shapely.geometry import LineString, box
 
+from waterlagen.ahn import productie as ahn
+from waterlagen.ahn.gti import verify_snapshot
+from waterlagen.ahn.migratie import migrate_vrt
+from waterlagen.raster.tiles import Tile
 from waterlagen.settings import settings
 
 CRS = settings.crs
 NODATA = -32768
+
+
+def test_prepare_rasters_verifies_pinned_gti(source_paths, tmp_path, monkeypatch):
+    vrt, watersysteem = source_paths
+    index = migrate_vrt(
+        vrt,
+        tmp_path / "ahn.gti.gpkg",
+        selection=None,
+        generation=4,
+        version_lut=ahn._version_lut,
+    )
+    assert verify_snapshot(index) == vrt
+    resample = raster_module._resample_dem
+
+    def resample_gti(source, *args):
+        assert source.driver == "GTI"
+        return resample(source, *args)
+
+    monkeypatch.setattr(raster_module, "_resample_dem", resample_gti)
+    options = dict(
+        ahn_vrt_path=index, watersysteem_path=watersysteem, output_dir=tmp_path / "out"
+    )
+    assert prepare_watersysteem_rasters(
+        box(0, 0, 8, 8), burn_depth_m=0, **options
+    ).dem_path.is_file()
+    overview = vrt.with_suffix(".tif.ovr")
+    overview.write_bytes(b"new overview")
+    with pytest.raises(ValueError, match=r"AHN-bronbestand gewijzigd: .*\.ovr"):
+        prepare_watersysteem_rasters(box(0, 0, 8, 8), burn_depth_m=0, **options)
 
 
 @pytest.mark.parametrize("boundary_crs", [CRS, "EPSG:3857"])
@@ -837,3 +872,149 @@ def test_invalid_dem_resampling_fails_before_outputs(tmp_path, method):
             dem_resampling=method,
         )
     assert not (tmp_path / "absent").exists()
+
+
+def test_retry_after_rejected_drainage_build(source_paths, tmp_path, monkeypatch):
+    vrt, watersysteem = source_paths
+    sheet = vrt.with_suffix(".tif")
+    index = migrate_vrt(
+        vrt,
+        tmp_path / "ahn.gti.gpkg",
+        selection=None,
+        generation=4,
+        version_lut=ahn._version_lut,
+    )
+    grid = box(0, 0, 8, 8)
+    options = dict(ahn_vrt_path=index, watersysteem_path=watersysteem)
+
+    def metres(path):
+        with rasterio.open(path) as raster:
+            return raster.read(1)[0, 0] * raster.scales[0] + raster.offsets[0]
+
+    clean = prepare_watersysteem_rasters(
+        grid, burn_depth_m=0, output_dir=tmp_path / "clean", **options
+    )
+    assert metres(clean.dem_path) == 10
+    assert verify_snapshot(index) == vrt
+
+    original = tmp_path / "original.tif"
+    prepare = raster_module._prepare_rasters
+
+    def build_after_source_replacement(**kwargs):
+        sheet.replace(original)
+        copy2(original, sheet)
+        with rasterio.open(sheet, "r+") as changed:
+            values = changed.read(1)
+            values[values != changed.nodata] += 500
+            changed.write(values, 1)
+        return prepare(**kwargs)
+
+    output = tmp_path / "retry"
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(
+                raster_module, "_prepare_rasters", build_after_source_replacement
+            )
+            with pytest.raises(ValueError, match=r"AHN-bronbestand gewijzigd: .*\.tif"):
+                prepare_watersysteem_rasters(
+                    grid, burn_depth_m=0, output_dir=output, **options
+                )
+        rejected = output / raster_module.DEM_FILENAME
+        if rejected.exists():
+            print(f"Na afwijzing staat {metres(rejected):g} m op schijf.")
+    finally:
+        if original.exists():
+            original.replace(sheet)
+
+    assert verify_snapshot(index) == vrt
+    resumed = prepare_watersysteem_rasters(
+        grid, burn_depth_m=0, output_dir=output, **options
+    )
+    print(f"Na terugzetten en opnieuw uitvoeren blijft {metres(resumed.dem_path):g} m.")
+    assert metres(resumed.dem_path) == metres(clean.dem_path)
+
+
+def test_source_rejection_keeps_prepared_brand_tile_rasters(
+    source_paths, tmp_path, monkeypatch
+):
+    vrt, watersysteem = source_paths
+    index = migrate_vrt(
+        vrt,
+        tmp_path / "ahn.gti.gpkg",
+        selection=None,
+        generation=4,
+        version_lut=ahn._version_lut,
+    )
+    square = box(0, 0, 8, 8)
+    brand_source = tmp_path / "brand.gpkg"
+    gpd.GeoDataFrame(geometry=[box(4, 4, 6, 6)], crs=CRS).to_file(
+        brand_source, layer="brand"
+    )
+    brands = BrandlagenConfig(lagen=(Brandlaag(brand_source, "brand", -1, 1),))
+    prepared = raster_module._prepare_brandlagen(
+        brands,
+        [raster_module._grid_for_square(square, resolution_m=2)],
+        tmp_path / "voorbereid.gpkg",
+    )
+    assert prepared is not None
+    output = tmp_path / "output"
+    rasters = prepare_watersysteem_rasters(
+        square,
+        burn_depth_m=0,
+        ahn_vrt_path=index,
+        watersysteem_path=watersysteem,
+        output_dir=output,
+        brandlagen=brands,
+    )
+    published = (
+        rasters.dem_path,
+        rasters.hydroobject_segment_path,
+        rasters.brandbron_path,
+    )
+    with rasterio.open(rasters.dem_path) as dem:
+        assert dem.read(1)[0, 0] * dem.scales[0] + dem.offsets[0] == 10
+    expected = [(path.read_bytes(), path.stat().st_mtime_ns) for path in published]
+    job = drainage_tiles._TileJob(
+        tile=Tile("0_0_8_8", 0, 0, 0, 0, 8, 8),
+        output_dir=output,
+        ahn_vrt_path=index,
+        watersysteem_path=watersysteem,
+        burn_depth_m=0,
+        tile_buffer_m=0,
+        resolution_m=2,
+        max_fill_depth_m=1,
+        overwrite=True,
+        engine="pcraster",
+        crs=CRS,
+        random_seed=None,
+        brandlagen=prepared,
+    )
+    sheet = vrt.with_suffix(".tif")
+    original = tmp_path / "original.tif"
+    prepare = drainage_tiles._prepare_rasters
+
+    def replace_before_preparing(**kwargs):
+        assert kwargs["prepared"] == prepared
+        sheet.replace(original)
+        copy2(original, sheet)
+        with rasterio.open(sheet, "r+") as raster:
+            data = raster.read(1, masked=True)
+            raster.write((data + 500).filled(raster.nodata), 1)
+        return prepare(**kwargs)
+
+    monkeypatch.setattr(drainage_tiles, "_prepare_rasters", replace_before_preparing)
+    monkeypatch.setattr(
+        drainage_tiles,
+        "calculate_subcatchments",
+        lambda *a, **k: pytest.fail("rasters afgewezen"),
+    )
+    try:
+        with pytest.raises(ValueError, match=r"AHN-bronbestand gewijzigd: .*\.tif"):
+            drainage_tiles._calculate_tile(job)
+    finally:
+        if original.exists():
+            original.replace(sheet)
+    assert [
+        (path.read_bytes(), path.stat().st_mtime_ns) for path in published
+    ] == expected
+    assert verify_snapshot(index) == vrt

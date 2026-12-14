@@ -22,6 +22,8 @@ def _config(arguments: dict) -> dict:
     ):
         arguments.pop(name, None)
     area = arguments["area"]
+    if arguments.get("ahn_version") in {"4", "5", "6"}:
+        arguments["ahn_version"] = int(arguments["ahn_version"])
     code = ",".join(area_authority_codes(area)) or None
     validate_authority_options(
         code,
@@ -43,6 +45,11 @@ def _config(arguments: dict) -> dict:
 def cli() -> None:
     """Run the area production with the shared CLI contract."""
     parser = production_parser(__doc__, workers=True)
+    parser.add_argument(
+        "--ahn-version",
+        choices=("latest", "4", "5", "6"),
+        help="Hoogtebron (standaard voor een nieuwe run: nieuwste per kilometerblad)",
+    )
     parser.add_argument(
         "--overige-waterschappen",
         action="store_true",

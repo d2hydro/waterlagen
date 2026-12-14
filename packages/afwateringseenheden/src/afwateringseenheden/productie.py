@@ -3,6 +3,7 @@
 import json
 from dataclasses import replace
 from pathlib import Path
+from typing import Literal, cast
 
 from shapely.ops import unary_union
 from waterlagen._geopackage import write_geopackage_layer_atomically
@@ -13,7 +14,9 @@ from waterlagen._production import (
     validate_run_target,
 )
 from waterlagen._sources import SourcePreparation, source_options
-from waterlagen.ahn.productie import prepare_ahn
+from waterlagen.ahn.dekking import AHNVersion
+from waterlagen.ahn.gti import verify_snapshot
+from waterlagen.ahn.productie import LATEST_AHN, prepare_ahn
 from waterlagen.areas import (
     Area,
     ProductionArea,
@@ -56,6 +59,7 @@ from afwateringseenheden.tiles import (
     _tiles_for_gebied,
 )
 
+from ._coverage import _land_area
 from ._resampling import _validate_dem_resampling
 from .brandlagen import _empty_brandlagen
 from .brandlagen_overzicht import _write_brandlagen_overzicht
@@ -89,6 +93,8 @@ def _compatible_run_parameters(
     compatible = parameters.copy()
     if parameters["dem_resampling"] == "bilinear" and "dem_resampling" not in previous:
         compatible.pop("dem_resampling")
+    if parameters["ahn_version"] == 4 and "ahn_version" not in previous:
+        compatible.pop("ahn_version")
     # Gebruik de oude waarde alleen om de bestaande run onder het productieslot
     # te openen. De niet meer gebruikte sleutel verdwijnt daarna uit parameters.
     if "kunstwerkclassificaties" in previous:
@@ -126,6 +132,7 @@ def _run_parameters(
     max_aansluitlengte: float | None,
     max_complex_routelengte: float,
     dem_resampling: str,
+    ahn_version: AHNVersion | Literal["latest"],
     brandlagen: BrandlagenConfig,
 ) -> dict[str, object]:
     """Return the run identity; any change requires a new run ID."""
@@ -168,6 +175,7 @@ def _run_parameters(
         "max_segment_length_m": 500.0,
         "resolution_m": 2.0,
         "dem_resampling": dem_resampling,
+        "ahn_version": ahn_version,
         "burn_categories": ["optional", "secundair", "primair"],
         "clip_to_area": False,
         "waternet_policy": WATERNET_POLICY,
@@ -221,6 +229,7 @@ def main(
     max_aansluitlengte: float | None = None,
     max_complex_routelengte: float = 100.0,
     dem_resampling: str = "min",
+    ahn_version: AHNVersion | Literal["latest"] | None = None,
     inlaten_doorlaten: Path | None = None,
     classificatielaag: str | None = None,
     classificatieveld: str | None = None,
@@ -276,6 +285,12 @@ def main(
         cubic_spline, lanczos, average, min, max, med, q1, q3. A different
         method requires a new run ID. Missing legacy metadata means bilinear;
         all other run compatibility checks still apply.
+    ahn_version : {4, 5, 6, "latest"}, optional
+        Select a fixed generation or the newest published generation per
+        kilometer sheet. When omitted, use the saved selection mode for an
+        existing run (AHN4 for legacy runs) or ``latest`` for a new run.
+        Require coverage of the full buffered calculation tiles within the
+        Dutch land boundary.
     inlaten_doorlaten, classificatielaag, classificatieveld : optional
         Verouderde opties. Geef classificaties op bij de analyse.
 
@@ -285,6 +300,8 @@ def main(
         Combined afwateringseenheden GeoPackage.
     """
     _validate_dem_resampling(dem_resampling)
+    if ahn_version not in (None, "latest", *LATEST_AHN):
+        raise ValueError("Kies voor AHN latest, 4, 5 of 6.")
     code = ",".join(area_authority_codes(area)) or None
     validate_authority_options(
         code, overige_waterschappen, eigen_hydamo, met_rijkswateren
@@ -347,6 +364,20 @@ def main(
     if (resume or overwrite) and metadata_path.is_file():
         previous_run = json.loads(metadata_path.read_text(encoding="utf-8"))
         brandlagen = _recorded_public_paths(brandlagen, previous_run)
+    if ahn_version is None:
+        saved_version = (
+            previous_run.get("parameters", {}).get("ahn_version", 4)
+            if previous_run
+            else "latest"
+        )
+        if saved_version not in ("latest", *LATEST_AHN):
+            raise ValueError(
+                "Ongeldige AHN-versie in run.json. Kies een nieuwe --run-id."
+            )
+        ahn_version = cast(AHNVersion | Literal["latest"], saved_version)
+    versions = (
+        LATEST_AHN if ahn_version == "latest" else (cast(AHNVersion, ahn_version),)
+    )
     public_sources = prepare_brand_sources(
         brandlagen,
         store,
@@ -369,6 +400,7 @@ def main(
         max_aansluitlengte=max_aansluitlengte,
         max_complex_routelengte=max_complex_routelengte,
         dem_resampling=dem_resampling,
+        ahn_version=ahn_version,
         brandlagen=brandlagen,
     )
     if requested_public_sources:
@@ -397,6 +429,9 @@ def main(
         if "dem_resampling" not in saved_parameters:
             logger.info("Interpreting legacy DEM-resampling metadata as bilinear")
             saved_parameters["dem_resampling"] = dem_resampling
+            save_parameters = True
+        if "ahn_version" not in saved_parameters:
+            saved_parameters["ahn_version"] = ahn_version
             save_parameters = True
         if save_parameters:
             run._save()
@@ -449,22 +484,31 @@ def main(
             eigen_hydamo=eigen_hydamo,
         )
         run.metadata["rws_duikersifonhevel_present"] = sources.rws_culverts_present
+        # Complete buffered tiles need usable sheet extents on land before calculation.
+        required_coverage = context.intersection(_land_area(boundary, settings.crs))
+        if required_coverage.area == 0:
+            raise ValueError(
+                "De rekentegels met buffer raken geen Nederlands landgebied."
+            )
+        logger.info("Controleren AHN-dekking voor rekentegels inclusief buffer")
         ahn = prepare_ahn(
             store,
             context,
             run.path / "berekening" / "ahn" / "ahn.vrt",
             preparation,
+            versions=versions,
             run=(
                 run
                 if previous_inputs is None
                 or "ahn" in run.metadata.get("source_provenance", {})
                 else None
             ),
+            required_coverage=required_coverage,
         )
         inputs = {
             **source_paths,
             **public_sources.inputs,
-            "ahn": ahn,
+            "ahn": verify_snapshot(ahn),
             "landsgrens": boundary,
         }
         if source_identity != {
@@ -550,5 +594,6 @@ def main(
             raise ValueError("Geen afwateringseenheden geproduceerd voor dit gebied")
         write_duiker_signaalkaart(run.path)
         run.metadata["tegels_zonder_doelcellen"] = list(result.skipped_tile_ids)
+        verify_snapshot(ahn)
         logger.info("Afwateringseenheden voltooid: %s", result.merged_path)
         return result.merged_path

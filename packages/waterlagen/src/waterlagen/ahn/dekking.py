@@ -5,7 +5,7 @@ import json
 import re
 import time
 import zlib
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -397,6 +397,39 @@ def sheets_for_area(
 ) -> dict[str, str]:
     """Find the unique sheet locations intersecting an area."""
     return required(as_rd(geometry, crs), product)
+
+
+def missing_sheets_error(
+    sheets: Iterable[str], version: AHNVersion | None
+) -> ValueError:
+    """Report uncovered sheets and the alternative for a fixed generation."""
+    source = "AHN" if version is None else f"AHN{version}"
+    missing = ", ".join(sorted(set(sheets)))
+    message = (
+        f"{source} mist benodigde bladen binnen de Nederlandse landsgrens: {missing}."
+    )
+    if version is not None:
+        message += " Kies --ahn-version latest met een nieuwe --run-id."
+    return ValueError(message)
+
+
+def require_full_coverage(
+    area: BaseGeometry,
+    crs: str,
+    footprint: BaseGeometry,
+    version: AHNVersion | None,
+) -> None:
+    """Require the full area to be covered by the union of terrain sheet extents."""
+    uncovered = area.difference(footprint)
+    if uncovered.area > 0:
+        product = Product.AHN6_KM if version is None else FIXED[version]
+        missing = sheets_for_area(uncovered, crs, product)
+        if missing:
+            raise missing_sheets_error(missing.values(), version)
+        bounds = ", ".join(
+            f"{coordinate:g}" for coordinate in as_rd(uncovered, crs).bounds
+        )
+        raise missing_sheets_error([f"RD-bereik ({bounds}) zonder bladnummer"], version)
 
 
 @dataclass(frozen=True)

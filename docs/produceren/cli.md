@@ -26,6 +26,11 @@ Voeg `--help` toe om de opties van een kaartlaag te zien. Gebruik je een Git-che
 
 Bekijk `productie.log` bij een fout. Controleer `run.json` voor de eindstatus. Met `--run-id NAAM --resume` hervat u een compatibele run. Met `--run-id NAAM --overwrite` berekent u de uitvoer opnieuw. [Opslag en runmappen](configuratie.md#productiemappen)
 
+Er worden maximaal vier AHN-kilometerbladen tegelijk opgehaald. Bij tijdelijke
+overbelasting pauzeren de aanvragen naar de betreffende server en gaan ze
+daarna met minder gelijktijdige downloads verder. Geldige bladen die vóór een
+onderbreking zijn opgeslagen, worden bij hervatten hergebruikt.
+
 <span id="migratie-van-eerdere-scripts"></span>
 
 ??? info "Oudere scripts en hun huidige naam"

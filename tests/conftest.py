@@ -143,6 +143,40 @@ finally:
     monkeypatch.setattr(qgis_project, "_run_qgis", trace)
 
 
+@pytest.fixture
+def offline_drainage_datastore(tmp_path, monkeypatch):
+    """Use a writable datastore with a synthetic AHN4 raster."""
+    import numpy as np
+    import rasterio
+    from afwateringseenheden import raster, tiles
+    from rasterio.transform import from_origin
+
+    from waterlagen.datastore import DataStore
+    from waterlagen.raster.vrt import create_vrt_file
+
+    store = DataStore(_env_file=(), data_dir=tmp_path / "datastore")
+    vrt = store.ahn_vrt()
+    vrt.parent.mkdir(parents=True)
+    sheet = vrt.with_name("M_01AA1.tif")
+    with rasterio.open(
+        sheet,
+        "w",
+        driver="GTiff",
+        width=32,
+        height=32,
+        count=1,
+        dtype="int16",
+        nodata=-32768,
+        crs=28992,
+        transform=from_origin(100000, 400016, 0.5, 0.5),
+    ) as dataset:
+        dataset.scales = (0.01,)
+        dataset.write(np.full((32, 32), 1000, dtype="int16"), 1)
+    create_vrt_file(vrt, files=[sheet])
+    monkeypatch.setattr(raster, "default_datastore", store)
+    monkeypatch.setattr(tiles, "default_datastore", store)
+
+
 def _select_temp_root() -> Path:
     candidates = []
     for env_name in ("TMPDIR", "TEMP", "TMP"):
