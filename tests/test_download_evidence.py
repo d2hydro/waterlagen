@@ -216,3 +216,153 @@ def test_reprojected_geopackage_keeps_original_download_bytes(tmp_path, monkeypa
     assert prepare_public_source_files(store, {"cbs_inputs": sources})["cbs_inputs"][
         "bag"
     ]
+
+
+def test_new_ahn_download_can_recover_after_receipt_write_failure(
+    tmp_path, monkeypatch
+):
+    store = DataStore(
+        _env_file=(), data_dir=tmp_path / "d", source_archive_dir=tmp_path / "a"
+    )
+    store.source_data_dir.mkdir(parents=True)
+    (store.source_data_dir / "source_metadata.json").write_text(
+        json.dumps(
+            {
+                "source:AHN4": {
+                    "license": "CC0-1.0",
+                    "rights": "Intern archiveren toegestaan",
+                    "archive_allowed": True,
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    received = tmp_path / "source.tif"
+    with rasterio.open(
+        received,
+        "w",
+        driver="GTiff",
+        width=32,
+        height=32,
+        count=1,
+        dtype="float32",
+        crs=28992,
+        transform=from_origin(12000, 377016, 0.5, 0.5),
+        nodata=-9999,
+        tiled=True,
+        blockxsize=16,
+        blockysize=16,
+    ) as raster:
+        raster.write(np.full((32, 32), 3, dtype=np.float32), 1)
+    url = "https://example.org/M_01.tif"
+    area = box(12000, 377000, 12016, 377016)
+    index = gpd.GeoDataFrame({"url": [url]}, geometry=[area], index=["M_01"], crs=28992)
+    monkeypatch.setattr(productie, "get_tiles_features", lambda **kwargs: index)
+    requests_seen = []
+
+    def get(requested, **kwargs):
+        assert requested == url
+        requests_seen.append(requested)
+        response = requests.Response()
+        response.status_code = 200
+        response.headers["Content-Type"] = "image/tiff"
+        response._content = received.read_bytes()
+        return response
+
+    def reject_network(*args, **kwargs):
+        pytest.fail("De proef gebruikt geen netwerk.")
+
+    def fail_receipt(path, payload):
+        raise OSError("Ontvangstbewijs tijdelijk onschrijfbaar")
+
+    download = import_module("waterlagen.ahn.download")
+    monkeypatch.setattr(download, "http_get", get)
+    monkeypatch.setattr(download, "RETRY_DELAY_S", 0)
+    monkeypatch.setattr(requests.sessions.Session, "request", reject_network)
+    with monkeypatch.context() as unavailable_disk:
+        unavailable_disk.setattr(_download_evidence, "write_json", fail_receipt)
+        with pytest.raises(RuntimeError, match="tijdelijk onschrijfbaar"):
+            productie._prepare_version(store, area, SourcePreparation(store=store), 4)
+    failed_attempts = len(requests_seen)
+
+    selection = productie._prepare_version(
+        store, area, SourcePreparation(store=store), 4
+    )
+    run = ProductionRun(tmp_path, {"source_files": {}})
+    evidence = productie.AHNSelection(publications=[selection]).register(run, store)
+    [sheet] = selection.sheets
+    proven_tile = evidence["ahn4_M_01_tif"]
+    assert proven_tile.reference.sha256 == sha256_file(sheet.path)
+    print(
+        f"HTTP-pogingen voor herstel={failed_attempts}, na herstel={len(requests_seen)}. "
+        f"Bronstatus na herstel={proven_tile.problem}."
+    )
+
+    public = prepare_public_source_files(store, {"ahn": evidence})
+
+    assert public["ahn"]["ahn4_M_01_tif"]["reference"]["sha256"] == sha256_file(
+        sheet.path
+    )
+
+
+def test_bag_download_can_recover_after_receipt_write_failure(tmp_path, monkeypatch):
+    store = DataStore(_env_file=(), data_dir=tmp_path / "d")
+    supplied = tmp_path / "geleverd.gpkg"
+    gpd.GeoDataFrame(geometry=[box(0, 0, 50, 50)], crs=28992).to_file(
+        supplied, layer="pand"
+    )
+    target = store.bag_dir / "bag-light.gpkg"
+    register = store.source_data_dir / "source_metadata.json"
+    register.parent.mkdir(parents=True, exist_ok=True)
+    register.write_text(
+        json.dumps(
+            {
+                "source:BAG Light": {
+                    "license": "CC0-1.0",
+                    "rights": "Intern archiveren toegestaan",
+                    "archive_allowed": True,
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    calls = []
+
+    def download(*, url, target_path, **kwargs):
+        assert target_path == target
+        calls.append(url)
+        temporary = target.parent / ".ontvangen.gpkg"
+        shutil.copyfile(supplied, temporary)
+        return FileDownload(url, temporary, temporary.stat().st_size, True)
+
+    def reject_network(*args, **kwargs):
+        pytest.fail("De proef gebruikt geen netwerk.")
+
+    def fail_receipt(path, payload):
+        raise OSError("Ontvangstbewijs tijdelijk onschrijfbaar")
+
+    def get_bag():
+        return download_bag_light(store.bag_dir)
+
+    monkeypatch.setattr("waterlagen._downloads.stream_download_to_temp", download)
+    monkeypatch.setattr(requests.sessions.Session, "request", reject_network)
+    origin = SourceOrigin(
+        source="BAG Light", supplier="PDOK", reference_date="2025-01-01"
+    )
+    with monkeypatch.context() as unavailable_disk:
+        unavailable_disk.setattr(_download_evidence, "write_json", fail_receipt)
+        with pytest.raises(OSError, match="tijdelijk onschrijfbaar"):
+            SourcePreparation(store=store).ensure(target, get_bag, origin=origin)
+    assert len(calls) == 1
+
+    SourcePreparation(store=store).ensure(target, get_bag, origin=origin)
+    run = ProductionRun(tmp_path, {"source_files": {}})
+    evidence = run.record_source_files(
+        store, "cbs_inputs", {"bag": target}, download_conversions=("bag",)
+    )
+    assert evidence["bag"].reference.sha256 == sha256_file(supplied)
+    print(f"Downloadpogingen={len(calls)}; bronstatus={evidence['bag'].problem}.")
+
+    public = prepare_public_source_files(store, {"cbs_inputs": evidence})
+
+    assert public["cbs_inputs"]["bag"]["reference"]["sha256"] == sha256_file(supplied)
