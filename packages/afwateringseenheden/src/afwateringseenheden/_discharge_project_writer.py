@@ -16,14 +16,12 @@ from qgis.core import (
     QgsEditorWidgetSetup,
     QgsExpression,
     QgsFeatureRequest,
-    QgsVariantUtils,
     QgsFieldConstraints,
     QgsFillSymbol,
     QgsLayerTreeModel,
     QgsMapThemeCollection,
     QgsProject,
     QgsProperty,
-    QgsProviderRegistry,
     QgsSymbolLayer,
     QgsRasterLayer,
     QgsRasterShader,
@@ -662,11 +660,11 @@ def _secondary_waterways(base, params):
         if c.strip()
     ]
     layers = []
-    for table, state, stroke in (
-        ("hydroobject_secundair", "Verbonden", "solid"),
-        ("hydroobject_secundair_niet_verbonden", "Niet verbonden", "dot"),
+    for table, stroke in (
+        ("hydroobject_secundair", "solid"),
+        ("hydroobject_secundair_niet_verbonden", "dot"),
     ):
-        source = load(base / "watersysteem.gpkg", table, state, read_only=True)
+        source = load(base / "watersysteem.gpkg", table, read_only=True)
         if source is None:
             continue
         geometry = QgsExpression.quotedColumnRef(
@@ -693,83 +691,16 @@ def _secondary_waterways(base, params):
     return layers
 
 
-def _waterway_sources(layer):
-    from osgeo import gdal
-
-    if layer.providerType() != "ogr":
-        request = QgsFeatureRequest().setFlags(QgsFeatureRequest.NoGeometry)
-        index = layer.fields().indexFromName("bronbestand")
-        request.setSubsetOfAttributes([index] if index >= 0 else [])
-        sources = set()
-        for feature in layer.getFeatures(request):
-            value = feature.attribute(index) if index >= 0 else None
-            sources.add(None if QgsVariantUtils.isNull(value) else value)
-        return sources
-
-    uri = QgsProviderRegistry.instance().decodeUri("ogr", layer.source())
-    table = QgsExpression.quotedColumnRef(uri["layerName"])
-    column = '"bronbestand"' if "bronbestand" in layer.fields().names() else "NULL"
-    query = f"SELECT DISTINCT {column} FROM {table}"
-    if layer.subsetString():
-        query += f" WHERE {layer.subsetString()}"
-    # Read the actual filtered rows, without relying on QGIS feature counts or
-    # a distinct-value response that can be empty after a provider read error.
-    with gdal.ExceptionMgr():
-        dataset = gdal.OpenEx(uri["path"], gdal.OF_VECTOR | gdal.OF_READONLY)
-        result = dataset.ExecuteSQL(query)
-        if result is None:
-            raise RuntimeError(
-                f"Kan niet alle bronbestanden voor {layer.name()} uitlezen."
-            )
-        try:
-            return {feature.GetField(0) for feature in result}
-        finally:
-            dataset.ReleaseResultSet(result)
-
-
-def _group_waterways(project, system, run, primary, secondary):
+def _group_waterways(project, system, primary, secondary):
     group = system.addGroup("Waterlopen")
-    inputs = run.get("inputs", {})
-    source_names = {}
-    for key, title in (
-        ("hydamo", "GKW HyDAMO"),
-        ("rijkswateren", "Rijkswateren"),
-        ("eigen_hydamo", "Eigen HyDAMO"),
-    ):
-        path = (inputs.get(key) or {}).get("path")
-        if path:
-            source_names[Path(path)] = title
+    request = QgsFeatureRequest()
+    request.setFlags(Qgis.FeatureRequestFlag.NoGeometry).setNoAttributes().setLimit(1)
     for layer in (primary, *secondary):
-        if layer is None:
+        if layer is None or next(layer.getFeatures(request), None) is None:
             continue
-        sources = _waterway_sources(layer)
-        for source in sorted(sources, key=str):
-            title = "Bron onbekend"
-            if not QgsVariantUtils.isNull(source) and source:
-                path = Path(str(source))
-                title = source_names.get(path, path.name)
-            branch = group.findGroup(title) or group.addGroup(title)
-            item = layer
-            if len(sources) > 1:
-                item = layer.clone()
-                item.setName(layer.name())
-                condition = '"bronbestand" IS NULL'
-                if not QgsVariantUtils.isNull(source):
-                    # An OGR subset uses SQL literals, including literal Windows backslashes.
-                    literal = str(source).replace("'", "''")
-                    condition = f"bronbestand = '{literal}'"
-                if layer.subsetString():
-                    condition = f"({layer.subsetString()}) AND ({condition})"
-                if not item.setSubsetString(condition):
-                    raise ValueError(f"Kan waterlopen uit {title} niet selecteren.")
-            if layer is primary:
-                add_layer(project, branch, item, "waterlopen")
-            else:
-                subgroup = branch.findGroup("Secundaire waterlopen")
-                if subgroup is None:
-                    subgroup = branch.addGroup("Secundaire waterlopen")
-                    subgroup.setItemVisibilityChecked(False)
-                add_layer(project, subgroup, item, "secundaire-waterlopen")
+        is_primary = layer is primary
+        role = "waterlopen" if is_primary else "secundaire-waterlopen"
+        add_layer(project, group, layer, role, checked=is_primary)
     if group.children():
         group.setItemVisibilityChecked(False)
     else:
@@ -802,18 +733,13 @@ def _add_signals(project, base, number):
     return True
 
 
-def _base(project, attached, base, closed, excluded):
+def _base(project, attached, base, closed, excluded, number):
     root = project.layerTreeRoot()
-    system = root.addGroup("02 Watersysteem")
+    system = root.addGroup(f"{number:02d} Watersysteem")
     system.setExpanded(False)
-    ways = load(
-        base / "watersysteem.gpkg", "hydroobject_segment", "Waterlopen", read_only=True
-    )
+    ways = load(base / "watersysteem.gpkg", "hydroobject_segment", read_only=True)
     structures = None
     if ways is not None:
-        category = ways.fields().indexFromName("brandcategorie")
-        if category >= 0 and ways.uniqueValues(category) == {"primair"}:
-            ways.setName("Primaire waterlopen")
         ways.setReadOnly(True)
         ways.setLabelsEnabled(False)
         ways.setRenderer(
@@ -830,7 +756,7 @@ def _base(project, attached, base, closed, excluded):
     )
     secondary = _secondary_waterways(base, run.get("parameters", {}))
     if ways is not None or secondary:
-        _group_waterways(project, system, run, ways, secondary)
+        _group_waterways(project, system, ways, secondary)
     if not system.children():
         root.removeChildNode(system)
     return structures
@@ -839,7 +765,7 @@ def _base(project, attached, base, closed, excluded):
 def _add_drainage_units(project, units):
     if units is None:
         return
-    group = project.layerTreeRoot().addGroup("03 Afwateringseenheden")
+    group = project.layerTreeRoot().addGroup("01 Afwateringseenheden")
     group.setExpanded(False)
     units.setReadOnly(True)
     symbol = _polygon("135,165,148,3", "70,94,86,24", "0.09")
@@ -996,21 +922,26 @@ def main():
     scenarios = data["scenarios"]
     excluded = disabled_codes(scenarios)
     root = project.layerTreeRoot()
-    scenarios_root = root.addGroup("01 Scenario’s")
-    scenarios_root.setCustomProperty("waterlagen/rol", "scenarioselectie")
-    references = None
-    structures = None
-    classification = None
-    if base is not None:
-        candidate = base / "afwateringseenheden.gpkg"
-        references = load(
-            candidate,
+    references = (
+        load(
+            base / "afwateringseenheden.gpkg",
             "afvoergebiedaanvoergebied",
             "Afwateringseenheden",
             read_only=True,
         )
-        structures = _base(project, layer_source, base, closed, excluded)
-        _add_drainage_units(project, references)
+        if base is not None
+        else None
+    )
+    _add_drainage_units(project, references)
+    scenario_number = 2 if references is not None else 1
+    scenarios_root = root.addGroup(f"{scenario_number:02d} Scenario’s")
+    scenarios_root.setCustomProperty("waterlagen/rol", "scenarioselectie")
+    structures = None
+    classification = None
+    if base is not None:
+        structures = _base(
+            project, layer_source, base, closed, excluded, scenario_number + 1
+        )
         classification = _classification_source(base, closed)
     native = data["native_selection"]
     selector = selector_layer(project, layer_source, structures, native, scenarios)
@@ -1041,7 +972,7 @@ def main():
         scenario_nodes.append(node)
         if first_flow is None:
             first_flow = flow
-    signal_number = 3 + (references is not None)
+    signal_number = scenario_number + 2
     has_signals = base is not None and _add_signals(project, base, signal_number)
     comparison_number = signal_number + has_signals
     has_comparison = _comparison(project, selector, closed, opened, comparison_number)

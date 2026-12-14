@@ -58,7 +58,7 @@ Zoek een verdeelgroep aan de goudgele ruit met naam. In de legenda staan per sce
 
 Open **Invoer voor waterverdeling → Inlaten, doorlaten en uitlaten** om de ingevoerde waarden te bekijken.
 
-De vaste vlakken staan onder **03 Afwateringseenheden**. Zet **04 Signaalkaart** aan om de BGT-duikers uit de basiscontrole te bekijken, als die controle is uitgevoerd.
+De vaste vlakken staan onder **01 Afwateringseenheden**. Zet **04 Signaalkaart** aan om de BGT-duikers uit de basiscontrole te bekijken, als die controle is uitgevoerd.
 
 | Bestand en laag | Inhoud |
 | --- | --- |

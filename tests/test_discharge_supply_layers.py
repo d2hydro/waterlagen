@@ -103,9 +103,10 @@ def test_aanvoerkaart_toont_invoer_en_resultaten_apart_en_rws_alleen_in_legenda(
     input_group, background_group = root_groups[-2:]
     assert input_group.get("name") == "05 Invoer voor waterverdeling"
     assert background_group.get("name") == "06 Achtergrondkaarten"
-    system_group, units_group, signal_group = root_groups[1:4]
-    assert system_group.get("name") == "02 Watersysteem"
-    assert units_group.get("name") == "03 Afwateringseenheden"
+    units_group, scenarios_group, system_group, signal_group = root_groups[:4]
+    assert units_group.get("name") == "01 Afwateringseenheden"
+    assert scenarios_group.get("name") == "02 Scenario’s"
+    assert system_group.get("name") == "03 Watersysteem"
     (units,) = units_group.findall("layer-tree-layer")
     assert units.get("name") == "Afwateringseenheden"
     assert units.get("checked") == "Qt::Checked"
@@ -125,7 +126,7 @@ def test_aanvoerkaart_toont_invoer_en_resultaten_apart_en_rws_alleen_in_legenda(
         is not None
     )
     scenario = root.find(
-        "./layer-tree-group/layer-tree-group[@name='01 Scenario’s']/layer-tree-group"
+        "./layer-tree-group/layer-tree-group[@name='02 Scenario’s']/layer-tree-group"
     )
     supply = scenario.find("./layer-tree-group[@name='Aanvoer en waterverdeling']")
     assert [item.get("name") for item in supply if item.tag != "customproperties"] == [
@@ -199,21 +200,22 @@ from _discharge_project_layers import _merge_issues, _set_point_delivery
 from qgis.core import QgsFeature, QgsVariantUtils, QgsVectorLayer
 os.environ["WATERLAGEN_QGIS_WRITER_DIR"] = os.environ["TEST_QGIS_WRITERS"]
 from _discharge_project_writer import _group_waterways
-mixed = QgsVectorLayer("LineString?crs=EPSG:28992&field=bronbestand:string", "Primaire waterlopen", "memory")
+mixed = QgsVectorLayer("LineString?crs=EPSG:28992&field=bronbestand:string", "hydroobject_segment", "memory")
 for path in ("a.gpkg", "b.gpkg", None):
     feature = QgsFeature(mixed.fields())
     feature["bronbestand"] = path
     feature.setGeometry(QgsGeometry.fromWkt("LINESTRING(1 1, 2 2)"))
     assert mixed.dataProvider().addFeatures([feature])[0]
 probe = project.layerTreeRoot().addGroup("Toets bronindeling")
-_group_waterways(project, probe, {"inputs": {"eigen_hydamo": {"path": "b.gpkg"}, "hydamo": {"path": "a.gpkg"}}}, mixed, [])
+_group_waterways(project, probe, mixed, [])
 waterways = probe.findGroup("Waterlopen")
 assert not waterways.itemVisibilityChecked()
-for title, path in (("GKW HyDAMO", "a.gpkg"), ("Eigen HyDAMO", "b.gpkg"), ("Bron onbekend", None)):
-    node, = waterways.findGroup(title).findLayers()
-    assert node.itemVisibilityChecked()
-    values = [f["bronbestand"] for f in node.layer().getFeatures()]
-    assert len(values) == 1 and (values[0] == path if path else QgsVariantUtils.isNull(values[0]))
+node, = waterways.children()
+assert node.name() == "hydroobject_segment"
+assert node.itemVisibilityChecked()
+values = [feature["bronbestand"] for feature in node.layer().getFeatures()]
+assert len(values) == 3 and {"a.gpkg", "b.gpkg"}.issubset(values)
+assert sum(QgsVariantUtils.isNull(value) for value in values) == 1
 point = QgsGeometry.fromWkt("POINT (1 2)")
 other = QgsGeometry.fromWkt("POINT (10 2)")
 src = {"code": "S1", "waarde": 0.0, "eenheid": "m³/s", "bronkolom": "winter"}

@@ -102,7 +102,7 @@ assert b64decode(marker.path().removeprefix("base64:")) == bytes(icon.readAll())
 assert marker.dataDefinedProperties().property(QgsSymbolLayer.Property.Name).isActive()
 assert not selector.mapTipsEnabled()
 assert selector.selectionProperties().selectionRenderingMode() == Qgis.SelectionRenderingMode.CustomSymbol
-group, = project.layerTreeRoot().findGroup("01 Scenario’s").children()
+group, = project.layerTreeRoot().findGroup("02 Scenario’s").children()
 upstream = group.findGroup("Afwateringsgebieden")
 assert not upstream.itemVisibilityChecked()
 upstream.setItemVisibilityChecked(True)

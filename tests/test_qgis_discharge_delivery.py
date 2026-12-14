@@ -89,7 +89,6 @@ def test_klantkaart_behoudt_geselecteerde_waterlopen_en_referentiegebieden(
         "QT_QPA_PLATFORM": "offscreen",
         "PYTHONUTF8": "1",
         "TEST_PROJECT": str(destination / project.name),
-        "TEST_LOCAL_SOURCE_GROUP": Path(windows_source).name,
         "TEST_SOURCE_FOLDER": str(completed_run),
         "WATERLAGEN_QGIS_WRITER_DIR": str(Path(qgis_project.__file__).resolve().parent),
     }
@@ -131,16 +130,16 @@ feature = next(flow.getFeatures(QgsFeatureRequest().setFilterExpression('"q_m3s"
 value = feature["q_m3s"]
 expected = "< 0,0001" if value < 0.0001 else f"{value:.4f}".replace(".", ",")
 assert feature["weergave_q_m3s"] == expected
-waterways = root.findGroup("Waterlopen")
+waterways = root.findGroup("03 Watersysteem").findGroup("Waterlopen")
 assert waterways is not None
-gkw = waterways.findGroup("GKW HyDAMO").findGroup("Secundaire waterlopen")
-assert {node.name() for node in gkw.findLayers()} == {"Verbonden", "Niet verbonden"}
-assert waterways.findGroup(os.environ["TEST_LOCAL_SOURCE_GROUP"]).findGroup("Secundaire waterlopen")
-assert waterways.findGroup("Bron onbekend").findGroup("Secundaire waterlopen")
-connected = project.mapLayersByName("Verbonden")
-assert len(connected) == 3
-assert all(layer.isValid() and layer.featureCount() == 1 for layer in connected)
-assert {f["bron_id"] for layer in connected for f in layer.getFeatures()} == {"west", "oost", "onbekend"}
+assert [node.name() for node in waterways.children()] == [
+    "hydroobject_segment", "hydroobject_secundair", "hydroobject_secundair_niet_verbonden"
+]
+for node in waterways.findLayers():
+    assert f"watersysteem.gpkg|layername={node.name()}" in node.layer().source()
+connected, = project.mapLayersByName("hydroobject_secundair")
+assert connected.isValid() and connected.featureCount() == 3
+assert {f["bron_id"] for f in connected.getFeatures()} == {"west", "oost", "onbekend"}
 
 for state, area in (("open", 7.0), ("dicht", 3.0)):
     layer, = project.mapLayersByName(f"Afwateringsgebied met inlaten {state}")
@@ -155,33 +154,26 @@ from _discharge_project_writer import _group_waterways, _secondary_waterways
 
 project.clear()
 source_folder = Path(os.environ["TEST_SOURCE_FOLDER"])
-unique_values = QgsVectorLayer.uniqueValues
-def incomplete_waterway_sources(layer, index, limit=-1):
-    if layer.name() == "Niet verbonden":
-        return set()
-    if layer.name() == "Verbonden":
-        return {str(source_folder / "hydamo.gpkg")}
-    return unique_values(layer, index, limit)
-QgsVectorLayer.uniqueValues = incomplete_waterway_sources
+QgsVectorLayer.uniqueValues = lambda *args: set()
 QgsVectorLayer.featureCount = lambda layer: -1
 
-run = {"inputs": {"hydamo": {"path": str(source_folder / "hydamo.gpkg")}}}
 layers = _secondary_waterways(source_folder, {"waterbeheercode": 38})
 system = project.layerTreeRoot().addGroup("Watersysteem")
-_group_waterways(project, system, run, None, layers)
+_group_waterways(project, system, None, layers)
 waterways = system.findGroup("Waterlopen")
-gkw = waterways.findGroup("GKW HyDAMO").findGroup("Secundaire waterlopen")
-assert {node.name() for node in gkw.findLayers()} == {"Verbonden", "Niet verbonden"}
-disconnected, = project.mapLayersByName("Niet verbonden")
+assert {node.name() for node in waterways.findLayers()} == {
+    "hydroobject_secundair", "hydroobject_secundair_niet_verbonden"
+}
+disconnected, = project.mapLayersByName("hydroobject_secundair_niet_verbonden")
 assert {f["bron_id"] for f in disconnected.getFeatures()} == {"west"}
-connected = project.mapLayersByName("Verbonden")
-assert {f["bron_id"] for layer in connected for f in layer.getFeatures()} == {"west", "oost", "onbekend"}
+connected, = project.mapLayersByName("hydroobject_secundair")
+assert {f["bron_id"] for f in connected.getFeatures()} == {"west", "oost", "onbekend"}
 
 project.clear()
 system = project.layerTreeRoot().addGroup("Watersysteem")
 outside = _secondary_waterways(source_folder, {"waterbeheercode": 99})
 assert len(outside) == 2  # Both source tables exist, but their filtered subsets are empty.
-_group_waterways(project, system, run, None, outside)
+_group_waterways(project, system, None, outside)
 assert not system.children()
 os._exit(0)
 """
