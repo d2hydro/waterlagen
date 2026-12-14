@@ -11,6 +11,7 @@ from qgis.core import (
     QgsBookmark,
     QgsEditorWidgetSetup,
     QgsExpression,
+    QgsFeatureRequest,
     QgsVariantUtils,
     QgsFieldConstraints,
     QgsFillSymbol,
@@ -608,6 +609,16 @@ def _secondary_waterways(base, params):
 
 def _waterway_sources(layer):
     from osgeo import gdal
+
+    if layer.providerType() != "ogr":
+        request = QgsFeatureRequest().setFlags(QgsFeatureRequest.NoGeometry)
+        index = layer.fields().indexFromName("bronbestand")
+        request.setSubsetOfAttributes([index] if index >= 0 else [])
+        sources = set()
+        for feature in layer.getFeatures(request):
+            value = feature.attribute(index) if index >= 0 else None
+            sources.add(None if QgsVariantUtils.isNull(value) else value)
+        return sources
 
     uri = QgsProviderRegistry.instance().decodeUri("ogr", layer.source())
     table = QgsExpression.quotedColumnRef(uri["layerName"])

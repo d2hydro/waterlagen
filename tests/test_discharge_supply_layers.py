@@ -169,11 +169,11 @@ sys.path.insert(0, os.environ["TEST_QGIS_WRITERS"])
 from qgis.core import QgsGeometry
 from _discharge_project_findings import audit_for_scenario, historical_reason, unresolved_reason
 from _discharge_project_layers import _merge_issues, _set_point_delivery
-from qgis.core import QgsFeature, QgsVectorLayer
+from qgis.core import QgsFeature, QgsVariantUtils, QgsVectorLayer
 os.environ["WATERLAGEN_QGIS_WRITER_DIR"] = os.environ["TEST_QGIS_WRITERS"]
 from _discharge_project_writer import _group_waterways
 mixed = QgsVectorLayer("LineString?crs=EPSG:28992&field=bronbestand:string", "Primaire waterlopen", "memory")
-for path in ("a.gpkg", "b.gpkg"):
+for path in ("a.gpkg", "b.gpkg", None):
     feature = QgsFeature(mixed.fields())
     feature["bronbestand"] = path
     feature.setGeometry(QgsGeometry.fromWkt("LINESTRING(1 1, 2 2)"))
@@ -182,10 +182,11 @@ probe = project.layerTreeRoot().addGroup("Toets bronindeling")
 _group_waterways(project, probe, {"inputs": {"eigen_hydamo": {"path": "b.gpkg"}, "hydamo": {"path": "a.gpkg"}}}, mixed, [])
 waterways = probe.findGroup("Waterlopen")
 assert not waterways.itemVisibilityChecked()
-for title, path in (("GKW HyDAMO", "a.gpkg"), ("Eigen HyDAMO", "b.gpkg")):
+for title, path in (("GKW HyDAMO", "a.gpkg"), ("Eigen HyDAMO", "b.gpkg"), ("Bron onbekend", None)):
     node, = waterways.findGroup(title).findLayers()
     assert node.itemVisibilityChecked()
-    assert [f["bronbestand"] for f in node.layer().getFeatures()] == [path]
+    values = [f["bronbestand"] for f in node.layer().getFeatures()]
+    assert len(values) == 1 and (values[0] == path if path else QgsVariantUtils.isNull(values[0]))
 point = QgsGeometry.fromWkt("POINT (1 2)")
 other = QgsGeometry.fromWkt("POINT (10 2)")
 src = {"code": "S1", "waarde": 0.0, "eenheid": "m³/s", "bronkolom": "winter"}
