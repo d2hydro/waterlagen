@@ -415,7 +415,7 @@ ACT.pickwv=()=>{
     dialog("<h2>Niet bewaarde wijzigingen</h2><p>Bewaar je wijzigingen of open een andere waterverdeling zonder ze te bewaren.</p>",[
       ["Annuleren",""],
       ["Doorgaan zonder bewaren","",chooser],
-      ["Opslaan als… en doorgaan","primary",async()=>{if(await saveWaterverdeling())chooser();}],
+      ["Opslaan als… en doorgaan","primary",async()=>{if(await saveWaterverdeling(true))chooser();}],
     ]);
   }else{
     chooser();

@@ -16,6 +16,7 @@ from afwateringseenheden.discharge_cli import (
     read_discharge_scenario,
     write_discharge_scenario,
 )
+from afwateringseenheden.discharge_supply import validate_discharge_raster
 from afwateringseenheden.management_input import (
     ManagementInput,
     create_management_input,
@@ -160,6 +161,8 @@ class DischargeWorkspace:
                 "classes": ("Kies een bestand met inlaten en doorlaten", "*.gpkg"),
             }[kind]
             path = self.dialogs.open(title, filters)
+            if kind == "raster" and path is not None:
+                validate_discharge_raster(path)
         return {"path": str(path)} if path is not None else {}
 
     @staticmethod

@@ -106,6 +106,16 @@ def completed_runs(results_root: Path) -> list[dict[str, str]]:
     return runs
 
 
+def validate_goal_file(run: CompletedRun, path: Path, layer: str | None) -> None:
+    """Controleer de gekozen puntenlaag op het netwerk van de basisrun."""
+    if not path.is_file():
+        raise ValueError("Kies een GeoPackage met punten.")
+    rows = read_goals(path, layer)
+    if rows.empty:
+        raise ValueError("De gekozen puntenlaag is leeg.")
+    resolve_goals(run, rows)
+
+
 def upstream_command(project: Path, values: dict) -> str:
     """Valideer de gekozen invoer en bouw de bovenstroomse Pixi-opdracht."""
     if not values.get("basis"):
@@ -116,13 +126,8 @@ def upstream_command(project: Path, values: dict) -> str:
     goal_layer = None
     if values["targets"] == "file":
         goals = Path(values.get("goals") or "").resolve()
-        if not goals.is_file():
-            raise ValueError("Kies een GeoPackage met punten.")
         goal_layer = (values.get("goalLayer") or "").strip() or None
-        rows = read_goals(goals, goal_layer)
-        if rows.empty:
-            raise ValueError("De gekozen puntenlaag is leeg.")
-        resolve_goals(run, rows)
+        validate_goal_file(run, goals, goal_layer)
     elif values["targets"] != "all":
         raise ValueError("Kies alle stuwen of een doelenbestand.")
     classes = None

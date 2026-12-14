@@ -28,7 +28,7 @@ voor productie en analyse vanuit Python.
 pixi run --locked --environment afwateringseenheden bovenstrooms --bestaande-run "data/processed_data/afwateringseenheden/waterschap_38/aa-en-maas-metbgtduikers" --waterdoelen alle-stuwen
 ```
 
-Kies met `--waterdoelen alle-stuwen` de beschikbare stuwen uit de basisrun. Geef voor eigen punten een GeoPackage op. Kies bij meerdere puntenlagen de laag met `--puntenlaag LAAGNAAM`. Waterlagen nummert punten zonder kolom `doel_id`. Ligt een punt op meerdere waterlopen, geef dan ook het `segment_id` uit de basisrun op. Zet `heel_segment` op `true` om de benedenstroomse doelcel en het hele segment te gebruiken.
+Kies met `--waterdoelen alle-stuwen` de beschikbare stuwen uit de basisrun. Geef voor eigen punten een GeoPackage op. Kies bij meerdere puntenlagen de laag met `--puntenlaag LAAGNAAM`. Waterlagen nummert punten zonder kolom `doel_id`. Ligt een punt naast een waterloop of op een splitsing, geef dan het `segment_id` uit de basisrun op. Zet `heel_segment` op `true` om de benedenstroomse doelcel en het hele segment te gebruiken.
 
 ??? info "Opties voor doelen, uitvoer en inlaten"
 

@@ -38,7 +38,11 @@ from afwateringseenheden.discharge_rules import (
     read_rule_source,
     rijkswateren_buiten_netwerk,
 )
-from afwateringseenheden.discharge_supply import LocalSupply, local_supply
+from afwateringseenheden.discharge_supply import (
+    LocalSupply,
+    local_supply,
+    validate_discharge_raster,
+)
 from afwateringseenheden.distribution_archive import (
     RASTER_SIDECARS,
     basis_manifest,
@@ -230,6 +234,7 @@ def _capture_distribution(
                 "De bewaarde rasterbelasting en het scenario komen niet overeen."
             )
         if raster is not None:
+            validate_discharge_raster(raster)
             raster = snapshot_raster(raster, folder / "afvoerraster.tif")
         return (
             CapturedDistribution(

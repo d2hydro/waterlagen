@@ -1,5 +1,7 @@
 """Bereken de lokale afvoer per afwateringseenheid uit mm/dag."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from math import fsum, isfinite
 from pathlib import Path
@@ -23,6 +25,28 @@ from .upstream_network import CompletedRun
 
 logger = get_logger(__name__)
 MM_DAY_M2_PER_M3_SECOND = 86_400_000
+
+
+@contextmanager
+def _open_discharge_raster(path: Path) -> Iterator[rasterio.DatasetReader]:
+    message = (
+        "Kies of exporteer het afvoerraster als GeoTIFF met één band "
+        f"en een geldig CRS: {path}."
+    )
+    try:
+        dataset = rasterio.open(path, driver="GTiff")
+    except rasterio.errors.RasterioIOError as error:
+        raise ValueError(message) from error
+    with dataset:
+        if dataset.count != 1 or dataset.crs is None:
+            raise ValueError(message)
+        yield dataset
+
+
+def validate_discharge_raster(path: Path) -> None:
+    """Controleer het formaat, de band en het CRS zonder rastercellen te lezen."""
+    with _open_discharge_raster(path):
+        pass
 
 
 @dataclass(frozen=True)
@@ -94,11 +118,7 @@ def measure_supply(
     assert raster is not None
     logger.info("Integreer het afvoerraster per lokale afwateringseenheid: %s", raster)
     flows, gaps = {}, {}
-    with rasterio.open(raster) as source:
-        if source.driver != "GTiff" or source.count != 1 or source.crs is None:
-            raise ValueError(
-                "Het afvoerraster vereist een GeoTIFF met één band en geldig CRS."
-            )
+    with _open_discharge_raster(raster) as source:
         if source.crs == units.crs and not (source.transform.b or source.transform.d):
             for segment, geometry in zip(units.segment_id, units.geometry, strict=True):
                 flows[segment], gaps[segment] = _integrate(

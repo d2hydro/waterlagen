@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 import pandas as pd
 import pyogrio
 from afwateringseenheden.config import read_brandlagen_config
+from afwateringseenheden.discharge_supply import validate_discharge_raster
 from afwateringseenheden.upstream import goal_layers
 from afwateringseenheden.upstream_classes import MissingHydamoSource, structures
 from afwateringseenheden.upstream_files import analysis_arguments
@@ -31,6 +32,7 @@ from .upstream_run import (
     completed_runs,
     recent_basis,
     remember_basis,
+    validate_goal_file,
 )
 from .waterlagen import _drainage_environment, _scope
 from .waterlagen_run_script import read_commands
@@ -148,8 +150,7 @@ def _commands(
                 outputs.goal_file = (goals, basis, proposed)
         elif selected_goals != ALL_WEIRS:
             goals = Path(selected_goals).resolve()
-            if not goals.is_file():
-                raise ValueError("Kies een GeoPackage met punten.")
+            validate_goal_file(CompletedRun(basis), goals, a.get("goalLayer") or None)
 
     own_points = a["upstream"] and selected_goals != ALL_WEIRS
 
@@ -218,6 +219,7 @@ def _commands(
                 )
 
     scenario_outputs = []
+    checked_rasters = set()
     for s in scenarios:
         directory = _free_scenario(root, s["code"], planned)
         guarded.append(directory)
@@ -247,10 +249,11 @@ def _commands(
                 ]
             )
         else:
-            raster = Path(load.get("file") or "")
-            if not raster.is_file():
-                raise ValueError(f"Kies het afvoerraster voor {s['code']}.")
-            words.extend(["--afvoerraster", str(raster.resolve())])
+            raster = Path(load.get("file") or "").resolve()
+            if raster not in checked_rasters:
+                validate_discharge_raster(raster)
+                checked_rasters.add(raster)
+            words.extend(["--afvoerraster", str(raster)])
             if not has_rules:
                 words.extend(["--rasterpercentage", str(s["factor"])])
         if not has_rules and s["code"] in {"winter", "zomer", "zomer_droog"}:
@@ -851,7 +854,7 @@ def dispatch(app, action: str, values: dict) -> dict:
         }
     if action == "choose":
         patterns = {
-            "raster": "*.tif *.tiff *.vrt *.asc",
+            "raster": "*.tif *.tiff",
             "brand": "*.toml",
             "own": "*.gpkg",
             "goals": "*.gpkg",
@@ -862,6 +865,8 @@ def dispatch(app, action: str, values: dict) -> dict:
             return {"cancelled": True}
         if kind == "brand":
             return _brand_input(path)
+        if kind == "raster":
+            validate_discharge_raster(path)
         result = {"path": str(path)}
         if kind == "goals":
             result["layers"] = goal_layers(path)

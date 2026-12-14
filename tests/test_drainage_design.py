@@ -118,13 +118,36 @@ def test_bestaande_basis_genereert_analyse_en_heropent_script(tmp_path, monkeypa
     dialogs.save.assert_not_called()
     raster = tmp_path / "kaarten met afvoer" / "specifieke_afvoer.tif"
     raster.parent.mkdir()
-    raster.touch()
+    from rasterio.shutil import copy as copy_raster
+    from test_discharge import _raster
+
+    _raster(raster, [[1, 2], [3, 4]])
+    dialogs.open.return_value = raster
+    assert drainage_design.dispatch(application, "choose", {"kind": "raster"}) == {
+        "path": str(raster)
+    }
+    dialogs.open.assert_called_with("Bestand kiezen", "*.tif *.tiff")
+    dialogs.open.return_value = dialogs.save.return_value
     scenario = run["scenarios"][0] | {
         "code": "nieuwe_zomer",
         "out": "oude_resultaatnaam",
         "load": {"type": "kaart", "file": str(raster)},
     }
     raster_form = form | {"run": run | {"scenarios": [scenario]}}
+    vrt = raster.with_suffix(".vrt")
+    copy_raster(raster, vrt, driver="VRT")
+    assert 'relativeToVRT="1"' in vrt.read_text()
+    disguised = vrt.with_name("verwijzing.tif")
+    disguised.write_bytes(vrt.read_bytes())
+    for dependency in (vrt, disguised):
+        dialogs.open.return_value = dependency
+        with pytest.raises(ValueError, match="GeoTIFF"):
+            drainage_design.dispatch(application, "choose", {"kind": "raster"})
+        scenario["load"]["file"] = str(dependency)
+        with pytest.raises(ValueError, match="GeoTIFF"):
+            drainage_design.dispatch(application, "preview", raster_form)
+    dialogs.open.return_value = dialogs.save.return_value
+    scenario["load"]["file"] = str(raster)
     script = drainage_design.dispatch(application, "preview", raster_form)["steps"]
     assert f'--afvoerraster "{raster}"' in script
     assert "--scenario nieuwe_zomer" in script
@@ -1010,17 +1033,22 @@ def test_automatische_inlaat_gebruikt_begin_van_de_waterloop(tmp_path):
     ],
 )
 def test_runmaker_gebruikt_geplande_scenarios_en_referenties(
-    tmp_path, upstream, inlets, has_points, references, own_points, analysis_count
+    tmp_path,
+    request,
+    upstream,
+    inlets,
+    has_points,
+    references,
+    own_points,
+    analysis_count,
 ):
     from pathlib import Path
 
+    import geopandas as gpd
+    from shapely.geometry import Point
     from runscript_tool_tests.script import read_commands
 
-    basis = tmp_path / "basis"
-    basis.mkdir()
-    (basis / "run.json").write_text(
-        '{"dataset":"afwateringseenheden","status":"complete"}'
-    )
+    basis = request.getfixturevalue("completed_run")
     root = tmp_path / "gedeelde resultaten"
     root.mkdir()
     (root / "winter").mkdir()
@@ -1029,7 +1057,10 @@ def test_runmaker_gebruikt_geplande_scenarios_en_referenties(
     source = tmp_path / "waterverdeling.gpkg"
     source.touch()
     goals = tmp_path / "doelpunten.gpkg"
-    goals.touch()
+    if own_points:
+        gpd.GeoDataFrame(geometry=[Point(10, 2.5)], crs=28992).to_file(
+            goals, layer="eigen_punten"
+        )
     run = {
         "basis": str(basis),
         "name": "test",

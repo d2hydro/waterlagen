@@ -235,3 +235,42 @@ def test_algemene_runmaker_heropent_en_bewaart_de_expliciete_puntenlaag(
     (command,) = read_commands(result["command"])
     assert command[command.index("--puntenlaag") + 1] == "Gekozen doelen"
     assert command[command.index("--waterdoelen") + 1] == str(source)
+
+
+@pytest.mark.parametrize(
+    ("points", "message"),
+    [
+        ([], "puntenlaag is leeg"),
+        ([Point(10, 3)], "punt-1: kies de waterloop expliciet"),
+        ([Point(9.5, 2.5)], "punt-1: kies de waterloop expliciet"),
+        ([Point(10, 2.5)], None),
+    ],
+)
+def test_runmaker_controleert_eigen_punten_op_het_gekozen_netwerk(
+    tmp_path, completed_run, points, message
+):
+    source = tmp_path / "eigen metingen.gpkg"
+    gpd.GeoDataFrame(geometry=points, crs=28992).to_file(
+        source, layer="meetlocaties", geometry_type="Point"
+    )
+    application = app.RunApplication(tmp_path, Mock())
+    target = tmp_path / "controle.bat"
+    application.dialogs.save.return_value = target
+    form = _state(
+        completed_run,
+        analyses={
+            "upstream": True,
+            "upstreamTargets": str(source),
+            "goalLayer": "meetlocaties",
+            "withSub": False,
+            "withLines": True,
+        },
+    )
+    if message:
+        for action in ("preview", "save"):
+            with pytest.raises(ValueError, match=message):
+                drainage_design.dispatch(application, action, form)
+        assert not target.exists()
+    else:
+        steps = drainage_design.dispatch(application, "preview", form)["steps"]
+        assert "--puntenlaag meetlocaties" in steps

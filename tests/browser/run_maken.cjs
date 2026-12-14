@@ -635,7 +635,7 @@ async function runWaterverdeling(){
   const result={
    bootstrap:fixture,'drainage-design-settings':{datastore:'D:/data'},'drainage-design-basis':network,'drainage-design-network':network,
    'drainage-design-listed-runs':{runs:[{path:'D:/basis',name:'testbasis',scope:'waterschap_38'}]},
-   'drainage-design-save-input':{path:'D:/waterverdeling.gpkg',owned:true},
+   'drainage-design-save-input':win.continueSave||{path:'D:/waterverdeling.gpkg',owned:true},
    'drainage-design-open-input':{format:'points',source:'D:/locaties.gdb',name:'locaties.gdb',
     layers:[{name:'Intakes',count:1,columns:['Code','Soort','Taken','Qwin'],examples:{Code:['DL-001'],Soort:['Doorlaat'],Taken:['Verdelen'],Qwin:['1.5']}}]},
    'drainage-design-open-script':win.openedScript,
@@ -1010,6 +1010,31 @@ async function runWaterverdeling(){
   assert.equal(saveInputCalls().at(-1).values.save_as,true);
   const saved=saveInputCalls().at(-1).values.run;
   assert.equal(saved.points[0].van,source);assert.equal(saved.points[1].naar,target);
+
+  run('S.run.wvSaved=false');
+  win.continueSave={cancelled:true};
+  let beforeContinue=requests.length;
+  $('[data-act=pickwv]').click();
+  dialogButton('Opslaan als… en doorgaan').click();
+  await settle();
+  assert.equal(requests.slice(beforeContinue).length,1);
+  assert.equal(requests.at(-1).action,'drainage-design-save-input');
+  assert.equal(requests.at(-1).values.save_as,true);
+  assert.equal(requests.at(-1).values.run.wvOwned,true);
+  assert.equal(run('S.run.wvSaved'),false);
+
+  win.continueSave={path:'D:/nieuwe map/waterverdeling.gpkg',owned:true};
+  beforeContinue=requests.length;
+  $('[data-act=pickwv]').click();
+  dialogButton('Opslaan als… en doorgaan').click();
+  await settle();
+  assert.deepEqual(requests.slice(beforeContinue).map(req=>req.action),
+   ['drainage-design-save-input','drainage-design-open-input']);
+  assert.equal(requests[beforeContinue].values.save_as,true);
+  assert.equal(run('S.run.source'),'D:/nieuwe map/waterverdeling.gpkg');
+  dialogButton('Annuleren').click();
+  win.continueSave=null;
+  run('S.run.source="D:/waterverdeling.gpkg";S.run.wvFile=S.run.source');
 
   await additionalPoints(pointsContext);
   const withPlacedPoints=saveInputCalls().at(-1).values.run;

@@ -287,6 +287,20 @@ def test_raster_inclusief_zijbestanden_uit_momentopname(
         selected="id-droog",
         root=tmp_path / "edities",
     )
+    from rasterio.shutil import copy as copy_raster
+
+    vrt = tmp_path / "bron.vrt"
+    copy_raster(raster, vrt, driver="VRT")
+    disguised = tmp_path / "verwijzing.tif"
+    disguised.write_bytes(vrt.read_bytes())
+    with closing(connect(package)) as db, db:
+        db.execute("UPDATE scenario SET rasterpad=? WHERE code='droog'", (vrt.name,))
+    with pytest.raises(ValueError, match="GeoTIFF"):
+        analyse_discharge(options)
+    with pytest.raises(ValueError, match="GeoTIFF"):
+        analyse_discharge(DischargeOptions(completed_run, raster=disguised))
+    with closing(connect(package)) as db, db:
+        db.execute("UPDATE scenario SET rasterpad=? WHERE code='droog'", (raster.name,))
     analysis = analyse_discharge(options)
     raster.unlink()
     auxiliary.unlink()
@@ -295,6 +309,7 @@ def test_raster_inclusief_zijbestanden_uit_momentopname(
     assert (path / "afvoerraster.tif.aux.xml").read_text(
         encoding="utf-8"
     ) == "<PAMDataset/>"
+    path = path.rename(tmp_path / "verplaatst")
     repeated = analyse_discharge(read_discharge_scenario(path))
     assert repeated.result.flows == analysis.result.flows
     (path / "afvoerraster.tif.msk").write_bytes(b"gewijzigd")
