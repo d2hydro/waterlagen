@@ -303,7 +303,27 @@ def migrate_vrt(
             verify_snapshot(index)
             return index
         try:
+            version_path = vrt.with_name("ahn_versie.vrt")
+            definitions = snapshot_files(
+                [], [*raster_files(vrt), *raster_files(version_path)]
+            )
             sources = _sources(vrt)
+            known = _provenance_by_path(selection)
+            paths = [_source_path(vrt, source) for source in sources]
+            originals = [_original_path(path, known) for path in paths]
+            identity = (
+                snapshot_files(
+                    [],
+                    [
+                        file
+                        for path in dict.fromkeys([*paths, *originals])
+                        for file in raster_files(path)
+                    ],
+                )
+                | definitions
+            )
+            if selection is not None:
+                selection.check_source_files()
             with rasterio.open(vrt) as mosaic:
                 if (
                     mosaic.driver != "VRT"
@@ -328,13 +348,12 @@ def migrate_vrt(
                 )
                 band = HeightBand.from_raster(mosaic)
             generations = _version_sources(vrt, sources, version_lut, band, grid)
-            known = _provenance_by_path(selection)
-            originals = set()
             used = set()
+            used_originals = set()
             tiles = []
-            for position, source in enumerate(sources):
-                path = _source_path(vrt, source)
-                original = _original_path(path, known)
+            for position, (source, path, original) in enumerate(
+                zip(sources, paths, originals, strict=True)
+            ):
                 detected = next(
                     (
                         product
@@ -361,7 +380,7 @@ def migrate_vrt(
                     raise ValueError(
                         f"AHN-generatie van het blad is niet eenduidig: {original}."
                     )
-                if path in used or original in originals:
+                if path in used or original in used_originals:
                     raise ValueError(
                         f"Dezelfde bron komt meer dan eenmaal voor: {path}."
                     )
@@ -369,24 +388,19 @@ def migrate_vrt(
                     location = dekking.sheet_location(name)
                 tiles.append(_sheet(source, path, grid, band, selected, name, location))
                 used.add(path)
-                originals.add(original)
-            if known and originals != known.keys():
+                used_originals.add(original)
+            if known and used_originals != known.keys():
                 raise ValueError(
                     "De VRT-bladen en de vastgelegde bronselectie verschillen."
                 )
             _validate_overlap(tiles)
-            legacy_files = [vrt]
-            if generations is not None:
-                legacy_files.append(vrt.with_name("ahn_versie.vrt"))
-            identity = snapshot_files(
-                tiles,
-                [
-                    *legacy_files,
-                    *(file for path in originals for file in raster_files(path)),
-                ],
-            )
             write_index(
-                index, tiles, grid, band, validate=partial(_compare_samples, vrt, tiles)
+                index,
+                tiles,
+                grid,
+                band,
+                validate=partial(_compare_samples, vrt, tiles),
+                source_identities=identity,
             )
             save_snapshot(index, identity, legacy=vrt)
         except (

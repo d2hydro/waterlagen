@@ -36,6 +36,7 @@ from waterlagen._run_logging import console_progress, executor_logging
 from waterlagen.administratieve_gebieden import read_landsgrens
 from waterlagen.ahn import interpolate
 from waterlagen.ahn.gti import verify_snapshot
+from waterlagen.ahn.productie import prepare_explicit_ahn
 from waterlagen.areas import resolve_workers
 from wswo_lagen.functioneel_landgebruik.gebouwen import (
     building_paths,
@@ -964,6 +965,9 @@ def bouw_dem_tiles(
     ) != len(landuse_tiles):
         raise ValueError("Provide a nonempty list of spatially distinct land-use tiles")
     target_dir.mkdir(parents=True, exist_ok=True)
+    ahn_vrt_path = prepare_explicit_ahn(
+        ahn_vrt_path, target_dir / "input" / "gemigreerd"
+    )
     inputs = [verify_snapshot(ahn_vrt_path)]
     for tile in landuse_tiles:
         inputs.extend([tile, source_path(tile), *building_paths(tile)])

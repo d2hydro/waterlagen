@@ -786,7 +786,13 @@ def test_default_download_writes_only_the_selected_product(
     assert ahn_download.download_ahn(**options) == expected
     assert calls == ["https://example.com/M_01.tif"]
     assert [path.name for path in expected.iterdir()] == ["M_01.tif"]
-    assert list(store.ahn_cache().rglob("*.gpkg")) == []
+    indexes = list(store.ahn_cache().rglob("*.gpkg"))
+    if (model, cell_size) == ("dtm", "05"):
+        assert indexes == [store.ahn_cache() / f"ahn{version}_dtm_05_{layout}.gti.gpkg"]
+        with rasterio.open(indexes[0]) as index:
+            assert index.driver == "GTI"
+    else:
+        assert indexes == []
     assert {path for path in store.ahn_cache().rglob("*") if path.is_dir()} == {
         expected,
         expected.parent,

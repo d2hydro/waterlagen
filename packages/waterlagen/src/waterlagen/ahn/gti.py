@@ -15,7 +15,7 @@ import pyogrio
 import rasterio
 from osgeo import gdal, gdal_array
 from rasterio.enums import MaskFlags
-from shapely import box
+from shapely import STRtree, box
 
 from waterlagen._crs import same_crs
 from waterlagen._filesystem import replace_file
@@ -177,6 +177,8 @@ def write_index(
     band: HeightBand,
     *,
     unscale: bool = False,
+    mask_band: bool = False,
+    source_identities: dict[str, dict[str, object]] | None = None,
     validate: Callable[[Path], None] | None = None,
 ) -> None:
     """Validate an AHN GTI GeoPackage and publish it atomically."""
@@ -219,6 +221,8 @@ def write_index(
         metadata["BAND_1_UNITTYPE"] = band.unit
     if band.nodata is not None:
         metadata["NODATA"] = str(band.nodata)
+    if mask_band:
+        metadata["MASK_BAND"] = "YES"
     target.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=target.parent, prefix=".ahn-index-") as directory:
         temporary = Path(directory) / target.name
@@ -240,6 +244,8 @@ def write_index(
                 raise ValueError(f"AHN-GTI heeft afwijkende rastermetadata: {target}")
         if validate is not None:
             validate(temporary)
+        if source_identities is not None:
+            check_snapshot_sources(source_identities)
         replace_file(temporary, target)
     logger.info("AHN-bronindex geschreven: %s (%s bladen)", target, len(sheets))
 
@@ -265,11 +271,41 @@ def raster_files(path: Path) -> list[Path]:
     return [path, *(Path(str(path) + suffix) for suffix in SIDECARS)]
 
 
-def snapshot_files(sheets: list[IndexSheet], extra: list[Path]) -> dict[str, Any]:
+def validate_masked_footprints(sheets: list[IndexSheet]) -> None:
+    """Reject overlaps where GTI cannot preserve independent legacy mask semantics."""
+    footprints = [box(*sheet.grid.bounds) for sheet in sheets]
+    search = STRtree(footprints)
+    for number, sheet in enumerate(sheets):
+        if not sheet.explicit_mask:
+            continue
+        footprint = footprints[number]
+        if any(
+            other != number and footprint.intersection(footprints[other]).area > 0
+            for other in search.query(footprint, predicate="intersects")
+        ):
+            raise ValueError(
+                f"AHN-bronblad met een eigen masker overlapt een ander blad: {sheet.path}"
+            )
+
+
+def snapshot_files(
+    sheets: list[IndexSheet], extra: list[Path]
+) -> dict[str, dict[str, object]]:
     """Capture raster identities for the indexed and original source files."""
     paths = dict.fromkeys(path for tile in sheets for path in raster_files(tile.path))
     paths.update(dict.fromkeys(extra))
     return {str(path.resolve()): _file_identity(path) for path in paths}
+
+
+def check_snapshot_sources(sources: dict[str, dict[str, object]]) -> None:
+    """Check that the captured source and sidecar identities still hold."""
+    for path, recorded in sources.items():
+        current = _file_identity(Path(path))
+        if current != recorded:
+            state = "ontbreekt" if current.get("exists") is False else "gewijzigd"
+            raise ValueError(
+                f"AHN-bronbestand {state}: {path}. Kies een nieuwe --run-id."
+            )
 
 
 def _snapshot_path(index: Path) -> Path:
@@ -291,14 +327,11 @@ def read_snapshot(index: Path) -> dict[str, Any] | None:
 
 def save_snapshot(
     index: Path,
-    sources: dict[str, Any],
+    sources: dict[str, dict[str, object]],
     legacy: Path | None = None,
 ) -> None:
     """Record the exact inputs and definition of a verified production index."""
-    if any(
-        _file_identity(Path(path)) != identity for path, identity in sources.items()
-    ):
-        raise ValueError("AHN-bronbestand gewijzigd bij het maken van de bronindex")
+    check_snapshot_sources(sources)
     manifest = _snapshot_path(index)
     payload = {
         "sources": sources,
@@ -321,13 +354,7 @@ def verify_snapshot(index: Path) -> Path:
     snapshot = read_snapshot(index)
     if snapshot is None:
         return index
-    for path, recorded in snapshot["sources"].items():
-        current = _file_identity(Path(path))
-        if current != recorded:
-            state = "ontbreekt" if current.get("exists") is False else "gewijzigd"
-            raise ValueError(
-                f"AHN-bronbestand {state}: {path}. Kies een nieuwe --run-id."
-            )
+    check_snapshot_sources(snapshot["sources"])
     if not index.is_file() or snapshot["index_sha256"] != _digest(index):
         raise ValueError(
             f"Vastgelegde AHN-bronindex ontbreekt of is gewijzigd: {index}"

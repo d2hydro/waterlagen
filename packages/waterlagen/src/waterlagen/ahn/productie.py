@@ -41,12 +41,14 @@ from waterlagen.ahn.download import (
 from waterlagen.ahn.gti import (
     LAYER,
     IndexSheet,
+    check_snapshot_sources,
     gti_path,
     mosaic_grid,
     raster_files,
     read_snapshot,
     save_snapshot,
     snapshot_files,
+    validate_masked_footprints,
     verify_snapshot,
     write_index,
 )
@@ -553,9 +555,13 @@ def prepare_ahn(
             generation=versions[0] if len(versions) == 1 else None,
             version_lut=_version_lut,
         )
-    if run is not None and target.is_file() and read_snapshot(target) is not None:
-        verify_snapshot(target)
-        return target
+    if run is not None:
+        previous = read_snapshot(target)
+        if previous is not None:
+            if target.is_file():
+                verify_snapshot(target)
+                return target
+            check_snapshot_sources(previous["sources"])
 
     if selection is None:
         selection = prepare_ahn_selection(
@@ -566,8 +572,6 @@ def prepare_ahn(
             pdok_ahn4=pdok,
             fixed_coverage=fixed_coverage,
         )
-        if run is not None:
-            run.record_source("ahn", selection.model_dump(mode="json"))
     selected = {
         sheet.path: (group.generation, sheet)
         for group in selection.publications
@@ -576,6 +580,14 @@ def prepare_ahn(
     if not selected:
         raise ValueError("Geen gepubliceerde AHN-tegels in het benodigde rekengebied")
     sources = {path: generation for path, (generation, _) in selected.items()}
+    # Keep the original identities fixed even when a normalized copy is needed.
+    originals = snapshot_files(
+        [], [file for path in sources for file in raster_files(path)]
+    )
+    selection.check_source_files()
+    if run is not None and recorded is None:
+        run.record_source("ahn", selection.model_dump(mode="json"))
+    check_snapshot_sources(originals)
     raster_sources = sources if pdok else _normalize_sources(store, sources)
     sheets = [
         IndexSheet.from_file(
@@ -596,18 +608,17 @@ def prepare_ahn(
             band.dtype,
             band.scale,
             band.offset,
-        ) or sheet.explicit_mask:
-            raise ValueError(
-                f"Ongelijke AHN-hoogtecodering of afwijkend masker: {sheet.path}"
-            )
+        ):
+            raise ValueError(f"Ongelijke AHN-hoogtecodering: {sheet.path}")
+    mask_band = any(sheet.explicit_mask for sheet in sheets)
+    if mask_band:
+        validate_masked_footprints(sheets)
     crs = sheets[0].grid.crs if pdok else settings.crs
     if not pdok:
         band = replace(band, unit="m")
     target.parent.mkdir(parents=True, exist_ok=True)
     with cache_lock(target):
-        identities = snapshot_files(
-            sheets, [file for path in sources for file in raster_files(path)]
-        )
+        identities = snapshot_files(sheets, []) | originals
         previous = read_snapshot(target)
         if (
             target.is_file()
@@ -616,7 +627,14 @@ def prepare_ahn(
         ):
             verify_snapshot(target)
             return target
-        write_index(target, sheets, mosaic_grid(sheets, crs), band)
+        write_index(
+            target,
+            sheets,
+            mosaic_grid(sheets, crs),
+            band,
+            mask_band=mask_band,
+            source_identities=identities,
+        )
         save_snapshot(target, identities)
     return target
 
@@ -625,7 +643,7 @@ def default_ahn_mosaic(store: DataStore) -> Path:
     """Use the default AHN4 source index, migrating the datastore's VRT if needed."""
     vrt = store.ahn_vrt()
     if vrt.is_file():
-        return _migrate_local_ahn(store, vrt, generation=4)
+        return _migrate_local_ahn(vrt, store.ahn_cache() / "gemigreerd", generation=4)
     storage = TileStorage(store, 4, "dtm_05", "top")
     index = index_path(storage)
     if index.is_file():
@@ -634,6 +652,11 @@ def default_ahn_mosaic(store: DataStore) -> Path:
 
 
 def local_ahn_mosaic(store: DataStore, path: Path) -> Path:
+    """Resolve an explicit terrain raster using the datastore's migration cache."""
+    return prepare_explicit_ahn(path, store.ahn_cache() / "gemigreerd")
+
+
+def prepare_explicit_ahn(path: Path, migration_dir: Path) -> Path:
     """Migrate a recognized AHN VRT or retain the caller's own terrain raster."""
     if path.suffix.lower() != ".vrt" or not path.is_file():
         return path
@@ -651,19 +674,19 @@ def local_ahn_mosaic(store: DataStore, path: Path) -> Path:
                 selection.check_source_files()
     if selection is None and not has_ahn_sheets(path):
         return path
-    return _migrate_local_ahn(store, path, selection=selection)
+    return _migrate_local_ahn(path, migration_dir, selection=selection)
 
 
 def _migrate_local_ahn(
-    store: DataStore,
     path: Path,
+    migration_dir: Path,
     *,
     selection: AHNSelection | None = None,
     generation: int | None = None,
 ) -> Path:
     # A datastore can point to a shared read-only source tree.
     key = sha256(str(path.resolve()).encode()).hexdigest()[:16]
-    index = store.ahn_cache() / "gemigreerd" / key / gti_path(path).name
+    index = migration_dir / key / gti_path(path).name
     return migrate_vrt(
         path,
         index,
