@@ -144,7 +144,8 @@ def calculate_area_set(
         write_scenario_decisions(target, routing, include_discharge=False)
         passages = _passage_records(routing)
         if passages:
-            pyogrio.write_dataframe(pd.DataFrame(passages), target, layer="passages")
+            data = pd.DataFrame(passages).astype({"waarde": "float64"})
+            pyogrio.write_dataframe(data, target, layer="passages")
         pyogrio.write_dataframe(pd.DataFrame([metadata]), target, layer="scenario")
         # Publish only a closed GeoPackage and protect an existing result.
         if os.name == "nt":
@@ -377,7 +378,10 @@ def area_routing_identity(routing: ScenarioRouting) -> dict[str, object]:
 def _passage_records(routing: ScenarioRouting) -> list[dict]:
     """Geef de doorgangen met een regel en hun effect op bereikbaarheid."""
     external = routing.managed.external_supply if routing.managed is not None else {}
-    affected = routing.blocked | routing.rules.keys() | external.keys()
+    explicit_zero = (
+        routing.managed.explicit_zero_passages if routing.managed is not None else set()
+    )
+    affected = routing.blocked | routing.rules.keys() | external.keys() | explicit_zero
     records = []
     for edge in sorted(affected):
         source, target = edge
@@ -390,6 +394,7 @@ def _passage_records(routing: ScenarioRouting) -> list[dict]:
                 if source in routing.area_parents.get(target, ())
                 else "dicht",
                 "regel": rule.kind if rule is not None else None,
+                "waarde": 0.0 if edge in explicit_zero else None,
             }
         )
     return records

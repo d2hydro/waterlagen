@@ -1031,7 +1031,14 @@ V.home=()=>{
   const analysis=S.analysisProgress;
   const analysisNote=analysis?.status==="mislukt"
     ? `<p class="box bad" role="status">Analyse mislukt. ${esc(analysis.fout)} Bekijk ${esc(analysis.log||"analyse.log")} in de runmap en start opnieuw.</p>`
-    : analysis?.status==="bezig"?'<p role="status">Analyses worden uitgevoerd.</p>':"";
+    : analysis?.status==="bezig"?'<p role="status">Analyses worden uitgevoerd.</p>'
+    : analysis?.status==="gewijzigd"?'<p class="box warn" role="status">De opgeslagen invoer en de uitvoering komen niet meer overeen. Start de analyse opnieuw.</p>'
+    : analysis?.status==="voltooid"?'<p role="status">Analyse voltooid voor de opgeslagen invoer.</p>':"";
+  const previous=analysis?.eerdere_resultaten||[];
+  const earlierResults=previous.length?`<details><summary>Eerdere resultaten in de runmap</summary>
+    <ul>${previous.map(name=>`<li>${esc(name)}</li>`).join("")}</ul></details>`:"";
+  const calculation=directory=>!hasUnsavedRunChanges() && analysis?.status==="voltooid" &&
+    analysis.resultaten?.some(name=>name.startsWith(directory+"/"))?"Berekend":"Nog te berekenen";
   const scenarioStatus=scenarios.length?stepStatus("complete","Invoer compleet"):stepStatus("available","Beschikbaar");
   const modelChecks=currentModelChecks();
   const connectionErrors=done?[...waterwayLinks(run),...(modelChecks.water||[])]:[];
@@ -1049,14 +1056,15 @@ V.home=()=>{
   $("body").innerHTML=`<div class="run-summary">
     ${run.reopenWarning?`<p class="box warn" role="status">${esc(run.reopenWarning)}</p>`:""}
     ${analysisNote}
+    ${earlierResults}
     ${run.basisError?`<p class="box warn" role="status">${esc(run.basisError)}</p>`:""}
     ${run.status==="mislukt"?`<p class="box bad" role="status"><b>Run gestopt.</b> ${esc(run.error||"Bekijk het productielog in de runmap.")}</p>`:""}
     ${runStep("1","Afwateringseenheden",basisStatus,run.area.label,basisRows(run),basisCalculation)}
     ${runStep("2","Scenario’s",scenarioStatus,scenarioLabels,row("Scenario’s instellen",esc(scenarioLabels||"Geen beschikbaar scenario"),"scenarios"))}
     ${runStep("water","Waterverdeling",waterStatus,counts,done?`${connectionErrors.length?`<p class="box warn">${esc(connectionErrors.join(" "))}</p>`:""}${row("Waterverdeling instellen",esc(counts||"Geen invoerpunten"),"points",false,wvChip(run))}`:`<p class="sub">${missingBasis}</p>`)}
     ${runStep("3A","Afwateringsgebieden",setsStatus,sets.length?upstreamSummary(run):"",analysisBlock?`<p class="sub">${analysisBlock}</p>`:
-      (goalWarnings.length?`<p class="box warn">${esc(goalWarnings.join(" "))}</p>`:"")+row("Sets instellen",esc(upstreamSummary(run)),"upstream"),sets.length&&!analysisBlock?"Nog te berekenen":"")}
-    ${runStep("3B","Stationaire afvoer",dischargeStatus,dischargeLabels,analysisBlock?`<p class="sub">${analysisBlock}</p>`:dischargeChoices(run),enabledDischarge.length&&!analysisBlock?"Nog te berekenen":"")}
+      (goalWarnings.length?`<p class="box warn">${esc(goalWarnings.join(" "))}</p>`:"")+row("Sets instellen",esc(upstreamSummary(run)),"upstream"),sets.length&&!analysisBlock?calculation("afwateringsgebieden"):"")}
+    ${runStep("3B","Stationaire afvoer",dischargeStatus,dischargeLabels,analysisBlock?`<p class="sub">${analysisBlock}</p>`:dischargeChoices(run),enabledDischarge.length&&!analysisBlock?calculation("stationaire_afvoer"):"")}
   </div>`;
   for(const button of $("body").querySelectorAll("[data-step]")){
     button.onclick=()=>expandStep(button.dataset.step);

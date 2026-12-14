@@ -501,10 +501,10 @@ def link_management(
                     lookup,
                 )
             )
+            # Een gesloten passage zonder invoerwaarde geeft geen numerieke nul.
+            kind = "rest" if rule.value is None and not external else rule.kind
             rules.append(
-                _technical_rule(
-                    scenario, key, None, rule.kind, rule.value or 0, rule.state
-                )
+                _technical_rule(scenario, key, None, kind, rule.value or 0, rule.state)
             )
 
     distribution = WaterDistribution(

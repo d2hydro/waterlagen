@@ -27,7 +27,9 @@ segmenten en vlakken per doel.
 
 De scenariotabel vermeldt de gebruikte invoer. Indien van toepassing tonen
 `scenarioregels`, `passages` en `vispassages` de koppelingen, regelsoorten en
-open of gesloten doorgangen. Hoeveelheden zoals verdeelpercentages en extern
-debiet staan bij de [stationaire afvoerkaart](stationaire-afvoerkaart.md).
+open of gesloten doorgangen. In `passages` legt `waarde` een expliciete nul of
+nulmaximum vast. Het veld blijft leeg bij overige regels en standaard gesloten
+doorgangen. Hoeveelheden zoals positieve verdeelpercentages en extern debiet
+staan bij de [stationaire afvoerkaart](stationaire-afvoerkaart.md).
 
 [Bereken afwateringsgebieden](../produceren/afstroomgebieden.md).

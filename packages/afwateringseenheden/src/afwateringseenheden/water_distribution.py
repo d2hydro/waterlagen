@@ -437,6 +437,7 @@ class ManagedRouting:
     virtual_passages: set[Passage]
     external_at_start: dict[int, float]
     group_intakes: dict[int, int]
+    explicit_zero_passages: set[Passage]
 
 
 def _network_end(
@@ -598,6 +599,7 @@ def apply_water_distribution(
     diversions: set[int] = set()
     group_intakes: dict[int, int] = {}
     virtual_edges: set[Passage] = set()
+    explicit_zero_passages: set[Passage] = set()
     physical_controls: dict[Passage, tuple[str, Rule, str]] = {}
     physical_links: dict[Passage, dict] = {}
     external_supply: dict[Passage, float] = {}
@@ -784,6 +786,8 @@ def apply_water_distribution(
                 )
             virtual_edges.add(relation_edge)
             routing_rules[relation_edge] = relation_rule
+            if _explicit_zero(relation_rule):
+                explicit_zero_passages.add(relation_edge)
             if boundary:
                 boundaries[relation_edge] = (
                     "afgifte_rws" if boundary == "rws" else "afgifte_grens"
@@ -970,6 +974,8 @@ def apply_water_distribution(
     split_intakes = {link.intake for link in intake_links if link.at_split}
     for edge, (_, rule, state) in point_rules.items():
         controlled.add(edge[0])
+        if _explicit_zero(rule):
+            explicit_zero_passages.add(edge)
         if state == "dicht":
             blocked.add(edge)
         else:
@@ -1007,4 +1013,9 @@ def apply_water_distribution(
         virtual_edges,
         external_at_start,
         group_intakes,
+        explicit_zero_passages,
     )
+
+
+def _explicit_zero(rule: Rule) -> bool:
+    return rule.maximum == 0 or (rule.kind != "rest" and rule.value == 0)

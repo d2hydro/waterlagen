@@ -1,8 +1,11 @@
 """Toets eigendom, selectief hergebruik en herstel van Runmaker-resultaten."""
 
 import hashlib
+import json
+import os
 import subprocess
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import Mock
 
@@ -14,6 +17,7 @@ from test_afwateringseenheden_watersysteem import standalone_model as standalone
 from tools.runscript_maken import drainage_design, drainage_results, run_execution
 from tools.runscript_maken.browser_app import RunApplication
 from tools.runscript_maken.drainage_runfile import read_form
+from waterlagen._run_lock import production_lock
 
 
 @pytest.fixture
@@ -308,6 +312,18 @@ def test_fout_bij_vervanging_en_gelijktijdige_schrijver(analysis_run, monkeypatc
         "with production_lock(Path(sys.argv[1])):\n"
         " print('gereed', flush=True); sys.stdin.readline()\n"
     )
+    run_status = folder / drainage_results.SELECTION_FILE
+    abandoned = json.loads(run_status.read_text(encoding="utf-8"))
+    abandoned.update(status="bezig", fout="")
+    run_status.write_text(json.dumps(abandoned), encoding="utf-8")
+    interrupted = drainage_results.read_selection(folder)
+    assert interrupted["status"] == "mislukt"
+    assert interrupted["resultaten"] == ["afwateringsgebieden/eigen.gpkg"]
+    assert set(interrupted["eerdere_resultaten"]) == {
+        "stationaire_afvoer/winter.gpkg",
+        "stationaire_afvoer/zomer.gpkg",
+    }
+    before_lock = _versions((run_status, folder / drainage_results.ANALYSIS_LOG))
     with subprocess.Popen(
         [sys.executable, "-c", locking_code, str(folder)],
         stdin=subprocess.PIPE,
@@ -321,6 +337,10 @@ def test_fout_bij_vervanging_en_gelijktijdige_schrijver(analysis_run, monkeypatc
             with pytest.raises(ValueError, match="vergrendeld"):
                 drainage_design.dispatch(app, "save-run", form)
             assert _versions(paths) == initial
+            assert (
+                _versions((run_status, folder / drainage_results.ANALYSIS_LOG))
+                == before_lock
+            )
         finally:
             process.kill()
             process.wait(timeout=10)
@@ -398,3 +418,173 @@ def test_browserexport_materieert_eigen_run_bij_uitvoering(analysis_run, tmp_pat
     assert all(path.is_file() for path in _files(folder))
     assert list(model.parent.iterdir()) == [model]
     assert model.read_bytes() == model_before
+
+
+def test_export_van_ander_concept_is_geen_berekening_van_opgeslagen_invoer(
+    analysis_run, tmp_path
+):
+    app, form, launcher, folder = analysis_run
+    run_execution.execute(*_prepare(app, form, launcher))
+    paths = _files(folder)
+    original = _versions(paths)
+    config = folder / "run.toml"
+    original_config = config.read_bytes()
+    form["run"]["scenarios"][1]["load"]["mmd"] = 3
+    script = tmp_path / "apart.ps1"
+    app.dialogs.save.return_value = script
+    drainage_design.dispatch(app, "export-run", form)
+    snapshot = script.with_suffix(".toml")
+    content = snapshot.read_bytes()
+    inputs = run_execution._input_digest(read_form(snapshot))
+    run_execution.execute(
+        content,
+        hashlib.sha256(content).hexdigest(),
+        inputs,
+        app.project,
+        snapshot_directory=snapshot.parent,
+    )
+    reopened = drainage_design.dispatch(app, "open-run", {"path": str(config)})
+    selected = drainage_results.read_selection(folder)
+    assert config.read_bytes() == original_config
+    assert reopened["run"]["scenarios"][1]["load"]["mmd"] == 1
+    current = _versions(paths)
+    assert current[:2] == original[:2] and current[2] != original[2]
+    assert reopened["analysis_progress"]["status"] == "gewijzigd", json.dumps(selected)
+    assert selected["resultaten"] == [
+        path.relative_to(folder).as_posix() for path in paths[:2]
+    ]
+    assert selected["eerdere_resultaten"] == ["stationaire_afvoer/zomer.gpkg"]
+
+
+def test_status_bij_gelijke_opslag_verplaatsing_en_uitvinken(
+    analysis_run, tmp_path, monkeypatch
+):
+    app, form, launcher, folder = analysis_run
+    run_execution.execute(*_prepare(app, form, launcher))
+    selection_file = folder / drainage_results.SELECTION_FILE
+    original = _versions((*_files(folder), selection_file))
+    configured_model = Path(form["run"]["basis"])
+    moved = tmp_path / "verplaatst.gpkg"
+    configured_model.rename(moved)
+    form["run"].update(basis=str(moved), label="Andere naam")
+    saved = drainage_design.dispatch(app, "save-run", form)
+    config = {"path": saved["run_file"]}
+    assert saved["analysis_progress"]["status"] == "voltooid"
+    assert (
+        drainage_design.dispatch(app, "analysis-progress", config)
+        == saved["analysis_progress"]
+    )
+
+    product_root = drainage_design._product_run_root
+    monkeypatch.setattr(
+        drainage_design,
+        "_product_run_root",
+        lambda value=None: product_root(value) if value else folder.parent.parent,
+    )
+    assert (
+        drainage_design.dispatch(app, "listed-runs", {})["runs"][0]["analysis_status"]
+        == "voltooid"
+    )
+    form["run"]["scenarios"][1]["available"] = False
+    saved = drainage_design.dispatch(app, "save-run", form)
+    status = saved["analysis_progress"]
+    assert status["status"] == "gewijzigd"
+    assert status["resultaten"] == [
+        "afwateringsgebieden/eigen.gpkg",
+        "stationaire_afvoer/winter.gpkg",
+    ]
+    assert status["eerdere_resultaten"] == ["stationaire_afvoer/zomer.gpkg"]
+    assert (
+        drainage_design.dispatch(app, "open-run", config)["analysis_progress"] == status
+    )
+    listed = drainage_design.dispatch(app, "listed-runs", {})["runs"][0]
+    assert (listed["status"], listed["analysis_status"]) == ("draft", "gewijzigd")
+    assert _versions((*_files(folder), selection_file)) == original
+    area, winter, summer = _files(folder)
+    staging = tmp_path / "wissel.gpkg"
+    winter.rename(staging)
+    summer.rename(winter)
+    staging.rename(summer)
+    assert drainage_results.read_selection(folder)["resultaten"] == [
+        area.relative_to(folder).as_posix()
+    ]
+
+
+@pytest.mark.parametrize("route", ["start", "export"])
+def test_gevalideerde_waterverdeling_kan_niet_wijzigen_bij_verkrijgen_slot(
+    analysis_run, monkeypatch, tmp_path, route
+):
+    app, form, launcher, folder = analysis_run
+    run_execution.execute(*_prepare(app, form, launcher))
+    previous = _versions(_files(folder))
+    queued = _prepare(app, form, launcher)
+    source = folder / "waterverdeling.gpkg"
+    snapshot_directory = None
+    if route == "export":
+        app.dialogs.save.return_value = tmp_path / "later.ps1"
+        exported = drainage_design.dispatch(app, "export-run", form)
+        snapshot = Path(exported["snapshot"])
+        content = snapshot.read_bytes()
+        values = read_form(snapshot)
+        source = Path(values["run"]["source"])
+        queued = (
+            content,
+            hashlib.sha256(content).hexdigest(),
+            run_execution._input_digest(values),
+            app.project,
+        )
+        snapshot_directory = snapshot.parent
+
+    changed = tmp_path / "andere-waterverdeling.gpkg"
+    form["run"]["points"][0]["vals"]["winter"]["v"] = 60.0
+    drainage_design._write_distribution(changed, form["run"])
+
+    @contextmanager
+    def replace_bound_input(directory):
+        with production_lock(directory):
+            changed.replace(source)
+            yield
+
+    monkeypatch.setattr("waterlagen._run_lock.production_lock", replace_bound_input)
+    plan = Mock(side_effect=AssertionError("Er mag nog geen plan worden gemaakt."))
+    monkeypatch.setattr(run_execution, "_analysis_steps", plan)
+    with pytest.raises(ValueError, match="gewijzigd|wijkt af"):
+        run_execution.execute(*queued, snapshot_directory=snapshot_directory)
+    plan.assert_not_called()
+    assert _versions(_files(folder)) == previous
+
+
+def test_vreemde_runmap_krijgt_geen_statusbestand(analysis_run):
+    app, form, launcher, folder = analysis_run
+    queued = _prepare(app, form, launcher)
+    config = folder / "run.toml"
+    content = config.read_text(encoding="utf-8").replace(
+        'name = "proef"', 'name = "vreemd"'
+    )
+    config.write_text(content, encoding="utf-8")
+    previous = sorted(folder.iterdir())
+    with pytest.raises(ValueError, match="andere run"):
+        run_execution.execute(*queued)
+    assert sorted(folder.iterdir()) == previous
+    assert not (folder / drainage_results.SELECTION_FILE).exists()
+
+
+def test_uitvoering_hasht_model_opnieuw_na_statuscontrole(analysis_run):
+    app, form, launcher, folder = analysis_run
+    run_execution.execute(*_prepare(app, form, launcher))
+    queued = _prepare(app, form, launcher)
+    assert drainage_results.read_selection(folder)["status"] == "voltooid"
+    previous = _versions(_files(folder))
+    model = Path(form["run"]["basis"])
+    stamp = model.stat()
+    with model.open("r+b") as stream:
+        stream.seek(-1, os.SEEK_END)
+        changed = bytes([stream.read(1)[0] ^ 1])
+        stream.seek(-1, os.SEEK_END)
+        stream.write(changed)
+    os.utime(model, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+    assert model.stat().st_size == stamp.st_size
+    assert model.stat().st_mtime_ns == stamp.st_mtime_ns
+    with pytest.raises(ValueError, match="inhoud.*gewijzigd"):
+        run_execution.execute(*queued)
+    assert _versions(_files(folder)) == previous

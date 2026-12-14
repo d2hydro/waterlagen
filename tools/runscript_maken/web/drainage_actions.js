@@ -179,6 +179,7 @@ async function openRun(item){
   else if(!r.basis)areaLabel();
   await refreshArea();rememberRunSetup();go("home");
   if(r.status==="bezig")watchBasis(r);
+  if(S.analysisProgress?.status==="bezig")watchAnalyses(r,S.analysisProgress.revisie);
 }
 function clearRun() {
   S.step="1";S.basisChoice="new";S.modelChecks=null;
@@ -909,6 +910,8 @@ async function saveDraft(label){
       S.run.wvOwned=false;
     }
     applyRunSave(result);
+    S.analysisWatch=null;
+    S.analysisProgress=result.analysis_progress;
     if(result.completed_basis)await openRun({path:result.run_file});
   }
   return result;
@@ -989,10 +992,11 @@ async function showStoredRuns(list){
       const area=run.scope||"Gebied onbekend";
       const title=run.label||area;
       const description=[run.label?area:"",date].filter(Boolean).join(" · ");
-      const complete=run.status!=="draft";
+      const complete=run.status==="complete";
+      const status={bezig:"Analyse bezig",mislukt:"Analyse mislukt",gewijzigd:"Invoer gewijzigd"}[run.analysis_status];
       button.innerHTML=`<span><strong>${esc(title)}</strong>
         <span class="run-description">${esc(description)}</span></span>
-            <span class="chip ${complete?"ok":"info"}">${complete?"Berekend":"Concept"}</span>`;
+            <span class="chip ${complete?"ok":"info"}">${status||(complete?"Berekend":"Concept")}</span>`;
       button.onclick=()=>changeRun(()=>openRun(run));
       list.append(button);
     }

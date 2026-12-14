@@ -57,6 +57,7 @@ from .drainage_reuse import (
 )
 from .drainage_results import (
     check_local_path,
+    has_selection,
     model_checksum,
     model_file,
     read_selection,
@@ -178,6 +179,8 @@ def _commands(
     *,
     outputs: AnalysisOutputs | None = None,
     preview: bool = False,
+    analysis_folder: Path | None = None,
+    verified_model: str | None = None,
 ) -> list[str]:
     r = values["run"]
     production = values["production"]
@@ -192,9 +195,9 @@ def _commands(
         basis = Path(r["basis"]).resolve()
         candidate = model_file(basis)
         if uses_standalone_model(basis, r.get("basis_sha256")):
-            model_sha256 = _check_bound_model(r, basis)
+            model_sha256 = verified_model or _check_bound_model(r, basis)
             model = candidate
-            destination = _run_path(values).parent
+            destination = analysis_folder or _run_path(values).parent
             if destination == model.parent and not r.get("basis_local"):
                 raise ValueError(
                     "Kies een eigen runnaam buiten de map van het gekozen model."
@@ -383,7 +386,7 @@ def _commands(
             raise ValueError(
                 " ".join(f"{code}: {error}" for code, error in invalid_loads.items())
             )
-        if destination is not None and read_selection(destination):
+        if destination is not None and has_selection(destination):
             return commands
         if a.get("upstream") and not run_upstream or a.get("sets"):
             raise ValueError("Kies een beschikbaar scenario voor Afwateringsgebieden.")
@@ -1209,7 +1212,7 @@ def _execution_values(values: dict) -> dict:
         complete = is_completed_basis(basis)
         available = _available_scenarios(run)
         if complete and (
-            read_selection(basis)
+            has_selection(basis)
             or run.get("analyses", {}).get("upstream")
             or run.get("analyses", {}).get("sets")
             or any(
@@ -1308,7 +1311,10 @@ def _list_saved_runs() -> list[dict]:
     ]
     for path, form in candidates:
         run = form["run"]
-        basis = _completed_basis(form)
+        analysis = read_selection(path.parent)
+        basis = (
+            _completed_basis(form) if not run.get("basis") and not analysis else None
+        )
         rows.append(
             {
                 "path": str(path),
@@ -1320,12 +1326,9 @@ def _list_saved_runs() -> list[dict]:
                 or run.get("basis_scope", ""),
                 "saved_at": form.get("metadata", {}).get("saved_at", ""),
                 "status": "complete"
-                if (
-                    read_selection(path.parent).get("status") == "voltooid"
-                    if run.get("basis")
-                    else basis
-                )
+                if analysis.get("status") == "voltooid" or basis
                 else "draft",
+                "analysis_status": analysis.get("status"),
             }
         )
     return sorted(rows, key=lambda row: row["saved_at"], reverse=True)
@@ -1399,22 +1402,13 @@ def _open_run(app, values: dict) -> dict:
             run["basis_sha256"] = _check_bound_model(run, Path(run["basis"]))
         except ValueError as error:
             run["basisError"] = str(error)
-    if progress := _analysis_progress(path.parent):
+    if progress := read_selection(path.parent):
         form["analysis_progress"] = progress
     if path.is_relative_to(_managed_run_root()):
         form["legacy_location"] = True
     if progress := _basis_progress(form):
         form["basis_progress"] = progress
     return form
-
-
-def _analysis_progress(directory: Path) -> dict:
-    progress = read_selection(directory)
-    if progress.get("status") == "bezig" and not run_is_locked(directory):
-        progress.update(
-            status="mislukt", fout="De analyse is onderbroken. Start opnieuw."
-        )
-    return progress
 
 
 def _basis_list(bases: list[dict]) -> list[dict]:
@@ -1599,7 +1593,7 @@ def dispatch(app, action: str, values: dict) -> dict:
         with app.waterverdeling_lock, _stage_drawing(values) as staged:
             saved = _save_run(staged)
         app.drainage_run_directory = Path(saved["run_directory"])
-        return saved
+        return saved | {"analysis_progress": read_selection(app.drainage_run_directory)}
     if action == "open-run":
         return _open_run(app, values)
     if action in {"basis-progress", "analysis-progress"}:
@@ -1609,7 +1603,7 @@ def dispatch(app, action: str, values: dict) -> dict:
             return {}
         if action == "basis-progress":
             return _basis_progress(drainage_runfile.read_form(path))
-        return _analysis_progress(directory)
+        return read_selection(directory)
     if action == "listed-runs":
         return {"runs": _list_saved_runs()}
     if action == "export-run":

@@ -8,7 +8,8 @@ import sys
 from collections import deque
 from collections.abc import Callable
 from contextlib import closing
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
+from functools import lru_cache
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TextIO
@@ -31,6 +32,7 @@ from afwateringseenheden.model import MODEL_FILENAME, run_network_path
 from afwateringseenheden.scenario_routing import area_scenario
 from afwateringseenheden.source_version import capture_source_version
 from afwateringseenheden.upstream_network import CompletedRun
+from waterlagen._run_lock import run_is_locked
 
 SELECTION_FILE = "kaartselectie.json"
 ANALYSIS_LOG = "analyse.log"
@@ -52,7 +54,7 @@ def uses_standalone_model(path: Path, expected: str | None) -> bool:
     )
 
 
-def model_checksum(path: Path) -> str:
+def model_checksum(path: Path, *, for_status: bool = False) -> str:
     """Controleer de identiteit van een gesloten, zelfstandig model."""
     model = model_file(path)
     if not model.is_file():
@@ -60,7 +62,7 @@ def model_checksum(path: Path) -> str:
             f"Het afwateringsmodel ontbreekt. Wijs het opnieuw aan: {model}"
         )
     _check_sqlite_sidecars(model)
-    return checksum(model)
+    return status_checksum(model) if for_status else checksum(model)
 
 
 def check_local_path(path: Path) -> None:
@@ -142,15 +144,66 @@ def _publish_result(staged: Path, target: Path, identity: dict, previous: dict) 
 
 
 def read_selection(folder: Path) -> dict:
-    """Lees de status en gekozen actuele GeoPackages uit de analyse-runmap."""
+    """Geef de status en bewezen actuele GeoPackages voor de opgeslagen run."""
+    from .run_execution import saved_analysis_inputs
+
     data = _read_selection(folder)
-    if data:
-        data["resultaten"] = [
-            name
-            for name in data.get("resultaten", ())
-            if isinstance(name, str) and _is_selected_result(folder, name, data)
-        ]
+    if not data:
+        return data
+    status = data.get("status")
+    if status == "bezig" and not run_is_locked(folder):
+        data = _read_selection(folder) or data
+        status = data.get("status")
+        if status == "bezig":
+            data.update(
+                status="mislukt", fout="De analyse is onderbroken. Start opnieuw."
+            )
+    try:
+        planned_run = saved_analysis_inputs(folder)
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError):
+        planned_run = None
+    planned = data.get("invoer")
+    bindings = data.get("bestanden", {})
+    previous = _known_results(folder, data)
+    inputs = planned_run.inputs if planned_run else None
+    matching = (
+        planned_run is not None
+        and data.get("run") == planned_run.owner
+        and data.get("model_sha256") == planned_run.model_sha256
+    )
+    skipped = planned_run.skipped if planned_run else None
+    same_plan = matching and inputs == planned and skipped == data.get("overgeslagen")
+    current = [
+        name
+        for name in data.get("resultaten", ())
+        if matching
+        and name in previous
+        and previous[name] == bindings.get(name)
+        and inputs is not None
+        and name in inputs
+        and isinstance(planned, dict)
+        and inputs[name] == planned.get(name)
+    ]
+    if status == "voltooid" and (not same_plan or set(current) != set(planned or ())):
+        data["status"] = "gewijzigd"
+    elif status in {"bezig", "mislukt"} and planned is not None and not same_plan:
+        data["status"] = "gewijzigd"
+    elif status == "mislukt" and planned is None:
+        # Een planningsfout kan optreden voordat de effectieve invoer bekend is.
+        try:
+            same_revision = status_checksum(folder / "run.toml") == data.get("revisie")
+        except (OSError, ValueError):
+            same_revision = False
+        if not same_revision:
+            data["status"] = "gewijzigd"
+    data["resultaten"] = current
+    data["eerdere_resultaten"] = [name for name in previous if name not in current]
     return data
+
+
+def has_selection(folder: Path) -> bool:
+    """Geef aan of er al een uitvoering was, ook na uitvinken of een fout."""
+    return bool(_read_selection(folder))
 
 
 def _read_selection(folder: Path) -> dict:
@@ -160,10 +213,40 @@ def _read_selection(folder: Path) -> dict:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
-    return data if isinstance(data, dict) and data.get("format") == _FORMAT else {}
+    if (
+        isinstance(data, dict)
+        and data.get("format") == _FORMAT
+        and isinstance(data.get("run"), str)
+        and isinstance(data.get("resultaten"), list)
+        and all(isinstance(name, str) for name in data["resultaten"])
+        and ("invoer" not in data or isinstance(data["invoer"], dict))
+        and all(isinstance(data.get(key, {}), dict) for key in ("bestanden", "eerder"))
+    ):
+        return data
+    return {}
 
 
-def _is_selected_result(folder: Path, name: str, selection: dict) -> bool:
+def _result_references(selection: dict) -> dict[str, str | None]:
+    known: dict[str, str | None] = {}
+    for key in ("eerder", "bestanden"):
+        known.update(selection.get(key, {}))
+    for name in selection.get("resultaten", ()):
+        known.setdefault(name, None)
+    return known
+
+
+def _known_results(folder: Path, selection: dict) -> dict[str, str]:
+    results = {}
+    for name, expected in _result_references(selection).items():
+        binding = _selected_result_binding(folder, name, selection)
+        if binding:
+            digest = manifest_hash(binding)
+            if expected in (None, digest):
+                results[name] = digest
+    return results
+
+
+def _selected_result_binding(folder: Path, name: str, selection: dict) -> dict:
     relative = Path(name)
     if (
         len(relative.parts) != 2
@@ -171,21 +254,29 @@ def _is_selected_result(folder: Path, name: str, selection: dict) -> bool:
         not in {area_sets.AREA_DIRECTORY, discharge_cli.STATIONARY_DISCHARGE_DIR}
         or relative.suffix.casefold() != ".gpkg"
     ):
-        return False
+        return {}
     target = folder / relative
     try:
         check_local_path(target)
     except ValueError:
-        return False
+        return {}
     try:
         binding = _result_binding(target)
     except ValueError:
-        return False
-    return bool(
+        return {}
+    kind = (
+        "bovenstrooms"
+        if relative.parts[0] == area_sets.AREA_DIRECTORY
+        else "afvoerkaart"
+    )
+    if (
         binding.get("format") == _FORMAT
         and binding.get("run") == selection.get("run")
         and binding.get("model_sha256") == selection.get("model_sha256")
-    )
+        and binding.get("soort") == kind
+    ):
+        return binding
+    return {}
 
 
 def _write_selection(folder: Path, selection: dict) -> None:
@@ -210,6 +301,7 @@ def record_planning_failure(
         "revisie": revision,
         "status": "mislukt",
         "resultaten": [],
+        "eerder": _result_references(_read_selection(folder)),
         "log": ANALYSIS_LOG,
         "fout": str(error),
     }
@@ -246,11 +338,31 @@ def _step_options(step: list[str]) -> dict[str, str]:
     return result
 
 
-def _raster_identity(path: Path) -> dict[str, str]:
+def _raster_identity(path: Path, *, for_status: bool = False) -> dict[str, str]:
+    digest = status_checksum if for_status else checksum
     return {
-        suffix: checksum(source)
+        suffix: digest(source)
         for suffix, (source, _) in raster_file_pairs(path, path).items()
     }
+
+
+@lru_cache(maxsize=128)
+def _read_checksum(path: Path, stamp: tuple[int, int, int, int]) -> str:
+    return checksum(path)
+
+
+def status_checksum(path: Path) -> str:
+    """Lees een hash voor statuscontrole en hergebruik die bij dezelfde bestandsstatus."""
+
+    def stamp_for_file() -> tuple[int, int, int, int]:
+        stat = path.stat()
+        return stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_ino
+
+    stamp = stamp_for_file()
+    digest = _read_checksum(path, stamp)
+    if stamp_for_file() != stamp:
+        raise ValueError(f"Het bestand is intussen gewijzigd: {path}")
+    return digest
 
 
 def _distribution_identity(path: Path, scenario: str, *, fish: bool) -> dict:
@@ -323,6 +435,10 @@ def _target_options(
         raise ValueError(f"Onbekende analysestap: {step[0]}")
     if Path(options["--uitvoer"]) != destination or destination.parent.parent != folder:
         raise ValueError(f"Ongeldig uitvoerpad voor analyse: {destination}")
+    return destination, options, required
+
+
+def _validate_target(destination: Path) -> None:
     check_local_path(destination)
     _check_sqlite_sidecars(destination)
     if destination.parent.is_dir():
@@ -334,19 +450,94 @@ def _target_options(
                 raise ValueError(
                     f"De naam botst met een eerder resultaat: {sibling.name}"
                 )
-    return destination, options, required
+
+
+@dataclass(frozen=True)
+class SavedAnalysisInputs:
+    owner: str
+    model_sha256: str
+    inputs: dict[str, str]
+    skipped: dict[str, str]
+
+
+@dataclass(frozen=True)
+class AnalysisStep:
+    command: list[str]
+    target: Path
+    options: dict[str, str]
+    required_layers: set[str]
+    inputs: dict
+
+
+def describe_steps(
+    folder: Path,
+    steps: list[list[str]],
+    set_ids: dict[str, str],
+    *,
+    for_status: bool = False,
+) -> list[AnalysisStep]:
+    """Leg de effectieve selectie, gekoppelde bronnen en rekenopties vast."""
+    distributions: dict[tuple[Path, str], str] = {}
+    plan = []
+    for step in steps:
+        target, options, required = _target_options(step, folder)
+        scenario = options["--kies-scenario"]
+        area = step[0] == "bovenstrooms"
+        points = area and options["--waterdoelen"] != "alle-stuwen"
+        goals = None
+        if points:
+            goals = read_extra_goals(
+                Path(options["--waterdoelen"]),
+                options["--puntenlaag"],
+                layer_option="--puntenlaag",
+            ).identity()
+        raster = None
+        if "--afvoerraster" in options:
+            raster = _raster_identity(
+                Path(options["--afvoerraster"]), for_status=for_status
+            )
+        management = None
+        if "--waterverdeling" in options:
+            key = Path(options["--waterverdeling"]), scenario
+            if key not in distributions:
+                # Zonder het model te openen is dit ook bewijs als er vispassages zijn.
+                distributions[key] = manifest_hash(
+                    _distribution_identity(*key, fish=True)
+                )
+            management = distributions[key]
+        inputs: dict = {
+            "resultaat": set_ids[options["--setnaam"]] if area else scenario,
+            "soort": step[0],
+            "waterverdeling": management,
+            "doelen": goals,
+            "raster": raster,
+            "rekenopties": {
+                key: float(value) if key == "--rasterpercentage" else value
+                for key, value in options.items()
+                if key
+                not in {
+                    "--bestaande-run",
+                    "--uitvoer",
+                    "--waterverdeling",
+                    "--afvoerraster",
+                    "--waterdoelen",
+                }
+            },
+        }
+        plan.append(AnalysisStep(step, target, options, required, inputs))
+    return plan
 
 
 def calculate_results(
     folder: Path,
     model: Path,
-    steps: list[list[str]],
+    steps: list[AnalysisStep],
     owner: str,
-    set_ids: dict[str, str],
     skipped: dict[str, str],
     *,
     expected_model: str,
     revision: str,
+    verify_inputs: Callable[[], None],
 ) -> None:
     """Schrijf alleen gewijzigde resultaten en bewaar de selectie onder het runslot."""
     selection: dict = {
@@ -357,6 +548,9 @@ def calculate_results(
         "revisie": revision,
         "log": ANALYSIS_LOG,
         "resultaten": [],
+        "bestanden": {},
+        "eerder": _result_references(_read_selection(folder)),
+        "invoer": analysis_inputs(folder, steps),
         "overgeslagen": skipped,
     }
     logfile = folder / ANALYSIS_LOG
@@ -369,7 +563,9 @@ def calculate_results(
 
         try:
             progress(f"Analyses in {folder}. Log: {logfile}")
-            _calculate_selected(folder, model, steps, set_ids, selection, progress, log)
+            _calculate_selected(
+                folder, model, steps, selection, verify_inputs, progress, log
+            )
             selection["status"] = "voltooid"
             progress("Kaartselectie bijgewerkt.")
         except BaseException as error:
@@ -386,20 +582,41 @@ def calculate_results(
             _write_selection(folder, selection)
 
 
+def analysis_inputs(folder: Path, steps: list[AnalysisStep]) -> dict[str, str]:
+    """Koppel de vastgelegde invoer aan de geplande GeoPackages."""
+    return {
+        step.target.relative_to(folder).as_posix(): manifest_hash(step.inputs)
+        for step in steps
+    }
+
+
+def _verify_step_inputs(item: AnalysisStep, verify_inputs: Callable[[], None]) -> None:
+    verify_inputs()
+    options = item.options
+    goals = item.inputs["doelen"]
+    raster = item.inputs["raster"]
+    if (
+        raster is not None
+        and _raster_identity(Path(options["--afvoerraster"])) != raster
+        or goals is not None
+        and read_extra_goals(Path(goals["path"]), goals["layer"]).identity() != goals
+    ):
+        raise ValueError(
+            f"Invoer is gewijzigd tijdens de berekening van {item.target.name}. Start opnieuw."
+        )
+
+
 def _calculate_selected(
     folder: Path,
     model: Path,
-    steps: list[list[str]],
-    set_ids: dict[str, str],
+    steps: list[AnalysisStep],
     selection: dict,
+    verify_inputs: Callable[[], None],
     progress: Callable[[str], None],
     log: TextIO,
 ) -> None:
     expected_model = selection["model_sha256"]
-    if model_checksum(model) != expected_model:
-        raise ValueError(
-            "De inhoud van het afwateringsmodel is gewijzigd. Maak een nieuwe run."
-        )
+    verify_inputs()
     if not steps:
         return
     version = capture_source_version(Path(discharge_cli.__file__)).metadata[
@@ -407,13 +624,14 @@ def _calculate_selected(
     ]
     networks: dict[bool, CompletedRun] = {}
     area_inputs: dict[tuple[str, bool, Path | None], str] = {}
-    for index, step in enumerate(steps, start=1):
-        target, options, required = _target_options(step, folder)
+    for index, item in enumerate(steps, start=1):
+        step, target, options = item.command, item.target, item.options
+        _validate_target(target)
+        _verify_step_inputs(item, verify_inputs)
         scenario = options["--kies-scenario"]
         distribution = (
             Path(options["--waterverdeling"]) if "--waterverdeling" in options else None
         )
-        input_checksum = model_checksum(distribution) if distribution else None
         area = step[0] == "bovenstrooms"
         points = area and options["--waterdoelen"] != "alle-stuwen"
         if points not in networks:
@@ -422,16 +640,6 @@ def _calculate_selected(
             )
         run = networks[points]
         assert run.model is not None
-        goals = None
-        raster = (
-            Path(options["--afvoerraster"]) if "--afvoerraster" in options else None
-        )
-        if points:
-            goals = read_extra_goals(
-                Path(options["--waterdoelen"]),
-                options["--puntenlaag"],
-                layer_option="--puntenlaag",
-            ).identity()
         if area:
             key = scenario, points, distribution
             if key not in area_inputs:
@@ -453,28 +661,17 @@ def _calculate_selected(
                 if distribution
                 else manifest_hash({})
             )
-        raster_hashes = _raster_identity(raster) if raster else None
         identity = {
             "format": _FORMAT,
             "run": selection["run"],
-            "resultaat": set_ids[options["--setnaam"]] if area else scenario,
-            "soort": step[0],
+            "resultaat": item.inputs["resultaat"],
+            "soort": item.inputs["soort"],
             "model_sha256": expected_model,
             "rekenversie": version,
             "scenarioregels_sha256": management,
-            "doelen": goals,
-            "raster": raster_hashes,
-            "rekenopties": {
-                key: value
-                for key, value in options.items()
-                if key
-                not in {
-                    "--bestaande-run",
-                    "--uitvoer",
-                    "--waterverdeling",
-                    "--afvoerraster",
-                }
-            },
+            "doelen": item.inputs["doelen"],
+            "raster": item.inputs["raster"],
+            "rekenopties": item.inputs["rekenopties"],
         }
         previous = _result_binding(target) if target.is_file() else {}
         if target.exists() and (
@@ -487,7 +684,8 @@ def _calculate_selected(
                 f"De naam hoort bij een ander resultaat: {target.name}. Kies een andere naam."
             )
         if previous == identity:
-            _validate_result(target, required)
+            _validate_result(target, item.required_layers)
+            _verify_step_inputs(item, verify_inputs)
             progress(f"Stap {index} van {len(steps)}. Hergebruik {target.name}.")
         else:
             progress(f"Stap {index} van {len(steps)}. Bereken {target.name}.")
@@ -497,20 +695,10 @@ def _calculate_selected(
                 command = step.copy()
                 command[command.index("--uitvoer") + 1] = str(staged)
                 _run_step(command, log)
-                _validate_result(staged, required)
-                if (
-                    model_checksum(model) != expected_model
-                    or distribution is not None
-                    and model_checksum(distribution) != input_checksum
-                    or raster is not None
-                    and _raster_identity(raster) != raster_hashes
-                    or goals is not None
-                    and read_extra_goals(Path(goals["path"]), goals["layer"]).identity()
-                    != goals
-                ):
-                    raise ValueError(
-                        f"Invoer is gewijzigd tijdens de berekening van {target.name}. Start opnieuw."
-                    )
+                _validate_result(staged, item.required_layers)
+                _verify_step_inputs(item, verify_inputs)
                 _publish_result(staged, target, identity, previous)
-        selection["resultaten"].append(target.relative_to(folder).as_posix())
+        name = target.relative_to(folder).as_posix()
+        selection["resultaten"].append(name)
+        selection["bestanden"][name] = manifest_hash(identity)
         _write_selection(folder, selection)

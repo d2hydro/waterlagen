@@ -8,7 +8,7 @@ import subprocess
 import sys
 from pathlib import Path
 from shutil import copyfileobj
-from tempfile import NamedTemporaryFile
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 from typing import TYPE_CHECKING, cast
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
@@ -17,6 +17,7 @@ from .waterlagen import _drainage_environment, _existing_layers
 
 if TYPE_CHECKING:
     from .browser_app import RunApplication
+    from .drainage_results import AnalysisStep, SavedAnalysisInputs
     from .native_dialogs import NativeDialogs
 
 
@@ -34,27 +35,50 @@ def _launcher(project: Path) -> str:
     )
 
 
+def _distribution_checksum(values: dict, *, for_status: bool = False) -> str | None:
+    from .drainage_design import analysis_distribution
+    from .drainage_results import check_local_path, model_checksum
+
+    run = values["run"]
+    source = analysis_distribution(run)
+    binding = values.get("metadata", {}).get("waterverdeling")
+    if source is None and not binding:
+        return None
+    if (
+        source is None
+        or binding
+        and (not isinstance(binding, dict) or binding.get("bestand") != source.name)
+    ):
+        raise ValueError(
+            "De gekoppelde waterverdeling wijkt af van de opgeslagen invoer."
+        )
+    if binding:
+        check_local_path(Path(run["source"]).absolute())
+    if not source.is_file():
+        raise ValueError(f"De gekoppelde waterverdeling ontbreekt: {source}")
+    digest = model_checksum(source, for_status=for_status)
+    if binding and digest != binding.get("sha256"):
+        raise ValueError(
+            "De gekoppelde waterverdeling is gewijzigd. Open de run of exporteer opnieuw."
+        )
+    return digest
+
+
 def _input_digest(values: dict) -> str:
     """Signaleer wijzigingen aan gekoppelde invoer voordat de export draait."""
     from afwateringseenheden.extra_goals import read_extra_goals
 
-    from .drainage_design import analysis_distribution, area_sets
+    from .drainage_design import area_sets
     from .drainage_results import model_checksum, uses_standalone_model
     from .drainage_reuse import extra_goal_identity
 
-    source = analysis_distribution(values["run"])
     digest = hashlib.sha256()
     if basis := values["run"].get("basis"):
         model = Path(basis)
         if uses_standalone_model(model, values["run"].get("basis_sha256")):
             digest.update(bytes.fromhex(model_checksum(model)))
-    if source:
-        with source.open("rb") as stream:
-            source_digest = hashlib.file_digest(stream, "sha256")
-        expected = values.get("metadata", {}).get("waterverdeling", {}).get("sha256")
-        if expected and source_digest.hexdigest() != expected:
-            raise ValueError("De gekoppelde invoer wijkt af. Exporteer opnieuw.")
-        digest.update(source_digest.digest())
+    if source_digest := _distribution_checksum(values):
+        digest.update(bytes.fromhex(source_digest))
     if not values["run"].get("basis"):
         goals = extra_goal_identity(values["production"])
         if goals is not None:
@@ -68,6 +92,13 @@ def _input_digest(values: dict) -> str:
             )
             digest.update(json.dumps(goals.identity(), sort_keys=True).encode())
     return digest.hexdigest()
+
+
+def _check_input_digest(values: dict, expected: str | None) -> None:
+    if expected and _input_digest(values) != expected:
+        raise ValueError(
+            "De gekoppelde invoer wijkt af. Controleer de waterverdeling en afwateringsdoelen en exporteer opnieuw."
+        )
 
 
 def export_run(path: Path, project: Path, content: bytes) -> None:
@@ -155,10 +186,6 @@ def execute(
     from .drainage_runfile import read_form_bytes
 
     values = read_form_bytes(content, snapshot_directory=snapshot_directory)
-    if inputs and _input_digest(values) != inputs:
-        raise ValueError(
-            "De gekoppelde invoer wijkt af. Controleer de waterverdeling en afwateringsdoelen en exporteer opnieuw."
-        )
     if values.get("datastore"):
         os.environ["WATERLAGEN_DATASTORE"] = values["datastore"]
     production = values["production"]
@@ -167,7 +194,7 @@ def execute(
     app = RunApplication(project, cast("NativeDialogs", None))
     basis = Path(run["basis"]).resolve() if run.get("basis") else None
     if basis is not None and uses_standalone_model(basis, run.get("basis_sha256")):
-        _execute_analyses(app, values, basis, checksum)
+        _execute_analyses(app, values, basis, checksum, inputs)
         return
     if metadata.get("run_directory") and basis is None:
         from waterlagen._run_lock import production_lock
@@ -176,7 +203,13 @@ def execute(
         owner = metadata["run_owner"]
         create = _claim_run_folder(values, folder, owner)
         with production_lock(folder):
-            _prepare_run_folder(values, folder, owner, create=create)
+            if create:
+                distribution = _distribution_checksum(values)
+                _check_input_digest(values, inputs)
+                _create_run_form(values, folder, owner, distribution)
+            else:
+                _verify_run_folder(values, folder, owner)
+                _check_input_digest(values, inputs)
             revision = metadata.get("config_sha256") or _config_checksum(folder)
         if values["kind"] == "snapshot" and (folder / "run.json").is_file():
             values["production"]["run_mode"] = "resume"
@@ -195,6 +228,7 @@ def execute(
         )
         cli(steps[0][1:], brandlagen=brand, runmaker=True, runmaker_revision=revision)
         return
+    _check_input_digest(values, inputs)
     if (
         inputs
         and not run.get("basis")
@@ -267,7 +301,8 @@ def _verify_run_folder(values: dict, folder: Path, owner: str) -> dict:
         raise ValueError(f"De map bevat geen instellingen van deze run: {folder}")
     form = _owned_run_form(config)
     metadata = values.get("metadata", {})
-    if form.get("metadata", {}).get("run_owner") != owner:
+    saved = form.get("metadata", {})
+    if saved.get("run_owner") != owner:
         raise ValueError(f"De uitvoermap hoort bij een andere run: {folder}")
     expected_model = form["run"].get("basis_sha256")
     if expected_model and values["run"].get("basis_sha256") != expected_model:
@@ -279,23 +314,31 @@ def _verify_run_folder(values: dict, folder: Path, owner: str) -> dict:
             raise ValueError(
                 "De opgeslagen run is gewijzigd. Open de run of exporteer opnieuw."
             )
+        if values["kind"] == "run":
+            binding = saved.get("waterverdeling")
+            if (
+                binding != metadata.get("waterverdeling")
+                or binding
+                and (values["run"].get("source") != str(folder / binding["bestand"]))
+            ):
+                raise ValueError(
+                    "De gekoppelde waterverdeling wijkt af van de opgeslagen run."
+                )
     return form
 
 
-def _prepare_run_folder(
-    values: dict, folder: Path, owner: str, *, create: bool
+def _create_run_form(
+    values: dict, folder: Path, owner: str, distribution: str | None
 ) -> None:
     from afwateringseenheden.distribution_archive import checksum
     from afwateringseenheden.runmaker_draft import RUN_DISTRIBUTION
 
     from .drainage_design import _publish_drawing, analysis_distribution
+    from .drainage_input import publish_input
     from .drainage_results import check_local_path
     from .drainage_runfile import encode_form, write_form
 
     check_local_path(folder)
-    if not create:
-        _verify_run_folder(values, folder, owner)
-        return
     if any(item.name not in {".run.guard", ".run.lock"} for item in folder.iterdir()):
         raise ValueError(f"De runmap is intussen in gebruik genomen: {folder}")
     prepared = _publish_drawing(values, folder)
@@ -311,29 +354,34 @@ def _prepare_run_folder(
         )
     if source := analysis_distribution(form["run"]):
         destination = folder / RUN_DISTRIBUTION
-        with destination.open("xb") as stream, source.open("rb") as original:
-            copyfileobj(original, stream)
+        with TemporaryDirectory(dir=folder) as temp:
+            staged = Path(temp) / destination.name
+            with staged.open("xb") as stream, source.open("rb") as original:
+                copyfileobj(original, stream)
+            if checksum(staged) != distribution:
+                raise ValueError(
+                    "De gekoppelde waterverdeling is gewijzigd tijdens het kopiëren."
+                )
+            publish_input(staged, destination, None)
         metadata["waterverdeling"] = {
             "bestand": destination.name,
-            "sha256": checksum(destination),
+            "sha256": distribution,
         }
         form["run"]["source"] = destination.name
     write_form(
         folder / "run.toml", encode_form(form, metadata=metadata), overwrite=False
     )
+    if source is not None:
+        values["run"]["source"] = str(destination)
+        values.setdefault("metadata", {})["waterverdeling"] = metadata["waterverdeling"]
 
 
 def _execute_analyses(
-    app: "RunApplication", values: dict, basis: Path, revision: str
+    app: "RunApplication", values: dict, basis: Path, revision: str, inputs: str | None
 ) -> None:
     from waterlagen._run_lock import production_lock
 
-    from .drainage_design import (
-        AnalysisOutputs,
-        _commands,
-        _run_path,
-        area_sets,
-    )
+    from .drainage_design import _check_bound_model, _run_path
     from .drainage_results import (
         calculate_results,
         model_checksum,
@@ -342,8 +390,6 @@ def _execute_analyses(
     )
 
     run = values["run"]
-    digest = run.get("basis_sha256") or model_checksum(basis)
-    run["basis_sha256"] = digest
     folder = _run_path(values).parent
     run["basis_scope"] = folder.parent.name
     if folder == model_file(basis).parent and not run.get("basis_local"):
@@ -357,11 +403,29 @@ def _execute_analyses(
     revision = values.get("metadata", {}).get("config_sha256") or revision
     create = _claim_run_folder(values, folder, owner)
     with production_lock(folder):
-        _prepare_run_folder(values, folder, owner, create=create)
+        if not create:
+            _verify_run_folder(values, folder, owner)
+        digest = run.get("basis_sha256") or model_checksum(basis)
+        run["basis_sha256"] = digest
+        if create:
+            distribution = _distribution_checksum(values)
+            _check_input_digest(values, inputs)
+            _create_run_form(values, folder, owner, distribution)
         try:
-            outputs = AnalysisOutputs()
-            steps = _planned_steps(app.project, _commands(app, values, outputs=outputs))
-            set_ids = {item["name"]: item["id"] for item in area_sets(run)}
+            _check_bound_model(run, basis)
+            distribution = _distribution_checksum(values)
+            _check_input_digest(values, inputs)
+
+            def verify_inputs() -> None:
+                _check_bound_model(run, basis)
+                if _distribution_checksum(values) != distribution:
+                    raise ValueError(
+                        "De gekoppelde waterverdeling is gewijzigd. Start opnieuw."
+                    )
+
+            steps, skipped = _analysis_steps(app, values, folder, digest)
+            verify_inputs()
+            _check_input_digest(values, inputs)
         except (OSError, ValueError, KeyError) as error:
             record_planning_failure(folder, owner, revision, digest, error)
             raise
@@ -370,11 +434,86 @@ def _execute_analyses(
             model_file(basis),
             steps,
             owner,
-            set_ids,
-            outputs.skipped_scenarios,
+            skipped,
             expected_model=digest,
             revision=revision,
+            verify_inputs=verify_inputs,
         )
+
+
+def _analysis_steps(
+    app: "RunApplication",
+    values: dict,
+    folder: Path,
+    model_sha256: str,
+    *,
+    for_status: bool = False,
+) -> tuple[list["AnalysisStep"], dict[str, str]]:
+    from .drainage_design import AnalysisOutputs, _commands, area_sets
+    from .drainage_results import describe_steps
+
+    outputs = AnalysisOutputs()
+    commands = _commands(
+        app,
+        values,
+        outputs=outputs,
+        analysis_folder=folder,
+        verified_model=model_sha256,
+    )
+    steps = _planned_steps(app.project, commands)
+    set_ids = {item["name"]: item["id"] for item in area_sets(values["run"])}
+    return (
+        describe_steps(folder, steps, set_ids, for_status=for_status),
+        outputs.skipped_scenarios,
+    )
+
+
+def saved_analysis_inputs(folder: Path) -> "SavedAnalysisInputs":
+    """Geef de geselecteerde analyses van de bewerkbare run op schijf."""
+    from .browser_app import RunApplication
+    from .drainage_design import _completed_basis, _owned_run_form
+    from .drainage_results import (
+        SavedAnalysisInputs,
+        analysis_inputs,
+        model_checksum,
+        status_checksum,
+    )
+
+    config = folder / "run.toml"
+    revision = status_checksum(config)
+    values = _owned_run_form(config)
+    run = values["run"]
+    metadata = values.get("metadata", {})
+    if run.get("basis"):
+        basis = Path(run["basis"]).resolve()
+    else:
+        completed = _completed_basis(values)
+        if completed is None:
+            raise ValueError("Het model voor deze analyses ontbreekt of is gewijzigd.")
+        basis = completed
+        values["when"] = "analyse"
+        run.update(basis=str(basis), basis_local=True)
+    if binding := metadata.get("waterverdeling"):
+        if not isinstance(binding, dict) or run.get("source") != binding.get("bestand"):
+            raise ValueError("De opgeslagen waterverdeling wijkt af van de run.")
+        run["source"] = str(folder / run["source"])
+    model = model_checksum(basis, for_status=True)
+    if run.get("basis_sha256") not in (None, model):
+        raise ValueError("De inhoud van het afwateringsmodel is gewijzigd.")
+    distribution = _distribution_checksum(values, for_status=True)
+    app = RunApplication(
+        Path(__file__).resolve().parents[2], cast("NativeDialogs", None)
+    )
+    steps, skipped = _analysis_steps(app, values, folder, model, for_status=True)
+    if (
+        status_checksum(config) != revision
+        or model_checksum(basis, for_status=True) != model
+        or _distribution_checksum(values, for_status=True) != distribution
+    ):
+        raise ValueError("De opgeslagen run is intussen gewijzigd.")
+    return SavedAnalysisInputs(
+        metadata["run_owner"], model, analysis_inputs(folder, steps), skipped
+    )
 
 
 def main() -> None:

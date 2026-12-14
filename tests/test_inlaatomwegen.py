@@ -449,7 +449,15 @@ def test_gebied_en_afvoer_volgen_hetzelfde_scenario_uit_gekopieerd_model(tmp_pat
 
     distribution = create_management_input(
         tmp_path / "beheer.gpkg",
-        scenarios=("winter", "zomer", "dicht", "controle", "fout"),
+        scenarios=(
+            "winter",
+            "zomer",
+            "dicht",
+            "controle",
+            "fout",
+            "limiet",
+            "externnul",
+        ),
     )
     inlet = {
         "code": "S1",
@@ -461,6 +469,10 @@ def test_gebied_en_afvoer_volgen_hetzelfde_scenario_uit_gekopieerd_model(tmp_pat
         "geometry": Point(5, 4),
         "zomer": 0.0,
         "dicht_status": "dicht",
+        "limiet": 0.0,
+        "limiet_functie": "begrenzen",
+        "externnul": 0.0,
+        "externnul_functie": "externe aanvoer",
     }
     _write_points(distribution, [inlet])
     goals = tmp_path / "doel.gpkg"
@@ -502,6 +514,13 @@ def test_gebied_en_afvoer_volgen_hetzelfde_scenario_uit_gekopieerd_model(tmp_pat
             )
             assert passages.toestand.to_dict() == {(2, 3): "dicht", (4, 5): "dicht"}
             assert passages.at[(2, 3), "waarde"] == 0
+            assert pd.isna(passages.at[(4, 5), "waarde"])
+        if code in {"dicht", "winter"}:
+            passages = gpd.read_file(area_set, layer="passages").set_index(
+                ["van_segment", "naar_segment"]
+            )
+            edge = (2, 3) if code == "dicht" else (4, 5)
+            assert pd.isna(passages.at[edge, "waarde"])
         analysis = analyse_discharge(
             DischargeOptions(
                 model,
@@ -565,6 +584,16 @@ def test_gebied_en_afvoer_volgen_hetzelfde_scenario_uit_gekopieerd_model(tmp_pat
     calculate("dicht", distribution, {1, 4, 3, 5, 6}, 0, 1, "open")
     calculate("controle", distribution, {1, 2, 3, 4, 5, 6}, 1.5, 0.5, "open")
     calculate("alles_open", distribution, {1, 2, 3, 4, 5, 6}, 1.5, 0.5, "open")
+    for code in ("limiet", "externnul"):
+        result = calculate_area_set(model, goals, code, code, distribution=distribution)
+        passages = gpd.read_file(result, layer="passages").set_index(
+            ["van_segment", "naar_segment"]
+        )
+        value = passages.at[(2, 3), "waarde"]
+        if code == "limiet":
+            assert value == 0
+        else:
+            assert pd.isna(value)
     with pytest.raises(ValueError, match="numerieke waarde"):
         analyse_discharge(
             DischargeOptions(model, distribution=distribution, selected="fout")
