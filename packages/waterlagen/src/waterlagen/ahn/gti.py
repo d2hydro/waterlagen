@@ -4,16 +4,12 @@ import json
 from collections.abc import Callable
 from dataclasses import dataclass
 from hashlib import file_digest
-from math import isclose, isnan
 from pathlib import Path
-from tempfile import NamedTemporaryFile, TemporaryDirectory
+from tempfile import NamedTemporaryFile
 from typing import Any
 
 import geopandas as gpd
-import numpy as np
-import pyogrio
 import rasterio
-from osgeo import gdal, gdal_array
 from rasterio.enums import MaskFlags
 from shapely import STRtree, box
 
@@ -22,31 +18,21 @@ from waterlagen._filesystem import replace_file
 from waterlagen._production import _file_identity
 from waterlagen.logger import get_logger
 from waterlagen.raster.grid import RasterGrid
+from waterlagen.raster.gti import (
+    RasterBand,
+    index_metadata,
+    on_grid,
+    publish_index,
+)
+from waterlagen.raster.gti import mosaic_grid as shared_mosaic_grid
 
 logger = get_logger(__name__)
 LAYER = "bladen"
 SIDECARS = (".msk", ".aux.xml", ".ovr")
 
 
-@dataclass(frozen=True)
-class HeightBand:
-    """Stored raster values and their conversion to metres."""
-
-    dtype: str
-    scale: float
-    offset: float
-    nodata: float | None
-    unit: str | None = None
-
-    @classmethod
-    def from_raster(cls, raster: rasterio.io.DatasetReader) -> "HeightBand":
-        return cls(
-            raster.dtypes[0],
-            raster.scales[0],
-            raster.offsets[0],
-            raster.nodata,
-            raster.units[0],
-        )
+# AHN sheets store heights with the shared band metadata.
+HeightBand = RasterBand
 
 
 @dataclass(frozen=True)
@@ -136,23 +122,13 @@ def validate_grid(tile: IndexSheet, mosaic: RasterGrid) -> None:
     source = tile.grid
     if not _horizontal_match(source.crs, mosaic.crs):
         raise ValueError(f"AHN-bron heeft een ander raster-CRS: {tile.path}")
-    if source.resolution != mosaic.resolution or any(
-        not isclose(value, round(value), abs_tol=1e-7, rel_tol=0)
-        for value in (~mosaic.transform * (source.transform.c, source.transform.f))
-    ):
+    if not on_grid(source, mosaic):
         raise ValueError(f"AHN-bron ligt niet op het rastergrid: {tile.path}")
 
 
 def mosaic_grid(sheets: list[IndexSheet], crs: str) -> RasterGrid:
     """Use the full extent of the selected aligned sheets."""
-    first = sheets[0].grid
-    bounds = (
-        min(sheet.grid.bounds[0] for sheet in sheets),
-        min(sheet.grid.bounds[1] for sheet in sheets),
-        max(sheet.grid.bounds[2] for sheet in sheets),
-        max(sheet.grid.bounds[3] for sheet in sheets),
-    )
-    return RasterGrid.from_bounds(bounds, resolution=first.resolution, crs=crs)
+    return shared_mosaic_grid([sheet.grid for sheet in sheets], crs)
 
 
 def _raster_location(sheet: IndexSheet, crs: str, unscale: bool) -> str:
@@ -204,66 +180,23 @@ def write_index(
         geometry=[box(*sheet.grid.bounds) for sheet in sheets],
         crs=grid.crs,
     )
-    metadata = {
-        "GEOTRANSFORM": ",".join(map(str, grid.transform.to_gdal())),
-        "XSIZE": str(grid.width),
-        "YSIZE": str(grid.height),
+    metadata = index_metadata(grid, band) | {
         "BAND_COUNT": "1",
-        "DATA_TYPE": gdal.GetDataTypeName(
-            gdal_array.NumericTypeCodeToGDALTypeCode(np.dtype(band.dtype))
-        ),
-        "SORT_FIELD": "priority",
-        "BAND_1_SCALE": str(band.scale),
-        "BAND_1_OFFSET": str(band.offset),
         "COLOR_INTERPRETATION": "Gray",
     }
-    if band.unit:
-        metadata["BAND_1_UNITTYPE"] = band.unit
-    if band.nodata is not None:
-        metadata["NODATA"] = str(band.nodata)
     if mask_band:
         metadata["MASK_BAND"] = "YES"
-    target.parent.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory(dir=target.parent, prefix=".ahn-index-") as directory:
-        temporary = Path(directory) / target.name
-        pyogrio.write_dataframe(
-            frame,
-            temporary,
-            layer=LAYER,
-            layer_options={"SPATIAL_INDEX": "YES"},
-            layer_metadata=metadata,
-        )
-        with rasterio.open(temporary) as result:
-            if (
-                result.driver != "GTI"
-                or (result.height, result.width) != (grid.height, grid.width)
-                or result.transform != grid.transform
-                or not same_crs(result.crs, grid.crs)
-                or not same_band(HeightBand.from_raster(result), band)
-            ):
-                raise ValueError(f"AHN-GTI heeft afwijkende rastermetadata: {target}")
+
+    def check_index(index: Path) -> None:
         if validate is not None:
-            validate(temporary)
+            validate(index)
         if source_identities is not None:
             check_snapshot_sources(source_identities)
-        replace_file(temporary, target)
-    logger.info("AHN-bronindex geschreven: %s (%s bladen)", target, len(sheets))
 
-
-def same_band(first: HeightBand, second: HeightBand) -> bool:
-    """Compare band metadata, including a possible NaN NoData value."""
-    return (first.dtype, first.scale, first.offset, first.unit or "") == (
-        second.dtype,
-        second.scale,
-        second.offset,
-        second.unit or "",
-    ) and same_nodata(first.nodata, second.nodata)
-
-
-def same_nodata(first: float | None, second: float | None) -> bool:
-    return first == second or (
-        first is not None and second is not None and isnan(first) and isnan(second)
+    publish_index(
+        target, frame, metadata, layer=LAYER, grid=grid, band=band, validate=check_index
     )
+    logger.info("AHN-bronindex geschreven: %s (%s bladen)", target, len(sheets))
 
 
 def raster_files(path: Path) -> list[Path]:

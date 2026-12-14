@@ -8,6 +8,12 @@ editorial_status: ai
 
     ::: waterlagen.raster.create_cog_file
 
+??? info "Een verplaatsbaar tegelmozaïek maken · `create_gti_file`"
+
+    ::: waterlagen.raster.create_gti_file
+
+    ::: waterlagen.raster.MosaicTile
+
 ??? info "Een virtueel rastermozaïek maken · `create_vrt_file`"
 
     ::: waterlagen.raster.create_vrt_file

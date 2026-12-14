@@ -308,12 +308,12 @@ def create_cog_file(
     regenerate_overviews: bool = False,
     raster_attribute_table: gdal.RasterAttributeTable | None = None,
 ) -> Path:
-    """Create a Cloud Optimized GeoTIFF directly from a VRT file.
+    """Create a Cloud Optimized GeoTIFF directly from a VRT or GTI mosaic.
 
     Parameters
     ----------
     vrt_file, cog_file : pathlib.Path
-        Input VRT and output COG.
+        Input mosaic (``.vrt`` or ``.gti.gpkg``) and output COG.
     overwrite : bool
         Replace an existing COG only after successful validation.
     show_progress : bool

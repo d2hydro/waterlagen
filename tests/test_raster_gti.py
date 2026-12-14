@@ -1,0 +1,405 @@
+"""Relocatable GTI tile mosaics and their COG export (#175, criteria 01-A to 01-D)."""
+
+import shutil
+from pathlib import Path
+
+import numpy as np
+import pyogrio
+import pytest
+import rasterio
+from osgeo import gdal
+from rasterio.enums import Resampling
+from rasterio.transform import from_origin
+
+import waterlagen.raster.gti as gti
+from waterlagen.raster import MosaicTile, create_cog_file, create_gti_file
+from waterlagen.raster.legenda import PaletteEntry, build_palette_rat
+from waterlagen.raster.vrt import create_vrt_file, validate_raster_attribute_table
+
+TOP = 430_000.0
+CELL = 0.5
+PALETTE = (
+    PaletteEntry(0, "NoData", 0, 0, 0, 0),
+    PaletteEntry(5, "Grasland", 10, 200, 10, 255),
+    PaletteEntry(30, "Gebouw", 200, 10, 10, 255),
+)
+COLORMAP = {
+    entry.value: (entry.red, entry.green, entry.blue, entry.alpha) for entry in PALETTE
+}
+
+# Stored values with their NoData, scale, unit and colour table, as in the
+# five WSWO mosaics: heights, Float32 heights, codes and building IDs.
+KINDS = {
+    "int16-hoogte": dict(dtype="int16", nodata=-32768, scale=0.01, unit="m"),
+    "float32-hoogte": dict(dtype="float32", nodata=float("nan"), unit="m"),
+    "uint8-klasse": dict(dtype="uint8", nodata=0, colormap=COLORMAP),
+    "uint32-gebouw-id": dict(dtype="uint32", nodata=0),
+}
+SAMPLE = {
+    "int16-hoogte": (210, 195, 180),
+    "float32-hoogte": (2.10, 1.95, 1.80),
+    "uint8-klasse": (5, 30, 5),
+    "uint32-gebouw-id": (70_001, 4_000_000_000, 65_536),
+}
+
+
+def _tile(
+    path: Path,
+    x: float,
+    values,
+    *,
+    dtype: str,
+    nodata: float | None,
+    scale: float = 1.0,
+    unit: str | None = None,
+    colormap: dict | None = None,
+    crs: str = "EPSG:28992",
+    overviews: tuple[int, ...] = (),
+    resampling: Resampling = Resampling.nearest,
+) -> Path:
+    data = np.asarray(values, dtype=dtype)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with rasterio.open(
+        path,
+        "w",
+        driver="GTiff",
+        width=data.shape[1],
+        height=data.shape[0],
+        count=1,
+        dtype=dtype,
+        nodata=nodata,
+        crs=crs,
+        transform=from_origin(x, TOP, CELL, CELL),
+        tiled=True,
+        blockxsize=16,
+        blockysize=16,
+    ) as output:
+        output.scales = (scale,)
+        if unit:
+            output.units = (unit,)
+        output.write(data, 1)
+        if colormap:
+            output.write_colormap(1, colormap)
+        if overviews:
+            output.build_overviews(list(overviews), resampling)
+    return path
+
+
+def _kind_tiles(folder: Path, kind: str) -> tuple[Path, Path, Path]:
+    """Two adjacent tiles and a higher-priority tile across their boundary."""
+    options = KINDS[kind]
+    nodata = options["nodata"]
+    low, high, other = SAMPLE[kind]
+    west = _tile(
+        folder / "tiles" / "west.tif",
+        0,
+        [[low, low, nodata, low], [low, nodata, low, low]],
+        **options,
+    )
+    east = _tile(
+        folder / "tiles" / "oost.tif",
+        2,
+        [[other, other, nodata, other], [nodata, other, other, other]],
+        **options,
+    )
+    # Covers the two eastern west cells and two western east cells; its
+    # NoData cells let the lower tiles show through.
+    cover = _tile(
+        folder / "tiles" / "gebouwen.tif",
+        1,
+        [[high, nodata, high, nodata], [nodata, high, nodata, high]],
+        **options,
+    )
+    return west, east, cover
+
+
+def _reference_vrt(path: Path, files: list[Path], unit: str | None) -> Path:
+    """Build the VRT reference; like DEM production, declare the unit afterwards."""
+    create_vrt_file(path, files=files)
+    if unit:
+        with gdal.Open(str(path), gdal.GA_Update) as dataset:
+            dataset.GetRasterBand(1).SetUnitType(unit)
+    return path
+
+
+def _read(path: Path):
+    with rasterio.open(path) as dataset:
+        try:
+            colormap = dataset.colormap(1)
+        except ValueError:
+            colormap = None
+        return {
+            "shape": dataset.shape,
+            "transform": dataset.transform,
+            "crs": dataset.crs,
+            "dtype": dataset.dtypes,
+            "nodata": dataset.nodata,
+            "scales": dataset.scales,
+            "offsets": dataset.offsets,
+            "units": dataset.units,
+            "colormap": colormap,
+        }, dataset.read(1)
+
+
+def _assert_same_raster(actual: Path, expected: Path) -> None:
+    actual_meta, actual_values = _read(actual)
+    expected_meta, expected_values = _read(expected)
+    assert gti.same_nodata(actual_meta.pop("nodata"), expected_meta.pop("nodata"))
+    assert actual_meta == expected_meta
+    assert actual_values.dtype == expected_values.dtype
+    assert np.array_equal(actual_values, expected_values, equal_nan=True)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_01a_gti_matches_vrt_at_tile_boundary_overlap_and_nodata(tmp_path, kind):
+    """01-A: same cells as the VRT reference; the valid cell of highest priority wins."""
+    west, east, cover = _kind_tiles(tmp_path, kind)
+    reference = _reference_vrt(
+        tmp_path / "referentie.vrt", [west, east, cover], KINDS[kind].get("unit")
+    )
+
+    # Priority, not list order, decides which tile is on top.
+    index = create_gti_file(
+        tmp_path / "mozaiek.gti.gpkg",
+        [MosaicTile(cover, priority=1), MosaicTile(east), MosaicTile(west)],
+    )
+
+    _assert_same_raster(index, reference)
+    _, values = _read(index)
+    nodata = KINDS[kind]["nodata"]
+    low, high, other = SAMPLE[kind]
+    expected = np.asarray(
+        [
+            [low, low, high, low, high, other, nodata, other],
+            [low, nodata, low, high, nodata, high, other, other],
+        ],
+        dtype=KINDS[kind]["dtype"],
+    )
+    # A lower floor level (high) still replaces the terrain beneath it.
+    assert np.array_equal(values, expected, equal_nan=True)
+
+
+def test_01a_tiles_with_equal_priority_must_not_overlap(tmp_path):
+    """01-A: overlap without a priority difference is refused instead of guessed."""
+    west, _, cover = _kind_tiles(tmp_path, "int16-hoogte")
+
+    with pytest.raises(ValueError, match="gebouwen.tif.*dezelfde prioriteit"):
+        create_gti_file(
+            tmp_path / "mozaiek.gti.gpkg", [MosaicTile(west), MosaicTile(cover)]
+        )
+    assert not (tmp_path / "mozaiek.gti.gpkg").exists()
+
+
+def test_01a_tile_with_other_crs_is_refused_instead_of_warped(tmp_path):
+    """01-A: GTI would warp a tile in another CRS, so such a tile is named and refused."""
+    options = KINDS["int16-hoogte"]
+    west = _tile(tmp_path / "tiles" / "west.tif", 0, [[1, 2]], **options)
+    east = _tile(
+        tmp_path / "tiles" / "oost.tif", 1, [[3, 4]], crs="EPSG:7415", **options
+    )
+
+    with pytest.raises(ValueError, match="oost.tif: ander CRS"):
+        create_gti_file(
+            tmp_path / "mozaiek.gti.gpkg", [MosaicTile(west), MosaicTile(east)]
+        )
+
+
+def test_01a_declared_unit_is_added_to_tiles_without_unit(tmp_path):
+    """01-A: the mosaic may declare a unit, such as metres, that the tiles lack."""
+    options = dict(dtype="int16", nodata=-32768, scale=0.01)
+    tile = _tile(tmp_path / "tiles" / "west.tif", 0, [[1, 2]], **options)
+
+    index = create_gti_file(tmp_path / "dem.gti.gpkg", [MosaicTile(tile)], unit="m")
+
+    metadata, _ = _read(index)
+    assert metadata["units"] == ("m",)
+    assert metadata["scales"] == (0.01,)
+
+
+@pytest.mark.parametrize("kind", ["int16-hoogte", "float32-hoogte", "uint32-gebouw-id"])
+def test_01b_moved_run_folder_reads_identically_from_another_cwd(
+    tmp_path, monkeypatch, kind
+):
+    """01-B: relative tile paths keep a moved run folder readable everywhere."""
+    run = tmp_path / "run"
+    tiles = _kind_tiles(run, kind)
+    index = create_gti_file(
+        run / "mozaiek.gti.gpkg",
+        [MosaicTile(tiles[0]), MosaicTile(tiles[1]), MosaicTile(tiles[2], priority=1)],
+    )
+    before_meta, before_values = _read(index)
+    locations = pyogrio.read_dataframe(index, read_geometry=False)["location"]
+    assert sorted(locations) == [
+        "tiles/gebouwen.tif",
+        "tiles/oost.tif",
+        "tiles/west.tif",
+    ]
+
+    moved = tmp_path / "archief" / "run-verplaatst"
+    moved.parent.mkdir()
+    shutil.move(run, moved)
+    assert not run.exists()
+    elsewhere = tmp_path / "elders"
+    elsewhere.mkdir()
+    monkeypatch.chdir(elsewhere)
+
+    after_meta, after_values = _read(moved / "mozaiek.gti.gpkg")
+    for key in ("shape", "transform", "crs", "dtype", "scales", "offsets", "units"):
+        assert after_meta[key] == before_meta[key]
+    assert gti.same_nodata(after_meta["nodata"], before_meta["nodata"])
+    assert np.array_equal(after_values, before_values, equal_nan=True)
+
+
+@pytest.mark.parametrize(
+    ("kind", "resampling", "rat"),
+    [
+        ("int16-hoogte", "average", False),
+        ("uint8-klasse", "nearest", True),
+    ],
+)
+def test_01c_cog_from_gti_equals_vrt_cog_and_stands_alone(
+    tmp_path, kind, resampling, rat
+):
+    """01-C: COG straight from the GTI keeps values, metadata and overviews."""
+    options = KINDS[kind]
+    low, high, other = SAMPLE[kind]
+    rng = np.random.default_rng(175)
+    values = rng.choice([low, high, other], size=(320, 320)).astype(options["dtype"])
+    values[:20, :20] = options["nodata"]
+    # Production tiles carry internal overviews from factor 4 upward.
+    tile_options = dict(
+        options,
+        overviews=(4, 8, 16),
+        resampling=Resampling[resampling],
+    )
+    tiles = [
+        _tile(tmp_path / "tiles" / "west.tif", 0, values, **tile_options),
+        _tile(tmp_path / "tiles" / "oost.tif", 160, values[::-1], **tile_options),
+    ]
+    table = build_palette_rat(PALETTE) if rat else None
+    index = create_gti_file(
+        tmp_path / "mozaiek.gti.gpkg", [MosaicTile(tile) for tile in tiles]
+    )
+    reference = _reference_vrt(tmp_path / "referentie.vrt", tiles, options.get("unit"))
+    expected = create_cog_file(
+        reference,
+        tmp_path / "referentie.tif",
+        show_progress=False,
+        overview_resampling=resampling,
+        raster_attribute_table=table,
+    )
+
+    cog = create_cog_file(
+        index,
+        tmp_path / "mozaiek.tif",
+        show_progress=False,
+        overview_resampling=resampling,
+        raster_attribute_table=table,
+    )
+
+    # The COG must not depend on the index or the tiles.
+    index.unlink()
+    reference.unlink()
+    shutil.rmtree(tmp_path / "tiles")
+    _assert_same_raster(cog, expected)
+    with gdal.Open(str(cog)) as actual, gdal.Open(str(expected)) as wanted:
+        actual_band = actual.GetRasterBand(1)
+        wanted_band = wanted.GetRasterBand(1)
+        assert actual_band.GetOverviewCount() == wanted_band.GetOverviewCount() >= 1
+        for level in range(wanted_band.GetOverviewCount()):
+            assert np.array_equal(
+                actual_band.GetOverview(level).ReadAsArray(),
+                wanted_band.GetOverview(level).ReadAsArray(),
+                equal_nan=True,
+            )
+    if table is not None:
+        validate_raster_attribute_table(cog, table, embedded=True)
+
+
+def _publish_two_tiles(folder: Path) -> tuple[Path, list[MosaicTile], bytes]:
+    options = KINDS["int16-hoogte"]
+    tiles = [
+        MosaicTile(_tile(folder / "tiles" / "a.tif", 0, [[1, 2]], **options)),
+        MosaicTile(_tile(folder / "tiles" / "b.tif", 1, [[3, 4]], **options)),
+    ]
+    index = create_gti_file(folder / "mozaiek.gti.gpkg", tiles)
+    return index, tiles, index.read_bytes()
+
+
+def _assert_previous_publication_intact(index: Path, published: bytes) -> None:
+    assert index.read_bytes() == published
+    _, values = _read(index)
+    assert values.tolist() == [[1, 2, 3, 4]]
+    assert sorted(path.name for path in index.parent.iterdir()) == [
+        "mozaiek.gti.gpkg",
+        "tiles",
+    ]
+
+
+def test_01d_missing_and_unreadable_tiles_are_named_and_block_publication(tmp_path):
+    """01-D: every missing or unreadable tile is named; the old index remains."""
+    index, tiles, published = _publish_two_tiles(tmp_path)
+    missing = tmp_path / "tiles" / "c.tif"
+    unreadable = tmp_path / "tiles" / "d.tif"
+    unreadable.write_bytes(b"geen GeoTIFF")
+
+    with pytest.raises(ValueError) as error:
+        create_gti_file(
+            index, [*tiles, MosaicTile(missing), MosaicTile(unreadable, priority=1)]
+        )
+
+    message = str(error.value)
+    assert f"{missing.resolve()}: ontbreekt" in message
+    assert f"{unreadable.resolve()}: onleesbaar" in message
+    _assert_previous_publication_intact(index, published)
+
+
+def test_01d_truncated_tile_is_reported_as_unreadable(tmp_path):
+    """01-D: a tile cut off during writing is detected before publication."""
+    options = dict(dtype="int16", nodata=-32768)
+    tile = _tile(
+        tmp_path / "tiles" / "afgebroken.tif",
+        0,
+        np.arange(64 * 64).reshape(64, 64) % 1000,
+        **options,
+    )
+    content = tile.read_bytes()
+    tile.write_bytes(content[: len(content) // 2])
+
+    with pytest.raises(ValueError, match="afgebroken.tif: onleesbaar"):
+        create_gti_file(tmp_path / "mozaiek.gti.gpkg", [MosaicTile(tile)])
+    assert not (tmp_path / "mozaiek.gti.gpkg").exists()
+
+
+_index_metadata = gti.index_metadata
+
+
+def _wrong_size(grid, band):
+    return _index_metadata(grid, band) | {"XSIZE": str(grid.width + 1)}
+
+
+def _locked_target(source, target):
+    raise PermissionError(f"in gebruik: {target}")
+
+
+@pytest.mark.parametrize(
+    ("name", "replacement", "error"),
+    [
+        ("index_metadata", _wrong_size, "afwijkende rastermetadata"),
+        ("replace_file", _locked_target, "in gebruik"),
+    ],
+)
+def test_01d_failed_publication_keeps_previous_valid_index(
+    tmp_path, monkeypatch, name, replacement, error
+):
+    """01-D: a failing index check or replacement leaves the last publication usable."""
+    index, tiles, published = _publish_two_tiles(tmp_path)
+    options = KINDS["int16-hoogte"]
+    extra = _tile(tmp_path / "tiles" / "c.tif", 2, [[5, 6]], **options)
+    monkeypatch.setattr(gti, name, replacement)
+
+    with pytest.raises((ValueError, PermissionError), match=error):
+        create_gti_file(index, [*tiles, MosaicTile(extra)])
+
+    extra.unlink()
+    _assert_previous_publication_intact(index, published)
