@@ -217,22 +217,27 @@ def test_01a_declared_unit_is_added_to_tiles_without_unit(tmp_path):
 
 
 @pytest.mark.parametrize("kind", ["int16-hoogte", "float32-hoogte", "uint32-gebouw-id"])
+@pytest.mark.parametrize(
+    ("index_name", "prefix"),
+    [("mozaiek.gti.gpkg", "tiles/"), ("mozaiek/mozaiek.gti.gpkg", "../tiles/")],
+    ids=["submap", "zustermap"],
+)
 def test_01b_moved_run_folder_reads_identically_from_another_cwd(
-    tmp_path, monkeypatch, kind
+    tmp_path, monkeypatch, kind, index_name, prefix
 ):
     """01-B: relative tile paths keep a moved run folder readable everywhere."""
     run = tmp_path / "run"
     tiles = _kind_tiles(run, kind)
     index = create_gti_file(
-        run / "mozaiek.gti.gpkg",
+        run / index_name,
         [MosaicTile(tiles[0]), MosaicTile(tiles[1]), MosaicTile(tiles[2], priority=1)],
     )
     before_meta, before_values = _read(index)
     locations = pyogrio.read_dataframe(index, read_geometry=False)["location"]
     assert sorted(locations) == [
-        "tiles/gebouwen.tif",
-        "tiles/oost.tif",
-        "tiles/west.tif",
+        f"{prefix}gebouwen.tif",
+        f"{prefix}oost.tif",
+        f"{prefix}west.tif",
     ]
 
     moved = tmp_path / "archief" / "run-verplaatst"
@@ -243,7 +248,7 @@ def test_01b_moved_run_folder_reads_identically_from_another_cwd(
     elsewhere.mkdir()
     monkeypatch.chdir(elsewhere)
 
-    after_meta, after_values = _read(moved / "mozaiek.gti.gpkg")
+    after_meta, after_values = _read(moved / index_name)
     for key in ("shape", "transform", "crs", "dtype", "scales", "offsets", "units"):
         assert after_meta[key] == before_meta[key]
     assert gti.same_nodata(after_meta["nodata"], before_meta["nodata"])

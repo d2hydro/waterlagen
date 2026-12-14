@@ -372,7 +372,13 @@ def _compare(area: str, first: str, second: str, work: Path) -> None:
             left / "nodata.gpkg", right / "nodata.gpkg"
         ),
     }
-    for name in ("dem.tif", "dem_bron.tif", "dem_float.tif", "dem.vrt", "dem_bron.vrt"):
+    for name in (
+        "dem.tif",
+        "dem_bron.tif",
+        "dem_float.tif",
+        "dem.gti.gpkg",
+        "dem_bron.gti.gpkg",
+    ):
         report[name] = _compare_raster(
             left / name, right / name, source_codes=name == "dem_bron.tif"
         )
