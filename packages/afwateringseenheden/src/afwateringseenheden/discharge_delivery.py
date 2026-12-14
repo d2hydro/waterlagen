@@ -13,19 +13,22 @@ from xml.etree import ElementTree
 from xml.sax.saxutils import escape
 from zipfile import ZIP_DEFLATED, ZipFile
 
+from .distribution_archive import raster_file_pairs, verify_raster_georeference
 from .qgis_project import create_discharge_overview
+
+_GEOTIFF_EXTENSIONS = {".tif", ".tiff"}
 
 
 def _copy_layers(source: Path, target: Path, tables: dict[str, set[str]]) -> None:
     """Kopieer de gebruikte kaartlagen met hun oorspronkelijke objectnummers."""
     from osgeo import gdal
 
-    if source.suffix.lower() == ".tif":
-        shutil.copyfile(source, target)
-        for suffix in (".msk", ".ovr", ".aux.xml"):
-            sidecar = Path(str(source) + suffix)
-            if sidecar.exists():
-                shutil.copyfile(sidecar, str(target) + suffix)
+    if source.suffix.lower() in _GEOTIFF_EXTENSIONS:
+        for source_file, target_file in raster_file_pairs(
+            source, target, include_overviews=True
+        ).values():
+            shutil.copyfile(source_file, target_file)
+        verify_raster_georeference(source, target)
         return
     with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)) as original:
         editable = {"scenario", "inlaten_doorlaten", "verdeelgroepen"} <= tables.keys()
@@ -133,7 +136,7 @@ def package_project(project: Path, destination: Path) -> Path:
                 sources[source].setdefault(value, set()).add(restriction)
                 options = [opt for opt in options if opt != table_option]
                 options.insert(0, f"layername={value}")
-            elif provider != "gdal" or source.suffix.lower() != ".tif":
+            elif provider != "gdal" or source.suffix.lower() not in _GEOTIFF_EXTENSIONS:
                 raise ValueError(f"Kaartbron niet ondersteund: {uri}")
             new_uri = "|".join([rel, *options])
             replacements[escape(uri)] = escape(new_uri)

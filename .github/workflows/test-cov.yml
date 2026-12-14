@@ -10,6 +10,17 @@ permissions:
   contents: read
 
 jobs:
+  runmaker-edge:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false }}
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: tests/browser
+    steps:
+      - uses: actions/checkout@v6
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - run: node run_maken_verdeelpunt.cjs
+
   tests:
     if: ${{ github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false }}
     runs-on: ubuntu-24.04

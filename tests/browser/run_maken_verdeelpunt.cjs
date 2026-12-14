@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const path = require("node:path");
-const { chromium } = require(process.env.RUNMAKER_PLAYWRIGHT || "playwright");
+const { chromium } = require(process.env.RUNMAKER_PLAYWRIGHT || "playwright-core");
 
 const web = path.resolve(__dirname, "../../tools/runscript_maken/web");
 const origin = "http://runmaker.test";

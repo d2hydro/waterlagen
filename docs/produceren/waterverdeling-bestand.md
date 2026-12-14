@@ -10,6 +10,8 @@ Maak een leeg GeoPackage met de terminal en open het in QGIS.
 pixi run --locked --environment afwateringseenheden waterverdeling leeg waterverdeling.gpkg
 ```
 
+Wil je een vaste opslagmap voor nieuwe waterverdelingsbestanden? Zet `WATERVERDELING_DATA_DIR` in je `.datastore` op die map. De Runmaker stelt deze map voor bij de eerste keer opslaan.
+
 Vul de drie tabellen in.
 
 | Laag | Wat je invult |

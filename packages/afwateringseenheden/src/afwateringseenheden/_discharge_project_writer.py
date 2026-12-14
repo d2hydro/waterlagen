@@ -531,7 +531,7 @@ def _add_input(project, distribution, scenarios, class_source, known_functions):
     raster_inputs = {}
     for entry in scenarios:
         if path := entry.get("raster"):
-            identity = entry.get("raster_sha") or path
+            identity = entry.get("raster_identity") or path
             raster_inputs.setdefault(identity, []).append((entry["name"], path))
     if not raster_inputs:
         for record, _ in records(load(distribution, "scenario")):

@@ -44,11 +44,12 @@ from afwateringseenheden.discharge_supply import (
     validate_discharge_raster,
 )
 from afwateringseenheden.distribution_archive import (
-    RASTER_SIDECARS,
     basis_manifest,
     manifest_hash,
     snapshot_package,
+    raster_file_pairs,
     snapshot_raster,
+    verify_raster_georeference,
 )
 from afwateringseenheden.distribution_archive import (
     checksum as _checksum,
@@ -1489,17 +1490,15 @@ def write_discharge_scenario(
                 files["inlaten"] = {"naam": saved.name, "sha256": _checksum(saved)}
             if options.raster is not None:
                 saved = staging / "afvoerraster.tif"
-                copy2(options.raster, saved)
-                for suffix in RASTER_SIDECARS:
-                    sidecar = Path(f"{options.raster}{suffix}")
-                    if sidecar.is_file():
-                        copied = Path(f"{saved}{suffix}")
-                        copy2(sidecar, copied)
-                        files[f"raster{suffix}"] = {
-                            "naam": copied.name,
-                            "sha256": _checksum(copied),
-                        }
-                files["raster"] = {"naam": saved.name, "sha256": _checksum(saved)}
+                for suffix, (original, copied) in raster_file_pairs(
+                    options.raster, saved
+                ).items():
+                    copy2(original, copied)
+                    files[f"raster{suffix}"] = {
+                        "naam": copied.name,
+                        "sha256": _checksum(copied),
+                    }
+                verify_raster_georeference(options.raster, saved)
             management_settings = {}
             if analysis.capture is not None:
                 saved = staging / DISTRIBUTION_FILE

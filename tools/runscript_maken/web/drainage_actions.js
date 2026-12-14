@@ -91,8 +91,8 @@ function waterwayLabel(properties) {
   return [code || "Waterloop "+(/^\d+$/.test(sourceCode)?sourceCode:properties.segment_id), category].filter(Boolean).join(" · ");
 }
 let LINES_BY_KEY=new Map();
-function applyNetwork(data) {
-  LINES=data.lines.features.flatMap((f,i)=>{
+function readNetwork(data) {
+  const lines=data.lines.features.flatMap((f,i)=>{
     const coordinates=f.geometry?.coordinates;
     if(!coordinates?.length)return [];
     const parts=f.geometry.type==="MultiLineString"?coordinates:[coordinates];
@@ -105,12 +105,17 @@ function applyNetwork(data) {
       begin:ll2sch(...parts[0][0]), einde:ll2sch(...parts.at(-1).at(-1)),
     }];
   });
+  const works=data.works.map(([kind,code,lon,lat,classification])=>[kind,...ll2sch(lon,lat),classification]);
+  return {lines,works,codes:data.works.map(v=>v[1]),previous:data.previous};
+}
+function applyNetwork(network) {
+  LINES=network.lines;
   LINES_BY_KEY=new Map(LINES.map(line=>[line.key,line]));
-  WORKS=data.works.map(([kind,code,lon,lat,classification])=>[kind,...ll2sch(lon,lat),classification]);
-  WCODE=data.works.map(v=>v[1]);
+  WORKS=network.works;
+  WCODE=network.codes;
   WORK_BY_CODE.clear();
   WCODE.forEach((code,i)=>WORK_BY_CODE.set(code,WORKS[i]));
-  PREVIOUS=data.previous;
+  PREVIOUS=network.previous;
 }
 async function openScript(){
   const d=await command("open-script");
@@ -140,36 +145,39 @@ async function openScript(){
     if(a.inlets==="file")throw Error("Dit losse script bevat een afzonderlijke inlaatlaag. Open de basisrun en kies het bijbehorende beheerbestand.");
   }
   const basis=r.basis?await command("network",{path:r.basis}):null;
-  clearRun();
   r.analyses.goals??=[];
   r.wvOwned=false;
-  S.run=r;S.areaSeen=true;S.ifExists=r.basis?"analyse":d.when||"hervatten";
-  if(basis)applyCompletedBasis(r,basis);
-  else areaLabel();
-  if(d.waterverdeling)loadInput(d.waterverdeling);
+  const network=basis?readCompletedBasis(r,basis):null;
+  if(d.waterverdeling)applyInput(r,d.waterverdeling,network?.lines||[]);
   delete r.reopenWarning;
   if(d.verwijderde_scenarios?.length){
     r.reopenWarning="Ontbrekende scenario’s in de actuele waterverdeling: "+d.verwijderde_scenarios.join(", ")+". Kies opnieuw welke afvoerkaarten je wilt maken.";
   }
+  clearRun();
+  S.run=r;S.areaSeen=true;S.ifExists=r.basis?"analyse":d.when||"hervatten";
+  if(network)applyNetwork(network);
+  else areaLabel();
   await refreshArea();rememberRunSetup();go("home");
 }
 function clearRun() { areaPreview=null; LINES=[];LINES_BY_KEY.clear();WORK_BY_CODE.clear();WORKS=[];WCODE=[];PREVIOUS=[];regionKey="";S.selected=null;S.scen=null;S.mapScen=null;S.goalPick=false;S.group=null;S.listSelection=null;S.listType="";S.listReview=false;S.listSort=null;S.listQuery="";S.listReturn=false; }
 const newRun=ACT.new;
-ACT.new=()=>{clearRun();S.areaSeen=false;newRun();rememberRunSetup();refreshArea();};
-function applyCompletedBasis(run,data){
+ACT.new=()=>changeRun(()=>{clearRun();S.areaSeen=false;newRun();rememberRunSetup();refreshArea();});
+function readCompletedBasis(run,data){
   run.status="voltooid";
   run.basisSettings=data.basis_settings||{};
   run.area.label=data.scope;
   run.hasBasisInlets=Boolean(data.basis_inlets||run.analyses.inlets==="inherit");
   const codes=run.basisSettings.waterbeheercode;
   run.area.codes=codes?String(codes).split(","):data.scope.match(/\d+/g)||[];
-  applyNetwork(data);
+  return readNetwork(data);
 }
-ACT.opendone=attempt(async path=>{
+ACT.opendone=path=>changeRun(async()=>{
   const data=path?await command("network",{path}):await command("basis");
   if(data.cancelled)return;
-  clearRun(); const r=freshRun("new"); S.run=r; r.basis=data.path;r.name=data.name;S.ifExists="analyse";
-  applyCompletedBasis(r,data);
+  const r=freshRun("new");r.basis=data.path;r.name=data.name;
+  const network=readCompletedBasis(r,data);
+  clearRun();S.run=r;S.ifExists="analyse";
+  applyNetwork(network);
   await refreshArea();rememberRunSetup();go("home");
 });
 ACT.pickhydamo=attempt(async()=>{const v=await call("browse",{layer:"afwateringseenheden",flag:"eigen-hydamo"});if(v.error)throw Error(v.error);if(v.path){S.run.network.hydamo=v.path;render();}});
@@ -195,14 +203,16 @@ ACT.addownbrand=attempt(async()=>{const f=await choose("own");if(!f.path)return;
   dialog("<h2>Kies een laag</h2><select id='ownlayer'>"+f.layers.map(l=>"<option>"+esc(l)+"</option>").join("")+"</select>",[["Annuleren",""],["Toevoegen","primary",()=>{S.run.brand.own.push({path:f.path,layer:$("ownlayer").value,value:-1,prio:0,on:true});S.run.brand.saved=false;render();}]]);
 });
 ACT.savebrand=attempt(async()=>{const d=await command("save-brand",{toml:brandToml()});if(d.path){S.run.brand.file=d.path;S.run.brand.saved=true;render();}return !!d.path;});
-function loadInput(d) {
-  const r=S.run;
+function applyInput(r,d,lines) {
+  const points=d.points.map(p=>{const [x,y]=ll2sch(...p.xy);const isAnchor=/^ANK-\d+-(BEGIN|EINDE)(-\d+)?$/.test(p.code) && ["begin","einde"].includes(p.aansl);
+    return {...p,x,y,anker:isAnchor,naam:isAnchor?waterwayName(p.van||p.naar,lines):undefined};});
+  const groups=d.groups.map(g=>{const [x,y]=g.xy?ll2sch(...g.xy):[0,0];return {...g,x,y,spot:!!g.xy,pos:Object.fromEntries(Object.entries(g.pos).map(([k,p])=>[k,ll2sch(...p)]))};});
+  Object.assign(r,{source:d.path,wvFile:d.path,wvSaved:true,wvOwned:Boolean(d.owned),points,groups,scenarios:d.scenarios});
   removedPoints.delete(r);
-  r.source=d.path;r.wvFile=d.path;r.wvSaved=true;r.wvOwned=Boolean(d.owned);
-  r.points=d.points.map(p=>{const [x,y]=ll2sch(...p.xy);const isAnchor=/^ANK-\d+-(BEGIN|EINDE)(-\d+)?$/.test(p.code) && ["begin","einde"].includes(p.aansl);
-    return {...p,x,y,anker:isAnchor,naam:isAnchor?waterwayName(p.van||p.naar):undefined};});
-  r.groups=d.groups.map(g=>{const [x,y]=g.xy?ll2sch(...g.xy):[0,0];return {...g,x,y,spot:!!g.xy,pos:Object.fromEntries(Object.entries(g.pos).map(([k,p])=>[k,ll2sch(...p)]))};});
-  r.scenarios=d.scenarios;S.selected=null;S.group=null;S.scen=null;S.mapScen=null;S.listSelection=null;S.listType="";S.listReview=false;S.listSort=null;S.listQuery="";
+}
+function loadInput(d) {
+  applyInput(S.run,d,LINES);
+  S.selected=null;S.group=null;S.scen=null;S.mapScen=null;S.listSelection=null;S.listType="";S.listReview=false;S.listSort=null;S.listQuery="";
 }
 function showWaterverdeling(data) {
   loadInput(data);
@@ -421,9 +431,9 @@ ACT.pickwv=()=>{
     chooser();
   }
 };
-function waterwayName(source) {
+function waterwayName(source,lines=LINES) {
   if(!source)return "";
-  return LINES.find(line=>line.source.toLowerCase()===source.toLowerCase())?.label || source;
+  return lines.find(line=>line.source.toLowerCase()===source.toLowerCase())?.label || source;
 }
 function inputData() {
   const r=S.run;
@@ -537,22 +547,56 @@ function pendingRunFiles(run){
     water:!run.wvSaved,
   };
 }
-async function prepare(){
+async function prepare(saveWaterAs=false){
   const files=pendingRunFiles(S.run);
   if(files.drawing&&!await ACT.drawsave())return false;
   if(files.brand&&!await ACT.savebrand())return false;
-  if(files.water&&!await ACT.savewv())return false;
+  if(files.water&&!await saveWaterverdeling(saveWaterAs))return false;
   return true;
 }
 function runSetup(){
   const {name,area,network,brand,settings,analyses,discharge,outputRoot}=S.run;
-  return JSON.stringify({name,area,network,brand,settings,analyses,discharge,outputRoot,mode:S.ifExists});
+  const scenarios=S.run.scenarios.map(({code,calc,load,factor})=>({code,calc,load,factor}));
+  return JSON.stringify({name,area,network,brand,settings,analyses,discharge,outputRoot,
+    source:S.run.source,scenarios,mode:S.ifExists});
 }
 function rememberRunSetup(){
   S.savedSetup=runSetup();
 }
 function hasUnsavedRunChanges(){
   return !!S.run&&(!S.run.wvSaved||S.savedSetup!==runSetup());
+}
+function changeRun(open){
+  if(S.saving||$("openrun").disabled)return;
+  const setupChanged=S.run&&S.savedSetup!==runSetup();
+  const waterChanged=S.run&&!S.run.wvSaved;
+  const proceed=attempt(async save=>{
+    $("openrun").disabled=true;
+    const workspace=document.querySelector("main");
+    workspace.inert=true;
+    try{
+      if(save&&setupChanged){
+        const issues=runReviewErrors(S.run);
+        if(issues.length){showErrors(issues.flatMap(issue=>issue.messages),"Controleer de runinstellingen");return;}
+        if(!(await saveRunScript(false,true))?.path)return;
+      }else if(save&&waterChanged&&!await saveWaterverdeling(true)){
+        return;
+      }
+      await open();
+    }finally{
+      workspace.inert=false;
+      $("openrun").disabled=false;
+    }
+  });
+  if(!hasUnsavedRunChanges())return proceed(false);
+  const files=[];
+  if(waterChanged)files.push("de waterverdeling als een afzonderlijk GeoPackage");
+  if(setupChanged)files.push("de runinstellingen in een runscript");
+  dialog("<h2>Niet bewaarde wijzigingen</h2><p>Bewaar "+files.join(" en ")+" voordat je van run wisselt.</p>",[
+    ["Annuleren",""],
+    ["Doorgaan zonder bewaren","",()=>proceed(false)],
+    ["Bewaren en doorgaan","primary",()=>proceed(true)],
+  ]);
 }
 window.addEventListener("beforeunload",event=>{
   if(hasUnsavedRunChanges()){
@@ -692,6 +736,12 @@ V.script=()=>{
   checkScript();
 };
 ACT.script=()=>{if(!S.run.basis||hasAnalysis(S.run))go("script");};
+async function saveRunScript(start,saveWaterAs=false){
+  if(!await prepare(saveWaterAs))return;
+  const result=await command("save",{...payload(),start});
+  if(result.path)rememberRunSetup();
+  return result;
+}
 async function doSave(start){
   if(S.saving||S.view!=="script")return;
   const issues=runReviewErrors(S.run);
@@ -700,10 +750,8 @@ async function doSave(start){
   $("openrun").disabled=true;
   reviewFooter(true,"Bezig met opslaan…");
   try{
-    if(!await prepare())return;
-    const d=await command("save",{...payload(),start});
-    if(d.path){
-      rememberRunSetup();
+    const d=await saveRunScript(start);
+    if(d?.path){
       dialog("<h2>"+(d.started?"Run gestart":"Runscript opgeslagen")+"</h2><p>"+esc(d.path)+"</p>",[["Sluiten","primary"]]);
     }
   }finally{
@@ -729,10 +777,10 @@ $("openrun").onfocus=()=>refreshStoredRuns().catch(e=>toast(e.message));
 $("openrun").onchange=attempt(async e=>{
   const value=e.target.value;
   e.target.value="";
-  if(value==="new")ACT.new();
-  if(value==="done")await ACT.opendone();
-  if(value.startsWith("basis:"))await ACT.opendone(value.slice(6));
-  if(value==="file")await openScript();
+  if(value==="new")return ACT.new();
+  if(value==="done")return ACT.opendone();
+  if(value.startsWith("basis:"))return ACT.opendone(value.slice(6));
+  if(value==="file")return changeRun(openScript);
 });
 $("dsbtn").onclick=()=>dialog("<h2>Datastore</h2><p>"+esc($("dsname").title)+"</p><p>Kies bij het opstarten welke datastore je wilt gebruiken.</p>",[["Sluiten","primary"]]);
 fetch("appearance.json").then(response=>response.json()).then(({icons})=>{

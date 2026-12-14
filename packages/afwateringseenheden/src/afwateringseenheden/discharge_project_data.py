@@ -9,6 +9,11 @@ from hashlib import file_digest, sha256
 from math import fsum
 from pathlib import Path
 
+from afwateringseenheden.distribution_archive import (
+    checksum,
+    manifest_hash,
+    raster_file_pairs,
+)
 from afwateringseenheden.upstream_network import CompletedRun
 
 _SCENARIO_LABELS = {"zomer_hoogwater": "zomer", "winter_hoogwater": "winter"}
@@ -73,6 +78,16 @@ def overview_data(
         raster, raster_sha = _saved_file(
             area.parent, metadata, "raster", "afvoerraster.tif"
         )
+        raster_identity = raster_sha
+        if raster is not None and raster_sha:
+            # De TIFF kan gelijk zijn terwijl het wereldbestand of masker afwijkt.
+            sidecars = {
+                suffix: checksum(source)
+                for suffix, (source, _) in raster_file_pairs(raster, raster).items()
+                if suffix
+            }
+            if sidecars:
+                raster_identity = manifest_hash({"": raster_sha, **sidecars})
         if snapshot is not None and selection.get("code"):
             _verify_scenario(snapshot, code, selection.get("scenarioid"))
         saved_base = metadata.get("basisrun")
@@ -94,6 +109,7 @@ def overview_data(
                 "base_hash": metadata.get("basismanifest_sha256"),
                 "raster": str(raster) if raster is not None else None,
                 "raster_sha": raster_sha,
+                "raster_identity": raster_identity,
                 "snapshot": str(snapshot) if snapshot is not None else None,
                 "base": str(base) if base is not None else None,
                 "area": str(area),

@@ -15,6 +15,7 @@ import pytest
 from afwateringseenheden import qgis_project
 from afwateringseenheden.classificatiebron import lees_classificaties
 from shapely.geometry import LineString, Point, box
+from test_qgis_scenario_settings import _check_qgis
 from waterlagen._geopandas import read_file
 
 
@@ -186,7 +187,17 @@ def test_qgis_project_contains_only_linked_structures_and_quiet_basemaps(
                 "NL.WBHCODE.12.Stuw.108TDE",
             ],
         )
+    base_sources = {
+        file: (file.read_bytes(), file.stat().st_mtime_ns)
+        for file in (
+            base / "afwateringseenheden.gpkg",
+            base / "inlaten-en-doorlaten.gpkg",
+        )
+        if file.is_file()
+    }
     project = qgis_project.create_qgis_project(source)
+    for file, before in base_sources.items():
+        assert (file.read_bytes(), file.stat().st_mtime_ns) == before
     model = scenario / "modelwaterlopen.gpkg"
     structures = read_file(model, layer="kunstwerken").set_index("bron_id")
     assert set(structures.index) == {stuw, gemaal, culvert, "bgt:456"}
@@ -388,3 +399,54 @@ def test_qgis_project_contains_only_linked_structures_and_quiet_basemaps(
         "254B",
         "TEST",
     ]
+
+    _check_qgis(tmp_path, _CHECK_READONLY_LAYER, TEST_PROJECT=str(relocated_project))
+    for file, before in base_sources.items():
+        moved = relocated / file.name
+        assert (moved.read_bytes(), moved.stat().st_mtime_ns) == before
+
+
+_CHECK_READONLY_LAYER = r"""
+import os
+
+from qgis.core import (
+    QgsApplication,
+    QgsExpression,
+    QgsExpressionContext,
+    QgsExpressionContextUtils,
+    QgsProject,
+)
+
+app = QgsApplication([], False)
+app.initQgis()
+project = QgsProject.instance()
+assert project.read(os.environ["TEST_PROJECT"]), "De verplaatste kaart opent niet."
+
+units, = project.mapLayersByName("Afwateringseenheden (hele gebied)")
+assert units.readOnly(), "De basislaag is na heropenen niet alleen-lezen."
+assert not units.startEditing(), "De basislaag laat bewerken toe."
+unit, = units.getFeatures()
+assert unit["segment_id"] == 1
+units.selectByIds([unit.id()])
+assert set(units.selectedFeatureIds()) == {unit.id()}, "Het basisvlak kan niet worden geselecteerd."
+
+goals, = project.mapLayersByName("Afwateringsdoelen")
+area, = project.mapLayersByName("Afvoergebied bij gekozen doel")
+assert area.featureCount() == 0, "De kaart toont een gebied v??r de selectie."
+stuw, = goals.getFeatures()
+assert stuw["kunstwerkcode"] == "108TDE", "De afwateringsstuw ontbreekt."
+goals.selectByIds([stuw.id()])
+assert set(goals.selectedFeatureIds()) == {stuw.id()}, "De stuw kan niet worden geselecteerd."
+action = goals.actions().defaultAction("Canvas")
+assert action.name() == "Toon afvoergebied", "De stuwactie ontbreekt."
+context = QgsExpressionContext()
+context.appendScopes(QgsExpressionContextUtils.globalProjectLayerScopes(goals))
+context.setFeature(stuw)
+exec(QgsExpression.replaceExpressionText(action.command(), context), {})
+shown = {feature["doel_id"] for feature in area.getFeatures()}
+assert shown == {"1"}, (shown, area.subsetString(), area.name())
+assert area.name() == "Afvoergebied bij 108TDE"
+assert units.featureCount() == 1, "De stuwactie heeft de basislaag gefilterd."
+project.clear()
+os._exit(0)
+"""

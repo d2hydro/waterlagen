@@ -639,6 +639,7 @@ async function runWaterverdeling(){
    'drainage-design-open-input':{format:'points',source:'D:/locaties.gdb',name:'locaties.gdb',
     layers:[{name:'Intakes',count:1,columns:['Code','Soort','Taken','Qwin'],examples:{Code:['DL-001'],Soort:['Doorlaat'],Taken:['Verdelen'],Qwin:['1.5']}}]},
    'drainage-design-open-script':win.openedScript,
+   'drainage-design-save':win.savedScript||{path:'D:/run.bat'},
    'drainage-design-import-input':{path:'D:/locaties-waterverdeling.gpkg',owned:true,scenarios:[],groups:[],
     points:[{id:'P0',code:'DL-001',xy:[5.49,51.57],klass:'doorlaat',aansl:'',van:'',naar:'',vals:{}}]},
    'drainage-design-choose':values.kind==='brand'?fixture.brand:{path:'D:/eigen.gpkg',layers:['meetlocaties','innamepunten']},
@@ -1099,6 +1100,8 @@ async function runWaterverdeling(){
    await settle();
   }
   await reopenScript();
+  assert.ok($('#dlg').open);
+  dialogButton('Doorgaan zonder bewaren').click();await settle();
   assert.equal(run('S.ifExists'),'analyse');
   assert.match($('#body').textContent,/Eigen HyDAMO.*eigen-waternet.gpkg.*eigen_duikers.*bilinear/s);
   assert.match($('#body').textContent,/Ontbrekende scenario’s.*winter/);
@@ -1141,6 +1144,64 @@ async function runWaterverdeling(){
   assert.equal(run('payload().production.extra_options.filter(o=>o.flag==="met-rijkswateren").length'),1);
   $('#metrws').click();
   assert.equal(run('payload().production.extra_options.filter(o=>o.flag==="met-rijkswateren").length'),0);
+  const pickRun=async value=>{
+   $('#openrun').value=value;$('#openrun').dispatchEvent(new win.Event('change'));await settle();
+  };
+  run('go("home");S.selected="P0";S.run.wvSaved=false;S.run.wvOwned=true');
+  const current=run('S.run');
+  const unchanged=()=>{assert.equal(run('S.run'),current);assert.equal(run('S.selected'),'P0');};
+  for(const choice of ['new','done','basis:D:/basis','file']){
+   const start=requests.length;
+   await pickRun(choice);
+   assert.ok($('#dlg').open);
+   assert.match($('#dlgbody').textContent,/waterverdeling/i);
+   assert.match($('#dlgbody').textContent,/runinstellingen/i);
+   dialogButton('Annuleren').click();unchanged();
+   assert.equal(requests.length,start);
+  }
+  win.openedScript={cancelled:true};
+  await pickRun('file');dialogButton('Doorgaan zonder bewaren').click();await settle();
+  unchanged();assert.equal(run('S.run.wvSaved'),false);
+  win.openedScript={upstream:{basis:network.path,inlets:'file'}};
+  await pickRun('file');dialogButton('Doorgaan zonder bewaren').click();await settle();
+  assert.match($('#dlgbody').textContent,/afzonderlijke inlaatlaag/);
+  dialogButton('Sluiten').click();unchanged();
+  win.openedScript={run:run("freshRun('new')"),waterverdeling:{points:[],groups:[{}]}};
+  await pickRun('file');dialogButton('Doorgaan zonder bewaren').click();await settle();
+  assert.ok($('#dlg').open);dialogButton('Sluiten').click();unchanged();
+
+  const beforeSave=requests.length;
+  win.continueSave={cancelled:true};
+  await pickRun('new');dialogButton('Bewaren en doorgaan').click();await settle();
+  unchanged();
+  assert.deepEqual(requests.slice(beforeSave).map(req=>req.action),['drainage-design-save-input']);
+  assert.equal(requests.at(-1).values.save_as,true);
+  win.continueSave={path:'D:/beschermde-kopie.gpkg',owned:true};
+  win.savedScript={cancelled:true};
+  await pickRun('new');dialogButton('Bewaren en doorgaan').click();await settle();
+  unchanged();
+  assert.equal(run('S.run.source'),'D:/beschermde-kopie.gpkg');
+  assert.equal(run('hasUnsavedRunChanges()'),true);
+  assert.equal(requests.at(-1).action,'drainage-design-save');
+  win.savedScript={path:'D:/bewaard.bat'};
+  const beforeSwitch=requests.length;
+  await pickRun('new');dialogButton('Bewaren en doorgaan').click();await settle();
+  assert.deepEqual(requests.slice(beforeSwitch).map(req=>req.action),['drainage-design-save']);
+  assert.equal(requests.at(-1).values.start,false);
+  assert.notEqual(run('S.run'),current);assert.equal(run('hasUnsavedRunChanges()'),false);
+
+  run('S.run.wvSaved=false;S.selected="P1"');
+  const waterOnly=run('S.run');const beforeWater=requests.length;
+  await pickRun('basis:D:/basis');dialogButton('Bewaren en doorgaan').click();await settle();
+  assert.deepEqual(requests.slice(beforeWater).map(req=>req.action),
+   ['drainage-design-save-input','drainage-design-network']);
+  assert.equal(requests[beforeWater].values.save_as,true);
+  assert.notEqual(run('S.run'),waterOnly);assert.equal(run('S.run.basis'),network.path);
+  run('S.run.scenarios=[{code:"zomer",factor:100,calc:false,load:{type:"vast",mmd:2}}];rememberRunSetup();S.run.scenarios[0].calc=true');
+  await pickRun('file');
+  assert.match($('#dlgbody').textContent,/runinstellingen/);
+  assert.doesNotMatch($('#dlgbody').textContent,/waterverdeling/i);
+  dialogButton('Annuleren').click();assert.equal(run('S.run.scenarios[0].calc'),true);
   console.log('WV-1/2/3, OV-1/2 en KP-1/2/3/4/5/6 met 4.002 segmenten.');
  }finally{win.close();}
 }

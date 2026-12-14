@@ -7,6 +7,8 @@ from pathlib import Path
 from shutil import copy2
 from sqlite3 import DatabaseError, connect
 
+import rasterio
+
 from .classificatiebron import BASIS_BESTAND
 
 RASTER_SIDECARS = (".msk", ".aux.xml")
@@ -32,29 +34,58 @@ def snapshot_package(source: Path, destination: Path) -> None:
         ) from error
 
 
-def _raster_files(path: Path) -> dict[str, Path]:
-    files = {"": path}
-    for suffix in RASTER_SIDECARS:
-        sidecar = Path(f"{path}{suffix}")
-        if sidecar.exists():
-            files[suffix] = sidecar
+def raster_file_pairs(
+    source: Path, target: Path, *, include_overviews: bool = False
+) -> dict[str, tuple[Path, Path]]:
+    """Koppel GeoTIFF en zijbestanden aan de bijbehorende namen op de doellocatie."""
+    files = {"": (source, target)}
+    suffixes = (*RASTER_SIDECARS, ".ovr") if include_overviews else RASTER_SIDECARS
+    for suffix in suffixes:
+        original = Path(f"{source}{suffix}")
+        if original.is_file():
+            files[suffix] = (original, Path(f"{target}{suffix}"))
+    worldfiles = [(".tfw", ".tfw"), (".wld", ".wld")]
+    if source.suffix and target.suffix:
+        worldfiles.append((source.suffix.lower() + "w", target.suffix.lower() + "w"))
+    for source_suffix, target_suffix in worldfiles:
+        for suffix in (source_suffix, source_suffix.upper()):
+            original = source.with_suffix(suffix)
+            if original.is_file():
+                files[target_suffix] = (original, target.with_suffix(target_suffix))
+                break
     return files
+
+
+def verify_raster_georeference(source: Path, target: Path) -> None:
+    """Controleer de effectieve rasterligging en het CRS na kopiëren."""
+    with (
+        rasterio.open(source, driver="GTiff") as original,
+        rasterio.open(target, driver="GTiff") as saved,
+    ):
+        if original.transform != saved.transform or original.crs != saved.crs:
+            raise ValueError(
+                f"De ligging of het CRS van {source} verandert bij kopiëren. "
+                "Exporteer het raster als GeoTIFF met ingebouwde georeferentie."
+            )
 
 
 def snapshot_raster(source: Path, target: Path) -> Path:
     """Kopieer het GeoTIFF en controleer of raster en zijbestanden gelijk bleven."""
-    files = _raster_files(source)
-    before = {suffix: checksum(path) for suffix, path in files.items()}
-    for suffix, path in files.items():
-        saved = Path(f"{target}{suffix}")
+    files = raster_file_pairs(source, target)
+    before = {key: checksum(path) for key, (path, _) in files.items()}
+    for suffix, (path, saved) in files.items():
         copy2(path, saved)
         if checksum(saved) != before[suffix]:
             raise ValueError(f"Afvoerraster gewijzigd tijdens vastleggen: {path}")
-    after = {suffix: checksum(path) for suffix, path in _raster_files(source).items()}
+    after = {
+        key: checksum(path)
+        for key, (path, _) in raster_file_pairs(source, target).items()
+    }
     if before != after:
         raise ValueError(
             f"Afvoerraster of zijbestand gewijzigd tijdens vastleggen: {source}"
         )
+    verify_raster_georeference(source, target)
     return target
 
 

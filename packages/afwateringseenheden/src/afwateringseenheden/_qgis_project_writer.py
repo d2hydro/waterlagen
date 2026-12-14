@@ -453,9 +453,10 @@ def organize_analysis_layers(
         node.parent().removeChildNode(node)
 
     units = _optional_layer(
-        base / "afwateringseenheden.gpkg", "afvoergebiedaanvoergebied"
+        base / "afwateringseenheden.gpkg", "afvoergebiedaanvoergebied", read_only=True
     )
     if units is not None:
+        units.setReadOnly(True)
         units.setName("Afwateringseenheden (hele gebied)")
         _show_polygon_area(units, "oppervlak_ha", "Oppervlak lokaal (ha)")
         units.renderer().setSymbol(
@@ -964,7 +965,7 @@ def _style_structure_markers(
 def base_inlet_ids(base: Path) -> set[str]:
     """Lees de gekoppelde inlaten uit de classificatie van de basisrun."""
     layer = _optional_layer(
-        base / "inlaten-en-doorlaten.gpkg", "kunstwerkclassificaties"
+        base / "inlaten-en-doorlaten.gpkg", "kunstwerkclassificaties", read_only=True
     )
     fields = {"nen3610id", "classificatie", "koppelstatus"}
     if layer is None or not fields.issubset(layer.fields().names()):
