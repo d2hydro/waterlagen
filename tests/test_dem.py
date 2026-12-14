@@ -1760,3 +1760,179 @@ def test_retry_after_rejected_hydrodem_build(tmp_path, landuse_inputs, monkeypat
     resumed = dem.bouw_dem_tiles(output, **options)
     print(f"Na terugzetten en opnieuw uitvoeren blijft {metres(resumed):g} m.")
     assert metres(resumed) == metres(clean)
+
+
+@pytest.mark.parametrize(
+    "phase,previous",
+    [("height", True), ("tile", True), ("tile", False), ("legacy", True)],
+)
+def test_dem_source_rejection_keeps_only_verified_work(
+    tmp_path, landuse_inputs, monkeypatch, phase, previous
+):
+    tile = landuse_inputs[0]
+    sheet = write_ahn(
+        tmp_path / "M_01AA1.tif", np.full((64, 64), 1000, dtype="int16"), scale=0.01
+    )
+    vrt = create_vrt_file(tmp_path / "terrain.vrt", files=[sheet])
+    index = migrate_vrt(
+        vrt,
+        tmp_path / "ahn.gti.gpkg",
+        selection=None,
+        generation=4,
+        version_lut=ahn._version_lut,
+    )
+    output = tmp_path / "output"
+    options = dict(
+        ahn_vrt_path=index, landuse_tiles=[tile], workers=1, building_workers=1
+    )
+    core = _tile_paths(output, tile)
+    heights = output / "gebouwhoogten.gpkg"
+    products = [
+        *core.files,
+        core.terrain.with_name("status.json"),
+        core.terrain.with_name("diagnostics.json"),
+        *(
+            output / name
+            for name in (
+                "dem.vrt",
+                "dem.tif",
+                "dem_bron.vrt",
+                "dem_bron.tif",
+                "dem_bron.tif.aux.xml",
+                "dem_float.tif",
+                "dem_base_complete.json",
+                "dem_complete.json",
+                "nodata.gpkg",
+            )
+        ),
+    ]
+    if previous:
+        bouw_dem_tiles(output, **options)
+    if phase == "legacy":
+        legacy = core.provenance.with_name("dem_bron.tif")
+        with rasterio.open(core.provenance) as raster:
+            profile, tags, codes = raster.profile, raster.tags(), raster.read(1)
+        codes[codes == 4] = 1
+        codes[codes == 30] = 2
+        del tags["provenance_version"]
+        with rasterio.open(legacy, "w", **profile) as raster:
+            raster.write(codes, 1)
+            raster.update_tags(**tags)
+        core.provenance.unlink()
+        products.append(legacy)
+    if phase == "height":
+        products.extend((heights, *(output / "gebouwhoogten_batches").glob("*.gpkg")))
+
+    def snapshot_products():
+        return {
+            path: (path.read_bytes(), path.stat().st_mtime_ns)
+            for path in products
+            if path.is_file()
+        }
+
+    expected = snapshot_products()
+    original = tmp_path / "original.tif"
+
+    def replace_sheet():
+        sheet.replace(original)
+        copy2(original, sheet)
+        with rasterio.open(sheet, "r+") as raster:
+            raster.write(raster.read(1) + 500, 1)
+
+    height_worker = dem._height_batch_worker
+    tile_worker = dem._build_tile_worker
+
+    def change_during_heights(batch):
+        replace_sheet()
+        result = height_worker(batch)
+        values = wgpd.read_file(result, layer="gebouwen").hoogte_m.dropna().tolist()
+        assert values and set(values) == {15.05}
+        return result
+
+    def change_during_tile(arguments):
+        replace_sheet()
+        result = tile_worker(arguments)
+        assert result.staged is not None
+        if phase != "legacy":
+            assert read(result.staged.terrain)[0, 0] == 1500
+            assert (read(result.staged.buildings) == 1005).any()
+        return result
+
+    try:
+        with monkeypatch.context() as patch:
+            if phase == "height":
+                patch.setattr(dem, "_height_batch_worker", change_during_heights)
+            else:
+                patch.setattr(dem, "_build_tile_worker", change_during_tile)
+            with pytest.raises(ValueError, match=r"AHN-bronbestand gewijzigd: .*\.tif"):
+                bouw_dem_tiles(
+                    output, overwrite=previous and phase != "legacy", **options
+                )
+        assert snapshot_products() == expected
+    finally:
+        if original.exists():
+            original.replace(sheet)
+
+    floor_levels = wgpd.read_file(heights, layer="gebouwen").hoogte_m.dropna()
+    assert not floor_levels.empty and floor_levels.eq(10.05).all()
+    assert verify_snapshot(index) == vrt
+    result = bouw_dem_tiles(output, **options)
+    height, provenance = read(result), read(output / "dem_bron.tif")
+    assert provenance[0, 0] == 4 and height[0, 0] == 1000
+    assert (provenance == 30).any() and (height[provenance == 30] == 1005).all()
+    assert (output / "dem_complete.json").exists()
+
+
+def test_dem_checks_ahn_sources_for_completed_groups(
+    tmp_path, landuse_inputs, monkeypatch
+):
+    sheet = write_ahn(
+        tmp_path / "M_01AA1.tif", np.full((64, 64), 1000, dtype="int16"), scale=0.01
+    )
+    vrt = create_vrt_file(tmp_path / "terrain.vrt", files=[sheet])
+    index = migrate_vrt(
+        vrt,
+        tmp_path / "ahn.gti.gpkg",
+        selection=None,
+        generation=4,
+        version_lut=ahn._version_lut,
+    )
+    verify = dem.verify_snapshot
+    produce_batch = dem._height_batch_worker
+    produce = dem._build_tile_worker
+    completed_batches = []
+    completed_tiles = 0
+    checks = []
+
+    def record_check(path):
+        checks.append((len(completed_batches), completed_tiles))
+        return verify(path)
+
+    def finish_batch(batch):
+        result = produce_batch(batch)
+        completed_batches.append(len(batch.selected_ids))
+        return result
+
+    def finish_tile(arguments):
+        nonlocal completed_tiles
+        result = produce(arguments)
+        completed_tiles += 1
+        return result
+
+    monkeypatch.setattr(dem, "verify_snapshot", record_check)
+    monkeypatch.setattr(dem, "_height_batch_worker", finish_batch)
+    monkeypatch.setattr(dem, "_build_tile_worker", finish_tile)
+    monkeypatch.setattr(dem, "AHN_CHECK_GROUP_SIZE", 2)
+    assert bouw_dem_tiles(
+        tmp_path / "output", ahn_vrt_path=index, landuse_tiles=landuse_inputs, workers=1
+    ).exists()
+    assert sum(completed_batches) == 3
+    batches = len(completed_batches)
+    height_groups = list(range(2, batches + 1, 2))
+    if batches % 2:
+        height_groups.append(batches)
+    expected_checks = [(0, 0)]
+    expected_checks.extend((batch, 0) for batch in height_groups)
+    expected_checks.append((batches, 2))
+    expected_checks.extend([(batches, 4)] * 3)
+    assert checks == expected_checks

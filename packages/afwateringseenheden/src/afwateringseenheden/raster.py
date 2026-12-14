@@ -627,7 +627,7 @@ def prepare_watersysteem_rasters(
     prepared = _prepare_brandlagen(
         brandlagen, [grid], output_dir / "brandlagen_voorbereid.gpkg"
     )
-    result = _prepare_rasters(
+    return _prepare_rasters(
         grid=grid,
         burn_depth_m=burn_depth_m,
         ahn_vrt_path=ahn_vrt_path,
@@ -638,8 +638,6 @@ def prepare_watersysteem_rasters(
         prepared=prepared,
         dem_resampling=dem_resampling,
     )
-    verify_snapshot(ahn_vrt_path)
-    return result
 
 
 def _prepare_rasters(
@@ -690,6 +688,7 @@ def _prepare_rasters(
                 coverage = _coverage_mask(source, grid, landsgrens_path)
             _validate_rasters(dem_path, segment_path, grid=grid, coverage_mask=coverage)
             _validate_brandbron(source_path, grid, burn_signature)
+            verify_snapshot(ahn_vrt_path)
             logger.info("Reusing validated watersysteem rasters in %s", output_dir)
             return result
         logger.info(
@@ -821,6 +820,7 @@ def _prepare_rasters(
             coverage_mask=coverage,
         )
         _validate_brandbron(temporary_source_path, grid, burn_signature)
+        verify_snapshot(ahn_vrt_path)
         temporary_source_path.replace(source_path)
         temporary_dem_path.replace(dem_path)
         temporary_segment_path.replace(segment_path)

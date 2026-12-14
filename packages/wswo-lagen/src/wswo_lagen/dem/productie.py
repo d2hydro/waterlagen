@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+from collections.abc import Callable, Iterable
 from concurrent.futures import (
     FIRST_COMPLETED,
     Future,
@@ -11,9 +12,11 @@ from concurrent.futures import (
 )
 from contextlib import closing, nullcontext
 from dataclasses import asdict, dataclass
+from functools import partial
 from math import ceil
 from multiprocessing import get_context
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from time import monotonic
 from uuid import uuid4
 
@@ -59,6 +62,7 @@ VERSION = "2"
 WATER_CODES = (100, 228)
 DIAGNOSTICS_VERSION = 1
 METADATA_VERSION = 1
+AHN_CHECK_GROUP_SIZE = 32
 
 
 @dataclass
@@ -316,6 +320,16 @@ class DemTilePaths:
     provenance: Path
     diagnostics: Path
 
+    @classmethod
+    def in_folder(cls, folder: Path) -> "DemTilePaths":
+        """Return the four product paths in a tile folder."""
+        return cls(
+            folder / "ahn_aangevuld.tif",
+            folder / "gebouwhoogten.tif",
+            folder / "dem_herkomst.tif",
+            folder / "nodata.gpkg",
+        )
+
     @property
     def files(self) -> tuple[Path, ...]:
         return (*self.rasters, self.diagnostics)
@@ -331,13 +345,26 @@ def _tile_paths(output: Path, tile: Path) -> DemTilePaths:
     if not all(value == round(value) for value in bounds):
         raise ValueError("DEM tile bounds must be whole-metre coordinates")
     tile_id = _tile_id(*(int(value) for value in bounds))
-    folder = output / "tiles" / tile_id
-    return DemTilePaths(
-        folder / "ahn_aangevuld.tif",
-        folder / "gebouwhoogten.tif",
-        folder / "dem_herkomst.tif",
-        folder / "nodata.gpkg",
-    )
+    return DemTilePaths.in_folder(output / "tiles" / tile_id)
+
+
+@dataclass(frozen=True, slots=True)
+class _TileBuild:
+    paths: DemTilePaths
+    staged: DemTilePaths | None = None
+
+    def publish(self) -> None:
+        """Replace products after source verification and publish status last."""
+        if self.staged is None:
+            return
+        self.paths.terrain.parent.mkdir(parents=True, exist_ok=True)
+        for source, target in zip(self.staged.files, self.paths.files, strict=True):
+            if source.is_file():
+                replace_file(source, target)
+        for name in ("diagnostics.json", "status.json"):
+            source = self.staged.terrain.with_name(name)
+            if source.is_file():
+                replace_file(source, self.paths.terrain.with_name(name))
 
 
 def _reuse_tile(
@@ -384,6 +411,7 @@ def _upgrade_tile_provenance(
     ahn: rasterio.io.DatasetReader,
     reference: rasterio.io.DatasetReader,
     config: DemConfig,
+    target: Path,
 ) -> bool:
     """Recode a valid legacy tile pair without redoing the height calculation."""
     legacy = paths.provenance.with_name("dem_bron.tif")
@@ -407,7 +435,7 @@ def _upgrade_tile_provenance(
             interpolated &= terrain.read_masks(1) != 0
     provenance[interpolated] = herkomst.INTERPOLATED
     _write_tile(
-        paths.provenance,
+        target,
         provenance,
         ahn,
         reference.transform,
@@ -415,7 +443,7 @@ def _upgrade_tile_provenance(
         metadata["output_pair"],
         provenance=True,
     )
-    logger.info("Broncodes van bestaande DEM-tegel bijgewerkt: %s", legacy.parent.name)
+    logger.info("Broncodes van bestaande DEM-tegel voorbereid: %s", legacy.parent.name)
     return True
 
 
@@ -438,7 +466,11 @@ def _diagnostics(records: list[dict], crs) -> gpd.GeoDataFrame:
 
 
 def _refresh_tile_diagnostics(
-    tile: Path, paths: DemTilePaths, heights: pd.DataFrame, config: DemConfig
+    tile: Path,
+    paths: DemTilePaths,
+    heights: pd.DataFrame,
+    config: DemConfig,
+    staged: DemTilePaths | None = None,
 ) -> None:
     """Rebuild versioned diagnostics from stored terrain, without recomputation.
 
@@ -446,12 +478,20 @@ def _refresh_tile_diagnostics(
     Polygonization splits water and other land use exactly along cell edges.
     """
     _, footprints = building_paths(tile)
+    terrain_path, buildings_path = paths.terrain, paths.buildings
+    output = paths.diagnostics
+    if staged is not None:
+        if staged.terrain.is_file():
+            terrain_path, buildings_path = staged.terrain, staged.buildings
+        output = staged.diagnostics
     marker = paths.diagnostics.with_name("diagnostics.json")
     identity = {
         "version": DIAGNOSTICS_VERSION,
         "inputs": [
-            _file_identity(p)
-            for p in (paths.terrain, paths.buildings, tile, footprints)
+            {**_file_identity(terrain_path), "path": str(paths.terrain.resolve())},
+            {**_file_identity(buildings_path), "path": str(paths.buildings.resolve())},
+            _file_identity(tile),
+            _file_identity(footprints),
         ],
         "search_distance_m": config.interpolation_max_distance_m,
     }
@@ -461,7 +501,7 @@ def _refresh_tile_diagnostics(
             return
     logger.info("NoData-categorieen samenstellen: %s", paths.terrain.parent.name)
     records = []
-    with rasterio.open(paths.terrain) as terrain, rasterio.open(tile) as landuse:
+    with rasterio.open(terrain_path) as terrain, rasterio.open(tile) as landuse:
         if (terrain.shape, terrain.transform, terrain.crs) != (
             landuse.shape,
             landuse.transform,
@@ -508,9 +548,13 @@ def _refresh_tile_diagnostics(
                     }
                 )
         write_geopackage_layer_atomically(
-            _diagnostics(records, terrain.crs), paths.diagnostics, layer_name="nodata"
+            _diagnostics(records, terrain.crs), output, layer_name="nodata"
         )
-    _save_json(marker, {**identity, "output": _file_identity(paths.diagnostics)})
+    output_identity = {
+        **_file_identity(output),
+        "path": str(paths.diagnostics.resolve()),
+    }
+    _save_json(output.with_name(marker.name), {**identity, "output": output_identity})
 
 
 def _build_tile(
@@ -518,12 +562,13 @@ def _build_tile(
     ahn: rasterio.io.DatasetReader,
     heights: pd.DataFrame,
     output: Path,
+    stage: Path,
     config: DemConfig,
     overwrite: bool,
-) -> DemTilePaths:
+) -> _TileBuild:
     paths = _tile_paths(output, tile)
+    staged = DemTilePaths.in_folder(stage / paths.terrain.parent.name)
     marker = paths.terrain.parent / "status.json"
-    marker.parent.mkdir(parents=True, exist_ok=True)
     with rasterio.open(tile) as reference:
         _validate_grid(ahn, reference)
         if not overwrite and marker.is_file():
@@ -534,11 +579,15 @@ def _build_tile(
                 metadata,
                 reference,
                 provenance_version=herkomst.VERSION,
-            ) or _upgrade_tile_provenance(paths, metadata, ahn, reference, config):
+            ):
                 logger.info("Reusing DEM tile %s", paths.terrain.parent.name)
                 _refresh_tile_diagnostics(tile, paths, heights, config)
-                return paths
-        marker.unlink(missing_ok=True)
+                return _TileBuild(paths)
+            if _upgrade_tile_provenance(
+                paths, metadata, ahn, reference, config, staged.provenance
+            ):
+                _refresh_tile_diagnostics(tile, paths, heights, config, staged)
+                return _TileBuild(paths, staged)
         core = aligned_window(tuple(reference.bounds), ahn.transform)
         margin = ceil(config.interpolation_max_distance_m / ahn.res[0]) + 1
         work = Window(
@@ -590,12 +639,12 @@ def _build_tile(
         )
         missing_ahn = provenance == 0
         pair = uuid4().hex
-        _write_tile(paths.terrain, terrain, ahn, reference.transform, config, pair)
+        _write_tile(staged.terrain, terrain, ahn, reference.transform, config, pair)
         _write_tile(
-            paths.buildings, building_values, ahn, reference.transform, config, pair
+            staged.buildings, building_values, ahn, reference.transform, config, pair
         )
         _write_tile(
-            paths.provenance,
+            staged.provenance,
             provenance,
             ahn,
             reference.transform,
@@ -603,8 +652,9 @@ def _build_tile(
             pair,
             provenance=True,
         )
+        _refresh_tile_diagnostics(tile, paths, heights, config, staged)
         _save_json(
-            marker,
+            staged.terrain.with_name(marker.name),
             {
                 "output_pair": pair,
                 "version": VERSION,
@@ -619,8 +669,7 @@ def _build_tile(
             int((provenance == herkomst.BUILDING).sum()),
             int((provenance == 0).sum()),
         )
-        _refresh_tile_diagnostics(tile, paths, heights, config)
-    return paths
+    return _TileBuild(paths, staged)
 
 
 def _height_rows(path: Path, ids: set[int], *, geometry: bool = True) -> pd.DataFrame:
@@ -696,12 +745,13 @@ class _HeightBatch:
     selected_ids: set[int]
     ahn_path: Path
     output: Path
+    log: Path
     config: DemConfig
 
 
 def _height_batch_worker(batch: _HeightBatch) -> Path:
     with (
-        tile_logging(batch.output.with_suffix(".log"), namespaces=("wswo_lagen",)),
+        tile_logging(batch.log, namespaces=("wswo_lagen",)),
         rasterio.open(batch.ahn_path) as ahn,
     ):
         heights = calculate_building_elevations(
@@ -725,34 +775,32 @@ def _prepare_heights(
     coordinator writes the combined table. Worker count can change on resume.
     Legacy partial tables use the same schema and are reused as well.
     """
+    ahn_path = Path(ahn.name)
     reuse = path.exists() and not overwrite
     temporary = path.with_suffix(".tmp.gpkg")
     recovery = path.with_suffix(".resume.gpkg")
     batch_dir = path.parent / "gebouwhoogten_batches"
     batch_dir.mkdir(exist_ok=True)
-    if overwrite:
-        temporary.unlink(missing_ok=True)
-        recovery.unlink(missing_ok=True)
-        for batch_path in batch_dir.glob("*.gpkg"):
-            batch_path.unlink()
-    elif not reuse and not temporary.exists() and recovery.exists():
+    if not overwrite and not reuse and not temporary.exists() and recovery.exists():
         # A live SQLite backup protects progress when stopping legacy code that
         # deletes its temporary table in a finally block.
         replace_file(recovery, temporary)
     target = path if reuse else temporary
-    if not reuse:
+    if not overwrite and not reuse:
         for batch_path in sorted(batch_dir.glob("*.gpkg")):
             if batch_path.name.startswith("."):
                 continue
             _append_heights(target, wgpd.read_file(batch_path, layer="gebouwen"))
     count = 0
-    if target.exists():
+    if not overwrite and target.exists():
         with closing(sqlite3.connect(target)) as connection:
             count = connection.execute("SELECT COUNT(*) FROM gebouwen").fetchone()[0]
         logger.info("Reusing %s stored building elevations from %s", count, target)
     started = monotonic()
     completed = 0
     pending: dict[Future[Path], _HeightBatch] = {}
+    staged_batches: dict[Path, set[int]] = {}
+    target_ready = not overwrite
     failures: list[str] = []
     workers = min(workers, len(tiles))
 
@@ -781,8 +829,36 @@ def _prepare_heights(
             elapsed / 60,
         )
 
+    def publish_batches() -> None:
+        nonlocal count, completed, target_ready
+        if not staged_batches:
+            return
+        verify_snapshot(ahn_path)
+        if not target_ready:
+            temporary.unlink(missing_ok=True)
+            recovery.unlink(missing_ok=True)
+            for batch_path in batch_dir.glob("*.gpkg"):
+                batch_path.unlink()
+            target_ready = True
+        published = []
+        # A merge failure must leave all approved batch files available on retry.
+        for staged in staged_batches:
+            permanent = batch_dir / staged.name
+            replace_file(staged, permanent)
+            published.append(permanent)
+        staged_batches.clear()
+        for batch_path in published:
+            count += _append_heights(
+                target, wgpd.read_file(batch_path, layer="gebouwen")
+            )
+            completed += 1
+
+    def stage_batch(path: Path, selected_ids: set[int]) -> None:
+        staged_batches[path] = selected_ids
+        if len(staged_batches) >= AHN_CHECK_GROUP_SIZE:
+            publish_batches()
+
     def collect() -> None:
-        nonlocal count, completed
         ready, _ = wait(pending, timeout=30, return_when=FIRST_COMPLETED)
         for future in ready:
             batch = pending.pop(future)
@@ -792,10 +868,7 @@ def _prepare_heights(
                 failures.append(f"{batch.output.stem}: {error}")
                 logger.exception("Gebouwhoogtenbatch %s mislukt", batch.output.stem)
                 continue
-            count += _append_heights(
-                target, wgpd.read_file(batch_path, layer="gebouwen")
-            )
-            completed += 1
+            stage_batch(batch_path, batch.selected_ids)
         report()
 
     pool = (
@@ -806,16 +879,17 @@ def _prepare_heights(
         else nullcontext()
     )
     report()
-    with pool as executor:
+    with TemporaryDirectory(dir=batch_dir, prefix=".work-") as stage, pool as executor:
         for number, tile in enumerate(tiles, 1):
             while len(pending) >= workers:
                 collect()
             buildings, selected = _read_buildings(
                 [tile], config.building_max_search_distance_m
             )
-            cached = _height_rows(target, selected) if target.exists() else None
+            target_exists = target_ready and target.exists()
+            cached = _height_rows(target, selected) if target_exists else None
             known = set(cached.gebouw_id) if cached is not None else set()
-            if known:
+            if cached is not None and known:
                 _check_height_identity(buildings, cached)
             for batch in pending.values():
                 shared = selected & batch.selected_ids
@@ -825,16 +899,22 @@ def _prepare_heights(
                         batch.buildings[batch.buildings.gebouw_id.isin(shared)],
                     )
                     known.update(shared)
+            for batch_path, staged_ids in staged_batches.items():
+                shared = selected & staged_ids
+                if shared:
+                    _check_height_identity(buildings, _height_rows(batch_path, shared))
+                    known.update(shared)
             missing = selected - known
             if reuse and missing:
                 raise ValueError("Stored building elevations do not match selected IDs")
-            if missing or (not target.exists() and not pending):
+            if missing or (not target_exists and not pending and not staged_batches):
                 tile_id = _tile_paths(path.parent, tile).terrain.parent.name
                 batch = _HeightBatch(
                     buildings,
                     missing,
-                    Path(ahn.name),
-                    batch_dir / f"{tile_id}.gpkg",
+                    ahn_path,
+                    Path(stage) / f"{tile_id}.gpkg",
+                    batch_dir / f"{tile_id}.log",
                     config,
                 )
                 if executor is None:
@@ -844,10 +924,7 @@ def _prepare_heights(
                         failures.append(f"{tile_id}: {error}")
                         logger.exception("Gebouwhoogtenbatch %s mislukt", tile_id)
                         continue
-                    count += _append_heights(
-                        target, wgpd.read_file(batch_path, layer="gebouwen")
-                    )
-                    completed += 1
+                    stage_batch(batch_path, batch.selected_ids)
                 else:
                     pending[executor.submit(_height_batch_worker, batch)] = batch
             else:
@@ -856,7 +933,9 @@ def _prepare_heights(
                 report()
         while pending:
             collect()
+        publish_batches()
     if failures:
+        verify_snapshot(ahn_path)
         report("failed")
         raise RuntimeError("Gebouwhoogtenbatches mislukt: " + "; ".join(failures))
     if not reuse:
@@ -878,9 +957,9 @@ def _tile_heights(tile: Path, height_path: Path) -> pd.DataFrame:
 
 
 def _build_tile_worker(
-    arguments: tuple[Path, Path, Path, Path, DemConfig, bool],
-) -> DemTilePaths:
-    tile, ahn_path, height_path, target_dir, config, overwrite = arguments
+    arguments: tuple[Path, Path, Path, Path, Path, DemConfig, bool],
+) -> _TileBuild:
+    tile, ahn_path, height_path, target_dir, stage, config, overwrite = arguments
     heights = _tile_heights(tile, height_path)
     with (
         tile_logging(
@@ -889,7 +968,87 @@ def _build_tile_worker(
         ),
         rasterio.open(ahn_path) as ahn,
     ):
-        return _build_tile(tile, ahn, heights, target_dir, config, overwrite)
+        return _build_tile(tile, ahn, heights, target_dir, stage, config, overwrite)
+
+
+def _build_tiles(
+    tiles: list[Path],
+    ahn_path: Path,
+    height_path: Path,
+    target_dir: Path,
+    config: DemConfig,
+    overwrite: bool,
+    workers: int,
+) -> list[DemTilePaths]:
+    """Publish each bounded group only after its AHN reads have finished."""
+    worker_count = min(workers, len(tiles))
+    group_size = max(worker_count, AHN_CHECK_GROUP_SIZE)
+    logger.info("Processing %s DEM tiles with %s workers", len(tiles), worker_count)
+    pool = (
+        ProcessPoolExecutor(
+            max_workers=worker_count,
+            mp_context=get_context("spawn"),
+            **executor_logging(),
+        )
+        if worker_count > 1
+        else nullcontext()
+    )
+    paths = []
+    failures = []
+    with (
+        TemporaryDirectory(dir=target_dir, prefix=".tiles-") as stage,
+        pool as executor,
+        console_progress("DEM", len(tiles), "tegels") as progress,
+    ):
+        for start in range(0, len(tiles), group_size):
+            group = tiles[start : start + group_size]
+            arguments = [
+                (
+                    tile,
+                    ahn_path,
+                    height_path,
+                    target_dir,
+                    Path(stage),
+                    config,
+                    overwrite,
+                )
+                for tile in group
+            ]
+            builds: Iterable[tuple[Path, Callable[[], _TileBuild]]]
+            if executor is None:
+                builds = (
+                    (argument[0], partial(_build_tile_worker, argument))
+                    for argument in arguments
+                )
+            else:
+                futures = {
+                    executor.submit(_build_tile_worker, argument): argument[0]
+                    for argument in arguments
+                }
+                builds = (
+                    (futures[future], future.result) for future in as_completed(futures)
+                )
+            completed = {}
+            for tile, build in builds:
+                try:
+                    completed[tile] = build()
+                except Exception as error:
+                    failures.append(f"{tile.stem}: {error}")
+                    logger.exception("DEM-tegel %s mislukt", tile.stem)
+
+            if any(result.staged is not None for result in completed.values()):
+                verify_snapshot(ahn_path)
+            for tile in group:
+                if tile in completed:
+                    result = completed[tile]
+                    result.publish()
+                    paths.append(result.paths)
+                    progress.update()
+            logger.info("DEM-tegels: %s/%s gereed", len(paths), len(tiles))
+    verify_snapshot(ahn_path)
+    if failures:
+        raise RuntimeError("DEM-tegels mislukt: " + "; ".join(failures))
+    return paths
 
 
 def _reuse_complete_products(
@@ -1068,75 +1227,15 @@ def bouw_dem_tiles(
         _prepare_heights(
             landuse_tiles, ahn, height_path, config, overwrite, building_workers
         )
-        worker_count = min(workers, len(landuse_tiles))
-        logger.info(
-            "Processing %s DEM tiles with %s workers", len(landuse_tiles), worker_count
+        paths = _build_tiles(
+            landuse_tiles,
+            ahn_vrt_path,
+            height_path,
+            target_dir,
+            config,
+            overwrite,
+            workers,
         )
-        failures: list[str] = []
-        with console_progress("DEM", len(landuse_tiles), "tegels") as progress:
-            if worker_count == 1:
-                paths = []
-                for tile in landuse_tiles:
-                    try:
-                        paths.append(
-                            _build_tile_worker(
-                                (
-                                    tile,
-                                    ahn_vrt_path,
-                                    height_path,
-                                    target_dir,
-                                    config,
-                                    overwrite,
-                                )
-                            )
-                        )
-                    except Exception as error:
-                        failures.append(f"{tile.stem}: {error}")
-                        logger.exception("DEM-tegel %s mislukt", tile.stem)
-                    else:
-                        progress.update()
-                    logger.info(
-                        "DEM-tegels: %s/%s gereed", len(paths), len(landuse_tiles)
-                    )
-            else:
-                arguments = [
-                    (tile, ahn_vrt_path, height_path, target_dir, config, overwrite)
-                    for tile in landuse_tiles
-                ]
-                with ProcessPoolExecutor(
-                    max_workers=worker_count,
-                    mp_context=get_context("spawn"),
-                    **executor_logging(),
-                ) as executor:
-                    futures = {
-                        executor.submit(_build_tile_worker, argument): argument[0]
-                        for argument in arguments
-                    }
-                    completed_paths = {}
-                    for future in as_completed(futures):
-                        try:
-                            result = future.result()
-                        except Exception as error:
-                            failures.append(f"{futures[future].stem}: {error}")
-                            logger.exception(
-                                "DEM-tegel %s mislukt", futures[future].stem
-                            )
-                            continue
-                        completed_paths[futures[future]] = result
-                        progress.update()
-                        logger.info(
-                            "Completed DEM tile %s (%s/%s)",
-                            result.terrain.parent.name,
-                            len(completed_paths),
-                            len(landuse_tiles),
-                        )
-                    paths = [
-                        completed_paths[tile]
-                        for tile in landuse_tiles
-                        if tile in completed_paths
-                    ]
-        if failures:
-            raise RuntimeError("DEM-tegels mislukt: " + "; ".join(failures))
         completion = target_dir / "dem_complete.json"
         core_identity = [
             _file_identity(path) for group in paths for path in group.files
