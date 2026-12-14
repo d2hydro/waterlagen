@@ -115,8 +115,12 @@ def _validate_result(path: Path, required: set[str]) -> None:
         raise ValueError(f"Kan het analysebestand niet lezen: {path}") from error
 
 
-def _publish_result(staged: Path, target: Path, identity: dict, previous: dict) -> None:
+def _publish_result(
+    staged: Path, target: Path, identity: dict, previous: dict, source: Path | None
+) -> None:
     with closing(_sqlite(staged, writable=True)) as db, db:
+        if source is not None:
+            db.execute("UPDATE scenario SET waterverdeling = ?", (str(source),))
         db.execute(f"CREATE TABLE {_RESULT_TABLE} (identiteit TEXT NOT NULL)")
         db.execute(f"INSERT INTO {_RESULT_TABLE} VALUES (?)", (json.dumps(identity),))
     check_local_path(target)
@@ -538,6 +542,7 @@ def calculate_results(
     expected_model: str,
     revision: str,
     verify_inputs: Callable[[], None],
+    distribution_source: Path | None,
 ) -> None:
     """Schrijf alleen gewijzigde resultaten en bewaar de selectie onder het runslot."""
     selection: dict = {
@@ -564,7 +569,14 @@ def calculate_results(
         try:
             progress(f"Analyses in {folder}. Log: {logfile}")
             _calculate_selected(
-                folder, model, steps, selection, verify_inputs, progress, log
+                folder,
+                model,
+                steps,
+                selection,
+                verify_inputs,
+                distribution_source,
+                progress,
+                log,
             )
             selection["status"] = "voltooid"
             progress("Kaartselectie bijgewerkt.")
@@ -612,6 +624,7 @@ def _calculate_selected(
     steps: list[AnalysisStep],
     selection: dict,
     verify_inputs: Callable[[], None],
+    distribution_source: Path | None,
     progress: Callable[[str], None],
     log: TextIO,
 ) -> None:
@@ -697,7 +710,7 @@ def _calculate_selected(
                 _run_step(command, log)
                 _validate_result(staged, item.required_layers)
                 _verify_step_inputs(item, verify_inputs)
-                _publish_result(staged, target, identity, previous)
+                _publish_result(staged, target, identity, previous, distribution_source)
         name = target.relative_to(folder).as_posix()
         selection["resultaten"].append(name)
         selection["bestanden"][name] = manifest_hash(identity)

@@ -514,13 +514,20 @@ def test_gebied_en_afvoer_volgen_hetzelfde_scenario_uit_gekopieerd_model(tmp_pat
             )
             assert passages.toestand.to_dict() == {(2, 3): "dicht", (4, 5): "dicht"}
             assert passages.at[(2, 3), "waarde"] == 0
-            assert pd.isna(passages.at[(4, 5), "waarde"])
-        if code in {"dicht", "winter"}:
+            assert passages.at[(4, 5), "waarde"] == 0
+        if source is None:
+            passages = gpd.read_file(area_set, layer="passages")
+            assert passages["waarde"].isna().all()
+        if code == "dicht":
             passages = gpd.read_file(area_set, layer="passages").set_index(
                 ["van_segment", "naar_segment"]
             )
-            edge = (2, 3) if code == "dicht" else (4, 5)
-            assert pd.isna(passages.at[edge, "waarde"])
+            assert pd.isna(passages.at[(2, 3), "waarde"])
+        if code == "winter":
+            passages = gpd.read_file(area_set, layer="passages")
+            percentages = passages.loc[passages.regel.eq("percentage"), "waarde"]
+            assert not percentages.empty
+            assert percentages.isna().all()
         analysis = analyse_discharge(
             DischargeOptions(
                 model,

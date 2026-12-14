@@ -588,3 +588,33 @@ def test_uitvoering_hasht_model_opnieuw_na_statuscontrole(analysis_run):
     with pytest.raises(ValueError, match="inhoud.*gewijzigd"):
         run_execution.execute(*queued)
     assert _versions(_files(folder)) == previous
+
+
+def test_rekenstap_leest_de_getoetste_waterverdeling(
+    analysis_run, monkeypatch, tmp_path
+):
+    app, form, launcher, folder = analysis_run
+    queued = _prepare(app, form, launcher)
+    original = folder / "waterverdeling.gpkg"
+    original_bytes = original.read_bytes()
+    form["run"]["points"][0]["vals"]["winter"]["v"] = 60.0
+    changed = tmp_path / "tijdelijke-wijziging.gpkg"
+    drainage_design._write_distribution(changed, form["run"])
+    real_step = drainage_results._run_step
+
+    def temporarily_replace_source(step, log):
+        source = Path(step[step.index("--waterverdeling") + 1])
+        assert source != original
+        original.write_bytes(changed.read_bytes())
+        try:
+            assert source.read_bytes() == original_bytes
+            real_step(step, log)
+        finally:
+            original.write_bytes(original_bytes)
+
+    monkeypatch.setattr(drainage_results, "_run_step", temporarily_replace_source)
+    run_execution.execute(*queued)
+    assert drainage_results.read_selection(folder)["status"] == "voltooid"
+    for path in _files(folder):
+        metadata = gpd.read_file(path, layer="scenario")
+        assert metadata["waterverdeling"].item() == str(original)

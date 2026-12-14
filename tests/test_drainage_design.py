@@ -1958,12 +1958,39 @@ def test_twee_sets_uit_run_toml_en_export_zonder_bronmap(tmp_path, request):
     assert not (model.parent / "run.json").exists()
     assert not (model.parent / "berekening").exists()
 
+    paths = (all_weirs, own_areas)
+    versions = [(path.stat().st_mtime_ns, path.read_bytes()) for path in paths]
+    execute(content, sha256(content).hexdigest(), digest, Path.cwd())
+    assert [(path.stat().st_mtime_ns, path.read_bytes()) for path in paths] == versions
+
     gpd.GeoDataFrame(geometry=[Point(2.1, 0)], crs=28992).to_file(
         goals, layer="uitlaten"
     )
     assert _input_digest(reopened) != digest
     with pytest.raises(ValueError, match="gekoppelde invoer wijkt af"):
         execute(content, sha256(content).hexdigest(), digest, Path.cwd())
+
+    saved = read_form(root.parent / "run.toml")
+    metadata = {"run_owner": saved["metadata"]["run_owner"]}
+    for snapshot, model_hash in (
+        (True, ""),
+        (True, "ongeldig"),
+        (True, "e" * 64),
+        (False, None),
+    ):
+        invalid_form = form | {"run": form["run"] | {"basis_sha256": model_hash}}
+        invalid = encode_form(invalid_form, metadata=metadata, snapshot=snapshot)
+        with pytest.raises(ValueError, match="inhoud.*gewijzigd"):
+            execute(invalid, sha256(invalid).hexdigest(), None, Path.cwd())
+
+    model.write_bytes(model_before + b"gewijzigd")
+    try:
+        with pytest.raises(ValueError, match="inhoud.*gewijzigd"):
+            execute(content, sha256(content).hexdigest(), None, Path.cwd())
+    finally:
+        model.write_bytes(model_before)
+    assert [(path.stat().st_mtime_ns, path.read_bytes()) for path in paths] == versions
+
     goals.unlink()
     with pytest.raises(ValueError, match="GeoPackage"):
         drainage_design._commands(Mock(project=tmp_path), reopened, preview=True)

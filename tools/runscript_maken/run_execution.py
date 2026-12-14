@@ -7,7 +7,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from shutil import copyfileobj
+from shutil import copyfile
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from typing import TYPE_CHECKING, cast
 from uuid import NAMESPACE_URL, uuid4, uuid5
@@ -305,7 +305,13 @@ def _verify_run_folder(values: dict, folder: Path, owner: str) -> dict:
     if saved.get("run_owner") != owner:
         raise ValueError(f"De uitvoermap hoort bij een andere run: {folder}")
     expected_model = form["run"].get("basis_sha256")
-    if expected_model and values["run"].get("basis_sha256") != expected_model:
+    declared_model = values["run"].get("basis_sha256")
+    legacy_snapshot = (
+        values["kind"] == "snapshot"
+        and bool(values["run"].get("basis"))
+        and declared_model is None
+    )
+    if expected_model and declared_model != expected_model and not legacy_snapshot:
         raise ValueError(
             "De inhoud van het afwateringsmodel is gewijzigd. Maak een nieuwe run."
         )
@@ -330,7 +336,6 @@ def _verify_run_folder(values: dict, folder: Path, owner: str) -> dict:
 def _create_run_form(
     values: dict, folder: Path, owner: str, distribution: str | None
 ) -> None:
-    from afwateringseenheden.distribution_archive import checksum
     from afwateringseenheden.runmaker_draft import RUN_DISTRIBUTION
 
     from .drainage_design import _publish_drawing, analysis_distribution
@@ -356,12 +361,7 @@ def _create_run_form(
         destination = folder / RUN_DISTRIBUTION
         with TemporaryDirectory(dir=folder) as temp:
             staged = Path(temp) / destination.name
-            with staged.open("xb") as stream, source.open("rb") as original:
-                copyfileobj(original, stream)
-            if checksum(staged) != distribution:
-                raise ValueError(
-                    "De gekoppelde waterverdeling is gewijzigd tijdens het kopiëren."
-                )
+            _copy_bound_distribution(source, staged, distribution)
             publish_input(staged, destination, None)
         metadata["waterverdeling"] = {
             "bestand": destination.name,
@@ -376,12 +376,24 @@ def _create_run_form(
         values.setdefault("metadata", {})["waterverdeling"] = metadata["waterverdeling"]
 
 
+def _copy_bound_distribution(
+    source: Path, destination: Path, expected: str | None
+) -> None:
+    from afwateringseenheden.distribution_archive import checksum
+
+    copyfile(source, destination)
+    if checksum(destination) != expected:
+        raise ValueError(
+            "De gekoppelde waterverdeling is gewijzigd tijdens het kopiëren."
+        )
+
+
 def _execute_analyses(
     app: "RunApplication", values: dict, basis: Path, revision: str, inputs: str | None
 ) -> None:
     from waterlagen._run_lock import production_lock
 
-    from .drainage_design import _check_bound_model, _run_path
+    from .drainage_design import _check_bound_model, _run_path, analysis_distribution
     from .drainage_results import (
         calculate_results,
         model_checksum,
@@ -391,7 +403,6 @@ def _execute_analyses(
 
     run = values["run"]
     folder = _run_path(values).parent
-    run["basis_scope"] = folder.parent.name
     if folder == model_file(basis).parent and not run.get("basis_local"):
         raise ValueError(
             "Kies een zelfstandige runmap buiten de map van het gekozen model."
@@ -403,42 +414,55 @@ def _execute_analyses(
     revision = values.get("metadata", {}).get("config_sha256") or revision
     create = _claim_run_folder(values, folder, owner)
     with production_lock(folder):
-        if not create:
-            _verify_run_folder(values, folder, owner)
-        digest = run.get("basis_sha256") or model_checksum(basis)
+        saved = {} if create else _verify_run_folder(values, folder, owner)
+        digest = run.get("basis_sha256")
+        if digest is None:
+            digest = saved.get("run", {}).get("basis_sha256") or model_checksum(basis)
         run["basis_sha256"] = digest
+        run["basis_scope"] = folder.parent.name
         if create:
-            distribution = _distribution_checksum(values)
-            _check_input_digest(values, inputs)
-            _create_run_form(values, folder, owner, distribution)
-        try:
             _check_bound_model(run, basis)
             distribution = _distribution_checksum(values)
             _check_input_digest(values, inputs)
-
-            def verify_inputs() -> None:
+            _create_run_form(values, folder, owner, distribution)
+        with TemporaryDirectory(dir=folder) as temp:
+            source = analysis_distribution(values["run"])
+            try:
                 _check_bound_model(run, basis)
-                if _distribution_checksum(values) != distribution:
-                    raise ValueError(
-                        "De gekoppelde waterverdeling is gewijzigd. Start opnieuw."
-                    )
+                distribution = _distribution_checksum(values)
+                _check_input_digest(values, inputs)
 
-            steps, skipped = _analysis_steps(app, values, folder, digest)
-            verify_inputs()
-            _check_input_digest(values, inputs)
-        except (OSError, ValueError, KeyError) as error:
-            record_planning_failure(folder, owner, revision, digest, error)
-            raise
-        calculate_results(
-            folder,
-            model_file(basis),
-            steps,
-            owner,
-            skipped,
-            expected_model=digest,
-            revision=revision,
-            verify_inputs=verify_inputs,
-        )
+                def verify_inputs() -> None:
+                    _check_bound_model(run, basis)
+                    if _distribution_checksum(values) != distribution:
+                        raise ValueError(
+                            "De gekoppelde waterverdeling is gewijzigd. Start opnieuw."
+                        )
+
+                calculation = values
+                if source is not None:
+                    staged = Path(temp) / source.name
+                    _copy_bound_distribution(source, staged, distribution)
+                    calculation = values | {
+                        "run": values["run"] | {"source": str(staged)}
+                    }
+                steps, skipped = _analysis_steps(app, calculation, folder, digest)
+                verify_inputs()
+                _check_input_digest(values, inputs)
+            except (OSError, ValueError, KeyError) as error:
+                record_planning_failure(folder, owner, revision, digest, error)
+                raise
+            calculate_results(
+                folder,
+                model_file(basis),
+                steps,
+                owner,
+                skipped,
+                expected_model=digest,
+                revision=revision,
+                verify_inputs=verify_inputs,
+                distribution_source=source,
+            )
 
 
 def _analysis_steps(
