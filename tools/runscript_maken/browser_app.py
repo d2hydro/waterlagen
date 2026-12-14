@@ -167,7 +167,6 @@ class RunApplication:
         self.discharge_workspace = None
         self._upstream_lock = Lock()
         self.waterverdeling_original: Path | None = None
-        self.waterverdeling_writes: dict[Path, str] = {}
         self.waterverdeling_lock = Lock()
         self._production_roots: set[Path] = set()
         self._production_windows: list[Popen] = []

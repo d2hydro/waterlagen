@@ -235,15 +235,7 @@ function applyInput(r,d,lines) {
   const points=d.points.map(p=>{const [x,y]=ll2sch(...p.xy);const isAnchor=/^ANK-\d+-(BEGIN|EINDE)(-\d+)?$/.test(p.code) && ["begin","einde"].includes(p.aansl);
     return {...p,x,y,anker:isAnchor,naam:isAnchor?waterwayName(p.van||p.naar,lines):undefined};});
   const groups=d.groups.map(g=>{const [x,y]=g.xy?ll2sch(...g.xy):[0,0];return {...g,x,y,spot:!!g.xy,pos:Object.fromEntries(Object.entries(g.pos).map(([k,p])=>[k,ll2sch(...p)]))};});
-  const previous=new Map(r.scenarios.map(s=>[s.code,s]));
-  const imported=new Set(d.scenarios.map(s=>s.code));
-  const scenarios=d.scenarios.map(s=>({
-    ...s, available:s.available??previous.get(s.code)?.available??true,
-  }));
-  for(const s of r.scenarios){
-    if(!imported.has(s.code))scenarios.push({...s,original:null});
-  }
-  Object.assign(r,{source:d.path,wvFile:d.path,wvSaved:true,wvOwned:Boolean(d.owned),points,groups,scenarios:allScenarios(scenarios)});
+  Object.assign(r,{source:null,wvFile:"waterverdeling.gpkg",wvSaved:false,wvOwned:false,points,groups});
   removedPoints.delete(r);
 }
 function loadInput(d) {
@@ -253,6 +245,7 @@ function loadInput(d) {
 function showWaterverdeling(data) {
   loadInput(data);
   render();
+  toast("Waterverdeling geïmporteerd.");
   if(data.points.length){
     fitBox(S.run.points.map(p=>p.x),S.run.points.map(p=>p.y),20);
   }
@@ -266,207 +259,151 @@ function suggestSourceField(layer,names,allowed){
   if(named.length===1)return named[0];
   return valid.length===1?valid[0]:"";
 }
-function importWaterverdeling(preview, selection=null, errorMessage='') {
-  const recognized=preview.format==="aa-en-maas";
-  const choices={source:preview.source,format:preview.format};
-  const mapping=()=>[...document.querySelectorAll("#scenario-fields .import-mapping")].map(row=>({
-    field:row.querySelector("select").value,scenario:row.querySelector("input").value.trim(),
-  }));
-  const save=async()=>{
-    choices.function_field=$("import-function").value;
-    if(recognized){
-      choices.kind_field=$("import-classification").value;
-      choices.seasons=[...document.querySelectorAll("[name=import-season]:checked")].map(input=>input.value);
-    }else{
-      const unit=$("import-unit").value;
-      choices.unit_field=unit.startsWith("field:")?unit.slice(6):"";
-      choices.unit=choices.unit_field?"":unit;
-      choices.mapping=$("import-values").checked?mapping():[];
-      const mode=$("import-kind").value;
-      Object.assign(choices,{
-        layer:$("import-layer").value,
-        code:$("import-code").value,
-        kind_field:mode.startsWith("field:")?mode.slice(6):"",
-        kind:mode.startsWith("fixed:")?mode.slice(6):"",
-      });
-    }
-    try {
-      const result=await command("import-input",choices);
-      if(result.path){
-        showWaterverdeling(result);
-      }else{
-        importWaterverdeling(preview,choices);
-      }
-    } catch (error) {
-      importWaterverdeling(preview,choices,error.message);
-    }
-  };
+function importWaterverdeling(preview, selection=null, errorMessage="") {
+  const run=S.run;
+  const points=preview.format==="points", delivery=preview.format==="aa-en-maas";
+  const scenarios=run.scenarios.map(s=>s.code).filter(code=>!["alles_open","inlaten_dicht"].includes(code));
+  const options=(columns,prefix="")=>columns.map(name=>`<option value="${esc(prefix+name)}">${esc(name)}</option>`).join("");
   const functionSelect=`<label class="field">Functie van het punt <select id="import-function"></select></label>`;
-  const form=recognized
-    ? `<p>Wateraanvoersysteem · ${preview.count} punten</p>
-        <label class="field">Welke kolom bevat Inlaat, Doorlaat of Uitlaat?
-          <select id="import-classification" autofocus>${Object.keys(preview.classification_examples).map(name=>`<option value="${esc(name)}">${esc(name)}</option>`).join("")}</select></label>
-        <p id="classification-examples" class="sub"></p>${functionSelect}
-        <p id="function-examples" class="sub"></p>
-        <fieldset><legend>Welke scenario’s wil je overnemen?</legend>
-        ${preview.seasons.map(season=>`<label class="checkrow"><input type="checkbox" name="import-season" value="${esc(season)}" ${!selection||selection.seasons.includes(season)?"checked":""}> ${esc(season.toUpperCase())} → <b>${esc(season)}</b></label>`).join("")}</fieldset>
-        <p>De berekening koppelt de punten aan de basisrun. In QGIS zie je welke regels zijn toegepast en waar de koppeling aandacht vraagt.</p>`
-    : `<label class="field">Puntenlaag <select id="import-layer" autofocus>
+  const form=points
+    ? `<label class="field">Puntenlaag <select id="import-layer" autofocus>
         ${preview.layers.map(layer=>`<option value="${esc(layer.name)}">${esc(layer.name)}${layer.count>=0?" · "+layer.count+" punten":""}</option>`).join("")}
       </select></label>
       <label class="field">Code <select id="import-code"></select></label>
       <label class="field">Welke kolom of vaste waarde geeft Inlaat, Doorlaat of Uitlaat aan? <select id="import-kind"></select></label>
-      ${functionSelect}
-      <label class="checkrow"><input type="checkbox" id="import-values"> Ook scenariowaarden importeren</label>
-      <div id="import-mapping" hidden>
-        <div id="scenario-fields"></div>
-        <button type="button" class="btn small" id="add-scenario-field">＋ Scenariokolom</button>
-        <label class="field">Eenheid van de bronwaarden <select id="import-unit"></select></label>
-      </div>
-      <div id="import-sample"></div>`;
+      ${functionSelect}`
+    : delivery
+      ? `<p>Wateraanvoersysteem · ${preview.count} punten</p>
+        <label class="field">Welke kolom bevat Inlaat, Doorlaat of Uitlaat?
+        <select id="import-classification" autofocus>${options(Object.keys(preview.classification_examples))}</select></label>
+        <p id="classification-examples" class="sub"></p>${functionSelect}<p id="function-examples" class="sub"></p>`
+      : "";
   const error=errorMessage?`<p class="box bad" role="alert">${esc(errorMessage)}</p>`:"";
-  dialog(`<div class="screen-heading"><h2>Waterverdeling importeren</h2>${hlp("waterverdeling-importeren/","Handleiding · Waterverdeling importeren")}</div><p>${esc(preview.name)}</p>${form}${error}`,[
-    ["Annuleren",""],
-    ["Opslaan als GeoPackage…","primary",save],
-  ]);
-  const submit=$("dlgfoot").querySelector(".primary");
-  if(recognized){
-    const kind=$("import-classification");
-    kind.value=selection?.kind_field||"RIBASIM";
-    kind.onchange=()=>{
-      const values=preview.classification_examples[kind.value]||[];
-      $("classification-examples").textContent=values.length?"Voorbeeld: "+values.join(", "):"";
-    };
-    kind.onchange();
-    const func=$("import-function");
-    func.innerHTML=kind.innerHTML;
-    func.value=selection?.function_field||"FUNCTIE";
-    func.onchange=()=>{
-      const values=preview.classification_examples[func.value]||[];
-      $("function-examples").textContent=values.length?"Voorbeeld: "+values.join(", "):"";
-    };
-    func.onchange();
-    const inputs=[...document.querySelectorAll("[name=import-season]")];
-    const update=()=>{
-      const count=inputs.filter(input=>input.checked).length;
-      submit.disabled=!count;
-      submit.textContent=count===3?"Alle drie overnemen…":"Opslaan als GeoPackage…";
-    };
-    inputs.forEach(input=>input.onchange=update);
-    update();
-    return;
+  const mapping=()=>[...$("scenario-fields").querySelectorAll("select")].map(select=>({
+    field:select.value, scenario:select.dataset.scenario,
+  })).filter(row=>row.field);
+  async function importChoices(choices){
+    const workspace=document.querySelector("main");
+    const wasInert=workspace.inert;
+    workspace.inert=true;
+    try{
+      const data=await command("import-input",choices);
+      if(S.run===run)showWaterverdeling(data);
+    }catch(error){
+      if(S.run===run)importWaterverdeling(preview,choices,error.message);
+    }finally{
+      workspace.inert=wasInert;
+    }
   }
-  const layer=$("import-layer"), code=$("import-code"), kind=$("import-kind");
+  function submitChoices(){
+    const choices={source:preview.source,format:preview.format,scenarios,
+      mapping:$("import-values").checked?mapping():[], import_values:$("import-values").checked};
+    if(delivery){
+      choices.kind_field=$("import-classification").value;
+      choices.function_field=$("import-function").value;
+    }
+    if(points){
+      const mode=$("import-kind").value,unit=$("import-unit").value;
+      Object.assign(choices,{layer:$("import-layer").value,code:$("import-code").value,
+        kind_field:mode.startsWith("field:")?mode.slice(6):"",kind:mode.startsWith("fixed:")?mode.slice(6):"",
+        function_field:$("import-function").value,unit_field:unit.startsWith("field:")?unit.slice(6):"",
+        unit:unit.startsWith("field:")?"":unit});
+    }
+    if(run.points.length||run.groups.length){
+      const pointsText=run.points.length===1?"1 punt":`${run.points.length} punten`;
+      const groupsText=run.groups.length===1?"1 verdeelpunt":`${run.groups.length} verdeelpunten`;
+      dialog(`<h2>Waterverdeling vervangen?</h2><p>Vervang de huidige waterverdeling met ${pointsText} en ${groupsText}.</p>`,[
+        ["Annuleren",""],["Vervangen","primary",()=>importChoices(choices)],
+      ]);
+    }else{
+      importChoices(choices);
+    }
+  }
+  dialog(`<div class="screen-heading"><h2>Waterverdeling importeren</h2>${hlp("waterverdeling-importeren/","Handleiding · Waterverdeling importeren")}</div><p>${esc(preview.name)}</p>${form}
+    <label class="checkrow"><input type="checkbox" id="import-values"> Ook scenariowaarden importeren</label>
+    <div id="import-mapping"><div id="scenario-fields"></div>
+      ${points?`<label class="field" id="import-unit-field">Eenheid van de bronwaarden <select id="import-unit"></select></label>`:""}
+    </div>
+    ${points?'<div id="import-sample"></div>':""}${error}`,[
+    ["Annuleren",""],["Importeren","primary",submitChoices],
+  ]);
+
+  const submit=$("dlgfoot").querySelector(".primary");
+  const layer=$("import-layer"), code=$("import-code"), kind=$("import-kind"), func=$("import-function");
+  const unit=$("import-unit"), include=$("import-values");
   const currentLayer=()=>preview.layers.find(item=>item.name===layer.value);
-  const fieldOptions=(columns,prefix="")=>columns.map(name=>
-    `<option value="${esc(prefix+name)}">${esc(name)}</option>`
-  ).join("");
-  const refreshSample=()=>{
-    const fields=[code.value,kind.value.startsWith("field:")?kind.value.slice(6):""].filter(Boolean);
-    if($("import-values").checked){
-      fields.push(...mapping().map(row=>row.field).filter(Boolean));
-    }
-    if($("import-function").value)fields.push($("import-function").value);
-    const columns=[...new Set(fields)];
-    if(!columns.length){
-      $("import-sample").textContent="";
-      return;
-    }
+  function updateMapping(){
+    const fields=include.checked?mapping().map(row=>row.field):[];
+    $("import-mapping").hidden=!include.checked;
+    submit.disabled=points&&fields.length>0&&!unit.value;
+    if(!points)return;
+    $("import-unit-field").hidden=!fields.length;
+    const columns=[...new Set([code.value,kind.value.startsWith("field:")?kind.value.slice(6):"",func.value,...fields].filter(Boolean))];
     const examples=currentLayer().examples;
-    $("import-sample").innerHTML=`<table class="vp-table" aria-label="Voorbeeld uit de puntenlaag">
+    $("import-sample").innerHTML=columns.length?`<table class="vp-table" aria-label="Voorbeeld uit de puntenlaag">
       <thead><tr>${columns.map(name=>`<th scope="col">${esc(name)}</th>`).join("")}</tr></thead>
       <tbody>${examples[columns[0]].map((_,i)=>`<tr>${columns.map(name=>`<td>${esc(examples[name][i]||"—")}</td>`).join("")}</tr>`).join("")}</tbody>
-    </table>`;
-  };
-  function addMapping(field="",scenario=""){
-    const row=document.createElement("div");
-    row.className="import-mapping";
-    row.innerHTML=`<label>Bronkolom<select><option value="">Kies kolom…</option>${fieldOptions(currentLayer().columns)}</select></label>
-      <label>Scenario<input type="text" placeholder="bijv. winter"></label>
-      <button type="button" class="btn small" aria-label="Koppeling verwijderen">×</button>`;
-    const source=row.querySelector("select"), name=row.querySelector("input");
-    source.value=field;name.value=scenario;
-    source.onchange=()=>{
-      if(!name.value)name.value=source.value.toLowerCase().replace(/[^a-z0-9_]+/g,"_");
-      updateMapping();
-    };
-    name.oninput=updateMapping;
-    row.querySelector("button").onclick=()=>{row.remove();updateMapping();};
-    $("scenario-fields").appendChild(row);
+    </table>`:"";
   }
-  function updateMapping(){
-    const enabled=$("import-values").checked, rows=mapping();
-    $("import-mapping").hidden=!enabled;
-    submit.disabled=enabled&&(!rows.length||!$("import-unit").value||rows.some(row=>!row.field||!row.scenario));
-    refreshSample();
-  }
-  function chooseLayer(){
-    const columns=currentLayer().columns;
-    code.innerHTML='<option value="">Punten nummeren</option>'+fieldOptions(columns);
-    kind.innerHTML='<option value="">Te beoordelen</option>'+
-      Object.entries(KLASS).map(([key,label])=>`<option value="fixed:${key}">${label}</option>`).join("")+
-      `<optgroup label="Uit een kolom">${fieldOptions(columns,"field:")}</optgroup>`;
-    code.value=columns.find(name=>["code","kunstwerkcode","code_1"].includes(name.toLowerCase()))||"";
-    const classification=suggestSourceField(currentLayer(),["classificatie","ribasim","soort"],Object.keys(KLASS));
-    const func=$("import-function");
-    func.innerHTML='<option value="">Afleiden uit soort punt</option>'+fieldOptions(columns);
-    func.value=suggestSourceField(currentLayer(),["functie","bronfunctie"],[...Object.keys(FUNCTIE),"rwzi","overige"]);
-    if(classification){
-      kind.value="field:"+classification;
+  function chooseColumns(columns,saved){
+    $("scenario-fields").innerHTML=scenarios.map(scenario=>`<label class="field import-mapping"><span>${esc(scenarioLabel(scenario))}</span>
+      <select aria-label="${esc(scenarioLabel(scenario))}" data-scenario="${esc(scenario)}"><option value="">Leeg laten</option>${options(columns)}</select></label>`).join("");
+    for(const select of $("scenario-fields").querySelectorAll("select")){
+      select.value=saved
+        ? saved.mapping.find(row=>row.scenario===select.dataset.scenario)?.field||""
+        : columns.find(name=>name.toLowerCase()===select.dataset.scenario.toLowerCase())||"";
+      select.onchange=updateMapping;
     }
-    const unit=$("import-unit");
-    unit.innerHTML='<option value="">Kies een eenheid…</option><option value="m3/s">m³/s</option><option value="%">%</option>'+
-      `<optgroup label="Uit een kolom">${fieldOptions(columns,"field:")}</optgroup>`;
-    const unitField=suggestSourceField(currentLayer(),["eenheid","unit"],["%","m3/s","m³/s"]);
-    if(unitField)unit.value="field:"+unitField;
-    $("scenario-fields").replaceChildren();
-    const matches=columns.filter(field=>["zomer_droog","zomer","winter"].includes(field.toLowerCase()));
-    matches.forEach(field=>addMapping(field,field.toLowerCase()));
-    $("import-values").checked=matches.length>0;
+    include.checked=saved?.import_values??Boolean(mapping().length);
     updateMapping();
   }
-  if(selection){
-    layer.value=selection.layer;
-  }
-  chooseLayer();
-  if(selection){
-    code.value=selection.code;
-    $("import-function").value=selection.function_field||"";
-    kind.value=selection.kind_field?"field:"+selection.kind_field:selection.kind?"fixed:"+selection.kind:"";
-    $("scenario-fields").replaceChildren();
-    (selection.mapping||[]).forEach(({field,scenario})=>addMapping(field,scenario));
-    $("import-values").checked=Boolean(selection.mapping?.length);
-    $("import-unit").value=selection.unit_field?"field:"+selection.unit_field:selection.unit||"";
-    updateMapping();
-  }
-  $("import-values").onchange=()=>{
-    if($("import-values").checked&&!mapping().length)addMapping();
-    updateMapping();
-  };
-  $("add-scenario-field").onclick=()=>{addMapping();updateMapping();};
-  $("import-unit").onchange=updateMapping;
-  layer.onchange=chooseLayer;
-  code.onchange=kind.onchange=$("import-function").onchange=refreshSample;
-}
-ACT.pickwv=()=>{
-  const chooser=attempt(async()=>{
-    const data=await command("open-input",{});
-    if(data.path){
-      showWaterverdeling(data);
-    }else if(data.source){
-      importWaterverdeling(data);
+  if(delivery){
+    const classification=$("import-classification");
+    classification.value=selection?.kind_field||"RIBASIM";
+    func.innerHTML=classification.innerHTML;
+    func.value=selection?.function_field||"FUNCTIE";
+    for(const [select,id] of [[classification,"classification-examples"],[func,"function-examples"]]){
+      select.onchange=()=>{
+        const values=preview.classification_examples[select.value]||[];
+        $(id).textContent=values.length?"Voorbeeld: "+values.join(", "):"";
+      };
+      select.onchange();
     }
-  });
-  if(!S.run.wvSaved){
-    dialog("<h2>Niet bewaarde wijzigingen</h2><p>Bewaar je wijzigingen of open een andere waterverdeling zonder ze te bewaren.</p>",[
-      ["Annuleren",""],
-      ["Doorgaan zonder bewaren","",chooser],
-      ["Opslaan als… en doorgaan","primary",async()=>{if(await saveWaterverdeling(true))chooser();}],
-    ]);
+  }
+  if(points){
+    function chooseLayer(saved){
+      const columns=currentLayer().columns;
+      code.innerHTML='<option value="">Punten nummeren</option>'+options(columns);
+      code.value=saved?.code??columns.find(name=>["code","kunstwerkcode","code_1"].includes(name.toLowerCase()))??"";
+      kind.innerHTML='<option value="">Te beoordelen</option>'+
+        Object.entries(KLASS).map(([key,label])=>`<option value="fixed:${key}">${label}</option>`).join("")+
+        `<optgroup label="Uit een kolom">${options(columns,"field:")}</optgroup>`;
+      const classification=suggestSourceField(currentLayer(),["classificatie","ribasim","soort"],Object.keys(KLASS));
+      kind.value=saved
+        ? saved.kind_field?"field:"+saved.kind_field:saved.kind?"fixed:"+saved.kind:""
+        : classification?"field:"+classification:"";
+      func.innerHTML='<option value="">Afleiden uit soort punt</option>'+options(columns);
+      func.value=saved?.function_field??suggestSourceField(currentLayer(),["functie","bronfunctie"],[...Object.keys(FUNCTIE),"rwzi","overige"]);
+      unit.innerHTML='<option value="">Kies een eenheid…</option><option value="m3/s">m³/s</option><option value="%">%</option>'+
+        `<optgroup label="Uit een kolom">${options(columns,"field:")}</optgroup>`;
+      const unitField=saved?saved.unit_field:suggestSourceField(currentLayer(),["eenheid","unit"],["%","m3/s","m³/s"]);
+      unit.value=unitField?"field:"+unitField:saved?.unit||"";
+      chooseColumns(columns,saved);
+    }
+    if(selection)layer.value=selection.layer;
+    chooseLayer(selection);
+    layer.onchange=()=>chooseLayer(null);
+    code.onchange=kind.onchange=func.onchange=unit.onchange=updateMapping;
   }else{
-    chooser();
+    chooseColumns(preview.columns,selection);
   }
-};
+  include.onchange=updateMapping;
+}
+ACT.pickwv=attempt(async()=>{
+  const run=S.run;
+  const preview=await command("open-input",{});
+  if(S.run===run&&!preview.cancelled)importWaterverdeling(preview);
+});
 function waterwayName(source,lines=LINES) {
   if(!source)return "";
   return lines.find(line=>line.source.toLowerCase()===source.toLowerCase())?.label || source;
@@ -479,7 +416,7 @@ function inputData() {
       ...g,xy:g.spot===false?null:sch2ll(g.x,g.y),
       rules:Object.fromEntries(Object.entries(g.rules).map(([scenario,rules])=>{
         const destinations=groupDestinations(g,scenario);
-        if(destinations.length!==1||rules.r?.[destinations[0]]?.regel){
+        if(!rules.active||destinations.length!==1||rules.r?.[destinations[0]]?.regel){
           return [scenario,rules];
         }
         return [scenario,{...rules,r:{...rules.r,[destinations[0]]:{regel:"restant"}}}];
@@ -487,19 +424,6 @@ function inputData() {
       pos:Object.fromEntries(Object.entries(g.pos||{}).map(([k,p])=>[k,sch2ll(...p)])),
     }))};
 }
-const saveWaterverdeling=attempt(async(saveAs=false)=>{
-  const errors=allErrors();if(errors.length){showErrors(errors,"Controleer de waterverdeling");return false;}
-  const d=await command("save-input",{run:inputData(),save_as:saveAs});
-  if(!d.path)return false;
-  const r=S.run;r.source=r.wvFile=d.path;r.wvSaved=true;r.wvOwned=Boolean(d.owned);
-  removedPoints.delete(r);
-  for(const p of r.points)p.original=p.code;
-  for(const s of r.scenarios)s.original=s.code;
-  for(const g of r.groups)g.original=g.name;
-  render();toast("Opgeslagen in "+d.path);return true;
-});
-ACT.savewv=()=>saveWaterverdeling(false);
-ACT.savewvas=()=>saveWaterverdeling(true);
 const pickRaster=attempt(async s=>{const d=await choose("raster");if(d.path)Object.assign(s.load,{type:"kaart",raster:"eigen",file:d.path});render();});
 const pickAreaSetSource=attempt(async(run,set)=>{
   const result=await choose("goals");
@@ -550,11 +474,6 @@ function pendingRunFiles(run){
     drawing:basis&&area.mode==="eigen"&&area.how==="teken"&&!drawingSaved(area),
     water:!run.wvSaved&&Boolean(run.points.length||run.groups.length),
   };
-}
-async function prepare(){
-  const files=pendingRunFiles(S.run);
-  if(files.water&&!await saveWaterverdeling())return false;
-  return true;
 }
 function draftRun(){
   return {...S.run,removedPointHistory:removedPoints.get(S.run)||[]};
@@ -626,9 +545,10 @@ function missingGroupWaterways(run){
 
 function runReviewErrors(run){
   const issues=[];
-  const distributionErrors=allErrors();
-  distributionErrors.push(...missingGroupWaterways(run));
-  if(distributionErrors.length)issues.push({target:"points",messages:distributionErrors});
+  const requested=new Set([...selectedDischarge(run).map(s=>s.code),...(run.analyses.sets||[]).map(set=>set.scenario)]);
+  const errors=distributionErrors(run,requested);
+  errors.push(...missingGroupWaterways(run));
+  if(errors.length)issues.push({target:"points",messages:errors});
   if(willRunBasis(run)){
     if(!areaConfirmed(run))
       issues.push({target:"area",messages:["Bevestig het gebied eerst met Gereed."]});
@@ -694,9 +614,7 @@ V.script=()=>{
         warnings.push(`${esc(set.name)} wordt overgeslagen. Het scenario is niet beschikbaar.`);
     }
     const files=pendingRunFiles(r);
-    if(files.water)warnings.push(r.wvOwned
-      ?`De wijzigingen in waterverdeling worden eerst bewaard in <code>${esc(rasterName(r.wvFile))}</code>.`
-      :"Kies bij starten of exporteren een bestand voor de gewijzigde waterverdeling.");
+    if(files.water)warnings.push("De waterverdeling wordt bij starten in de runmap bewaard. Bij export komt een kopie naast het runscript.");
     if(files.drawing)warnings.push("Bij starten of exporteren wordt het getekende gebied in de runmap bewaard.");
     checks.innerHTML=issues.map(({target,messages})=>`<li class="bad">${esc(messages.join(" · "))}
       <button class="vp-link" data-go="${target}">Bekijken</button></li>`).join("")
@@ -740,6 +658,18 @@ function applyRunSave(result){
   r.run_directory=result.run_directory;
   r.run_file=result.run_file;
   r.saved_at=result.saved_at;
+  if(Object.hasOwn(result,"waterverdeling")){
+    r.source=result.waterverdeling;
+    r.wvFile="waterverdeling.gpkg";
+    r.wvOwned=Boolean(r.source);
+    r.wvSaved=true;
+    removedPoints.delete(r);
+    if(r.source){
+      for(const point of r.points)point.original=point.code;
+      for(const group of r.groups)group.original=group.name;
+      for(const scenario of r.scenarios)scenario.original=scenario.code;
+    }
+  }
   if(result.area)r.area=result.area;
   rememberRunSetup();
 }
@@ -752,7 +682,7 @@ async function saveDraft(label){
     run.wvOwned=false;
     production.run_id=run.name;
   }
-  const result=await command("save-run",{run,production,when:S.ifExists,save_as:Boolean(label),...runAreaValues(run)});
+  const result=await command("save-run",{run:{...inputData(),name:run.name,label:run.label},draft_run:run,production,when:S.ifExists,save_as:Boolean(label),...runAreaValues(run)});
   if(result.run_file){
     if(label){
       S.run.label=label;
@@ -804,7 +734,6 @@ async function runReviewed(start){
   workspace.inert=true;
   reviewFooter(true,start?"Run starten…":"Runscript exporteren…");
   try{
-    if(!await prepare())return;
     const d=await command(start?"start-run":"export-run",{...payload(),draft_run:draftRun()});
     if(start&&d.run_file){
       applyRunSave(d);

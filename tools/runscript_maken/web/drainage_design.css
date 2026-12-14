@@ -305,9 +305,8 @@ input.vp-priority{width:100%;max-width:3rem;text-align:right}
 .vp-edit-feedback{color:var(--bad);font-size:12px;text-align:left}
 #panel :is(button,input,select,summary):focus-visible,#map-scenario:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 
-.import-mapping{display:flex;align-items:flex-end;gap:6px;margin:6px 0}
-.import-mapping label{flex:1;min-width:0}
-.import-mapping :is(select,input){display:block;width:100%}
+.import-mapping{display:grid;grid-template-columns:1fr 2fr;align-items:center;gap:6px;margin:6px 0}
+.import-mapping select{width:100%;min-width:0}
 
 .point-rules { width:100%; border:1px solid var(--line); border-spacing:0; border-radius:8px; overflow:hidden; }
 .point-rules td { padding:5px 8px; text-align:left; }

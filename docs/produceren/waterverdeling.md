@@ -4,11 +4,11 @@ editorial_status: ai
 
 # Waterverdeling invoeren
 
-1. Open **Waterverdeling → Bestand openen…**. Kies een GeoPackage, Shapefile of FileGDB. Gebruik [Locaties importeren](waterverdeling-importeren.md) als je een puntenbestand opent.
+1. Open **Waterverdeling**. Kies **Importeren…** om [locaties en regels uit een bestand](waterverdeling-importeren.md) over te nemen.
 2. Kies **＋ Inlaat**, **＋ Doorlaat** of **＋ Uitlaat** en klik op de kaart om een punt toe te voegen. Bewerk per scenario de waarde en eenheid direct in de tabel.
-3. Klik op **Opslaan als…** om de wijzigingen als GeoPackage te bewaren. Kies bij een geopend bronbestand een andere bestandsnaam of map.
+3. Kies bij de run **Opslaan**. De runmap bevat daarna `run.toml` en bij aanwezige invoer `waterverdeling.gpkg`. **Opslaan als…** maakt een onafhankelijke kopie in een nieuwe runmap.
 
-Een lege cel krijgt geen regel. Een expliciete nul sluit de passage. Met **Te beoordelen** toon je punten die aandacht vragen.
+De tabel toont alleen aangevinkte bewerkbare scenario’s. Waarden van uitgevinkte scenario’s blijven bewaard. Een lege cel krijgt geen regel. Een expliciete nul sluit de passage. Met **Te beoordelen** toon je punten die aandacht vragen.
 
 ## Scenarioregels voor beide analyses
 

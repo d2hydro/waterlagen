@@ -15,13 +15,14 @@ async function checkScenarios() {
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
     page.setDefaultTimeout(5000);
     const errors = [];
-    let saved;
+    let saved, imported;
     page.on("pageerror", error => errors.push(error.message));
     await page.route(origin + "/**", async route => {
       const file = new URL(route.request().url()).pathname.slice(1);
       if (file.startsWith("api/")) {
         const action = file.slice(4);
         if (action === "drainage-design-save-run") saved = route.request().postDataJSON().run;
+        if (action === "drainage-design-import-input") imported = route.request().postDataJSON();
         const responses = {
           bootstrap: fixture,
           "drainage-design-settings": { datastore: "D:/data" },
@@ -32,6 +33,16 @@ async function checkScenarios() {
             lines: { features: [] }, works: [], previous: [], scope: "waterschap_38",
           },
           "drainage-design-choose": { path: "D:/data/afvoer.tif" },
+          "drainage-design-open-input": {
+            format:"points", name:"Bron.gpkg", source:"D:/data/Bron.gpkg",
+            layers:[{name:"punten",count:1,columns:["code","soort","unit","ZOMER","Hoogwater"],
+              examples:{code:["P1"],soort:["Doorlaat"],unit:["m3/s"],ZOMER:["1.5"],Hoogwater:["2"]}}],
+          },
+          "drainage-design-import-input": {
+            points:[{id:"P1",code:"P1",xy:[5.5,51.5],klass:"doorlaat",functie:"verdelen",eenheid:"m3/s",
+              aansl:"",van:"",naar:"",vals:{zomer:{v:1.5},eigen:{v:1.5}}}],
+            groups:[],
+          },
         };
         return route.fulfill({ json: responses[action] || {} });
       }
@@ -168,6 +179,41 @@ async function checkScenarios() {
       Object.hasOwn(S.run.points[0].vals,"peil"), Object.hasOwn(S.run.groups[0].rules,"peil"),
       S.run.analyses.scenario, S.run.analyses.sets[0].scenario,
     ]), [false, false, null, null]);
+    await page.evaluate(()=>{
+      addRunScenario("eigen");
+      for(const scenario of S.run.scenarios)scenario.available=scenario.code==="alles_open";
+      go("points");
+    });
+    const openImport=async()=>{
+      await page.getByRole("button",{name:"Importeren…",exact:true}).click();
+      await page.getByRole("heading",{name:"Waterverdeling importeren",exact:true}).waitFor();
+    };
+    const importButton=page.getByRole("button",{name:"Importeren",exact:true});
+    const before=await page.evaluate(()=>JSON.stringify(draftRun()));
+    assert.equal(await panel.locator("[data-point-cell]").count(),0);
+    await openImport();
+    const mapping=page.locator("#scenario-fields select");
+    assert.deepEqual(await mapping.evaluateAll(nodes=>nodes.map(node=>node.dataset.scenario)),
+      ["winter","zomer","zomer_droog","eigen"]);
+    assert.equal(await page.getByLabel("Zomer",{exact:true}).inputValue(),"ZOMER");
+    assert.equal(await page.getByLabel("Winter",{exact:true}).inputValue(),"");
+    await page.getByLabel("eigen",{exact:true}).selectOption("ZOMER");
+    await importButton.click();
+    assert.ok(await page.getByText(/1 punt en 1 verdeelpunt/).isVisible());
+    await page.getByRole("button",{name:"Annuleren",exact:true}).click();
+    assert.equal(await page.evaluate(()=>JSON.stringify(draftRun())),before);
+    assert.equal(imported,undefined);
+    await openImport();
+    await page.getByLabel("eigen",{exact:true}).selectOption("ZOMER");
+    await importButton.click();
+    await page.getByRole("button",{name:"Vervangen",exact:true}).click();
+    await page.waitForFunction(()=>S.run.points[0].code==="P1");
+    assert.deepEqual(imported.mapping,[{field:"ZOMER",scenario:"zomer"},{field:"ZOMER",scenario:"eigen"}]);
+    assert.equal(await page.evaluate(()=>S.run.scenarios.some(s=>s.code==="hoogwater")),false);
+    assert.equal(await page.evaluate(()=>S.run.scenarios.find(s=>s.code==="zomer_droog").factor),9);
+    assert.equal(await panel.locator("[data-point-cell]").count(),0);
+    await page.evaluate(()=>{S.run.scenarios.find(s=>s.code==="eigen").available=true;render();});
+    assert.ok(await panel.locator("[data-point-cell][data-scenario=eigen]").count());
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

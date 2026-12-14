@@ -128,10 +128,11 @@ function scenErrors(sc){
   }
   return errors;
 }
-function allErrors(){const r=S.run,out=[];
-  const scenarios=ruleScenarios(r);
+function distributionErrors(r,codes){const out=[];
+  const scenarios=ruleScenarios(r).filter(s=>codes.has(s.code));
   r.points.forEach(p=>scenarios.forEach(sc=>pointErrors(p,sc.code).forEach(m=>out.push(`${p.code}, ${sc.code}: ${m}`))));
   for(const g of r.groups){
+    if(!scenarios.some(s=>g.rules[s.code]?.active))continue;
     const steps=groupSteps(g);
     steps.forEach(m=>out.push(`${g.name}: ${m}`));
     if(!steps.length)scenarios.forEach(sc=>groupErrors(g,sc.code).forEach(m=>out.push(`${g.name}, ${sc.code}: ${m}`)));
@@ -825,7 +826,7 @@ function refreshWaterverdelingNote(){
   note.textContent=text;
 }
 function waterverdelingFooter(back,label){
-  foot(`<button class="btn" data-act="savewv" ${S.run.wvSaved?"disabled":""}>Bewaren</button>${back?`<button class="btn primary" data-go="${back}">${label}</button>`:""}`,esc(waterverdelingNote()));
+  foot(back?`<button class="btn primary" data-go="${back}">${label}</button>`:"",esc(waterverdelingNote()));
 }
 function foot(html,note=""){$("foot").innerHTML=(note?`<span class="note">${note}</span>`:"")+html;}
 function row(t,v,act,dis,chip=""){return `<button class="row${dis?" disabled":""}" ${dis?"disabled":""} data-go="${act}"><span class="t">${t}${chip}</span><span class="v">${v}</span></button>`;}
@@ -2275,7 +2276,11 @@ document.addEventListener("change",e=>{
   }
   if(t.dataset.load!==undefined){sc("load").load.type=t.value;return render();}
   if(t.dataset.qmmd!==undefined){sc("qmmd").load.mmd=t.value===""?null:+t.value;return render();}
-  if(t.dataset.qfac!==undefined){sc("qfac").factor=t.value===""?null:+t.value;return render();}
+  if(t.dataset.qfac!==undefined){
+    sc("qfac").factor=t.value===""?null:+t.value;
+    if(r.points.length||r.groups.length)r.wvSaved=false;
+    return render();
+  }
   if(t.dataset.calc!==undefined){sc("calc").calc=t.checked;return render();}
   if(t.dataset.sc!==undefined){
     const scenario=sc("sc"), name=t.value.trim(), old=scenario.code;

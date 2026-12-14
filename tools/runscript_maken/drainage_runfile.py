@@ -107,7 +107,7 @@ def encode_form(
     return ("\n".join(lines) + "\n").encode("utf-8")
 
 
-def read_form_bytes(content: bytes) -> dict:
+def read_form_bytes(content: bytes, *, snapshot_directory: Path | None = None) -> dict:
     """Lees TOML-instellingen uit een bewerkbare run of een exportsnapshot."""
     try:
         form = tomllib.loads(content.decode("utf-8-sig"))
@@ -139,6 +139,19 @@ def read_form_bytes(content: bytes) -> dict:
         raise ValueError(
             "Dit bestand bevat geen geldige Runmaker-instellingen."
         ) from error
+    binding = form.get("metadata", {}).get("waterverdeling")
+    if binding and form["kind"] == "snapshot" and snapshot_directory is not None:
+        filename = binding.get("bestand") if isinstance(binding, dict) else None
+        if (
+            not isinstance(filename, str)
+            or not filename.endswith("-waterverdeling.gpkg")
+            or Path(filename).name != filename
+            or form["run"].get("source") != filename
+        ):
+            raise ValueError(
+                "De momentopname bevat geen geldige verwijzing naar Waterverdeling."
+            )
+        form["run"]["source"] = str(snapshot_directory / filename)
     return form
 
 
@@ -146,7 +159,7 @@ def read_form(path: Path) -> dict:
     """Lees een TOML-runbestand vanaf schijf."""
     if path.suffix.casefold() != ".toml":
         raise ValueError("Kies een runbestand met de extensie .toml.")
-    return read_form_bytes(path.read_bytes())
+    return read_form_bytes(path.read_bytes(), snapshot_directory=path.resolve().parent)
 
 
 def write_form(path: Path, content: bytes, *, overwrite: bool) -> None:

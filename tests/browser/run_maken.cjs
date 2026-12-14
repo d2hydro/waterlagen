@@ -601,11 +601,10 @@ async function runWaterverdeling(){
    'drainage-design-save-run':win.savedRun||savedRun,
    'drainage-design-start-run':{...savedRun,started:true},
    'drainage-design-export-run':win.exportedRun||{path:'D:/export.ps1',snapshot:'D:/export.toml'},
-   'drainage-design-save-input':win.continueSave||{path:'D:/waterverdeling.gpkg',owned:true},
    'drainage-design-open-input':{format:'points',source:'D:/locaties.gdb',name:'locaties.gdb',
-    layers:[{name:'Intakes',count:1,columns:['Code','Soort','Taken','Qwin'],examples:{Code:['DL-001'],Soort:['Doorlaat'],Taken:['Verdelen'],Qwin:['1.5']}}]},
+    layers:[{name:'Intakes',count:1,columns:['Code','Soort','Taken','ZOMER','Hoogwater'],examples:{Code:['DL-001'],Soort:['Doorlaat'],Taken:['Verdelen'],ZOMER:['1.5'],Hoogwater:['2']}}]},
    'drainage-design-confirm-area':{confirmed:true},
-   'drainage-design-import-input':{path:'D:/locaties-waterverdeling.gpkg',owned:true,scenarios:[],groups:[],
+   'drainage-design-import-input':win.importError?{error:win.importError}:{groups:[],
     points:[{id:'P0',code:'DL-001',xy:[5.49,51.57],klass:'doorlaat',aansl:'',van:'',naar:'',vals:{}}]},
    'drainage-design-area-goal-layer':values,
    'drainage-design-choose':{path:'D:/eigen.gpkg',layers:['meetlocaties','innamepunten']},
@@ -825,7 +824,6 @@ async function runWaterverdeling(){
   const {firstPoints, additionalPoints, largePointList}=require('./drainage_points.cjs');
   const pointsContext={win,$,run,settle,source,target};
   const firstPointValues=await firstPoints(pointsContext);
-  const saveInputCalls=()=>requests.filter(req=>req.action==='drainage-design-save-input');
   const table='#distribution-list table';
   const groupTable='table[aria-label="Verdeelregels"]';
   const feedsList=groupTable+' tr[data-group-side=in]';
@@ -955,7 +953,7 @@ async function runWaterverdeling(){
   assert.equal(run('inputData().groups[0].rules.scenario_1.in[group.ins[0]].v'),50);
   assert.equal(groupCell('r',run('sole')).querySelector('select').value,'restant');
   run('var feeds=group.ins;group.ins=[];render()');
-  assert.deepEqual(run('JSON.stringify(allErrors())'),JSON.stringify([run('group.name')+': kies bij 2 wat hierop afwatert']));
+  assert.deepEqual(run('JSON.stringify(distributionErrors(S.run,new Set(["scenario_1"])))'),JSON.stringify([run('group.name')+': kies bij 2 wat hierop afwatert']));
   assert.match($('[data-linkstep=in]').textContent,/Inlaat/);
   run('group.ins=feeds;group.skip={scenario_1:[...feeds]};render()');
   assert.match($('.vp-issues').textContent,/Kies aanvoer voor dit scenario/);
@@ -1092,77 +1090,71 @@ async function runWaterverdeling(){
   $('[data-pt]').dispatchEvent(new win.MouseEvent('pointerup',{bubbles:true}));
   assert.equal(run('S.view'),'points');
   assert.match($('.list-selected').textContent,new RegExp(run('S.run.points[0].code')));
-  $('[data-act=savewvas]').click();await settle();
-  assert.equal(saveInputCalls().at(-1).values.save_as,true);
-  const saved=saveInputCalls().at(-1).values.run;
+  const saved=JSON.parse(run("JSON.stringify(inputData())"));
   assert.equal(saved.points[0].van,source);assert.equal(saved.points[1].naar,target);
-
-  run('S.run.wvSaved=false');
-  win.continueSave={cancelled:true};
-  let beforeContinue=requests.length;
-  $('[data-act=pickwv]').click();
-  dialogButton('Opslaan als… en doorgaan').click();
-  await settle();
-  assert.equal(requests.slice(beforeContinue).length,1);
-  assert.equal(requests.at(-1).action,'drainage-design-save-input');
-  assert.equal(requests.at(-1).values.save_as,true);
-  assert.equal(requests.at(-1).values.run.wvOwned,true);
-  assert.equal(run('S.run.wvSaved'),false);
-
-  win.continueSave={path:'D:/nieuwe map/waterverdeling.gpkg',owned:true};
-  beforeContinue=requests.length;
-  $('[data-act=pickwv]').click();
-  dialogButton('Opslaan als… en doorgaan').click();
-  await settle();
-  assert.deepEqual(requests.slice(beforeContinue).map(req=>req.action),
-   ['drainage-design-save-input','drainage-design-open-input']);
-  assert.equal(requests[beforeContinue].values.save_as,true);
-  assert.equal(run('S.run.source'),'D:/nieuwe map/waterverdeling.gpkg');
-  dialogButton('Annuleren').click();
-  win.continueSave=null;
-  run('S.run.source="D:/waterverdeling.gpkg";S.run.wvFile=S.run.source');
+  assert.equal($('[data-act=savewvas]'),null);
 
   await additionalPoints(pointsContext);
-  const withPlacedPoints=saveInputCalls().at(-1).values.run;
-  assert.equal(withPlacedPoints.source,'D:/waterverdeling.gpkg');
+  const withPlacedPoints=JSON.parse(run("JSON.stringify(inputData())"));
   const namedPointScenarios=largePointList(pointsContext);
-  run('S.run.wvSaved=false');
+  run(`S.run.scenarios=allScenarios([{code:"alles_open",available:true},
+    {code:"winter",available:false,factor:25},{code:"zomer",available:false},
+    {code:"zomer_droog",available:false},{code:"eigen",available:false,factor:77}]);rememberRunSetup();render();
+    var beforeImport=JSON.stringify(draftRun())`);
+  assert.equal($('#distribution-list [data-point-cell]'),null);
   const beforeDiscard=requests.length;
-  $('[data-act=pickwv]').click();
-  assert.match($('#dlgbody').textContent,/Niet bewaarde wijzigingen/);
-  dialogButton('Annuleren').click();
-  assert.equal(requests.length,beforeDiscard);
-  assert.equal(run('S.run.points.length'),59);
-  assert.equal(run('S.run.wvSaved'),false);
-  $('[data-act=pickwv]').click();
-  dialogButton('Doorgaan zonder bewaren').click();
-  await settle();
+  $('[data-act=pickwv]').click();await settle();
   assert.ok(requests.some(x=>x.action==='drainage-design-open-input'));
   assert.equal($('#import-code').value,'Code');
   assert.equal($('#import-kind').value,'field:Soort');
   assert.equal($('#import-function').value,'Taken');
   assert.equal(run("suggestSourceField({columns:['A','B'],examples:{A:['Inlaat'],B:['Doorlaat']}},[],Object.keys(KLASS))"),'');
-  $('#import-values').click();
-  const field=$('#scenario-fields select');field.value='Qwin';field.dispatchEvent(new win.Event('change'));
-  const name=$('#scenario-fields input');name.value='winter';name.dispatchEvent(new win.Event('input'));
-  $('#import-unit').value='m3/s';$('#import-unit').dispatchEvent(new win.Event('change'));
-  $('#import-kind').dispatchEvent(new win.Event('change'));
+  assert.deepEqual([...win.document.querySelectorAll('#scenario-fields select')].map(e=>e.dataset.scenario),
+    ['winter','zomer','zomer_droog','eigen']);
+  assert.equal($('[data-scenario=zomer]').value,'ZOMER');
+  assert.equal($('[data-scenario=winter]').value,'');
+  for(const name of ['zomer_droog','eigen'])$('[data-scenario='+name+']').value='ZOMER';
+  unitChoice();
   assert.match($('#import-sample').textContent,/DL-001.*Doorlaat/s);
-  dialogButton('Opslaan als GeoPackage…').click();
-  await settle();
-  assert.equal(requests.find(x=>x.action==='drainage-design-import-input').values.kind_field,'Soort');
-  const imported=requests.find(x=>x.action==='drainage-design-import-input').values;
-  assert.equal(imported.function_field,'Taken');
-  assert.deepEqual(imported.mapping,[{field:'Qwin',scenario:'winter'}]);
-  assert.equal(run('S.run.source'),'D:/locaties-waterverdeling.gpkg');
+  dialogButton('Importeren').click();
+  assert.match($('#dlgbody').textContent,/59 punten en 1 verdeelpunt/);
+  dialogButton('Annuleren').click();
+  assert.equal(requests.length,beforeDiscard+1);
+  assert.equal(run('JSON.stringify(draftRun())'),run('beforeImport'));
+
+  $('[data-act=pickwv]').click();await settle();
+  $('[data-scenario=eigen]').value='ZOMER';unitChoice();
+  dialogButton('Importeren').click();
+  win.importError='Kan de bron niet lezen.';
+  dialogButton('Vervangen').click();await settle();
+  assert.match($('#dlgbody [role=alert]').textContent,/Kan de bron niet lezen/);
+  assert.equal(run('JSON.stringify(draftRun())'),run('beforeImport'));
+  win.importError=null;
+  dialogButton('Importeren').click();
+  dialogButton('Vervangen').click();await settle();
+  const imported=requests.filter(x=>x.action==='drainage-design-import-input').at(-1).values;
+  assert.equal(imported.kind_field,'Soort');assert.equal(imported.function_field,'Taken');
+  assert.deepEqual(imported.mapping,[{field:'ZOMER',scenario:'zomer'},{field:'ZOMER',scenario:'eigen'}]);
+  assert.equal(run('S.run.source'),null);
   assert.equal(run('S.run.points[0].code'),'DL-001');
-  run("importWaterverdeling({format:'aa-en-maas',count:166,name:'Chris.gdb',source:'Chris.gdb',seasons:['zomer_droog','zomer','winter'],classification_examples:{RIBASIM:['Inlaat'],FUNCTIE:['Verdelen']}})");
+  assert.equal(run('S.run.groups.length'),0);
+  assert.equal(run('S.run.scenarios.find(s=>s.code==="eigen").factor'),77);
+  assert.equal(run('S.run.scenarios.find(s=>s.code==="winter").factor'),25);
+  assert.equal($('#distribution-list [data-point-cell]'),null);
+  run('S.run.scenarios.find(s=>s.code==="eigen").available=true; render()');
+  assert.ok($('#distribution-list [data-scenario=eigen]'));
+  function unitChoice(){
+    $('#import-unit').value='m3/s';$('#import-unit').dispatchEvent(new win.Event('change'));
+  }
+
+  run("importWaterverdeling({format:'aa-en-maas',count:166,name:'Chris.gdb',source:'Chris.gdb',columns:['ZOMER_DROOG','ZOMER','WINTER'],classification_examples:{RIBASIM:['Inlaat'],FUNCTIE:['Verdelen']}})");
   assert.equal($('#import-classification').value,'RIBASIM');
   assert.equal($('#import-function').value,'FUNCTIE');
-  assert.ok(dialogButton('Alle drie overnemen…'));
-  $('[name=import-season][value=winter]').click();
-  dialogButton('Opslaan als GeoPackage…').click();await settle();
-  assert.deepEqual(requests.filter(r=>r.action==='drainage-design-import-input').at(-1).values.seasons,['zomer_droog','zomer']);
+  assert.equal($('[data-scenario=winter]').value,'WINTER');
+  $('#import-values').click();
+  dialogButton('Importeren').click();
+  dialogButton('Vervangen').click();await settle();
+  assert.deepEqual(requests.filter(r=>r.action==='drainage-design-import-input').at(-1).values.mapping,[]);
   fs.writeFileSync(process.argv[4],JSON.stringify({saved,network,withPlacedPoints,beforeTransfer,afterTransfer,firstPointValues,namedPointScenarios}));
   network.basis_settings={
    eigen_hydamo:'D:/archief/eigen-waternet.gpkg',met_rijkswateren:true,

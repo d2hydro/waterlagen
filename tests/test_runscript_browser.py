@@ -78,6 +78,16 @@ def test_scenario_lifecycle_in_edge(application, tmp_path, monkeypatch):
     _run_edge_probe(application, tmp_path, monkeypatch, "run_maken_scenarios.cjs")
 
 
+def test_distribution_groups_in_edge(application, tmp_path, monkeypatch):
+    _run_edge_probe(
+        application,
+        tmp_path,
+        monkeypatch,
+        "run_maken_verdeelpunt.cjs",
+        "--waterverdeling",
+    )
+
+
 def test_extra_goals_in_edge(application, tmp_path, monkeypatch):
     _run_edge_probe(application, tmp_path, monkeypatch, "run_maken_extra_goals.cjs")
 
@@ -86,7 +96,7 @@ def test_area_sets_in_edge(application, tmp_path, monkeypatch):
     _run_edge_probe(application, tmp_path, monkeypatch, "run_maken_area_sets.cjs")
 
 
-def _run_edge_probe(application, tmp_path, monkeypatch, script):
+def _run_edge_probe(application, tmp_path, monkeypatch, script, *arguments):
     pytest.importorskip("afwateringseenheden")
     if sys.platform != "win32" or (node := shutil.which("node")) is None:
         pytest.skip("Voor deze proef zijn Node.js en Edge op Windows nodig")
@@ -110,7 +120,7 @@ def _run_edge_probe(application, tmp_path, monkeypatch, script):
     fixture = tmp_path / "bootstrap.json"
     fixture.write_text(json.dumps(application.bootstrap()), encoding="utf-8")
     result = subprocess.run(
-        [node, str(folder / script), str(fixture)],
+        [node, str(folder / script), str(fixture), *arguments],
         cwd=folder,
         env=os.environ.copy(),
         capture_output=True,

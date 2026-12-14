@@ -237,11 +237,12 @@ def test_bestaande_basis_genereert_analyse_en_heropent_script(tmp_path, monkeypa
     monkeypatch.setattr(
         drainage_design,
         "DataStore",
-        lambda: Mock(source_folder=Mock(return_value=management)),
+        lambda: Mock(processed_data_dir=management),
     )
     dirty = run | {"points": [{"klass": "inlaat"}], "wvSaved": False}
     draft = drainage_design.dispatch(application, "preview", form | {"run": dirty})
-    assert "waterverdeling-analyse.gpkg" in draft["steps"]
+    assert "afwateringseenheden" in draft["steps"]
+    assert "waterverdeling.gpkg" in draft["steps"]
     assert not management.exists()
     dialogs.save.assert_not_called()
     raster = tmp_path / "kaarten met afvoer" / "specifieke_afvoer.tif"
@@ -601,9 +602,7 @@ def test_waterverdeling_in_browser_en_ankers_in_afvoerberekening(tmp_path):
     assert points.at["begin", "segment_id"] == 2
 
     updated = tmp_path / "geplaatst.gpkg"
-    # De DOM-fixture gebruikt een gesimuleerd bronpad. Open de echte kopie als bron.
-    result["withPlacedPoints"]["source"] = str(path)
-    drainage_input.save_input(updated, result["withPlacedPoints"])
+    drainage_design._write_distribution(updated, result["withPlacedPoints"])
     reopened = drainage_input.read_input(updated)
     group = reopened["groups"][0]
     assert group["name"] == "Verdeling beek"
@@ -826,19 +825,14 @@ def test_puntregels_per_scenario_na_opslaan_en_openen(tmp_path):
 
 
 def test_waterverdeling_bewaren_en_opslaan_als(tmp_path, monkeypatch):
+    from afwateringseenheden.runmaker_draft import is_runmaker_draft
     from waterlagen.datastore import DataStore
 
-    target_dir = tmp_path / "eigen-map"
-    store = DataStore(
-        data_dir=tmp_path / "data",
-        waterverdeling_data_dir=target_dir,
-        _env_file=None,
-    )
+    store = DataStore(data_dir=tmp_path / "data", _env_file=None)
     monkeypatch.setattr(drainage_design, "DataStore", lambda: store)
     dialogs = Mock()
     browser = app.RunApplication(tmp_path, dialogs)
-    target = tmp_path / "mijn waterverdeling.gpkg"
-    dialogs.save.return_value = target
+    source = tmp_path / "bron.gpkg"
     point = {
         "code": "IN1",
         "klass": "inlaat",
@@ -846,101 +840,200 @@ def test_waterverdeling_bewaren_en_opslaan_als(tmp_path, monkeypatch):
         "eenheid": "m3/s",
         "xy": [5.5, 51.5],
         "aansl": "",
-        "van": "",
+        "van": "waterloop-1",
         "naar": "",
         "vals": {"zomer": {"v": 0.0, "status": "dicht"}},
     }
-    run = {
-        "name": "proef",
-        "points": [point],
-        "scenarios": [{"code": "zomer", "factor": 100}],
-        "groups": [],
-    }
-    browser.dispatch("drainage-design-save-input", {"run": run})
-    assert target_dir.is_dir()
-    dialogs.save.assert_called_once_with(
-        "Opslaan als",
-        ".gpkg",
-        "waterverdeling-proef.gpkg",
-        initialdir=target_dir,
-        confirmoverwrite=False,
+    drainage_input.save_input(
+        source, {"points": [point], "groups": [], "scenarios": [{"code": "zomer"}]}
     )
-    assert drainage_input.read_input(target)["points"][0]["vals"]["zomer"] == {
-        "v": 0.0,
-        "status": "dicht",
+    before = source.read_bytes()
+    scenarios = [
+        {"code": "alles_open", "available": True},
+        {"code": "winter", "available": False, "factor": 25},
+        {"code": "eigen", "available": False, "factor": 75, "load": {"mmd": 2}},
+    ]
+    values = {
+        "run": {
+            "name": "proef",
+            "points": [],
+            "groups": [],
+            "scenarios": scenarios,
+        },
+        "production": {
+            "mode": "authorities",
+            "authorities": ["38"],
+            "run_id": "proef",
+            "layers": ["afwateringseenheden"],
+            "output_root": str(store.processed_data_dir),
+        },
+        "area_confirmed": True,
     }
-    run["source"] = str(target)
-    point["original"] = "IN1"
-    point["vals"]["zomer"] = {"v": 1.5, "status": ""}
+    dialogs.water_distribution.return_value = source
+    preview = browser.dispatch("drainage-design-open-input", {})
+    data = browser.dispatch(
+        "drainage-design-import-input",
+        preview
+        | {
+            "scenarios": ["winter", "eigen"],
+            "mapping": [{"field": "zomer", "scenario": s} for s in ("winter", "eigen")],
+        },
+    )
+    values["run"].update(data, wvSaved=False)
+    assert source.read_bytes() == before
 
-    dialogs.water_distribution.return_value = target
-    browser.dispatch("drainage-design-open-input", {})
-    original = target.read_bytes()
-    with pytest.raises(ValueError, match="andere naam of map"):
-        browser.dispatch("drainage-design-save-input", {"run": run})
-    assert dialogs.save.call_args.args[2] == "mijn waterverdeling-bewerkt.gpkg"
-    assert dialogs.save.call_args.kwargs["initialdir"] == target.parent
+    script = tmp_path / "overdracht met spaties.ps1"
+    dialogs.save.return_value = script
+    result = browser.dispatch("drainage-design-export-run", values)
+    snapshot = Path(result["snapshot"])
+    snapshot_values = drainage_design.drainage_runfile.read_form_bytes(
+        snapshot.read_bytes(), snapshot_directory=tmp_path
+    )
+    export_input = tmp_path / "overdracht met spaties-waterverdeling.gpkg"
+    assert Path(snapshot_values["run"]["source"]) == export_input
+    assert (
+        drainage_input.read_input(export_input)["points"][0]["vals"]["eigen"]["v"] == 0
+    )
+    assert not list(store.processed_data_dir.glob("**/run.toml"))
+    assert source.read_bytes() == before
+    dialogs.save.assert_called_once()
+    dialogs.save.reset_mock()
 
-    copy = tmp_path / "kopie.gpkg"
-    dialogs.save.return_value = copy
-    saved = browser.dispatch("drainage-design-save-input", {"run": run})
-    assert saved["path"] == str(copy)
-    assert drainage_input.read_input(copy)["points"][0]["vals"]["zomer"]["v"] == 1.5
+    def save(form):
+        return browser.dispatch("drainage-design-save-run", form)
+
+    def open_run(path):
+        return browser.dispatch("drainage-design-open-run", {"path": str(path)})
+
+    saved = save(values)
+    config, target = Path(saved["run_file"]), Path(saved["waterverdeling"])
+    assert target == config.with_name("waterverdeling.gpkg")
+    assert is_runmaker_draft(config.parent)
+    (config.parent / "vreemd.gpkg").touch()
+    assert not is_runmaker_draft(config.parent)
+    (config.parent / "vreemd.gpkg").unlink()
+    assert (
+        tomllib.loads(config.read_text(encoding="utf-8"))["run"]["source"]
+        == target.name
+    )
+    assert drainage_input.read_input(target)["points"][0]["vals"] == {
+        "winter": {"v": 0.0, "status": "dicht"},
+        "eigen": {"v": 0.0, "status": "dicht"},
+    }
+    reopened = open_run(config)
+    assert reopened["run"]["source"] == str(target)
+    assert [s["available"] for s in reopened["run"]["scenarios"]] == [
+        True,
+        False,
+        False,
+    ]
+    assert reopened["run"]["scenarios"][2]["load"] == {"mmd": 2}
+    assert [s["factor"] for s in drainage_input.read_input(target)["scenarios"]] == [
+        25,
+        75,
+    ]
+    saved_package = target.read_bytes()
+    save(reopened | {"area_confirmed": True})
+    assert target.read_bytes() == saved_package
+    clean_script = tmp_path / "ongewijzigd.ps1"
+    dialogs.save.return_value = clean_script
+    browser.dispatch("drainage-design-export-run", reopened | {"area_confirmed": True})
+    assert drainage_design.drainage_runfile.read_form(
+        clean_script.with_suffix(".toml")
+    )["run"]["source"] == str(target)
+    assert not (tmp_path / "ongewijzigd-waterverdeling.gpkg").exists()
+    dialogs.save.reset_mock()
+
+    run = reopened["run"]
+    run["scenarios"][1]["available"] = True
+    run["scenarios"][2].update(code="eigen_nieuw", available=True)
+    imported = run["points"][0]
+    imported["vals"]["eigen_nieuw"] = imported["vals"].pop("eigen")
+    imported["vals"]["eigen_nieuw"] = {"v": 2.5, "status": ""}
+    original_toml, original_gpkg = config.read_bytes(), target.read_bytes()
+    with monkeypatch.context() as patch:
+        write_form = Mock(side_effect=PermissionError("vergrendeld"))
+        patch.setattr(drainage_design.drainage_runfile, "write_form", write_form)
+        with pytest.raises(PermissionError, match="vergrendeld"):
+            save(reopened | {"area_confirmed": True})
+        write_form.assert_called_once()
+    assert config.read_bytes() == original_toml
+    assert target.read_bytes() == original_gpkg
+
+    save(reopened | {"area_confirmed": True})
+    edited = drainage_input.read_input(target)["points"][0]["vals"]
+    assert edited["winter"] == {"v": 0.0, "status": "dicht"}
+    assert edited["eigen_nieuw"] == {"v": 2.5, "status": ""}
+    assert "eigen" not in edited
+
+    copy_form = open_run(config) | {"area_confirmed": True, "save_as": True}
+    copy_form["run"]["name"] = "kopie"
+    copied = save(copy_form)
+    copy = Path(copied["waterverdeling"])
+    assert copy.parent != target.parent
+    assert drainage_input.read_input(copy)["points"][0]["vals"] == edited
+    with copy.open("ab") as stream:
+        stream.write(b"gewijzigd")
+    copy_run = open_run(copied["run_file"])["run"]
+    assert not copy_run["wvSaved"]
+    assert copy_run["points"][0]["vals"] == edited
+    assert "gewijzigd" in copy_run["reopenWarning"]
+    assert drainage_input.read_input(target)["points"][0]["vals"] == edited
+    assert (
+        drainage_input.read_input(export_input)["points"][0]["vals"]["eigen"]["v"] == 0
+    )
+    assert source.read_bytes() == before
+    dialogs.save.assert_not_called()
     dialogs.confirm.assert_not_called()
 
-    before = copy.read_bytes()
-    point["vals"]["zomer"]["v"] = 2.5
-    dialogs.confirm.return_value = False
-    assert browser.dispatch("drainage-design-save-input", {"run": run}) == {
-        "cancelled": True
+
+def test_onvolledig_verdeelpunt_blijft_bewerkbaar_en_blokkeert_eigen_scenario(
+    tmp_path, monkeypatch
+):
+    from afwateringseenheden.management_input import managed_input
+    from waterlagen.datastore import DataStore
+
+    store = DataStore(data_dir=tmp_path / "data", _env_file=None)
+    monkeypatch.setattr(drainage_design, "DataStore", lambda: store)
+    browser = app.RunApplication(tmp_path, Mock())
+    group = {
+        "name": "Stuwpand",
+        "xy": [5.5, 51.5],
+        "spot": True,
+        "ins": [],
+        "outs": [],
+        "pos": {},
+        "rules": {"winter": {"active": True, "r": {}}},
     }
-    assert copy.read_bytes() == before
-    dialogs.confirm.return_value = True
-    browser.dispatch("drainage-design-save-input", {"run": run})
-    assert drainage_input.read_input(copy)["points"][0]["vals"]["zomer"]["v"] == 2.5
-    assert original == target.read_bytes()
-
-    run["source"] = str(copy)
-    run["wvOwned"] = True
-    dialogs.save.reset_mock()
-    point["vals"]["zomer"]["v"] = 3.5
-    browser.dispatch("drainage-design-save-input", {"run": run})
-    dialogs.save.assert_not_called()
-    assert drainage_input.read_input(copy)["points"][0]["vals"]["zomer"]["v"] == 3.5
-
-    duplicate = tmp_path / "extra-kopie.gpkg"
-    before_save_as = copy.read_bytes()
-    dialogs.save.return_value = duplicate
     saved = browser.dispatch(
-        "drainage-design-save-input", {"run": run, "save_as": True}
+        "drainage-design-save-run",
+        {
+            "run": {
+                "name": "onvolledig",
+                "points": [],
+                "groups": [group],
+                "scenarios": [
+                    {"code": "alles_open"},
+                    {"code": "winter"},
+                    {"code": "zomer"},
+                ],
+            },
+            "production": {
+                "mode": "authorities",
+                "authorities": ["38"],
+                "run_id": "onvolledig",
+                "layers": ["afwateringseenheden"],
+            },
+            "area_confirmed": True,
+        },
     )
-    dialogs.save.assert_called_once()
-    assert saved["path"] == str(duplicate)
-    reopened = drainage_input.read_input(duplicate)
-    assert reopened["points"][0]["vals"]["zomer"]["v"] == 3.5
-    assert copy.read_bytes() == before_save_as
-    run["wvOwned"] = False
-
-    run["source"] = str(copy)
-    dialogs.save.return_value = target
-    with pytest.raises(ValueError, match="geopende bronbestand"):
-        browser.dispatch("drainage-design-save-input", {"run": run})
-    run["source"] = str(target)
-    archive = tmp_path / "zomer"
-    archive.mkdir()
-    (archive / "scenario.json").write_text("{}")
-    frozen = archive / "waterverdeling.gpkg"
-    frozen.write_bytes(original)
-    dialogs.save.return_value = frozen
-    with pytest.raises(ValueError, match="opgeslagen afvoerkaartscenario"):
-        browser.dispatch("drainage-design-save-input", {"run": run})
-    assert frozen.read_bytes() == original
-    dialogs.save.return_value = copy
-    external = copy.read_bytes() + b"gewijzigd"
-    copy.write_bytes(external)
-    with pytest.raises(ValueError, match="intussen geopend of gewijzigd"):
-        browser.dispatch("drainage-design-save-input", {"run": run})
-    assert copy.read_bytes() == external
+    target = Path(saved["waterverdeling"])
+    reopened = browser.dispatch("drainage-design-open-run", {"path": saved["run_file"]})
+    assert reopened["run"]["groups"] == [group | {"original": "Stuwpand"}]
+    assert not managed_input(target, selection="zomer").group_rules
+    assert not managed_input(target, selection="alles_open").group_rules
+    with pytest.raises(ValueError, match="winter.*Stuwpand"):
+        managed_input(target, selection="winter")
 
 
 def test_waterverdeling_vraagt_om_uitpakken_bij_zip(tmp_path):
@@ -952,12 +1045,11 @@ def test_waterverdeling_vraagt_om_uitpakken_bij_zip(tmp_path):
     dialogs.save.assert_not_called()
 
 
-@pytest.mark.parametrize("extension", [".shp", ".gdb"])
-def test_runmaker_importeert_punten_naar_geopackage(tmp_path, monkeypatch, extension):
+@pytest.mark.parametrize("extension", [".shp", ".gdb", ".gpkg"])
+def test_runmaker_importeert_locaties_zonder_opslag(tmp_path, extension):
     import geopandas as gpd
     import pyogrio
     from shapely.geometry import Point
-    from waterlagen.datastore import DataStore
 
     frame = gpd.GeoDataFrame(
         {"code": ["IN1", "DL2"], "soort": ["Inlaat", "Onbekend"]},
@@ -977,8 +1069,6 @@ def test_runmaker_importeert_punten_naar_geopackage(tmp_path, monkeypatch, exten
 
     dialogs = Mock()
     dialogs.water_distribution.return_value = source
-    store = DataStore(data_dir=tmp_path / "data", _env_file=None)
-    monkeypatch.setattr(drainage_design, "DataStore", lambda: store)
     browser = app.RunApplication(tmp_path, dialogs)
     preview = browser.dispatch("drainage-design-open-input", {})
     assert preview["format"] == "points"
@@ -986,31 +1076,23 @@ def test_runmaker_importeert_punten_naar_geopackage(tmp_path, monkeypatch, exten
     assert layer["examples"]["code"] == ["IN1", "DL2"]
     assert len(preview["layers"]) == (2 if extension == ".gdb" else 1)
 
-    target = tmp_path / "waterverdeling.gpkg"
-    dialogs.save.return_value = target
     selection = preview | {
         "layer": layer["name"],
         "code": "code",
         "kind_field": "soort",
         "kind": "",
+        "scenarios": ["winter"],
     }
     result = browser.dispatch("drainage-design-import-input", selection)
-    assert result["owned"] and result["path"] == str(target)
+    assert "path" not in result
     assert [(p["code"], p["klass"], p["aansl"]) for p in result["points"]] == [
         ("IN1", "inlaat", ""),
         ("DL2", "", "te beoordelen"),
     ]
     assert not result["groups"]
-    before = target.read_bytes()
-    dialogs.confirm.return_value = False
-    assert browser.dispatch("drainage-design-import-input", selection) == {
-        "cancelled": True
-    }
-    assert target.read_bytes() == before
-    dialogs.confirm.return_value = True
-    assert browser.dispatch("drainage-design-import-input", selection)["path"] == str(
-        target
-    )
+    assert all(not p["vals"] for p in result["points"])
+    dialogs.save.assert_not_called()
+    dialogs.confirm.assert_not_called()
     files = source.iterdir() if extension == ".gdb" else tmp_path.glob("locaties.*")
     assert {p.name: p.read_bytes() for p in files if p.is_file()} == original
 
@@ -1044,27 +1126,33 @@ def test_import_koppelt_scenarios_functies_en_eenheden(tmp_path):
         "kind": "",
         "function_field": "rol",
         "unit_field": "unit",
+        "scenarios": ["zomer", "zomer_droog", "eigen"],
         "mapping": [
             {"field": "ZOM", "scenario": "zomer"},
-            {"field": "WIN", "scenario": "hoogwater"},
+            {"field": "ZOM", "scenario": "zomer_droog"},
+            {"field": "WIN", "scenario": "eigen"},
         ],
     }
-    out = import_input(src, tmp_path / "keuze.gpkg", choices)
-    assert [s["code"] for s in out["scenarios"]] == ["zomer", "hoogwater"]
+    out = import_input(src, choices)
+    assert "scenarios" not in out
     a, b, c = out["points"]
     assert a["vals"]["zomer"] == {"v": 0, "status": "dicht"}
-    assert a["vals"]["hoogwater"]["v"] is None
+    assert a["vals"]["eigen"]["v"] is None
+    assert a["vals"]["zomer_droog"] == a["vals"]["zomer"]
+    assert a["vals"]["zomer_droog"] is not a["vals"]["zomer"]
     assert (b["bronfunctie"], b["functie"], b["vals"]["zomer"]["v"]) == (
         "RWZI",
         "externe aanvoer",
         1.5,
     )
-    assert b["vals"]["hoogwater"]["status"] != "dicht"
+    assert b["vals"]["eigen"]["status"] != "dicht"
     assert c["bronfunctie"] == "onduidelijk" and c["aansl"] == "te beoordelen"
-    bad = tmp_path / "ongeldig.gpkg"
-    with pytest.raises(ValueError, match="één keer"):
-        import_input(src, bad, choices | {"mapping": choices["mapping"] * 2})
-    assert not bad.exists()
+    with pytest.raises(ValueError, match="maximaal één bronkolom"):
+        import_input(src, choices | {"mapping": choices["mapping"] * 2})
+    with pytest.raises(ValueError, match="geen bewerkbaar scenario"):
+        import_input(
+            src, choices | {"mapping": [{"field": "WIN", "scenario": "hoogwater"}]}
+        )
 
 
 def test_opgeslagen_run_zonder_berekening_is_te_heropenen(tmp_path, monkeypatch):
@@ -1380,7 +1468,8 @@ def test_start_bewaart_het_formulier_en_beschermt_een_voltooide_basis(
     browser = app.RunApplication(tmp_path, Mock())
     basis_root = store.processed_data_dir / "afwateringseenheden" / "waterschap_38"
 
-    def commands(_app, values, *, outputs):
+    def commands(_app, values, *, outputs, preview):
+        assert preview
         basis = values["run"].get("basis")
         outputs.basis_directory = (
             Path(basis) if basis else (basis_root / values["production"]["run_id"])

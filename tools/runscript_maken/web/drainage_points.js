@@ -6,15 +6,11 @@ function placementLabel() {
 
 V.points = () => {
   const r = S.run;
-  const canSaveAs = Boolean(r.source || r.points.length || r.groups.length || ruleScenarios(r).length);
-  const file = r.source?.split(/[\\/]/).pop() || "Nog niet opgeslagen";
   $("body").innerHTML = `<section class="point-screen distribution-screen">
     ${screenHeader("points","Waterverdeling",{back:"home",badge:wvChip(r)})}
     <div class="point-files">
-      <div class="point-filename" id="distribution-file" ${r.source ? `title="${esc(r.source)}"` : ""}>${canSaveAs ? esc(file) : "Voeg invoer toe om op te slaan."}</div>
       <div class="point-file-actions">
-        <button type="button" class="btn${r.source ? "" : " primary"}" data-act="pickwv" title="Kies een Shapefile (.shp), FileGDB (.gdb) of GeoPackage (.gpkg)">${r.source ? "Ander bestand openen…" : "Bestand openen…"}</button>
-        <button type="button" class="btn" data-act="savewvas" ${canSaveAs ? "" : 'disabled aria-describedby="distribution-file"'}>Opslaan als…</button>
+        <button type="button" class="btn" data-act="pickwv" title="Kies een Shapefile (.shp), FileGDB (.gdb) of GeoPackage (.gpkg)">Importeren…</button>
       </div>
     </div>
     <div class="point-toolbar" role="group" aria-labelledby="placement-title">
@@ -357,12 +353,10 @@ function bindPointFields(point, afterRename) {
 
 function updatePointSaveState() {
   markWaterverdelingDirty();
-  const save = $("foot").querySelector("[data-act=savewv]");
-  if (save) save.disabled = false;
 }
 
 function confirmPointRemoval(point) {
-  dialog(`<h2>${esc(point.code)} verwijderen?</h2><p>Dit verwijdert het punt uit Waterverdeling en uit alle verdeelpunten. Pas na Bewaren is het uit het bestand.</p>`, [
+  dialog(`<h2>${esc(point.code)} verwijderen?</h2><p>Dit verwijdert het punt uit Waterverdeling en uit alle verdeelpunten. Kies bij de run Opslaan om de wijziging te bewaren.</p>`, [
     ["Annuleren", ""],
     ["Verwijderen", "primary", () => {
       const run = S.run;

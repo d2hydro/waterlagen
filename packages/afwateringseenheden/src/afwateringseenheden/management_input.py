@@ -220,7 +220,7 @@ def create_management_input(
 
 
 def managed_input(
-    path: Path, *, selection: str | None = None
+    path: Path, *, selection: str | None = None, normalize_scenario_codes: bool = False
 ) -> WaterDistribution | ManagementInput:
     """Lees het beheerbestand en valideer desgewenst alleen de gekozen regels."""
     try:
@@ -231,14 +231,16 @@ def managed_input(
             else ()
         )
         if layers & {POINTS, GROUPS} or "scenario" in scenario_header:
-            return _read_management_input(path, layers, selection)
+            return _read_management_input(
+                path, layers, selection, normalize_scenario_codes
+            )
         return read_water_distribution(path, selection=selection)
     except (OSError, RuntimeError, DatabaseError) as error:
         raise ValueError(f"Kan het beheerbestand {path} niet lezen. {error}") from error
 
 
 def _read_management_input(
-    path: Path, layers: set[str], selection: str | None
+    path: Path, layers: set[str], selection: str | None, normalize_scenario_codes: bool
 ) -> ManagementInput:
     required = {SCENARIOS, POINTS, GROUPS}
     if required - layers:
@@ -253,6 +255,8 @@ def _read_management_input(
         )
         _require_fields(scenarios, SCENARIOS, {"scenario"})
         scenarios["code"] = scenarios.scenario.map(text)
+        if normalize_scenario_codes:
+            scenarios["code"] = scenarios.code.str.casefold()
         _unique(scenarios.code, "Scenario")
         stored_ids = metadata.get("scenarios", {})
         scenarios["scenarioid"] = [
@@ -266,15 +270,24 @@ def _read_management_input(
             ].copy()
             if len(scenarios) != 1 and not location_only:
                 raise ValueError(f"Onbekend of dubbelzinnig scenario {selection!r}.")
+            if not location_only:
+                code = scenarios.iloc[0].code
+                reason = metadata.get("onvolledige_scenarios", {}).get(code)
+                if reason:
+                    raise ValueError(f"Scenario {code}: {reason}")
         groups = pd.DataFrame.from_records(
             db.execute("SELECT * FROM verdeelgroepen").fetchall(),
             columns=[row[1] for row in db.execute("PRAGMA table_info(verdeelgroepen)")],
         )
+        if normalize_scenario_codes and "scenario" in groups:
+            groups["scenario"] = groups.scenario.map(text).str.casefold()
         if selection is not None and "scenario" in groups:
             groups = groups.loc[groups.scenario.map(text).isin(scenarios.code)]
         point_columns = {
             row[1] for row in db.execute("PRAGMA table_info(inlaten_doorlaten)")
         }
+        if normalize_scenario_codes:
+            point_columns = {column.casefold() for column in point_columns}
         numeric_fields = [
             code
             for code in scenarios.code
@@ -294,6 +307,18 @@ def _read_management_input(
                     f"Kunstwerk {invalid[0]}, scenario {code}: vervang {invalid[1]!r} door een numerieke waarde."
                 )
     points = read_file(path, layer=POINTS)
+    if normalize_scenario_codes:
+        scenario_columns = set(scenarios.code)
+        scenario_columns.update(
+            f"{code}_{suffix}" for code in scenarios.code for suffix in OVERRIDES
+        )
+        points = points.rename(
+            columns={
+                column: column.casefold()
+                for column in points
+                if column.casefold() in scenario_columns
+            }
+        )
     _require_fields(
         groups, GROUPS, {"groep", "scenario", "aansluiting", "richting", "waarde"}
     )
@@ -341,6 +366,8 @@ def _read_management_input(
             scenarios.get("fid", scenarios.scenario), scenarios.code, strict=True
         )
     }
+    if normalize_scenario_codes:
+        renamed.update(zip(scenarios.scenario.map(text), scenarios.code, strict=True))
     renamed.update({code: code for code in scenarios.index if code not in renamed})
     review_reasons = _restore_point_metadata(
         points, metadata.get("punten", {}), renamed

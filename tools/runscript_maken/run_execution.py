@@ -43,7 +43,11 @@ def _input_digest(values: dict) -> str:
     digest = hashlib.sha256()
     if source:
         with source.open("rb") as stream:
-            digest.update(hashlib.file_digest(stream, "sha256").digest())
+            source_digest = hashlib.file_digest(stream, "sha256")
+        expected = values.get("metadata", {}).get("waterverdeling", {}).get("sha256")
+        if expected and source_digest.hexdigest() != expected:
+            raise ValueError("De gekoppelde invoer wijkt af. Exporteer opnieuw.")
+        digest.update(source_digest.digest())
     if not values["run"].get("basis"):
         goals = extra_goal_identity(values["production"])
         if goals is not None:
@@ -69,7 +73,7 @@ def export_run(path: Path, project: Path, content: bytes) -> None:
     if path.exists() or config.exists():
         raise ValueError("Kies een vrije naam voor het script en de bijbehorende TOML.")
     checksum = hashlib.sha256(content).hexdigest()
-    inputs = _input_digest(read_form_bytes(content))
+    inputs = _input_digest(read_form_bytes(content, snapshot_directory=path.parent))
     script = f"""$ErrorActionPreference = 'Stop'
 $config = [IO.Path]::ChangeExtension($PSCommandPath, '.toml')
 Push-Location -LiteralPath {quote(str(project.resolve()))}
@@ -121,7 +125,14 @@ def start_run(project: Path, content: bytes) -> subprocess.Popen:
         raise
 
 
-def execute(content: bytes, checksum: str, inputs: str | None, project: Path) -> None:
+def execute(
+    content: bytes,
+    checksum: str,
+    inputs: str | None,
+    project: Path,
+    *,
+    snapshot_directory: Path | None = None,
+) -> None:
     """Plan nieuwe uitvoerpaden op het moment van uitvoeren."""
     if hashlib.sha256(content).hexdigest() != checksum:
         raise ValueError(
@@ -135,7 +146,7 @@ def execute(content: bytes, checksum: str, inputs: str | None, project: Path) ->
     from .drainage_design import AnalysisOutputs, _commands
     from .drainage_runfile import read_form_bytes
 
-    values = read_form_bytes(content)
+    values = read_form_bytes(content, snapshot_directory=snapshot_directory)
     if inputs and _input_digest(values) != inputs:
         raise ValueError(
             "De gekoppelde invoer wijkt af. Controleer de waterverdeling en afwateringsdoelen en exporteer opnieuw."
@@ -182,7 +193,13 @@ def main() -> None:
     parser.add_argument("--inputs")
     args = parser.parse_args()
     try:
-        execute(args.config.read_bytes(), args.checksum, args.inputs, Path.cwd())
+        execute(
+            args.config.read_bytes(),
+            args.checksum,
+            args.inputs,
+            Path.cwd(),
+            snapshot_directory=args.config.resolve().parent,
+        )
     except subprocess.CalledProcessError as error:
         parser.exit(error.returncode, "Berekening gestopt.\n")
     except (OSError, ValueError, KeyError, TypeError) as error:

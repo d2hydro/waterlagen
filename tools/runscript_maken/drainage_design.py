@@ -19,7 +19,11 @@ from afwateringseenheden.extra_goals import (
     extra_goal_layers,
     read_extra_goals,
 )
-from afwateringseenheden.management_input import OVERRIDES, _scenario_code
+from afwateringseenheden.management_input import (
+    OVERRIDES,
+    _scenario_code,
+    managed_input,
+)
 from afwateringseenheden.model import (
     CONNECTIONS_LAYER,
     MODEL_FILENAME,
@@ -27,6 +31,7 @@ from afwateringseenheden.model import (
     read_model,
     run_network_path,
 )
+from afwateringseenheden.runmaker_draft import RUN_DISTRIBUTION
 from afwateringseenheden.upstream_files import analysis_arguments
 from afwateringseenheden.upstream_network import CompletedRun
 from afwateringseenheden.upstream_scenario import ALL_WEIRS
@@ -184,7 +189,7 @@ def _commands(
         return commands
     source = analysis_distribution(r)
     if preview and not r.get("wvSaved", True) and (r["points"] or r["groups"]):
-        source = _preview_waterverdeling_target(app, r, source)
+        source = _run_path(values).with_name(RUN_DISTRIBUTION)
     elif r["points"] or r["groups"]:
         if source is None or not source.is_file() or not r["wvSaved"]:
             raise ValueError("Bewaar de waterverdeling voordat je het script maakt.")
@@ -571,84 +576,6 @@ def _network(path: Path) -> dict:
     }
 
 
-def _waterverdeling_target(app, source: Path | None, folder: Path, name: str):
-    picked = app.dialogs.save(
-        "Opslaan als", ".gpkg", name, initialdir=folder, confirmoverwrite=False
-    )
-    if picked is None:
-        return None
-    target = picked.resolve()
-    if target.suffix.lower() != ".gpkg":
-        raise ValueError("Kies een GeoPackage met de extensie .gpkg.")
-    if target in (source, app.waterverdeling_original):
-        raise ValueError(
-            "Kies een andere naam of map. Het geopende bronbestand blijft behouden."
-        )
-    if (
-        target.name.casefold() == "waterverdeling.gpkg"
-        and (target.parent / "scenario.json").is_file()
-    ):
-        raise ValueError(
-            "Deze kopie hoort bij een opgeslagen afvoerkaartscenario. Kies een andere map."
-        )
-    if not target.exists():
-        return target, None
-    expected = drainage_input.checksum(target)
-    if app.waterverdeling_writes.get(target, expected) != expected:
-        raise ValueError(
-            "Het bestand is intussen geopend of gewijzigd. Kies een andere naam."
-        )
-    if drainage_import.inspect_input(target)["format"] != "waterlagen":
-        raise ValueError(
-            "Kies een bestaande Waterlagen-waterverdeling of een nieuwe bestandsnaam."
-        )
-    if not app.dialogs.confirm(
-        "Waterverdeling vervangen?",
-        f"Wil je {target.name} vervangen?",
-        detail=f"{target}\nRunscripts die dit bestand lezen, gebruiken daarna de nieuwe invoer.",
-    ):
-        return None
-    return target, expected
-
-
-def _waterverdeling_name(run: dict, source: Path | None) -> str:
-    if source is not None:
-        return f"{source.stem}-bewerkt.gpkg"
-    return f"waterverdeling-{Path(run['name']).name}.gpkg"
-
-
-def _preview_waterverdeling_target(app, run: dict, source: Path | None) -> Path:
-    if run.get("wvOwned") and source in app.waterverdeling_writes:
-        return source
-    folder = source.parent if source else DataStore().source_folder("waterverdeling")
-    return folder / _waterverdeling_name(run, source)
-
-
-def _save_waterverdeling(app, run: dict, *, save_as: bool) -> dict:
-    source = Path(run["source"]).resolve() if run.get("source") else None
-    folder = DataStore().source_folder("waterverdeling")
-    folder.mkdir(parents=True, exist_ok=True)
-    name = _waterverdeling_name(run, source)
-    with app.waterverdeling_lock:
-        if (
-            not save_as
-            and run.get("wvOwned")
-            and source in app.waterverdeling_writes
-            and source != app.waterverdeling_original
-        ):
-            target = source
-            expected = app.waterverdeling_writes[target]
-        else:
-            initial = source.parent if source and not run.get("wvOwned") else folder
-            choice = _waterverdeling_target(app, source, initial, name)
-            if choice is None:
-                return {"cancelled": True}
-            target, expected = choice
-        drainage_input.save_input(target, run, expected_checksum=expected)
-        app.waterverdeling_writes[target] = drainage_input.checksum(target)
-    return {"path": str(target), "owned": True}
-
-
 def _preview_commands(app, values: dict, outputs: AnalysisOutputs) -> list[str]:
     drawing = values.get("previewDrawing")
     if values["run"].get("basis") or not drawing:
@@ -743,7 +670,7 @@ def _drawing_name(coordinates: list) -> str:
     return f"gebied-{hashlib.sha256(encoded).hexdigest()[:16]}.gpkg"
 
 
-def _with_saved_drawing(values: dict) -> dict:
+def _with_saved_drawing(values: dict, *, export_directory: Path | None = None) -> dict:
     drawing = values.get("drawing")
     if not drawing or values["run"].get("basis"):
         return values
@@ -758,12 +685,13 @@ def _with_saved_drawing(values: dict) -> dict:
         run_path = _run_path(values | {"production": production})
         previous = Path(values["run"].get("run_file") or "")
         if (
-            previous != run_path
+            export_directory is None
+            and previous != run_path
             and run_path.parent.is_dir()
             and any(run_path.parent.iterdir())
         ):
             raise ValueError("Kies een vrije runnaam in dit gebied.")
-        target = run_path.with_name(stage.name)
+        target = (export_directory or run_path.parent) / stage.name
         if not target.exists():
             target.parent.mkdir(parents=True, exist_ok=True)
             with TemporaryDirectory(dir=target.parent) as spool:
@@ -820,7 +748,121 @@ def _run_values(values: dict) -> dict:
     }
 
 
-def _save_run(values: dict, *, basis: Path | None = None) -> dict:
+def _write_distribution(path: Path, run: dict) -> None:
+    # Het concept in run.toml blijft leidend voor onvolledige regels.
+    scenarios = [
+        scenario
+        for scenario in run["scenarios"]
+        if scenario["code"] not in {"alles_open", "inlaten_dicht"}
+    ]
+    drainage_input.save_input(
+        path,
+        run | {"source": None, "scenarios": scenarios, "removedPointCodes": []},
+        draft=True,
+    )
+
+
+def _same_distribution(run: dict, saved: dict) -> bool:
+    return (
+        run.get("points", []) == saved.get("points", [])
+        and run.get("groups", []) == saved.get("groups", [])
+        and [(row["code"], row.get("factor")) for row in run.get("scenarios", [])]
+        == [(row["code"], row.get("factor")) for row in saved.get("scenarios", [])]
+    )
+
+
+def _commit_run(
+    target: Path,
+    form: dict,
+    run_input: dict,
+    metadata: dict,
+    old: dict,
+    *,
+    overwrite: bool,
+    calculation: dict | None,
+) -> Path | None:
+    """Publiceer de lokale invoer en gebruik run.toml als laatste schrijfactie."""
+    run = form["run"]
+    package = target.with_name(RUN_DISTRIBUTION)
+    owned = old.get("metadata", {}).get("waterverdeling", {})
+    expected = (
+        owned.get("sha256")
+        if isinstance(owned, dict)
+        and owned.get("bestand") == package.name
+        and old["run"].get("source") == package.name
+        else None
+    )
+    has_input = bool(run_input.get("points") or run_input.get("groups"))
+    if package.is_symlink() or package.exists() and expected is None:
+        raise ValueError(f"{package} hoort niet bij deze run. Kies een andere runnaam.")
+    if expected and (
+        not package.is_file() or drainage_input.checksum(package) != expected
+    ):
+        raise ValueError(f"{package} is gewijzigd of ontbreekt. Kies Opslaan als…")
+
+    run.update(
+        source=package.name if has_input else None,
+        wvOwned=has_input,
+        wvSaved=True,
+        wvFile=package.name,
+    )
+    run.pop("removedPointHistory", None)
+    run.pop("removedPointCodes", None)
+    for collection, name in (
+        ("points", "code"),
+        ("groups", "name"),
+        ("scenarios", "code"),
+    ):
+        if has_input and collection in run:
+            run[collection] = [row | {"original": row[name]} for row in run[collection]]
+    if expected and has_input and _same_distribution(run, old["run"]):
+        if calculation is not None:
+            _validate_distribution(calculation | {"source": str(package)})
+        metadata["waterverdeling"] = owned
+        content = drainage_runfile.encode_form(form, metadata=metadata)
+        drainage_runfile.write_form(target, content, overwrite=overwrite)
+        return package
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=target.parent) as temp:
+        staged = Path(temp) / package.name
+        backup = Path(temp) / "vorige.gpkg"
+        digest = None
+        if has_input:
+            _write_distribution(staged, run_input)
+            if calculation is not None:
+                _validate_distribution(calculation | {"source": str(staged)})
+            digest = drainage_input.checksum(staged)
+            metadata["waterverdeling"] = {"bestand": package.name, "sha256": digest}
+        content = drainage_runfile.encode_form(form, metadata=metadata)
+        if expected:
+            backup.hardlink_to(package)
+        if has_input:
+            drainage_input.publish_input(staged, package, expected)
+        elif expected:
+            if drainage_input.checksum(package) != expected:
+                raise ValueError(f"{package} is intussen gewijzigd.")
+            package.unlink()
+        try:
+            drainage_runfile.write_form(target, content, overwrite=overwrite)
+        except (OSError, ValueError):
+            if (
+                digest
+                and package.is_file()
+                and drainage_input.checksum(package) == digest
+            ):
+                if expected:
+                    drainage_input.publish_input(backup, package, digest)
+                else:
+                    package.unlink()
+            elif expected and not has_input and not package.exists():
+                drainage_input.publish_input(backup, package, None)
+            raise
+    return package if has_input else None
+
+
+def _save_run(
+    values: dict, *, basis: Path | None = None, calculation: dict | None = None
+) -> dict:
     form = _run_values(values)
     run = form["run"]
     name = run.get("name")
@@ -854,12 +896,12 @@ def _save_run(values: dict, *, basis: Path | None = None) -> dict:
                     form["when"] = "analyse"
         if form["production"]:
             form["production"]["run_id"] = name
-    old_metadata = {}
+    old = {}
     if overwrite:
         old = drainage_runfile.read_form(target)
         if old["kind"] != "run":
             raise ValueError("Kies een andere runnaam om deze instellingen te bewaren.")
-        old_metadata = old.get("metadata", {})
+    old_metadata = old.get("metadata", {})
     if basis is not None:
         metadata["basis_result"] = str(basis.resolve())
         metadata["basis_production"] = form["production"]
@@ -868,8 +910,15 @@ def _save_run(values: dict, *, basis: Path | None = None) -> dict:
         for key in ("basis_result", "basis_production", "basis_brand"):
             if key in old_metadata:
                 metadata[key] = old_metadata[key]
-    content = drainage_runfile.encode_form(form, metadata=metadata)
-    drainage_runfile.write_form(target, content, overwrite=overwrite)
+    distribution = _commit_run(
+        target,
+        form,
+        values["run"],
+        metadata,
+        old if overwrite else {},
+        overwrite=overwrite,
+        calculation=calculation,
+    )
     result = {
         "path": str(target),
         "run_file": str(target),
@@ -877,6 +926,7 @@ def _save_run(values: dict, *, basis: Path | None = None) -> dict:
         "run_id": name,
         "saved_at": metadata["saved_at"],
         "started": False,
+        "waterverdeling": str(distribution) if distribution else None,
     }
     if run.get("area", {}).get("saved"):
         result["area"] = run["area"]
@@ -1030,10 +1080,16 @@ def _open_run(app, values: dict) -> dict:
         wvOwned=False,
     )
     app.drainage_run_directory = path.parent.resolve()
-    source = run.get("source")
-    if source:
-        with app.waterverdeling_lock:
-            app.waterverdeling_original = Path(source).resolve()
+    if form["kind"] == "run" and form.get("metadata", {}).get("waterverdeling"):
+        package = _local_distribution(path, form)
+        if package is not None:
+            run.update(source=str(package), wvOwned=True)
+        else:
+            run.update(
+                source=None,
+                wvSaved=False,
+                reopenWarning="De waterverdeling in deze runmap ontbreekt of is gewijzigd. De invoer uit run.toml is geladen.",
+            )
     basis = _completed_basis(form)
     if basis and not run.get("basis"):
         form["completed_basis"] = str(basis)
@@ -1091,6 +1147,98 @@ def _require_confirmed_area(values: dict) -> None:
         raise ValueError("Bevestig het gebied eerst met Gereed.")
 
 
+def _local_distribution(config: Path, saved: dict) -> Path | None:
+    source = config.with_name(RUN_DISTRIBUTION)
+    metadata = saved.get("metadata", {}).get("waterverdeling")
+    try:
+        if (
+            isinstance(metadata, dict)
+            and metadata.get("bestand") == source.name == saved["run"].get("source")
+            and source.is_file()
+            and not source.is_symlink()
+            and not any(
+                source.with_name(source.name + suffix).is_file()
+                for suffix in ("-wal", "-journal")
+            )
+            and drainage_input.checksum(source) == metadata.get("sha256")
+        ):
+            return source.resolve()
+    except OSError:
+        pass
+    return None
+
+
+def _saved_distribution(run: dict, draft: dict) -> Path | None:
+    if run.get("wvSaved") and run.get("run_file"):
+        config = Path(run["run_file"])
+        if config.is_file():
+            saved = drainage_runfile.read_form(config)
+            if _same_distribution(draft, saved["run"]):
+                return _local_distribution(config, saved)
+    return None
+
+
+def _validate_distribution(run: dict) -> None:
+    source = analysis_distribution(run)
+    if source is None or not run.get("basis"):
+        return
+    available = _available_scenarios(run)
+    codes = {item["scenario"] for item in area_sets(run)}
+    codes.update(
+        scenario["code"]
+        for scenario in run["scenarios"]
+        if scenario.get("calc")
+        and scenario["code"] in available
+        and _scenario_load_error(scenario) is None
+    )
+    analyses = run["analyses"]
+    if analyses.get("upstream") and analyses.get("scenario") in available:
+        codes.add(analyses["scenario"])
+    for code in sorted(codes):
+        managed_input(source, selection=code)
+
+
+def _export_run(app, values: dict, path: Path) -> dict:
+    from .run_execution import export_run
+
+    snapshot = path.with_suffix(".toml")
+    if path.exists() or snapshot.exists():
+        raise ValueError("Kies een vrije naam voor het script en de bijbehorende TOML.")
+    values = _with_saved_drawing(values, export_directory=path.parent)
+    execution = _execution_values(values)
+    run = execution["run"]
+    form = _run_values(execution)
+    if run.get("basis"):
+        form["run"]["basis"] = run["basis"]
+    written = None
+    digest = None
+    metadata = None
+    try:
+        if run.get("points") or run.get("groups"):
+            source = _saved_distribution(run, form["run"])
+            if source is None:
+                source = path.with_name(f"{path.stem}-waterverdeling.gpkg")
+                _write_distribution(source, run)
+                written = source
+                digest = drainage_input.checksum(source)
+                metadata = {
+                    "waterverdeling": {"bestand": source.name, "sha256": digest}
+                }
+            run = run | {"source": str(source), "wvSaved": True}
+            form["run"].update(
+                source=source.name if written else str(source), wvSaved=True
+            )
+        _validate_distribution(run)
+        _commands(app, execution | {"run": run}, outputs=AnalysisOutputs())
+        content = drainage_runfile.encode_form(form, metadata=metadata, snapshot=True)
+        export_run(path, app.project, content)
+    except (OSError, ValueError):
+        if written and written.is_file() and drainage_input.checksum(written) == digest:
+            written.unlink()
+        raise
+    return {"path": str(path), "snapshot": str(snapshot)}
+
+
 def dispatch(app, action: str, values: dict) -> dict:
     if action == "confirm-area":
         production = values["production"]
@@ -1111,67 +1259,60 @@ def dispatch(app, action: str, values: dict) -> dict:
         return {"confirmed": True}
     if action == "save-run":
         _require_confirmed_area(values)
-        saved = _save_run(_with_saved_drawing(values))
+        with app.waterverdeling_lock:
+            saved = _save_run(_with_saved_drawing(values))
         app.drainage_run_directory = Path(saved["run_directory"])
         return saved
     if action == "open-run":
         return _open_run(app, values)
     if action == "listed-runs":
         return {"runs": _list_saved_runs()}
-    if action in {"start-run", "export-run"}:
-        from .run_execution import export_run, start_run
+    if action == "export-run":
+        _require_confirmed_area(values)
+        name = values["run"]["name"]
+        validate_run_options(name, resume=False, overwrite=False)
+        path = app.dialogs.save(
+            "Runscript exporteren", ".ps1", name + ".ps1", confirmoverwrite=False
+        )
+        if path is None:
+            return {"cancelled": True}
+        if path.suffix.casefold() != ".ps1":
+            raise ValueError("Gebruik de extensie .ps1.")
+        return _export_run(app, values, path.resolve())
+    if action == "start-run":
+        from .run_execution import start_run
 
         _require_confirmed_area(values)
-        path = None
-        if action == "export-run":
-            name = values["run"]["name"]
-            validate_run_options(name, resume=False, overwrite=False)
-            path = app.dialogs.save(
-                "Runscript exporteren", ".ps1", name + ".ps1", confirmoverwrite=False
+        with app.waterverdeling_lock:
+            values = _with_saved_drawing(values)
+            execution = _execution_values(values)
+            if execution["run"]["name"] != values["run"]["name"]:
+                execution = _with_saved_drawing(execution)
+            run = execution["run"]
+            outputs = AnalysisOutputs()
+            _commands(
+                app,
+                execution | {"run": run | {"wvSaved": False}},
+                outputs=outputs,
+                preview=True,
             )
-            if path is None:
-                return {"cancelled": True}
-            if path.suffix.casefold() != ".ps1":
-                raise ValueError("Gebruik de extensie .ps1.")
-        values = _with_saved_drawing(values)
-        execution = _execution_values(values)
-        if execution["run"]["name"] != values["run"]["name"]:
-            execution = _with_saved_drawing(execution)
-        draft = {}
-        if execution.get("drawing") and not execution["run"].get("basis"):
-            target = _run_path(_run_values(execution))
-            if not target.is_file():
-                draft = _save_run(execution)
-                execution["run"]["run_file"] = draft["run_file"]
-                if "draft_run" in execution:
-                    execution["draft_run"]["run_file"] = draft["run_file"]
-                app.drainage_run_directory = target.parent
-        outputs = AnalysisOutputs()
-        _commands(app, execution, outputs=outputs)
-        form = _run_values(execution)
-        if execution["run"].get("basis"):
-            form["run"]["basis"] = execution["run"]["basis"]
-        content = drainage_runfile.encode_form(form, snapshot=action == "export-run")
-        if path is not None:
-            export_run(path, app.project, content)
-            if form["run"].get("source"):
-                with app.waterverdeling_lock:
-                    source = Path(form["run"]["source"]).resolve()
-                    app.waterverdeling_original = source
-                    app.waterverdeling_writes.pop(source, None)
-            return draft | {
-                "path": str(path),
-                "snapshot": str(path.with_suffix(".toml")),
-            }
-        # Een automatisch hergebruikte basis blijft de basis van het bestaande formulier.
-        saved_values = (
-            values
-            if execution["run"].get("basis") and not values["run"].get("basis")
-            else execution
-        )
-        saved = _save_run(saved_values, basis=outputs.basis_directory)
+            # Een automatisch hergebruikte basis blijft de basis van het formulier.
+            saved_values = (
+                values
+                if run.get("basis") and not values["run"].get("basis")
+                else execution
+            )
+            saved = _save_run(
+                saved_values, basis=outputs.basis_directory, calculation=run
+            )
+            run = run | {"source": saved["waterverdeling"], "wvSaved": True}
+            form = _run_values(execution)
+            form["run"].update(source=run["source"], wvSaved=True)
+            if run.get("basis"):
+                form["run"]["basis"] = run["basis"]
+            content = drainage_runfile.encode_form(form)
+            proc = start_run(app.project, content)
         app.drainage_run_directory = Path(saved["run_directory"])
-        proc = start_run(app.project, content)
         app._production_windows.append(proc)
         return saved | {"started": True}
     if action in {"preview", "save"}:
@@ -1359,38 +1500,13 @@ def dispatch(app, action: str, values: dict) -> dict:
         path = app.dialogs.water_distribution()
         if path is None:
             return {"cancelled": True}
-        preview = drainage_import.inspect_input(path)
-        if preview["format"] != "waterlagen":
-            return preview | {"source": str(path), "name": path.name}
-        with app.waterverdeling_lock:
-            result = drainage_input.read_input(path)
-            app.waterverdeling_original = path.resolve()
-        return result
+        return drainage_import.inspect_input(path) | {
+            "source": str(path),
+            "name": path.name,
+        }
     if action == "import-input":
         source = Path(values["source"]).resolve()
-        folder = DataStore().source_folder("waterverdeling")
-        folder.mkdir(parents=True, exist_ok=True)
-        with app.waterverdeling_lock:
-            choice = _waterverdeling_target(
-                app, source, folder, f"{source.stem}-waterverdeling.gpkg"
-            )
-            if choice is None:
-                return {"cancelled": True}
-            target, expected = choice
-            with TemporaryDirectory(dir=target.parent) as temp:
-                staged = Path(temp) / target.name
-                result = drainage_import.import_input(source, staged, values)
-                drainage_input.publish_input(staged, target, expected)
-            result["path"] = str(target)
-            app.waterverdeling_original = source
-            app.waterverdeling_writes[target.resolve()] = drainage_input.checksum(
-                target
-            )
-        return result | {"owned": True}
-    if action == "save-input":
-        return _save_waterverdeling(
-            app, values["run"], save_as=bool(values.get("save_as"))
-        )
+        return drainage_import.import_input(source, values)
     if action == "rectangle":
         transform = Transformer.from_crs(4326, 28992, always_xy=True).transform
         x, y = zip(*(transform(*p) for p in values["corners"]), strict=True)

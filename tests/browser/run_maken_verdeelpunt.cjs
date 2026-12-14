@@ -13,6 +13,7 @@ const fixture = {
 };
 
 async function run() {
+  if(process.argv[2])Object.assign(fixture,JSON.parse(await fs.readFile(process.argv[2],"utf8")));
   const browser = await chromium.launch({channel: "msedge", headless: true});
   try {
     const page = await browser.newPage({viewport: {width: 1280, height: 640},hasTouch:true});
@@ -28,9 +29,12 @@ async function run() {
           bootstrap: fixture,
           "drainage-design-settings": {datastore: "D:/data"},
           "drainage-design-listed-runs": {runs: []},
-          "drainage-design-save-input": {path: "D:/data/Peelkanaal.gpkg", owned: true},
+          "drainage-design-save-run": {
+            run_file:"D:/data/Peelkanaal/run.toml",run_directory:"D:/data/Peelkanaal",
+            waterverdeling:"D:/data/Peelkanaal/waterverdeling.gpkg",
+          },
         }[name] || {};
-        if (name === "drainage-design-save-input") saves.push(route.request().postDataJSON());
+        if (name === "drainage-design-save-run") saves.push(route.request().postDataJSON());
         await route.fulfill({json: response});
         return;
       }
@@ -42,80 +46,83 @@ async function run() {
     });
     await page.goto(origin + "/drainage_design.html");
     await page.waitForFunction(() => defaults);
-    for (const tiles of ["streets", "aerial"]) {
-      for (const zoom of [8, 11, 15]) {
-        await page.evaluate(z => zoomAt(z, M.w / 2, M.h / 2), zoom);
-        assert.equal(await page.locator("#tiles").evaluate(el => getComputedStyle(el).opacity), "0.45");
-        assert.equal(await page.locator("#map").evaluate(el => getComputedStyle(el).backgroundColor), "rgb(255, 255, 255)");
-        assert.ok((await page.locator("#tiles img").first().getAttribute("src")).startsWith("tiles/" + tiles + "/"));
-      }
-      await page.locator("#map-background").click();
-    }
-    const startHelp=page.getByRole("link",{name:"Handleiding · Runs",exact:true});
-    assert.match(await startHelp.getAttribute("href"), /afwateringseenheden\/#starten$/);
-    await page.context().route("https://d2hydro.github.io/waterlagen/**", route=>
-      route.fulfill({contentType:"text/html",body:'<h1 id="starten">Afwateringseenheden produceren</h1>'}));
-    const [manual] = await Promise.all([page.waitForEvent("popup"), startHelp.click()]);
-    assert.match(manual.url(), /afwateringseenheden\/#starten$/);
-    await manual.close();
-    const runButton=page.getByRole("button",{name:"Runnen",exact:true});
-    assert.equal(await runButton.count(),1);
-    assert.ok(await runButton.isEnabled());
     const saveDraft=page.locator(".chosen-run").getByRole("button",{name:"Opslaan",exact:true});
-    const saveCopy=page.getByRole("button",{name:"Opslaan als…",exact:true});
-    assert.ok(await saveDraft.isEnabled() && await saveCopy.isEnabled());
-    await saveCopy.click();
-    assert.ok(await page.getByLabel("Nieuwe runnaam").isVisible());
-    await page.getByRole("button",{name:"Annuleren",exact:true}).click();
-    const lastStep=await page.locator(".run-step").last().boundingBox();
-    const runBounds=await runButton.boundingBox();
-    const gap=runBounds.y-lastStep.y-lastStep.height;
-    assert.ok(gap>=0 && gap<=20);
-    assert.ok(await page.locator("#foot").isHidden());
-    await page.evaluate(()=>{
-      Object.assign(S.run.area,{mode:"eigen",how:"teken",draw:[]});
-      go("area");
-    });
-    const drawingTools=page.locator("#map #draw-actions");
-    for(const width of [760,1280]){
-      await page.setViewportSize({width,height:640});
-      const mapBox=await page.locator("#map").boundingBox();
-      const x=mapBox.x+mapBox.width/2,y=mapBox.y+mapBox.height/2;
-      assert.ok(await drawingTools.isHidden());
-      await page.touchscreen.tap(x-50,y+60);
-      assert.ok(await drawingTools.isVisible());
-      assert.equal(await drawingTools.getByRole("button").count(),4);
-      const closePolygon=drawingTools.getByRole("button",{name:"Polygoon sluiten"});
-      const savePolygon=drawingTools.getByRole("button",{name:"Opslaan"});
-      assert.ok(await closePolygon.isDisabled() && await savePolygon.isDisabled());
-      await page.mouse.click(x+50,y+60);
-      await page.mouse.click(x,y);
-      const tools=await drawingTools.boundingBox();
-      assert.ok(tools.x>=mapBox.x && tools.x+tools.width<=mapBox.x+mapBox.width);
-      assert.ok(tools.y>=mapBox.y && tools.y+tools.height<=mapBox.y+mapBox.height);
-      assert.ok(Math.abs(tools.x+tools.width/2-x)<2 && tools.y+tools.height<y);
-      await page.mouse.move(x+50,y+120);
-      assert.deepEqual(await drawingTools.boundingBox(),tools);
-      for(const button of await drawingTools.getByRole("button").all()){
-        const bounds=await button.boundingBox();
-        assert.ok(bounds.width>=36 && bounds.width<=40 && bounds.height>=36 && bounds.height<=40);
+    const distributionOnly=process.argv.includes("--waterverdeling");
+    if(!distributionOnly){
+      for (const tiles of ["streets", "aerial"]) {
+        for (const zoom of [8, 11, 15]) {
+          await page.evaluate(z => zoomAt(z, M.w / 2, M.h / 2), zoom);
+          assert.equal(await page.locator("#tiles").evaluate(el => getComputedStyle(el).opacity), "0.45");
+          assert.equal(await page.locator("#map").evaluate(el => getComputedStyle(el).backgroundColor), "rgb(255, 255, 255)");
+          assert.ok((await page.locator("#tiles img").first().getAttribute("src")).startsWith("tiles/" + tiles + "/"));
+        }
+        await page.locator("#map-background").click();
       }
-      assert.ok(await closePolygon.isEnabled() && await savePolygon.isDisabled());
-      await closePolygon.tap();
-      assert.equal(await page.evaluate(()=>S.run.area.draw.length),3);
-      assert.deepEqual(await drawingTools.boundingBox(),tools);
-      assert.ok(await closePolygon.isDisabled() && await savePolygon.isEnabled());
-      assert.ok(await page.locator("#drawbar").isHidden());
-      await drawingTools.getByRole("button",{name:"Sluiting ongedaan maken"}).press("Enter");
-      assert.equal(await page.evaluate(()=>S.run.area.closed),false);
-      await drawingTools.getByRole("button",{name:"Opnieuw tekenen"}).click();
-      assert.ok(await drawingTools.isHidden());
+      const startHelp=page.getByRole("link",{name:"Handleiding · Runs",exact:true});
+      assert.match(await startHelp.getAttribute("href"), /afwateringseenheden\/#starten$/);
+      await page.context().route("https://d2hydro.github.io/waterlagen/**", route=>
+        route.fulfill({contentType:"text/html",body:'<h1 id="starten">Afwateringseenheden produceren</h1>'}));
+      const [manual] = await Promise.all([page.waitForEvent("popup"), startHelp.click()]);
+      assert.match(manual.url(), /afwateringseenheden\/#starten$/);
+      await manual.close();
+      const runButton=page.getByRole("button",{name:"Runnen",exact:true});
+      assert.equal(await runButton.count(),1);
+      assert.ok(await runButton.isEnabled());
+      const saveCopy=page.getByRole("button",{name:"Opslaan als…",exact:true});
+      assert.ok(await saveDraft.isEnabled() && await saveCopy.isEnabled());
+      await saveCopy.click();
+      assert.ok(await page.getByLabel("Nieuwe runnaam").isVisible());
+      await page.getByRole("button",{name:"Annuleren",exact:true}).click();
+      const lastStep=await page.locator(".run-step").last().boundingBox();
+      const runBounds=await runButton.boundingBox();
+      const gap=runBounds.y-lastStep.y-lastStep.height;
+      assert.ok(gap>=0 && gap<=20);
+      assert.ok(await page.locator("#foot").isHidden());
+      await page.evaluate(()=>{
+        Object.assign(S.run.area,{mode:"eigen",how:"teken",draw:[]});
+        go("area");
+      });
+      const drawingTools=page.locator("#map #draw-actions");
+      for(const width of [760,1280]){
+        await page.setViewportSize({width,height:640});
+        const mapBox=await page.locator("#map").boundingBox();
+        const x=mapBox.x+mapBox.width/2,y=mapBox.y+mapBox.height/2;
+        assert.ok(await drawingTools.isHidden());
+        await page.touchscreen.tap(x-50,y+60);
+        assert.ok(await drawingTools.isVisible());
+        assert.equal(await drawingTools.getByRole("button").count(),4);
+        const closePolygon=drawingTools.getByRole("button",{name:"Polygoon sluiten"});
+        const savePolygon=drawingTools.getByRole("button",{name:"Opslaan"});
+        assert.ok(await closePolygon.isDisabled() && await savePolygon.isDisabled());
+        await page.mouse.click(x+50,y+60);
+        await page.mouse.click(x,y);
+        const tools=await drawingTools.boundingBox();
+        assert.ok(tools.x>=mapBox.x && tools.x+tools.width<=mapBox.x+mapBox.width);
+        assert.ok(tools.y>=mapBox.y && tools.y+tools.height<=mapBox.y+mapBox.height);
+        assert.ok(Math.abs(tools.x+tools.width/2-x)<2 && tools.y+tools.height<y);
+        await page.mouse.move(x+50,y+120);
+        assert.deepEqual(await drawingTools.boundingBox(),tools);
+        for(const button of await drawingTools.getByRole("button").all()){
+          const bounds=await button.boundingBox();
+          assert.ok(bounds.width>=36 && bounds.width<=40 && bounds.height>=36 && bounds.height<=40);
+        }
+        assert.ok(await closePolygon.isEnabled() && await savePolygon.isDisabled());
+        await closePolygon.tap();
+        assert.equal(await page.evaluate(()=>S.run.area.draw.length),3);
+        assert.deepEqual(await drawingTools.boundingBox(),tools);
+        assert.ok(await closePolygon.isDisabled() && await savePolygon.isEnabled());
+        assert.ok(await page.locator("#drawbar").isHidden());
+        await drawingTools.getByRole("button",{name:"Sluiting ongedaan maken"}).press("Enter");
+        assert.equal(await page.evaluate(()=>S.run.area.closed),false);
+        await drawingTools.getByRole("button",{name:"Opnieuw tekenen"}).click();
+        assert.ok(await drawingTools.isHidden());
+      }
     }
     await page.evaluate(()=>{S.run=freshRun("new");go("home");});
     for (const [preview, firstField] of [
-      [{format:"aa-en-maas",name:"Bron.gdb",count:1,seasons:["zomer"],
+      [{format:"aa-en-maas",name:"Bron.gdb",count:1,columns:["ZOMER"],
         classification_examples:{RIBASIM:["Inlaat"],FUNCTIE:["Verdelen"]}}, "#import-classification"],
-      [{format:"generic",name:"Punten.shp",layers:[{name:"punten",count:1,columns:["code"],
+      [{format:"points",name:"Punten.shp",layers:[{name:"punten",count:1,columns:["code"],
         examples:{code:["P1"]},sample:[{code:"P1"}]}]}, "#import-layer"],
     ]) {
       await page.evaluate(preview=>importWaterverdeling(preview),preview);
@@ -128,7 +135,11 @@ async function run() {
       S.run.status = "voltooid";
       S.run.source = "D:/data/Peelkanaal.gpkg";
       S.run.wvOwned = true;
-      for (const code of ["zomer", "winter", "zomer_droog"]) addRunScenario(code);
+      for (const code of ["zomer", "winter", "zomer_droog"]){
+        const scenario=S.run.scenarios.find(s=>s.code===code);
+        if(scenario)scenario.available=true;
+        else addRunScenario(code);
+      }
       const points = [
         ["INL-Peelkanaal", 350, 295],
         ["INL-Sluis", 445, 295],
@@ -163,7 +174,8 @@ async function run() {
     const panel = page.locator("#body");
     const table = panel.getByRole("table", {name: "Verdeelregels"});
     const scenarioSelect = page.locator("#map-scenario");
-    const save = page.locator("#foot [data-act=savewv]");
+    assert.equal(await page.locator("#foot [data-act=savewv]").count(), 0);
+    const saved = () => page.evaluate(() => S.run.wvSaved);
     const heading = panel.getByRole("heading", {level: 2});
     assert.ok(await page.locator("#map-scenario").isVisible());
     const row = destination => table.locator('tr[data-connection="' + destination + '"]');
@@ -261,7 +273,7 @@ async function run() {
     assert.ok(Math.abs(ruleBox.y-priorityBox.y) <= 1);
     assert.equal(await scenarioSelect.inputValue(), "");
     assert.equal(await page.locator(".vp-map-rule").count(), 0);
-    assert.equal(await save.isDisabled(), true);
+    assert.equal(await saved(), true);
 
     await panel.locator("#vp-rename").click();
     const name = panel.locator("#vp-name");
@@ -270,14 +282,14 @@ async function run() {
     await name.press("Escape");
     assert.equal(await name.count(), 0);
     assert.equal(await heading.innerText(), "Peelkanaal");
-    assert.equal(await save.isDisabled(), true);
+    assert.equal(await saved(), true);
     await panel.locator("#vp-rename").click();
     await name.fill("Peelkanaal benedenstrooms");
     await name.press("Enter");
     assert.equal(await name.count(), 0);
     assert.equal(await heading.innerText(), "Peelkanaal benedenstrooms");
     assert.equal((await groupState()).name, "Peelkanaal benedenstrooms");
-    assert.equal(await save.isEnabled(), true);
+    assert.equal(await saved(), false);
     assert.equal(saves.length, 0);
 
     const rulesBefore = (await groupState()).rules;
@@ -290,7 +302,7 @@ async function run() {
     assert.deepEqual(updated.zomer.r.RWS, rulesBefore.zomer.r.RWS);
     assert.deepEqual(updated.winter, rulesBefore.winter);
     assert.deepEqual(updated.zomer_droog, rulesBefore.zomer_droog);
-    assert.equal(await save.isEnabled(), true);
+    assert.equal(await saved(), false);
     assert.match(await page.locator("#foot").innerText(), /Niet bewaarde wijzigingen/);
     assert.equal(saves.length, 0);
 
@@ -320,7 +332,7 @@ async function run() {
     await field("DRL-Kanaal").fill("120");
     await field("DRL-Kanaal").press("Tab");
     assert.equal(await cell("DRL-Kanaal").getByRole("alert").innerText(), "Een percentage is hoogstens 100.");
-    assert.ok(await page.evaluate(()=>allErrors().length));
+    assert.ok(await page.evaluate(()=>distributionErrors(S.run,new Set(["zomer"])).length));
     await kind("DRL-Kanaal").selectOption("m3/s");
     await field("DRL-Kanaal").fill("1,5");
     await field("DRL-Kanaal").press("Enter");
@@ -389,12 +401,18 @@ async function run() {
     await field("DRL-Beek").fill("2");
     await field("DRL-Beek").press("Tab");
     await assertCell("DRL-Beek", "2", "max");
-    await save.click();
+    await page.evaluate(()=>{S.run.area.confirmed=areaSelection(S.run.area);go("home");});
+    await saveDraft.click();
     await page.waitForFunction(() => S.run.wvSaved);
     assert.equal(saves.length, 1);
     assert.equal(saves[0].run.groups[0].rules.zomer.r["DRL-Beek"].regel, "max");
-    assert.equal(await save.isDisabled(), true);
-    assert.match(await page.locator("#foot").innerText(), /Opgeslagen in Peelkanaal.gpkg/);
+    await page.evaluate(()=>openGroup("G"));
+    assert.equal(await saved(), true);
+    assert.match(await page.locator("#foot").innerText(), /Opgeslagen in waterverdeling.gpkg/);
+    if(distributionOnly){
+      assert.deepEqual(errors,[]);
+      return;
+    }
 
     await page.evaluate(() => {
       S.run.points.push(

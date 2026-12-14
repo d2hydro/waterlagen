@@ -2,7 +2,10 @@
 
 import re
 import tomllib
+from hashlib import file_digest
 from pathlib import Path
+
+RUN_DISTRIBUTION = "waterverdeling.gpkg"
 
 
 def is_runmaker_draft(path: Path) -> bool:
@@ -15,7 +18,8 @@ def is_runmaker_draft(path: Path) -> bool:
             child.is_symlink()
             or not child.is_file()
             or (
-                child.name not in {"run.toml", ".run.guard", ".run.lock"}
+                child.name
+                not in {"run.toml", ".run.guard", ".run.lock", RUN_DISTRIBUTION}
                 and not re.fullmatch(r"gebied-[a-f0-9]{16}\.gpkg", child.name)
             )
             for child in children
@@ -25,6 +29,24 @@ def is_runmaker_draft(path: Path) -> bool:
             form = tomllib.load(stream)
         run = form.get("run")
         production = form.get("production")
+        metadata = form.get("metadata", {})
+        if not isinstance(metadata, dict):
+            return False
+        distribution = metadata.get("waterverdeling")
+        package = path / RUN_DISTRIBUTION
+        if "waterverdeling" in metadata or package.exists():
+            if (
+                not isinstance(run, dict)
+                or not isinstance(distribution, dict)
+                or run.get("source") != package.name
+                or distribution.get("bestand") != package.name
+            ):
+                return False
+            with package.open("rb") as stream:
+                if file_digest(stream, "sha256").hexdigest() != distribution.get(
+                    "sha256"
+                ):
+                    return False
         return (
             form.get("version") == 1
             and form.get("kind") == "run"

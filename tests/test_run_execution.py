@@ -189,7 +189,10 @@ def test_basis_cli_geeft_extra_doelen_door(tmp_path, monkeypatch, capsys):
     assert workflow.call_args.kwargs["extra_afwateringsdoelen_laag"] == "gemalen"
 
 
-def test_eerste_start_neemt_het_opgeslagen_concept_over(tmp_path, monkeypatch):
+@pytest.mark.parametrize("with_distribution", [False, True])
+def test_eerste_start_neemt_het_opgeslagen_concept_over(
+    tmp_path, monkeypatch, with_distribution
+):
     from afwateringseenheden.runmaker_draft import is_runmaker_draft
     from waterlagen._production import production_run, validate_run_target
 
@@ -197,7 +200,19 @@ def test_eerste_start_neemt_het_opgeslagen_concept_over(tmp_path, monkeypatch):
     target = tmp_path / "afwateringseenheden/waterschap_38/voorbeeld"
     target.mkdir(parents=True)
     config = target / "run.toml"
-    config.write_bytes(encode_form(values))
+    metadata = None
+    if with_distribution:
+        from afwateringseenheden.distribution_cli import create_management_example
+
+        package = create_management_example(target / "waterverdeling.gpkg")
+        values["run"]["source"] = package.name
+        metadata = {
+            "waterverdeling": {
+                "bestand": package.name,
+                "sha256": hashlib.sha256(package.read_bytes()).hexdigest(),
+            }
+        }
+    config.write_bytes(encode_form(values, metadata=metadata))
     assert is_runmaker_draft(target)
 
     def production(data_store, *, area, run_id, resume, overwrite, _runmaker, **kwargs):
@@ -226,7 +241,7 @@ def test_eerste_start_neemt_het_opgeslagen_concept_over(tmp_path, monkeypatch):
         return result.path
 
     monkeypatch.setattr(drainage_cli.productie, "main", production)
-    content = encode_form(values)
+    content = encode_form(values, metadata=metadata)
     run_execution.execute(content, hashlib.sha256(content).hexdigest(), None, tmp_path)
     assert config.read_bytes() == content
     assert (target / "run.json").is_file()

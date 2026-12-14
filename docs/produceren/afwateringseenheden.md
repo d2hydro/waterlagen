@@ -35,7 +35,7 @@ Kies **Extra waterlopen en duikers** om bijvoorbeeld BGT-duikers in te branden. 
 
 Open `afwateringseenheden.gpkg` in QGIS. Deel dit bestand om de afwateringseenheden en het netwerk op een andere machine te bekijken. [Bekijk de controlebestanden](afwateringseenheden-qgis.md).
 
-Bevestig het gebied met **Gereed** en kies bovenaan **Opslaan**. De instellingen en alle scenario’s staan in `processed_data/afwateringseenheden/<gebied>/<run-id>/run.toml`. De basisberekening schrijft de uitvoer en het productielog in diezelfde map. Bij een afwijkende resultatenmap volgt `run.toml` die map. Open zo’n run via **Runbestand openen…**.
+Bevestig het gebied met **Gereed** en kies bovenaan **Opslaan**. De instellingen en alle scenario’s staan in `processed_data/afwateringseenheden/<gebied>/<run-id>/run.toml`. In dezelfde map staan bij aanwezige invoer `waterverdeling.gpkg` en na de basisberekening de uitvoer en het productielog. Een gekozen resultatenmap vervangt `processed_data`. Open zo’n run via **Runbestand openen…**.
 
 Kies je voor een ander gebied, dan worden de instellingen bij het opslaan in een nieuwe runmap bewaard. Een afzonderlijk opgeslagen analyse heeft een eigen runmap met een verwijzing naar de bestaande basis. Met **Runmap openen** bekijk je de bestanden.
 
@@ -45,7 +45,7 @@ Kies **Bestaande run** om verder te werken aan een opgeslagen configuratie. De l
 
 Kies **Runnen** en daarna **Runscript exporteren…**. Kies een vrije naam en locatie. Bewaar bijvoorbeeld `zomer.ps1` en `zomer.toml` samen. Start het script vanuit PowerShell met `.\zomer.ps1`. De berekening gebruikt de instellingen van het exportmoment. Bij wijziging van de bijbehorende TOML stopt het script. Exporteer opnieuw onder een andere naam voor een gewijzigde berekening.
 
-Het script heeft Pixi, de oorspronkelijke projectmap, de datastore en de gekoppelde invoerbestanden nodig. Je kunt het bestandspaar samen verplaatsen.
+Het script heeft Pixi, de oorspronkelijke projectmap, de datastore en de gekoppelde invoerbestanden nodig. Als de waterverdeling is gewijzigd of nog niet in de runmap staat, schrijft de export bijvoorbeeld `zomer-waterverdeling.gpkg`. Houd dat bestand bij het script en de TOML.
 
 <span id="verdeelpunten-invoeren"></span>
 <span id="inlaten-en-doorlaten-instellen"></span>
