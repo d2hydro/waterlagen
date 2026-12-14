@@ -1,5 +1,6 @@
 """Reproduce AHN-04 review findings using local terrain sheets only."""
 
+import json
 import os
 
 import geopandas as gpd
@@ -132,3 +133,73 @@ def test_fixed_pdok_reuses_previously_valid_masked_sheet(tmp_path, monkeypatch):
     with rasterio.open(production) as terrain:
         assert terrain.driver == "GTI"
         assert terrain.read(1, masked=True).tolist() == previous
+
+
+def test_retry_rejects_aux_metadata_changed_after_pinning(tmp_path, monkeypatch):
+    store = DataStore(_env_file=(), data_dir=tmp_path)
+    sheet = store.ahn_tiles(4) / "M_01AA1.tif"
+    sheet.parent.mkdir(parents=True)
+    with rasterio.open(
+        sheet,
+        "w",
+        driver="GTiff",
+        width=2,
+        height=2,
+        count=1,
+        dtype="int16",
+        nodata=-32768,
+        crs=28992,
+        transform=from_origin(100000, 430000, 0.5, 0.5),
+    ) as raster:
+        raster.scales = (0.01,)
+        raster.write(np.full((2, 2), 500, dtype=np.int16), 1)
+    geometry = box(100000, 429999, 100001, 430000)
+    gpd.GeoDataFrame(
+        {"tile_id": [sheet.stem], "url": ["https://example.invalid/tile"]},
+        geometry=[geometry],
+        crs=28992,
+    ).to_file(store.ahn_cache() / "ahn_dtm_05_index.gpkg", layer="tiles")
+    monkeypatch.setattr(
+        download, "http_get", lambda *a, **k: pytest.fail("netwerkverzoek")
+    )
+    run_path = tmp_path / "run"
+    run_path.mkdir()
+    path = run_path / "ahn.vrt"
+    metadata = run_path / "run.json"
+    auxiliary = sheet.with_suffix(".tif.aux.xml")
+    run = ProductionRun(run_path, {})
+    original_record_source = ProductionRun.record_source
+    original_stat = sheet.stat()
+
+    def record_then_change_offset(self, name, provenance):
+        original_record_source(self, name, provenance)
+        auxiliary.write_text(
+            '<PAMDataset><PAMRasterBand band="1"><Scale>0.01</Scale>'
+            "<Offset>1</Offset></PAMRasterBand></PAMDataset>",
+            encoding="utf-8",
+        )
+
+    with rasterio.open(sheet) as raster:
+        assert raster.scales == (0.01,)
+        assert raster.offsets == (0.0,)
+    with monkeypatch.context() as patch:
+        patch.setattr(ProductionRun, "record_source", record_then_change_offset)
+        with pytest.raises(ValueError, match=r"AHN-bronbestand gewijzigd: .*\.aux\.xml"):
+            prepare_ahn(store, geometry, path, SourcePreparation(offline=True), run=run)
+    assert metadata.is_file()
+    assert not list(run_path.glob("*.gti.gpkg*"))
+    assert sheet.stat().st_mtime_ns == original_stat.st_mtime_ns
+    with rasterio.open(sheet) as raster:
+        assert raster.scales == (0.01,)
+        assert raster.offsets == (1.0,)
+
+    resumed = ProductionRun(run_path, json.loads(metadata.read_text(encoding="utf-8")))
+    with pytest.raises(ValueError, match=r"AHN-bronbestand gewijzigd: .*\.aux\.xml"):
+        index = prepare_ahn(
+            store, geometry, path, SourcePreparation(offline=True), run=resumed
+        )
+        assert verify_snapshot(index) == index
+        with rasterio.open(index) as terrain:
+            raw = terrain.read(1)[0, 0]
+            actual_m = raw * terrain.scales[0] + terrain.offsets[0]
+            print(f"Hervatting accepteert {actual_m:g} m i.p.v. 5 m.")
