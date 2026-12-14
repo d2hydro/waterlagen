@@ -30,6 +30,7 @@ from waterlagen.ahn.gti import (
 )
 from waterlagen.ahn.storage import TileStorage
 from waterlagen.raster.grid import RasterGrid
+from waterlagen.raster.hoogtestijl import write_elevation_qml
 
 _METRES = HeightBand("float32", 1.0, 0.0, float("nan"), "m")
 _RD = "EPSG:28992"
@@ -59,6 +60,7 @@ def pin_index(storage: TileStorage) -> Path:
         if changed := [sheet.path for sheet in sheets if not _unchanged(sheet)]:
             raise ValueError(f"AHN-bronbestand ontbreekt of is gewijzigd: {changed[0]}")
         identities = snapshot_files(sheets, [])
+        write_elevation_qml(current)
         with current.open("rb") as stream:
             digest = file_digest(stream, "sha256").hexdigest()
         key = sha256(
@@ -66,13 +68,16 @@ def pin_index(storage: TileStorage) -> Path:
         ).hexdigest()[:20]
         target = cache / "selecties" / key / current.name
         if target.is_file() and read_snapshot(target) is not None:
-            return verify_snapshot(target)
+            verified = verify_snapshot(target)
+            write_elevation_qml(target)
+            return verified
         target.parent.mkdir(parents=True, exist_ok=True)
         with TemporaryDirectory(dir=target.parent, prefix=".i-") as directory:
             temporary = Path(directory) / target.name
             copyfile(current, temporary)
             replace_file(temporary, target)
         save_snapshot(target, identities)
+        write_elevation_qml(target)
         return target
 
 
@@ -185,8 +190,11 @@ def _write_if_changed(
     if current and current != previous:
         rows = [current[name] for name in sorted(current)]
         write_index(target, rows, mosaic_grid(rows, _RD), _METRES, unscale=True)
-    elif not current:
+    if current:
+        write_elevation_qml(target)
+    else:
         target.unlink(missing_ok=True)
+        target.with_suffix(".qml").unlink(missing_ok=True)
 
 
 def record_batch(

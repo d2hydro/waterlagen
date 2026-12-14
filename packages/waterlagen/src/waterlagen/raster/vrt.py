@@ -281,6 +281,8 @@ def validate_raster_attribute_table(
                 expected.GetRowCount(),
             ):
                 raise ValueError(f"Missing or incomplete RAT: {raster_path}")
+            if actual.GetTableType() != expected.GetTableType():
+                raise ValueError(f"RAT table type differs: {raster_path}")
             for col in range(expected.GetColumnCount()):
                 for method in ("GetNameOfCol", "GetTypeOfCol", "GetUsageOfCol"):
                     if getattr(actual, method)(col) != getattr(expected, method)(col):

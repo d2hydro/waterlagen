@@ -24,6 +24,7 @@ import geopandas as gpd
 import numpy as np
 import pandas as pd
 import rasterio
+from osgeo import gdal
 from rasterio.enums import Resampling
 from rasterio.features import geometry_mask, shapes
 from rasterio.windows import Window
@@ -47,6 +48,12 @@ from wswo_lagen.functioneel_landgebruik.gebouwen import (
 )
 from wswo_lagen.functioneel_landgebruik.paths import source_path
 from waterlagen.logger import get_logger, tile_logging
+from waterlagen.raster.hoogtestijl import (
+    build_elevation_rat,
+    configured_elevation_style,
+    write_elevation_qml,
+)
+from waterlagen.raster.legenda import write_rat_sidecar
 from waterlagen.raster.overviews import build_raster_overviews
 from waterlagen.raster.tiles import _tile_id
 from waterlagen.raster.vrt import create_cog_file
@@ -62,6 +69,7 @@ VERSION = "2"
 WATER_CODES = (100, 228)
 DIAGNOSTICS_VERSION = 1
 METADATA_VERSION = 1
+ELEVATION_STYLE_VERSION = 1
 AHN_CHECK_GROUP_SIZE = 32
 
 
@@ -1055,10 +1063,50 @@ def _build_tiles(
     return paths
 
 
+def _publish_elevation_style(
+    target_dir: Path, previous: dict[str, object]
+) -> dict[str, object]:
+    """Publish the height COG and repair its presentation files independently."""
+    style = configured_elevation_style()
+    bounds = [style.minimum_m, style.maximum_m]
+    dem_vrt = target_dir / "dem.vrt"
+    cog = target_dir / "dem.tif"
+    sidecar = target_dir / "dem.tif.aux.xml"
+    if (
+        previous.get("version") != ELEVATION_STYLE_VERSION
+        or previous.get("bounds_m") != bounds
+        or not cog.is_file()
+        or previous.get("cog") != _file_identity(cog)
+    ):
+        rat = build_elevation_rat(style, exports.elevation_bounds_m(dem_vrt))
+        create_cog_file(
+            dem_vrt,
+            cog,
+            overwrite=True,
+            overview_resampling="average",
+            raster_attribute_table=rat,
+        )
+        write_rat_sidecar(cog, rat, preserve_metadata=False)
+    elif not sidecar.is_file() or previous.get("sidecar") != _file_identity(sidecar):
+        with (
+            gdal.config_option("GDAL_PAM_ENABLED", "NO"),
+            gdal.Open(str(cog)) as dataset,
+        ):
+            rat = dataset.GetRasterBand(1).GetDefaultRAT().Clone()
+        write_rat_sidecar(cog, rat, preserve_metadata=False)
+    write_elevation_qml(cog, style)
+    return {
+        "version": ELEVATION_STYLE_VERSION,
+        "bounds_m": bounds,
+        "cog": _file_identity(cog),
+        "sidecar": _file_identity(sidecar),
+    }
+
+
 def _reuse_complete_products(
     target_dir: Path, scale: float, expected: dict[str, object]
 ) -> bool:
-    """Reuse matching mosaics and COGs; repair only a missing Float32 export.
+    """Reuse matching products and refresh missing or outdated height styles.
 
     ``expected`` holds the coverage, version, core and product identities that
     the completion checkpoint must match.
@@ -1070,9 +1118,19 @@ def _reuse_complete_products(
     if not checkpoint.exists():
         return False
     previous = json.loads(checkpoint.read_text(encoding="utf-8"))
+    if "height_style" not in previous:
+        # Older checkpoints also listed the height COG with the base products.
+        previous["products"] = [
+            product
+            for product in previous.get("products", [])
+            if Path(product["path"]).name != "dem.tif"
+        ]
     if any(previous.get(key) != value for key, value in expected.items()):
         return False
     _validate_dem_metadata(target_dir / "dem.vrt", expected_scale=scale)
+    style = _publish_elevation_style(target_dir, previous.get("height_style", {}))
+    style_changed = previous.get("height_style") != style
+    previous["height_style"] = style
     _validate_dem_metadata(target_dir / "dem.tif", expected_scale=scale)
     # Export-only upgrades leave existing tiles and integer products intact.
     if (
@@ -1083,12 +1141,12 @@ def _reuse_complete_products(
         completion.unlink(missing_ok=True)
         create_float_dem(target_dir / "dem.tif", float_path)
         previous["float_export"] = _file_identity(float_path)
-        _save_json(completion, previous)
     else:
         exports.validate_float_dem(target_dir / "dem.tif", float_path)
-    if not completion.exists():
-        _save_json(completion, previous)
     _validate_dem_metadata(float_path, expected_scale=1.0)
+    write_elevation_qml(float_path)
+    if style_changed or not completion.exists():
+        _save_json(completion, previous)
     logger.info("Reusing complete DEM mosaics and COGs in %s", target_dir)
     return True
 
@@ -1160,7 +1218,8 @@ def bouw_dem_tiles(
     Returns
     -------
     pathlib.Path
-        ``dem.tif`` COG, accompanied by dem.vrt, dem_bron.vrt/tif with RAT
+        ``dem.tif`` COG with a continuous RAT, PAM and QGIS style, accompanied by
+        dem.vrt, dem_bron.vrt/tif with RAT
         sidecar, nodata.gpkg, persistent gebouwhoogten.gpkg and core-only rasters.
         ``dem_float.tif`` contains decoded Float32 heights in metres.
         Published DEMs declare unit ``m`` and NAP as the vertical CRS
@@ -1248,7 +1307,6 @@ def bouw_dem_tiles(
             target_dir / name
             for name in (
                 "dem.vrt",
-                "dem.tif",
                 "dem_bron.vrt",
                 "dem_bron.tif",
                 "dem_bron.tif.aux.xml",
@@ -1278,38 +1336,27 @@ def bouw_dem_tiles(
     counts = _check_coverage(paths, landuse_tiles, landgebied_path)
     _save_json(target_dir / "dem_coverage.json", asdict(counts))
     logger.info("DEM: VRT's en COG-eindbestanden samenstellen")
-    dem_vrt = _create_dem_vrt(
+    _create_dem_vrt(
         target_dir / "dem.vrt",
         files=[p.terrain for p in paths] + [p.buildings for p in paths],
     )
     herkomst.publish_provenance(target_dir, [p.provenance for p in paths])
-    dem_cog = create_cog_file(
-        dem_vrt, target_dir / "dem.tif", overwrite=True, overview_resampling="average"
-    )
+    dem_cog = target_dir / "dem.tif"
+    height_style = _publish_elevation_style(target_dir, {})
     _validate_dem_metadata(dem_cog)
-    _save_json(
-        base_completion,
-        {
-            "coverage": coverage_identity,
-            "metadata_version": METADATA_VERSION,
-            "diagnostics_version": DIAGNOSTICS_VERSION,
-            "cores": core_identity,
-            "products": [_file_identity(path) for path in products],
-        },
-    )
+    base_identity = {
+        "coverage": coverage_identity,
+        "metadata_version": METADATA_VERSION,
+        "diagnostics_version": DIAGNOSTICS_VERSION,
+        "cores": core_identity,
+        "products": [_file_identity(path) for path in products],
+        "height_style": height_style,
+    }
+    _save_json(base_completion, base_identity)
     create_float_dem(dem_cog, float_path)
+    write_elevation_qml(float_path)
     verify_snapshot(ahn_vrt_path)
-    _save_json(
-        completion,
-        {
-            "coverage": coverage_identity,
-            "metadata_version": METADATA_VERSION,
-            "diagnostics_version": DIAGNOSTICS_VERSION,
-            "cores": core_identity,
-            "float_export": _file_identity(float_path),
-            "products": [_file_identity(path) for path in products],
-        },
-    )
+    _save_json(completion, base_identity | {"float_export": _file_identity(float_path)})
     herkomst.archive_legacy_products(target_dir)
     logger.info("DEM production complete: %s", dem_cog)
     return dem_cog

@@ -31,6 +31,7 @@ from waterlagen.ahn.gti import (
 )
 from waterlagen.ahn.provenance import AHNSelection
 from waterlagen.raster.grid import RasterGrid
+from waterlagen.raster.hoogtestijl import write_elevation_qml
 
 _SOURCE_TAGS = {"SimpleSource", "ComplexSource"}
 _SOURCE_FIELDS = {
@@ -311,6 +312,7 @@ def migrate_vrt(
         previous = read_snapshot(index)
         if previous is not None and index.is_file():
             verify_snapshot(index)
+            write_elevation_qml(index)
             return index
         if previous is not None:
             check_snapshot_sources(previous["sources"])
@@ -452,4 +454,5 @@ def migrate_vrt(
             rasterio.errors.RasterioError,
         ) as error:
             raise _migration_error(vrt, str(error)) from error
+        write_elevation_qml(index)
     return index

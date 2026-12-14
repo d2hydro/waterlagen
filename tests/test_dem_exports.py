@@ -5,10 +5,33 @@ import numpy as np
 import pytest
 import rasterio
 from osgeo import gdal
+from pydantic import ValidationError
 from rasterio.transform import from_origin
 
 from wswo_lagen.dem import exports
 from waterlagen.raster.vrt import _run_cog_validator
+from waterlagen.settings import Settings
+
+
+@pytest.mark.parametrize(
+    "limits", [("0", "40"), ("40", "40"), ("50", "-2"), ("-inf", "50"), ("nan", "50")]
+)
+def test_height_style_limits_from_env_file(tmp_path, monkeypatch, limits):
+    monkeypatch.delenv("ELEVATION_STYLE_MIN_M", raising=False)
+    monkeypatch.delenv("ELEVATION_STYLE_MAX_M", raising=False)
+    env_file = tmp_path / ".env"
+    low, high = limits
+    env_file.write_text(
+        f"ELEVATION_STYLE_MIN_M={low}\nELEVATION_STYLE_MAX_M={high}\n",
+        encoding="utf-8",
+    )
+    if limits == ("0", "40"):
+        settings = Settings(_env_file=env_file)
+        assert settings.elevation_style_min_m == 0
+        assert settings.elevation_style_max_m == 40
+    else:
+        with pytest.raises(ValidationError):
+            Settings(_env_file=env_file)
 
 
 @pytest.mark.parametrize(

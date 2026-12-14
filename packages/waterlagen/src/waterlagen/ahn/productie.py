@@ -57,6 +57,7 @@ from waterlagen.ahn.provenance import AHNPublicationSelection, AHNSelection, AHN
 from waterlagen.ahn.storage import TileStorage
 from waterlagen.datastore import DataStore
 from waterlagen.logger import get_logger
+from waterlagen.raster.hoogtestijl import write_elevation_qml
 from waterlagen.raster.vrt import create_cog_file, create_vrt_file
 from waterlagen.settings import settings
 
@@ -588,6 +589,7 @@ def prepare_ahn(
                 raise ValueError(
                     f"Onvolledige AHN-bronregistratie voor {target}. Kies een nieuwe --run-id."
                 )
+        write_elevation_qml(target)
         return target
     if target_vrt != target and target_vrt.is_file():
         return migrate_vrt(
@@ -681,6 +683,7 @@ def prepare_ahn(
             and previous["sources"] == identities
         ):
             verify_snapshot(target)
+            write_elevation_qml(target)
             return target
         write_index(
             target,
@@ -691,6 +694,7 @@ def prepare_ahn(
             source_identities=identities,
         )
         save_snapshot(target, identities)
+        write_elevation_qml(target)
     return target
 
 

@@ -64,6 +64,28 @@ def _create_dem_vrt(target: Path, files: list[Path]) -> Path:
     return target
 
 
+def elevation_bounds_m(path: Path) -> tuple[float, float] | None:
+    """Find physical limits for the flat end colours of the elevation RAT."""
+    with rasterio.open(path) as source:
+        scale, offset = source.scales[0], source.offsets[0]
+        if source.dtypes == ("int16",):
+            limits = np.iinfo("int16")
+            return limits.min * scale + offset, limits.max * scale + offset
+
+        # Float storage limits are too far apart for QGIS to interpolate the
+        # legend accurately. Scan only actual valid elevations.
+        minimum, maximum = float("inf"), float("-inf")
+        for _, window in source.block_windows(1):
+            values = source.read(1, window=window, masked=True).compressed()
+            finite = values[np.isfinite(values)]
+            if finite.size:
+                minimum = min(minimum, float(finite.min()))
+                maximum = max(maximum, float(finite.max()))
+        if minimum <= maximum:
+            return minimum * scale + offset, maximum * scale + offset
+    return None
+
+
 def validate_float_dem(source_path: Path, float_path: Path) -> None:
     """Check the float grid, validity mask and decoded values block by block.
 

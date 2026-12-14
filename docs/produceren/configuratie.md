@@ -36,6 +36,19 @@ Onder **Basisbronnen** kies je per bron de opslagmap. Klap **AHN** open voor de 
 
 Onder **Opslag ? Landgebruikarchief** kun je bestaande landgebruikruns aanwijzen. Een nieuwe DEM-run zoekt eerst in dit archief en daarna in de actieve resultatenmap. Als landgebruik automatisch wordt berekend, komt de nieuwe run in de actieve resultatenmap. Bij hervatten blijft de vastgelegde landgebruikrun gekoppeld. [DEM produceren](dem.md)
 
+## Hoogtelegenda
+
+De beheerde AHN-indexen en de DEM gebruiken dezelfde doorlopende omgekeerde Spectral-kleurenschaal. Deze loopt van blauw bij −2 m NAP tot rood bij 50 m NAP. Hoogtes buiten het bereik houden de eindkleur. NoData is transparant.
+
+Stel desgewenst twee eindige, oplopende grenzen in `.env` in. Bijvoorbeeld voor 0–40 m NAP:
+
+```dotenv
+ELEVATION_STYLE_MIN_M=0
+ELEVATION_STYLE_MAX_M=40
+```
+
+De stijl wordt bijgewerkt zodra een productie of download de beheerde AHN-index voorbereidt. Hervat een DEM-run met dezelfde invoer en `--resume` om de legenda bij te werken. De bestaande hoogtes en berekende tegels worden hergebruikt. [Openen in QGIS](dem.md#hoogtelegenda-in-qgis)
+
 ## Productiemappen
 
 Elke productie heeft een eigen map `processed_data/<product>/<gebied>/<run-id>/`. Bekijk `run.json` voor de status, instellingen en geïnstalleerde versies van de producent en de brondata-package. Bekijk `productie.log` voor het verloop. Gebruik een nieuwe runnaam bij gewijzigde invoer, softwareversie of rekeninstellingen. Bewaar de tussenbestanden om te kunnen hervatten.

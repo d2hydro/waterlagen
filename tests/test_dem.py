@@ -1,6 +1,7 @@
 import json
 from dataclasses import replace
 from shutil import copy2
+from xml.etree import ElementTree as ET
 
 import geopandas as gpd
 import numpy as np
@@ -26,6 +27,7 @@ from wswo_lagen.functioneel_landgebruik.gebouwen import (
 )
 from waterlagen.raster.config import RasterOutputConfig
 from waterlagen.raster.vrt import create_cog_file, create_vrt_file
+from waterlagen.settings import settings
 
 
 @pytest.fixture(autouse=True)
@@ -620,6 +622,91 @@ def test_hydrodem_metadata_and_values(tmp_path, landuse_inputs, monkeypatch):
         assert result.units == ("m",)
         assert result.scales == (0.01,)
         assert result.read(1)[0, 0] == -123
+
+
+def test_hydrodem_republishes_height_style_and_repairs_pam(
+    tmp_path, landuse_inputs, monkeypatch
+):
+    from waterlagen.raster.vrt import validate_raster_attribute_table
+
+    monkeypatch.setattr(settings, "elevation_style_min_m", -2.0)
+    monkeypatch.setattr(settings, "elevation_style_max_m", 50.0)
+    data = np.full((64, 64), 2225, dtype="int16")
+    data[0, :6] = [-475, -375, 2225, 4825, 4925, -32768]
+    source = write_ahn(
+        tmp_path / "ahn.tif", data, scale=0.01, offset=1.75, nodata=-32768
+    )
+    target = tmp_path / "dem"
+    options = dict(
+        ahn_vrt_path=source,
+        landuse_tiles=[landuse_inputs[2]],
+        config=DemConfig(interpolation_max_distance_m=0),
+    )
+    cog = bouw_dem_tiles(target, **options)
+    sidecar = target / "dem.tif.aux.xml"
+    before_pam = sidecar.read_bytes()
+    before_pixels = read(cog)
+    input_manifest = target / "dem_inputs.json"
+    before_inputs = input_manifest.read_bytes()
+    preserved = [
+        target / "dem.vrt",
+        target / "dem_bron.tif",
+        target / "dem_float.tif",
+        target / "gebouwhoogten.gpkg",
+        *_tile_paths(target, landuse_inputs[2]).rasters,
+    ]
+    before = {path: (path.stat().st_mtime_ns, path.read_bytes()) for path in preserved}
+    with gdal.config_option("GDAL_PAM_ENABLED", "NO"), gdal.Open(str(cog)) as dataset:
+        rat = dataset.GetRasterBand(1).GetDefaultRAT().Clone()
+    assert rat.GetTableType() == gdal.GRTT_ATHEMATIC
+    assert rat.GetValueAsString(1, 2) == "-2 m NAP"
+    assert rat.GetValueAsString(6, 2) == "24 m NAP"
+    assert rat.GetValueAsString(11, 2) == "50 m NAP"
+
+    def must_not_rebuild(*args, **kwargs):
+        pytest.fail("Gewijzigde legendagrenzen moeten berekeningen hergebruiken")
+
+    monkeypatch.setattr(dem, "calculate_building_elevations", must_not_rebuild)
+    monkeypatch.setattr(interpolate, "interpolate_masked", must_not_rebuild)
+    monkeypatch.setattr(settings, "elevation_style_min_m", 0.0)
+    monkeypatch.setattr(settings, "elevation_style_max_m", 40.0)
+    bouw_dem_tiles(target, **options)
+    assert sidecar.read_bytes() != before_pam
+    assert input_manifest.read_bytes() == before_inputs
+    assert {
+        path: (path.stat().st_mtime_ns, path.read_bytes()) for path in preserved
+    } == before
+    np.testing.assert_array_equal(read(cog), before_pixels)
+    with rasterio.open(cog) as raster:
+        assert raster.scales == (0.01,)
+        assert raster.offsets == (1.75,)
+        assert raster.units == ("m",)
+        assert raster.crs.to_epsg() == 7415
+        assert raster.read_masks(1)[0, :6].tolist() == [255] * 5 + [0]
+    with gdal.config_option("GDAL_PAM_ENABLED", "NO"), gdal.Open(str(cog)) as dataset:
+        rat = dataset.GetRasterBand(1).GetDefaultRAT().Clone()
+    assert rat.GetValueAsString(1, 2) == "0 m NAP"
+    assert rat.GetValueAsString(11, 2) == "40 m NAP"
+    sidecar_only = write_ahn(tmp_path / "pam.tif", np.zeros((1, 1), dtype="int16"))
+    copy2(sidecar, sidecar_only.with_name("pam.tif.aux.xml"))
+    validate_raster_attribute_table(sidecar_only, rat)
+
+    for path in (cog.with_suffix(".qml"), target / "dem_float.qml"):
+        root = ET.parse(path)
+        legend = root.find(".//rampLegendSettings")
+        assert legend is not None
+        assert legend.attrib["minimumLabel"] == "0 m NAP"
+        assert legend.attrib["maximumLabel"] == "40 m NAP"
+        path.unlink()
+    current_pam = sidecar.read_bytes()
+    sidecar.write_bytes(b"invalid PAM")
+    cog_identity = cog.read_bytes(), cog.stat().st_mtime_ns
+    monkeypatch.setattr(dem, "create_cog_file", must_not_rebuild)
+    bouw_dem_tiles(target, **options)
+    assert (cog.read_bytes(), cog.stat().st_mtime_ns) == cog_identity
+    assert sidecar.read_bytes() == current_pam
+    assert cog.with_suffix(".qml").exists()
+    assert (target / "dem_float.qml").exists()
 
 
 def test_cog_preserves_nan_nodata_scale_and_offset(tmp_path):

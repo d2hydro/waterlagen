@@ -37,7 +37,13 @@ De productie hergebruikt de beschikbare tegels uit de AHN-broncache. Een vaste A
 
 ## Integer- en floatuitvoer
 
-Open `dem_float.tif` voor hoogtes direct in meters. `dem.tif` bevat dezelfde hoogtes als gehele getallen met een schaalfactor. Beide staan in `data/processed_data/dem/<gebied>/<run-id>/`. [Eenheden en hoogte ten opzichte van NAP](../bewerkte-lagen/dem.md#uitvoer)
+Open `dem_float.tif` voor hoogtes direct in meters. `dem.tif` behoudt de oorspronkelijke hoogtecodering, bijvoorbeeld gehele centimeters met schaalfactor 0,01 m. Beide staan in `data/processed_data/dem/<gebied>/<run-id>/`. [Eenheden en hoogte ten opzichte van NAP](../bewerkte-lagen/dem.md#uitvoer)
+
+## Hoogtelegenda in QGIS
+
+Bewaar `dem.qml` naast `dem.tif`, `dem_float.qml` naast `dem_float.tif` en bijvoorbeeld `ahn_latest_dtm_05.gti.qml` naast `ahn_latest_dtm_05.gti.gpkg`. QGIS laadt de bijbehorende stijl met de ingestelde onder- en bovengrens. [Hoogtegrenzen instellen](configuratie.md#hoogtelegenda)
+
+Publiceer `dem.tif` en `dem.tif.aux.xml` in dezelfde Nextcloud-map. Open de rechtstreekse WebDAV-bestands-URL als rasterbron, bijvoorbeeld `/vsicurl/https://<server>/<WebDAV-pad>/dem.tif`. QGIS LTR 3.44.15 met GDAL 3.13.3 paste in de proef de schaal, kleuren en labels in meters NAP toe, ook met alleen de ingebouwde rasterattribuuttabel (RAT). De continue balk kan zonder QML tot de buitenste RAT-waarden doorlopen. Bij de geteste Int16-COG was dat −327,68 tot 327,67 m. De kleuren houden de ingestelde grenzen.
 
 ## Controleren en hervatten
 

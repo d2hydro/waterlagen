@@ -50,7 +50,9 @@ def build_palette_rat(entries: Sequence[PaletteEntry]) -> gdal.RasterAttributeTa
     return rat
 
 
-def write_rat_sidecar(raster_path: Path, rat: gdal.RasterAttributeTable) -> Path:
+def write_rat_sidecar(
+    raster_path: Path, rat: gdal.RasterAttributeTable, *, preserve_metadata: bool = True
+) -> Path:
     """Atomically write an identical PAM RAT without modifying the raster.
 
     Parameters
@@ -59,6 +61,8 @@ def write_rat_sidecar(raster_path: Path, rat: gdal.RasterAttributeTable) -> Path
         Destination raster.
     rat : osgeo.gdal.RasterAttributeTable
         Table to serialize to PAM.
+    preserve_metadata : bool, optional
+        Retain existing PAM content apart from the first band's RAT.
 
     Returns
     -------
@@ -85,7 +89,9 @@ def write_rat_sidecar(raster_path: Path, rat: gdal.RasterAttributeTable) -> Path
         gdal.Unlink(scratch)
         gdal.Unlink(scratch + ".aux.xml")
     sidecar = raster_path.with_name(f"{raster_path.name}.aux.xml")
-    root = ET.parse(sidecar).getroot() if sidecar.exists() else ET.Element("PAMDataset")
+    root = ET.Element("PAMDataset")
+    if preserve_metadata and sidecar.is_file():
+        root = ET.parse(sidecar).getroot()
     band = root.find("./PAMRasterBand[@band='1']")
     if band is None:
         band = ET.SubElement(root, "PAMRasterBand", band="1")

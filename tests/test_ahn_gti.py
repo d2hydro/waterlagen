@@ -18,6 +18,7 @@ from waterlagen.ahn import productie
 from waterlagen.ahn.gti import LAYER, gti_path, verify_snapshot
 from waterlagen.datastore import DataStore
 from waterlagen.raster.grid import RasterGrid
+from waterlagen.settings import settings
 
 
 def _tile(path, x, values, *, crs=7415, nodata=-32768, masked=False, height=1):
@@ -57,6 +58,8 @@ def _build_vrt(path, sheets):
 def test_migrate_opaque_overlap_with_rd_nap_and_keep_original_bytes(
     tmp_path, monkeypatch
 ):
+    monkeypatch.setattr(settings, "elevation_style_min_m", -2.0)
+    monkeypatch.setattr(settings, "elevation_style_max_m", 50.0)
     legacy = tmp_path / "ahn.vrt"
     old = _tile(tmp_path / "AHN5_M_100000_430000.tif", 100000, [500, 500, 500, 500])
     new = _tile(tmp_path / "AHN6_2026_M_100000_430000.tif", 100000.5, [600, -32768])
@@ -97,11 +100,26 @@ def test_migrate_opaque_overlap_with_rd_nap_and_keep_original_bytes(
         np.testing.assert_array_equal(now.read(1), previous.read(1))
     assert verify_snapshot(target) == legacy
     modified = target.stat().st_mtime_ns
+    snapshot = target.with_name(f"{target.name}.inputs.json")
+    before_snapshot = snapshot.read_bytes()
+    style = target.with_suffix(".qml")
+    shader = ET.parse(style).find(".//colorrampshader")
+    assert shader is not None
+    assert shader.attrib["minimumValue"] == "-2.0"
+    assert shader.attrib["maximumValue"] == "50.0"
+    monkeypatch.setattr(settings, "elevation_style_min_m", 0.0)
+    monkeypatch.setattr(settings, "elevation_style_max_m", 40.0)
     assert (
         productie.prepare_ahn(*args, versions=(6, 5), include_version_raster=True)
         == target
     )
     assert target.stat().st_mtime_ns == modified
+    assert snapshot.read_bytes() == before_snapshot
+    assert verify_snapshot(target) == legacy
+    shader = ET.parse(style).find(".//colorrampshader")
+    assert shader is not None
+    assert shader.attrib["minimumValue"] == "0.0"
+    assert shader.attrib["maximumValue"] == "40.0"
     assert {file: file.read_bytes() for file in files} == original
     new.unlink()
     with pytest.raises(ValueError, match="AHN-bronbestand ontbreekt"):
