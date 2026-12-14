@@ -34,7 +34,10 @@ from afwateringseenheden.model import (
     read_model,
     run_network_path,
 )
-from afwateringseenheden.runmaker_draft import RUN_DISTRIBUTION
+from afwateringseenheden.runmaker_draft import (
+    RUN_DISTRIBUTION,
+    validate_runmaker_revision,
+)
 from afwateringseenheden.scenario_routing import area_scenario
 from afwateringseenheden.upstream_files import analysis_arguments
 from afwateringseenheden.upstream_network import CompletedRun, DrainageNetwork
@@ -879,6 +882,21 @@ def _publish_drawing(values: dict, folder: Path) -> dict:
     return result
 
 
+def _relocate_drawing(form: dict, staged: Path, folder: Path) -> None:
+    """Bewaar het definitieve pad van de privé voorbereide tekening."""
+    production = form["production"]
+    if not production.get("drawing_saved"):
+        return
+    physical = Path(production["area_file"])
+    if physical.parent != staged:
+        return
+    logical = str(folder / physical.name)
+    production["area_file"] = logical
+    run = form["run"]
+    if (area := run.get("area")) and area.get("file") == str(physical):
+        run["area"] = area | {"file": logical}
+
+
 def _run_values(values: dict) -> dict:
     # The run file must remain portable if its parent directory is moved.
     run = {
@@ -1023,8 +1041,6 @@ def _save_run(
     values: dict, *, basis: Path | None = None, calculation: dict | None = None
 ) -> dict:
     form = _run_values(values)
-    run = form["run"]
-    name = run.get("name")
     target = _run_path(form)
     previous_run = values.get("draft_run", values["run"])
     previous = previous_run.get("run_file")
@@ -1035,38 +1051,46 @@ def _save_run(
     overwrite = bool(same_run and target.is_file())
     if overwrite:
         _owned_run_form(target)
-    else:
-        try:
-            target.parent.mkdir(parents=True)
-        except FileExistsError as error:
-            raise ValueError(
-                "Deze runnaam bestaat al in dit gebied. Kies een vrije runnaam."
-            ) from error
-    old = {}
-    for name in (".run.guard", ".run.lock"):
-        check_local_path(target.parent / name)
-    with production_lock(target.parent):
-        check_local_path(target)
-        if overwrite:
-            old = _owned_run_form(target)
-        elif any(
-            item.name not in {".run.guard", ".run.lock"}
-            for item in target.parent.iterdir()
-        ):
-            raise ValueError(
-                "Deze runmap is intussen in gebruik. Kies een vrije runnaam."
+        for marker in (".run.guard", ".run.lock"):
+            check_local_path(target.parent / marker)
+        with production_lock(target.parent):
+            return _write_run(
+                target,
+                values,
+                _owned_run_form(target),
+                basis=basis,
+                calculation=calculation,
+                save_as=save_as,
             )
-        values = _publish_drawing(values, target.parent)
-        form = _run_values(values)
-        return _save_locked(
+    with drainage_runfile.initialize_run(target.parent) as staged:
+        saved = _write_run(
             target,
             values,
-            form,
-            old,
+            {},
             basis=basis,
             calculation=calculation,
             save_as=save_as,
+            staged=staged,
         )
+    for marker in (".run.guard", ".run.lock"):
+        check_local_path(target.parent / marker)
+    with production_lock(target.parent):
+        current = _owned_run_form(target)
+        if current.get("metadata", {}).get("run_owner") != saved["run_owner"]:
+            raise ValueError("Deze map hoort bij een andere run.")
+        validate_runmaker_revision(target.parent, saved["config_sha256"])
+        if saved["waterverdeling"] and _local_distribution(target, current) is None:
+            raise ValueError("De waterverdeling is intussen gewijzigd.")
+        if current["run"].get("basis_sha256"):
+            _check_bound_model(current["run"], Path(current["run"]["basis"]))
+        production = current["production"]
+        if production.get("drawing_saved") and not current["run"].get("basis"):
+            check_local_path(Path(production["area_file"]))
+            if _scope(area_arguments(production)) != target.parent.parent.name:
+                raise ValueError(
+                    "Het opgeslagen gebied komt niet overeen met de tekening."
+                )
+    return saved
 
 
 def _owned_run_form(path: Path) -> dict:
@@ -1077,16 +1101,19 @@ def _owned_run_form(path: Path) -> dict:
     return form
 
 
-def _save_locked(
+def _write_run(
     target: Path,
     values: dict,
-    form: dict,
     old: dict,
     *,
     basis: Path | None,
     calculation: dict | None,
     save_as: bool,
+    staged: Path | None = None,
 ) -> dict:
+    physical = target if staged is None else staged / target.name
+    values = _publish_drawing(values, physical.parent)
+    form = _run_values(values)
     run = form["run"]
     old_metadata = old.get("metadata", {})
     metadata = {
@@ -1142,8 +1169,10 @@ def _save_locked(
         ):
             if key in old_metadata:
                 metadata[key] = old_metadata[key]
+    if staged is not None:
+        _relocate_drawing(form, staged, target.parent)
     distribution = _commit_run(
-        target,
+        physical,
         form,
         values["run"],
         metadata,
@@ -1157,10 +1186,12 @@ def _save_locked(
         "run_directory": str(target.parent),
         "run_id": run["name"],
         "run_owner": metadata["run_owner"],
-        "config_sha256": drainage_input.checksum(target),
+        "config_sha256": drainage_input.checksum(physical),
         "saved_at": metadata["saved_at"],
         "started": False,
-        "waterverdeling": str(distribution) if distribution else None,
+        "waterverdeling": str(target.with_name(distribution.name))
+        if distribution
+        else None,
     }
     if run.get("area", {}).get("saved"):
         result["area"] = run["area"]
@@ -1662,6 +1693,8 @@ def dispatch(app, action: str, values: dict) -> dict:
             run = run | {"source": saved["waterverdeling"], "wvSaved": True}
             form = _run_values(execution | {"production": stored["production"]})
             form["run"].update(source=run["source"], wvSaved=True)
+            if "area" in saved:
+                form["run"]["area"] = saved["area"]
             if run.get("basis"):
                 form["run"].update(
                     basis=run["basis"],

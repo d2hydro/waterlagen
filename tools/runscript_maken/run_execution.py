@@ -6,6 +6,8 @@ import json
 import os
 import subprocess
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
@@ -259,20 +261,19 @@ def execute(
         _execute_analyses(app, values, basis, checksum, inputs)
         return
     if metadata.get("run_directory") and basis is None:
-        from waterlagen._run_lock import production_lock
+        from .drainage_design import _publish_drawing
 
         folder = _run_path(values).parent
         owner = metadata["run_owner"]
-        create = _claim_run_folder(values, folder, owner)
-        with production_lock(folder):
-            if create:
-                distribution = _distribution_checksum(values)
-                _check_input_digest(values, inputs)
-                _create_run_form(values, folder, owner, distribution)
-            else:
-                _verify_run_folder(values, folder, owner)
-                _check_input_digest(values, inputs)
-            revision = metadata.get("config_sha256") or _config_checksum(folder)
+        published_revision = None
+        if _claim_run_folder(values, folder, owner):
+            distribution = _distribution_checksum(values)
+            _check_input_digest(values, inputs)
+            published_revision = _create_run_form(values, folder, owner, distribution)
+        with _locked_run_form(values, folder, owner, published_revision):
+            _check_input_digest(values, inputs)
+            values = _publish_drawing(values, folder)
+            revision = _config_checksum(folder)
         if values["kind"] == "snapshot" and (folder / "run.json").is_file():
             values["production"]["run_mode"] = "resume"
         outputs = AnalysisOutputs()
@@ -334,7 +335,7 @@ def _config_checksum(folder: Path) -> str:
 
 
 def _claim_run_folder(values: dict, folder: Path, owner: str) -> bool:
-    """Weiger vreemde locaties voordat het productieslot bestanden aanmaakt."""
+    """Geef aan of de runnaam vrij is voor een eerste volledige publicatie."""
     from .drainage_results import check_local_path
 
     check_local_path(folder)
@@ -343,16 +344,29 @@ def _claim_run_folder(values: dict, folder: Path, owner: str) -> bool:
     if folder.exists():
         _verify_run_folder(values, folder, owner)
         return False
-    try:
-        folder.mkdir(parents=True)
-    except FileExistsError as error:
-        raise ValueError(
-            f"De runmap is intussen in gebruik genomen: {folder}"
-        ) from error
     return True
 
 
-def _verify_run_folder(values: dict, folder: Path, owner: str) -> dict:
+@contextmanager
+def _locked_run_form(
+    values: dict, folder: Path, owner: str, published_revision: str | None
+) -> Iterator[dict]:
+    from waterlagen._run_lock import production_lock
+
+    from .drainage_results import check_local_path
+
+    check_local_path(folder)
+    for marker in (".run.guard", ".run.lock"):
+        check_local_path(folder / marker)
+    with production_lock(folder):
+        yield _verify_run_folder(
+            values, folder, owner, published_revision=published_revision
+        )
+
+
+def _verify_run_folder(
+    values: dict, folder: Path, owner: str, *, published_revision: str | None = None
+) -> dict:
     from .drainage_design import _owned_run_form
     from .drainage_results import check_local_path
 
@@ -377,7 +391,7 @@ def _verify_run_folder(values: dict, folder: Path, owner: str) -> dict:
         raise ValueError(
             "De inhoud van het afwateringsmodel is gewijzigd. Maak een nieuwe run."
         )
-    if expected := metadata.get("config_sha256"):
+    if expected := metadata.get("config_sha256") or published_revision:
         if _config_checksum(folder) != expected:
             raise ValueError(
                 "De opgeslagen run is gewijzigd. Open de run of exporteer opnieuw."
@@ -397,45 +411,44 @@ def _verify_run_folder(values: dict, folder: Path, owner: str) -> dict:
 
 def _create_run_form(
     values: dict, folder: Path, owner: str, distribution: str | None
-) -> None:
+) -> str:
     from afwateringseenheden.runmaker_draft import RUN_DISTRIBUTION
 
-    from .drainage_design import _publish_drawing, analysis_distribution
-    from .drainage_input import publish_input
-    from .drainage_results import check_local_path
-    from .drainage_runfile import encode_form, write_form
-
-    check_local_path(folder)
-    if any(item.name not in {".run.guard", ".run.lock"} for item in folder.iterdir()):
-        raise ValueError(f"De runmap is intussen in gebruik genomen: {folder}")
-    prepared = _publish_drawing(values, folder)
-    values["production"] = prepared["production"]
-    values["run"] = prepared["run"]
-    form = values | {"run": dict(values["run"])}
-    metadata = {"run_owner": owner}
-    if not form["run"].get("basis"):
-        metadata.update(
-            basis_result=str(folder),
-            basis_production=form["production"],
-            basis_brand=form["run"].get("brand", {}),
-        )
-    if source := analysis_distribution(form["run"]):
-        destination = folder / RUN_DISTRIBUTION
-        with TemporaryDirectory(dir=folder) as temp:
-            staged = Path(temp) / destination.name
-            _copy_bound_distribution(source, staged, distribution)
-            publish_input(staged, destination, None)
-        metadata["waterverdeling"] = {
-            "bestand": destination.name,
-            "sha256": distribution,
-        }
-        form["run"]["source"] = destination.name
-    write_form(
-        folder / "run.toml", encode_form(form, metadata=metadata), overwrite=False
+    from .drainage_design import (
+        _publish_drawing,
+        _relocate_drawing,
+        analysis_distribution,
     )
+    from .drainage_runfile import encode_form, initialize_run, write_form
+
+    with initialize_run(folder) as staged:
+        prepared = _publish_drawing(values, staged)
+        form = prepared | {"run": dict(prepared["run"])}
+        _relocate_drawing(form, staged, folder)
+        metadata = {"run_owner": owner}
+        if not form["run"].get("basis"):
+            metadata.update(
+                basis_result=str(folder),
+                basis_production=form["production"],
+                basis_brand=form["run"].get("brand", {}),
+            )
+        if source := analysis_distribution(form["run"]):
+            _copy_bound_distribution(source, staged / RUN_DISTRIBUTION, distribution)
+            metadata["waterverdeling"] = {
+                "bestand": RUN_DISTRIBUTION,
+                "sha256": distribution,
+            }
+            form["run"]["source"] = RUN_DISTRIBUTION
+        write_form(
+            staged / "run.toml", encode_form(form, metadata=metadata), overwrite=False
+        )
+        revision = _config_checksum(staged)
+    values["production"] = form["production"]
+    values["run"] = form["run"]
     if source is not None:
-        values["run"]["source"] = str(destination)
+        values["run"]["source"] = str(folder / RUN_DISTRIBUTION)
         values.setdefault("metadata", {})["waterverdeling"] = metadata["waterverdeling"]
+    return revision
 
 
 def _copy_bound_distribution(
@@ -452,8 +465,6 @@ def _copy_bound_distribution(
 def _execute_analyses(
     app: "RunApplication", values: dict, basis: Path, revision: str, inputs: str | None
 ) -> None:
-    from waterlagen._run_lock import production_lock
-
     from .drainage_design import _check_bound_model, _run_path
     from .drainage_results import (
         calculate_results,
@@ -473,23 +484,26 @@ def _execute_analyses(
         or uuid5(NAMESPACE_URL, revision).hex
     )
     revision = values.get("metadata", {}).get("config_sha256") or revision
-    create = _claim_run_folder(values, folder, owner)
-    with production_lock(folder):
-        saved = {} if create else _verify_run_folder(values, folder, owner)
+    published_revision = None
+    if _claim_run_folder(values, folder, owner):
+        digest = _check_bound_model(run, basis)
+        values = values | {
+            "run": run | {"basis_sha256": digest, "basis_scope": folder.parent.name}
+        }
+        distribution = _distribution_checksum(values)
+        _check_input_digest(
+            values,
+            inputs.partition(_RASTER_DIGEST_SEPARATOR)[0] if inputs else None,
+            bound=_BoundAnalysis(digest, distribution, None),
+        )
+        published_revision = _create_run_form(values, folder, owner, distribution)
+    run = values["run"]
+    with _locked_run_form(values, folder, owner, published_revision) as saved:
         digest = run.get("basis_sha256")
         if digest is None:
             digest = saved.get("run", {}).get("basis_sha256") or model_checksum(basis)
         run["basis_sha256"] = digest
         run["basis_scope"] = folder.parent.name
-        if create:
-            _check_bound_model(run, basis)
-            distribution = _distribution_checksum(values)
-            _check_input_digest(
-                values,
-                inputs.partition(_RASTER_DIGEST_SEPARATOR)[0] if inputs else None,
-                bound=_BoundAnalysis(digest, distribution, None),
-            )
-            _create_run_form(values, folder, owner, distribution)
         with TemporaryDirectory(prefix="waterlagen-analyse-") as temp:
             try:
                 distribution = _distribution_checksum(values)

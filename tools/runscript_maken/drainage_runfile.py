@@ -1,11 +1,14 @@
 """Lees en schrijf de bewerkbare Runmaker-instellingen als TOML."""
 
+import errno
 import json
 import math
 import os
 import re
+import sys
 import tomllib
 from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -180,6 +183,70 @@ def write_form(path: Path, content: bytes, *, overwrite: bool) -> None:
                 raise ValueError(
                     "Deze runnaam bestaat al. Kies een andere naam."
                 ) from None
+
+
+@contextmanager
+def initialize_run(folder: Path) -> Iterator[Path]:
+    """Publiceer een volledig voorbereid concept onder een vrije runnaam."""
+    if folder.exists() or folder.is_symlink():
+        raise ValueError(
+            "Deze runnaam bestaat al in dit gebied. Kies een vrije runnaam."
+        )
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    if folder.parent.resolve() != folder.parent:
+        raise ValueError(f"Deze runmap verwijst naar een andere locatie: {folder}")
+    with TemporaryDirectory(prefix=".runmaker-", dir=folder.parent) as temp:
+        # Het concept ligt één niveau dieper dan de zoekpatronen voor bestaande runs.
+        staged = Path(temp) / folder.name
+        staged.mkdir()
+        yield staged
+        if folder.parent.resolve() != folder.parent:
+            raise ValueError(f"Deze runmap verwijst naar een andere locatie: {folder}")
+        try:
+            _rename_new_directory(staged, folder)
+        except FileExistsError as error:
+            raise ValueError(
+                "Deze runnaam bestaat al in dit gebied. Kies een vrije runnaam."
+            ) from error
+
+
+def _rename_new_directory(source: Path, destination: Path) -> None:
+    if os.name == "nt":
+        source.rename(destination)
+        return
+    if sys.platform == "linux":
+        import ctypes
+
+        # Een gewone POSIX-rename kan een intussen aangemaakte lege map vervangen.
+        rename = getattr(ctypes.CDLL(None, use_errno=True), "renameat2", None)
+        if rename is not None:
+            rename.argtypes = (
+                ctypes.c_int,
+                ctypes.c_char_p,
+                ctypes.c_int,
+                ctypes.c_char_p,
+                ctypes.c_uint,
+            )
+            rename.restype = ctypes.c_int
+            at_fdcwd, rename_noreplace = -100, 1
+            if (
+                rename(
+                    at_fdcwd,
+                    os.fsencode(source),
+                    at_fdcwd,
+                    os.fsencode(destination),
+                    rename_noreplace,
+                )
+                == 0
+            ):
+                return
+            code = ctypes.get_errno()
+            raise OSError(code, os.strerror(code), destination)
+    raise OSError(
+        errno.ENOTSUP,
+        "Dit systeem kan geen nieuwe runmap exclusief publiceren.",
+        destination,
+    )
 
 
 def iter_runs(root: Path, pattern: str = "*/run.toml") -> Iterator[tuple[Path, dict]]:

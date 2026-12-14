@@ -37,6 +37,8 @@ Open `afwateringseenheden.gpkg` in QGIS. Deel dit bestand om de afwateringseenhe
 
 Bevestig het gebied met **Gereed** en kies bovenaan **Opslaan**. De instellingen en alle scenario’s staan in `processed_data/afwateringseenheden/<gebied>/<run-id>/run.toml`, samen met een eventuele tekening en eigen `waterverdeling.gpkg`. Een gekozen resultatenmap vervangt `processed_data`. Kies **Runmap openen** voor de bestanden. Bij een basisberekening komen hier ook `run.json`, `productie.log` en de basisbestanden.
 
+De eerste runmap verschijnt zodra de instellingen en invoer zijn opgeslagen. Herstel een fout vóór dat moment en probeer het opnieuw met dezelfde runnaam. Is het concept al zichtbaar, open het via **Bestaande run** om verder te gaan.
+
 Kies **Bestaande run** om verder te werken aan een opgeslagen configuratie. Via **Runbestand openen…** kies je zelf een `run.toml`. Met **Opslaan als…** maak je een onafhankelijke kopie van de instellingen en invoer. Een ander gebied of afwateringsmodel krijgt een nieuwe runmap. De eerdere resultaten blijven beschikbaar.
 
 Bij een herhaling worden ongewijzigde resultaten hergebruikt. Een gewijzigde zomerbelasting raakt alleen de zomerafvoer. Een wijziging van 50% naar 60% verandert bij gelijke doorgangen alleen de afvoer. Een wijziging naar 0% kan ook de afwateringsgebieden wijzigen. Uitvinken of verwijderen werkt bij de volgende uitvoering de kaartselectie bij. De bestanden blijven in de runmap.
