@@ -4,11 +4,14 @@ import json
 import os
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
+from osgeo import gdal
 from qgis.core import (
     Qgis,
     QgsApplication,
     QgsBookmark,
+    QgsDataProvider,
     QgsEditorWidgetSetup,
     QgsExpression,
     QgsFeatureRequest,
@@ -441,6 +444,19 @@ def _configure_group_rules(layer, scenarios):
     )
 
 
+def _input_raster(path, title):
+    # QGIS bepaalt het kaartcontrast met GDAL-statistieken. Gebruik daarvoor
+    # de effectieve rastermetadata zonder de PAM-invoer van het scenario te wijzigen.
+    with TemporaryDirectory() as work:
+        style = str(Path(work) / "weergave.vrt")
+        with gdal.ExceptionMgr():
+            gdal.Translate(style, path, format="VRT")
+        with gdal.config_option("GDAL_PAM_ENABLED", "NO"):
+            layer = QgsRasterLayer(style, title, "gdal")
+        layer.setDataSource(path, title, "gdal", QgsDataProvider.ProviderOptions())
+    return layer
+
+
 def _add_input(project, distribution, scenarios, class_source, known_functions):
     if distribution is None:
         return
@@ -547,7 +563,7 @@ def _add_input(project, distribution, scenarios, class_source, known_functions):
             title = "Afvoerraster (mm/dag)"
             if len(raster_inputs) > 1:
                 title += " · " + ", ".join(code for code, _ in entries)
-            raster = QgsRasterLayer(path, title)
+            raster = _input_raster(path, title)
             if raster.isValid():
                 sources.append(raster)
     if class_source is not None:

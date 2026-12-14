@@ -1,6 +1,7 @@
 """Maak een overzicht en een verplaatsbare ZIP van bestaande afvoerkaarten."""
 
 import argparse
+import json
 import os
 import re
 import shutil
@@ -13,6 +14,7 @@ from xml.etree import ElementTree
 from xml.sax.saxutils import escape
 from zipfile import ZIP_DEFLATED, ZipFile
 
+from .discharge_project_data import saved_raster
 from .distribution_archive import raster_file_pairs, verify_raster_georeference
 from .qgis_project import create_discharge_overview
 
@@ -28,6 +30,15 @@ def _copy_layers(source: Path, target: Path, tables: dict[str, set[str]]) -> Non
             source, target, include_overviews=True
         ).values():
             shutil.copyfile(source_file, target_file)
+        manifest = source.with_name("scenario.json")
+        if manifest.is_file():
+            metadata = json.loads(manifest.read_text(encoding="utf-8-sig"))
+            record = (metadata.get("bestanden") or {}).get("raster") or {}
+            if (
+                record
+                and source.parent / record.get("naam", "afvoerraster.tif") == source
+            ):
+                saved_raster(target.parent, metadata)
         verify_raster_georeference(source, target)
         return
     with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)) as original:

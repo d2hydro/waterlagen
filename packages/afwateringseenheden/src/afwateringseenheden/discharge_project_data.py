@@ -5,9 +5,10 @@ import sqlite3
 from collections import defaultdict
 from collections.abc import Sequence
 from contextlib import closing
-from hashlib import file_digest, sha256
+from hashlib import sha256
 from math import fsum
 from pathlib import Path
+from xml.etree import ElementTree
 
 from afwateringseenheden.distribution_archive import (
     checksum,
@@ -75,19 +76,7 @@ def overview_data(
         snapshot, _ = _saved_file(
             area.parent, metadata, "waterverdeling", "waterverdeling.gpkg"
         )
-        raster, raster_sha = _saved_file(
-            area.parent, metadata, "raster", "afvoerraster.tif"
-        )
-        raster_identity = raster_sha
-        if raster is not None and raster_sha:
-            # De TIFF kan gelijk zijn terwijl het wereldbestand of masker afwijkt.
-            sidecars = {
-                suffix: checksum(source)
-                for suffix, (source, _) in raster_file_pairs(raster, raster).items()
-                if suffix
-            }
-            if sidecars:
-                raster_identity = manifest_hash({"": raster_sha, **sidecars})
+        raster, raster_sha, raster_identity = saved_raster(area.parent, metadata)
         if snapshot is not None and selection.get("code"):
             _verify_scenario(snapshot, code, selection.get("scenarioid"))
         saved_base = metadata.get("basisrun")
@@ -349,14 +338,76 @@ def _saved_file(
             raise ValueError(f"Ontbrekende scenariobron: {path}.")
         return None, None
     expected = record.get("sha256")
-    if expected:
-        with path.open("rb") as file:
-            actual = file_digest(file, "sha256").hexdigest()
-        if actual != expected:
-            raise ValueError(
-                f"De bewaarde scenariobron wijkt af van het manifest: {path}."
-            )
+    if expected and checksum(path) != expected:
+        raise ValueError(f"De bewaarde scenariobron wijkt af van het manifest: {path}.")
     return path, expected
+
+
+def _pam_identity(path: Path) -> str | None:
+    """Negeer alleen de weergavestatistieken in de identiteit van een rasterlaag."""
+    try:
+        root = ElementTree.parse(path).getroot()
+    except ElementTree.ParseError:
+        return checksum(path)
+    for band in root.findall("PAMRasterBand"):
+        for group in band.findall("Metadata"):
+            for item in group.findall("MDI"):
+                if item.get("key", "").startswith("STATISTICS_"):
+                    group.remove(item)
+            if not len(group):
+                band.remove(group)
+        if not len(band):
+            root.remove(band)
+    if root.tag == "PAMDataset" and not len(root) and not root.attrib:
+        return None
+    content = ElementTree.canonicalize(ElementTree.tostring(root), strip_text=True)
+    return sha256(content.encode("utf-8")).hexdigest()
+
+
+def saved_raster(
+    directory: Path, metadata: dict
+) -> tuple[Path | None, str | None, str | None]:
+    """Controleer het opgeslagen afvoerraster en bepaal de identiteit voor de kaart."""
+    raster, digest = _saved_file(directory, metadata, "raster", "afvoerraster.tif")
+    if raster is None:
+        return None, None, None
+    files = metadata.get("bestanden") or {}
+    registered = {
+        role.removeprefix("raster"): record
+        for role, record in files.items()
+        if role.startswith("raster.")
+    }
+    actual = raster_file_pairs(raster, raster)
+    for suffix, record in registered.items():
+        pair = actual.get(suffix)
+        if not pair or pair[0] != directory / record["naam"]:
+            raise ValueError(
+                f"Ontbrekend rasterzijbestand uit het manifest: {record['naam']}."
+            )
+        _saved_file(directory, metadata, f"raster{suffix}", record["naam"])
+
+    sidecars = {}
+    for suffix, (path, _) in actual.items():
+        if not suffix:
+            continue
+        if suffix == ".aux.xml":
+            fingerprint = _pam_identity(path)
+            if fingerprint is None:
+                continue
+        else:
+            fingerprint = (registered.get(suffix) or {}).get("sha256")
+        if suffix not in registered and (
+            registered or metadata.get("rasterzijbestanden_vastgelegd")
+        ):
+            raise ValueError(
+                f"Onverwacht rasterzijbestand naast het bewaarde scenario: {path.name}."
+            )
+        if digest:
+            sidecars[suffix] = fingerprint or checksum(path)
+    identity = (
+        manifest_hash({"": digest, **sidecars}) if digest and sidecars else digest
+    )
+    return raster, digest, identity
 
 
 def _verify_scenario(snapshot: Path, code: str, scenario_id: str | None) -> None:

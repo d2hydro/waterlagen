@@ -1641,6 +1641,8 @@ def write_discharge_scenario(
                 "bestanden": files,
                 **management_settings,
             }
+            if options.raster is not None:
+                settings["rasterzijbestanden_vastgelegd"] = True
             (staging / SCENARIO_FILE).write_text(
                 json.dumps(settings, indent=2, ensure_ascii=False) + "\n",
                 encoding="utf-8",

@@ -1,5 +1,6 @@
 """Toets de rasterligging in een uitgepakt QGIS-kaartpakket."""
 
+import json
 import os
 from shutil import copyfile
 from zipfile import ZipFile
@@ -7,6 +8,7 @@ from zipfile import ZipFile
 import pytest
 from afwateringseenheden import qgis_project
 from afwateringseenheden.discharge_delivery import package_project
+from afwateringseenheden.discharge_project_data import overview_data
 from afwateringseenheden.management_input import create_management_input
 from osgeo import gdal, osr
 from test_qgis_overview_regressions import _digest, _edition, _layer_sources
@@ -97,6 +99,135 @@ def test_qgis_overzicht_houdt_identieke_tiff_met_andere_ligging_apart(tmp_path, 
         "Afvoerraster (mm/dag) · lente, herhaling": f"./lente/{raster_name}",
         "Afvoerraster (mm/dag) · zomer": f"./zomer/{raster_name}",
     }
+
+
+@pytest.mark.parametrize(
+    ("damage", "filename"),
+    [
+        ("worldfile ontbreekt", "belasting.tfw"),
+        ("worldfile gewijzigd", "belasting.tfw"),
+        ("masker ontbreekt", "belasting.tiff.msk"),
+        ("extra georeferentie", "belasting.tiff.aux.xml"),
+    ],
+)
+def test_overzicht_en_zip_weigeren_afwijkende_rasterinvoer(
+    tmp_path, pyqgis, damage, filename
+):
+    folder = tmp_path / "editie"
+    area = _edition(folder, "lente", {})
+    raster = folder / "belasting.tiff"
+    world = raster.with_suffix(".tfw")
+    mask = folder / "belasting.tiff.msk"
+    pam = folder / "belasting.tiff.aux.xml"
+    _write_tiff(raster, embedded_transform=False)
+    with gdal.config_option("GDAL_TIFF_INTERNAL_MASK", "NO"), gdal.ExceptionMgr():
+        with gdal.Open(str(raster), gdal.GA_Update) as dataset:
+            band = dataset.GetRasterBand(1)
+            band.CreateMaskBand(gdal.GMF_PER_DATASET)
+            band.GetMaskBand().Fill(255)
+    world.write_text(_WORLD_FILE, encoding="ascii")
+    manifest = area.with_name("scenario.json")
+    metadata = json.loads(manifest.read_bytes())
+    metadata["bestanden"] = {
+        role: {"naam": path.name, "sha256": _digest(path)}
+        for role, path in (
+            ("raster", raster),
+            ("raster.tfw", world),
+            ("raster.msk", mask),
+        )
+    }
+    manifest.write_text(json.dumps(metadata), encoding="utf-8")
+    distribution = create_management_input(tmp_path / "invoer.gpkg")
+    project = qgis_project.create_discharge_overview(
+        [area], tmp_path / "Kaart.qgz", distribution=distribution
+    )
+    if damage.endswith("ontbreekt"):
+        (folder / filename).unlink()
+    elif damage == "worldfile gewijzigd":
+        world.write_text(_WORLD_FILE.replace("150005", "160005"), encoding="ascii")
+    else:
+        pam.write_text(
+            "<PAMDataset><GeoTransform>0,1,0,0,0,1</GeoTransform></PAMDataset>"
+        )
+    candidate = tmp_path / "Nieuw.qgz"
+    with pytest.raises(ValueError, match=filename):
+        qgis_project.create_discharge_overview(
+            [area], candidate, distribution=distribution
+        )
+    assert not candidate.exists()
+    with pytest.raises(ValueError, match=filename):
+        package_project(project, tmp_path / "Klant.zip")
+    assert not (tmp_path / "Klant.zip").exists()
+
+
+def test_qgis_behoudt_geregistreerde_pam_en_groepeert_alleen_gelijke_belasting(
+    tmp_path, pyqgis
+):
+    raster_name = "belasting.tif"
+    source = tmp_path / raster_name
+    _write_tiff(source, embedded_transform=True)
+    stats = '<Metadata><MDI key="STATISTICS_MINIMUM">12</MDI></Metadata>'
+    editions = []
+    pam_paths = {}
+    for name, metadata in (
+        ("zonder", None),
+        ("alleen_stats", stats),
+        ("met_nodata", "<NoDataValue>12</NoDataValue>"),
+        ("nodata_en_stats", "<NoDataValue>12</NoDataValue>" + stats),
+    ):
+        folder = tmp_path / name
+        records = {"raster": {"naam": raster_name, "sha256": _digest(source)}}
+        area = _edition(folder, name, records)
+        editions.append(area)
+        copyfile(source, folder / raster_name)
+        if metadata:
+            content = f'<PAMDataset><PAMRasterBand band="1">{metadata}</PAMRasterBand></PAMDataset>'
+            pam = folder / (raster_name + ".aux.xml")
+            pam_paths[pam] = content.encode()
+            pam.write_bytes(pam_paths[pam])
+            records["raster.aux.xml"] = {"naam": pam.name, "sha256": _digest(pam)}
+            manifest = folder / "scenario.json"
+            info = json.loads(manifest.read_bytes())
+            info["bestanden"] = records
+            manifest.write_text(json.dumps(info), encoding="utf-8")
+    project = qgis_project.create_discharge_overview(
+        editions,
+        tmp_path / "Kaart.qgz",
+        distribution=create_management_input(tmp_path / "invoer.gpkg"),
+    )
+    layers = {
+        name for name in _layer_sources(project) if name.startswith("Afvoerraster")
+    }
+    assert layers == {
+        "Afvoerraster (mm/dag) · zonder, alleen_stats",
+        "Afvoerraster (mm/dag) · met_nodata, nodata_en_stats",
+    }
+    assert {path: path.read_bytes() for path in pam_paths} == pam_paths
+    archive = package_project(project, tmp_path / "Klant.zip")
+    detached = tmp_path / "ontvanger"
+    with ZipFile(archive) as zipfile:
+        zipfile.extractall(detached)
+    for name, uri in _layer_sources(detached / project.name).items():
+        if name.startswith("Afvoerraster"):
+            with gdal.ExceptionMgr(), gdal.Open(str(detached / uri)) as dataset:
+                expected_nodata = 12 if "met_nodata" in name else None
+                assert dataset.GetRasterBand(1).GetNoDataValue() == expected_nodata
+    # Oude edities kunnen de statistiekcache naast het raster missen in hun manifest.
+    cache = tmp_path / "zonder" / (raster_name + ".aux.xml")
+    cache.write_bytes(next(iter(pam_paths.values())))
+    identities = [
+        item["raster_identity"] for item in overview_data(editions)["scenarios"]
+    ]
+    assert identities[0] == identities[1]
+    manifest = editions[0].with_name("scenario.json")
+    info = json.loads(manifest.read_bytes())
+    info["rasterzijbestanden_vastgelegd"] = True
+    manifest.write_text(json.dumps(info), encoding="utf-8")
+    cache.write_text(
+        "<PAMDataset><GeoTransform>0,1,0,0,0,1</GeoTransform></PAMDataset>"
+    )
+    with pytest.raises(ValueError, match="Onverwacht rasterzijbestand"):
+        overview_data(editions)
 
 
 def _write_tiff(raster, *, embedded_transform):
