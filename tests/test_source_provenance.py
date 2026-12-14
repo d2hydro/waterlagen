@@ -4,7 +4,7 @@ import shutil
 
 import pytest
 
-from waterlagen._production import production_run
+from waterlagen._production import _file_identity, production_run
 from waterlagen._sources import prepare_cached
 from waterlagen.datastore import DataStore
 from waterlagen.source_provenance import (
@@ -173,3 +173,26 @@ def test_cache_checks_input_and_both_output_hashes(tmp_path):
     prepare()
     assert companion.read_bytes() == b"OTHER"
     assert len(calls) == 3
+
+
+def test_legacy_cache_rejects_changed_input_with_same_stat(tmp_path):
+    source = tmp_path / "source.bin"
+    target = tmp_path / "prepared.bin"
+    manifest = target.with_name(target.name + ".inputs.json")
+    source.write_bytes(b"first")
+    target.write_bytes(b"first")
+    manifest.write_text(
+        json.dumps({"source": _file_identity(source)}), encoding="utf-8"
+    )
+    old_stat = source.stat()
+    source.write_bytes(b"other")
+    os.utime(source, ns=(old_stat.st_atime_ns, old_stat.st_mtime_ns))
+
+    def rebuild():
+        target.write_bytes(source.read_bytes())
+
+    prepare_cached(target, {"source": source}, rebuild)
+
+    assert target.read_bytes() == source.read_bytes(), (
+        "cache reused after same-stat input content change"
+    )
