@@ -1202,6 +1202,16 @@ async function runWaterverdeling(){
   assert.match($('#dlgbody').textContent,/runinstellingen/);
   assert.doesNotMatch($('#dlgbody').textContent,/waterverdeling/i);
   dialogButton('Annuleren').click();assert.equal(run('S.run.scenarios[0].calc'),true);
+  run('S.run.scenarios[0].calc=false;S.run.source="D:/ingelezen.gpkg";S.run.wvSaved=false');
+  assert.equal(run('hasAnalysis(S.run)'),false);
+  let beforeWorkingCopy=requests.length;
+  await pickRun('new');
+  assert.match($('#dlgbody').textContent,/waterverdeling/i);
+  assert.doesNotMatch($('#dlgbody').textContent,/runscript/i);
+  dialogButton('Bewaren en doorgaan').click();await settle();
+  assert.deepEqual(requests.slice(beforeWorkingCopy).map(req=>req.action),['drainage-design-save-input']);
+  assert.equal(requests[beforeWorkingCopy].values.save_as,true);
+  assert.equal(run('hasUnsavedRunChanges()'),false);
   console.log('WV-1/2/3, OV-1/2 en KP-1/2/3/4/5/6 met 4.002 segmenten.');
  }finally{win.close();}
 }

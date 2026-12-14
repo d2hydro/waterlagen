@@ -581,6 +581,19 @@ async function run() {
         assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth),view);
       }
     }
+    await page.setViewportSize({width:1280,height:640});
+    await page.evaluate(()=>{go("home");S.run.wvSaved=false;});
+    await page.locator("#openrun").selectOption("new");
+    const dialog=page.getByRole("dialog");
+    const box=await dialog.boundingBox();
+    for(const action of await dialog.getByRole("button").all()){
+      const bounds=await action.boundingBox();
+      assert.ok(bounds.x>=box.x && bounds.x+bounds.width<=box.x+box.width,
+        "Alle acties blijven volledig binnen de dialoog");
+    }
+    await dialog.getByRole("button",{name:"Annuleren",exact:true}).click();
+    assert.equal(await dialog.count(),0);
+    assert.equal(await page.evaluate(()=>S.run.wvSaved),false);
     const sourceChange=await page.evaluate(()=>{
       const run=freshRun("new");
       run.basis="D:/testbasis";

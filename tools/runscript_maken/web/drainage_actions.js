@@ -563,12 +563,15 @@ function runSetup(){
 function rememberRunSetup(){
   S.savedSetup=runSetup();
 }
+function hasUnsavedScript(){
+  return !!S.run && (!S.run.basis || hasAnalysis(S.run)) && S.savedSetup!==runSetup();
+}
 function hasUnsavedRunChanges(){
-  return !!S.run&&(!S.run.wvSaved||S.savedSetup!==runSetup());
+  return !!S.run && (!S.run.wvSaved || hasUnsavedScript());
 }
 function changeRun(open){
   if(S.saving||$("openrun").disabled)return;
-  const setupChanged=S.run&&S.savedSetup!==runSetup();
+  const setupChanged=hasUnsavedScript();
   const waterChanged=S.run&&!S.run.wvSaved;
   const proceed=attempt(async save=>{
     $("openrun").disabled=true;
