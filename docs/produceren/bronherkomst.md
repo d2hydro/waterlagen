@@ -67,3 +67,38 @@ originele bytes van een conversie, gebruik dan een nieuwe productie met bronbewi
 Voor zelf aangeleverde AHN-rasters kun je een eigen mozaïek kiezen met
 `--ahn-vrt`. Bij automatisch geselecteerde AHN-tegels uit de downloadcache
 wordt ook het ontvangstbewijs van de TIFF of ZIP gecontroleerd.
+
+## Officiële softwarereleases bewijzen
+
+Bereid vóór de productie een vertrouwde referentiemap voor. Gebruik
+`SOFTWARE_REFERENCE_DIR` in `.datastore`; de standaardmap is
+`source_data/_software_releases/`. Haal voor elke geïnstalleerde versie de
+officiële wheel op. Bij gebruik van een productiezip zijn ook het officiële
+GitHub-manifest en de productiezip nodig.
+
+```python
+from importlib.metadata import version
+
+from waterlagen.datastore import DataStore
+from waterlagen.official_releases import cache_official_bundle, cache_official_wheel
+
+store = DataStore()
+cache_official_wheel(store, "waterlagen", version("waterlagen"))
+cache_official_wheel(store, "wswo-lagen", version("wswo-lagen"))
+# Bij een productiezip: gebruik de release_tag uit productiepakket.json.
+cache_official_bundle(store, "wswo-lagen-v2026.12.2")
+```
+
+Bewaar de referentiemap intern. De productie vergelijkt lokaal de werkelijk
+geladen bestanden met de officiële wheels en registreert de software,
+productieparameters en gebruikte tussenproducten onder `software_provenance`
+in `run.json`. Een hergebruikt tussenproduct behoudt het bewijs van de
+oorspronkelijke maker. Bij een productiezip worden ook de bestanden, revisie,
+Git-commit en SHA-256 van `pixi.lock` gecontroleerd.
+
+Regionale producties en ontwikkelruns blijven mogelijk. Publicatie vereist
+passende officiële referenties en doorlopend bewijs. Maak bij ontbrekend bewijs
+een nieuwe run met de officiële software. Bereken onbewezen tussenproducten
+opnieuw, bijvoorbeeld met `--refresh-sources` als de originele bronbestanden
+opnieuw opgehaald moeten worden. Gebruik alleen referenties uit een vertrouwde
+kopie van PyPI en de GitHub-release. SHA-256 controleert de inhoud van bestanden.

@@ -1,6 +1,5 @@
 """Vastgelegde bronbestanden voor productie en offline verificatie."""
 
-import hashlib
 import json
 import shutil
 from collections.abc import Collection, Iterator, Mapping
@@ -13,9 +12,14 @@ from urllib.parse import urlsplit, urlunsplit
 
 from pydantic import BaseModel, ConfigDict, StringConstraints
 
-from waterlagen._filesystem import replace_file
+from waterlagen._filesystem import (
+    replace_file,
+    sha256_file as sha256_file,
+    write_json as write_json,
+)
 from waterlagen._run_lock import cache_lock
 from waterlagen.datastore import DataStore
+from waterlagen.software_provenance import SoftwareStep
 
 Sha256 = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 
@@ -52,6 +56,7 @@ class SourceFile(BaseModel):
     origin: SourceOrigin = SourceOrigin()
     parents: dict[str, "SourceFile"] = {}
     details: dict[str, str | int] = {}
+    software: SoftwareStep | None = None
     problem: (
         Literal["legacy", "unknown_conversion", "archive_denied", "archive_failed"]
         | None
@@ -77,25 +82,6 @@ class SourceFile(BaseModel):
                 },
             }
         )
-
-
-def sha256_file(path: Path) -> str:
-    """Bereken de SHA-256 van het hele bestand."""
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
-
-
-def write_json(path: Path, payload: object) -> None:
-    """Schrijf een manifest atomair naast het doelbestand."""
-    with NamedTemporaryFile(dir=path.parent, delete=False) as stream:
-        temporary = Path(stream.name)
-    try:
-        temporary.write_text(
-            json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
-        )
-        replace_file(temporary, path)
-    finally:
-        temporary.unlink(missing_ok=True)
 
 
 def archive_directory(store: DataStore) -> Path:

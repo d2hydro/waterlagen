@@ -30,7 +30,7 @@ from waterlagen._geopackage import write_geopackage_layer_atomically
 from waterlagen._geopandas import read_file
 from waterlagen._production import ProductionRun
 from waterlagen._run_lock import cache_lock
-from waterlagen._sources import SourcePreparation, prepare_cached
+from waterlagen._sources import SourcePreparation, cached_software, prepare_cached
 from waterlagen.ahn import AHNService, dekking, get_tiles_features
 from waterlagen.ahn.bronindex import index_path, pin_index
 from waterlagen.ahn.dekking import AHNVersion as AHNVersion
@@ -62,6 +62,7 @@ from waterlagen.logger import get_logger
 from waterlagen.raster.hoogtestijl import write_elevation_qml
 from waterlagen.raster.vrt import create_cog_file, create_vrt_file
 from waterlagen.settings import settings
+from waterlagen.software_provenance import SoftwareEnvironment, SoftwareStep
 from waterlagen.source_provenance import sha256_file
 
 logger = get_logger(__name__)
@@ -325,6 +326,8 @@ def _normalize_sources(
     store: DataStore,
     sources: dict[Path, AHNVersion],
     originals: dict[str, dict[str, object]] | None = None,
+    *,
+    software: SoftwareEnvironment | None = None,
 ) -> dict[Path, AHNVersion]:
     """Give all tiles one height encoding, writing local copies where needed.
 
@@ -392,6 +395,17 @@ def _normalize_sources(
             migration_paths={
                 name: identities[str(file)] for name, file in inputs.items()
             },
+            software=SoftwareStep(
+                name="AHN-tegel normaliseren",
+                software=software,
+                parameters={
+                    "generation": version,
+                    "encoding": str(target),
+                    "crs": settings.crs,
+                },
+            )
+            if software
+            else None,
         )
         normalized[copy.resolve()] = version
     check_snapshot_sources(originals)
@@ -738,17 +752,27 @@ def prepare_ahn(
         check_snapshot_sources(originals)
         run.record_source("ahn", selection.model_dump(mode="json"))
     check_snapshot_sources(originals)
-    raster_sources = sources if pdok else _normalize_sources(store, sources, originals)
+    raster_sources = (
+        sources
+        if pdok
+        else _normalize_sources(
+            store, sources, originals, software=preparation.download_software()
+        )
+    )
     if run is not None and selected_files:
         # Verbind de genormaliseerde rasters en bijlagen aan hun eigen AHN-kaartblad.
         normalized = {}
         parents = {}
+        previous_steps = {}
         for normalized_path, (original, (generation, original_sheet)) in zip(
             raster_sources, selected.items(), strict=True
         ):
             if normalized_path == original:
                 continue
             prefix = f"ahn{generation}_{original_sheet.name}_"
+            previous_steps[prefix + "normalisatie"] = cached_software(
+                normalized_path, migration_paths=True
+            )
             original_files = {
                 name: source
                 for name, source in selected_files.items()
@@ -761,6 +785,7 @@ def prepare_ahn(
                 normalized[name] = file
                 parents[name] = original_files
         if normalized:
+            run.record_software_dependencies(previous_steps)
             run.record_source_files(
                 store,
                 "ahn_normalization",

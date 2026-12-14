@@ -1190,6 +1190,10 @@ def test_landuse_run_validation_checks_real_companions(
     metadata = json.loads((result.parent / "run.json").read_text())
     assert metadata["workers"] == 2
     assert metadata["landuse_dependency"]["path"] == str(run.resolve())
+    assert (
+        metadata["software_provenance"]["dependencies"]["functioneel_landgebruik"]
+        is None
+    )
     assert metadata["source_provenance"]["ahn"] == {
         "kind": "local",
         "origin": "unknown",

@@ -9,6 +9,7 @@ from waterlagen._production import production_run, validate_run_target
 from waterlagen._run_logging import console_progress
 from waterlagen._sources import (
     SourcePreparation,
+    cached_software,
     prepare_cached,
     source_options,
     verify_cached_derivation,
@@ -20,6 +21,7 @@ from waterlagen.bag import download_bag_light
 from waterlagen.cbs import buurtgegevens_2025_path, download_buurtgegevens_2025
 from waterlagen.datastore import DataStore
 from waterlagen.settings import settings
+from waterlagen.software_provenance import SoftwareStep
 from wswo_lagen import _source_origins as origins
 from wswo_lagen.vbo_buurt import bouw_vbo_buurt
 from wswo_lagen.vbo_buurt.build import BAG_VBO_LAYER, CBS_BUURT_OUTPUT_LAYER
@@ -102,6 +104,7 @@ def produce(
             overwrite=overwrite,
             producer="wswo-lagen",
             track_source_files=True,
+            software_store=store,
             parameters={
                 "area": selected_area.identity,
                 "cbs_year": 2025,
@@ -164,6 +167,7 @@ def produce(
         )
         progress.update()
         progress.set_description_str("Buurtgegevens voorbereiden")
+        environment = run.software
         prepare_cached(
             store.bag_vbo_path,
             inputs,
@@ -177,7 +181,15 @@ def produce(
             ),
             companions=(store.cbs_buurt_path,),
             refresh=preparation.refresh,
+            software=SoftwareStep(
+                name="BAG-woonverblijfsobjecten aan CBS-buurten koppelen",
+                software=environment,
+                parameters={"crs": settings.crs, "cbs_year": 2025},
+            )
+            if environment
+            else None,
         )
+        run.record_software_dependency("vbo_buurt", cached_software(store.bag_vbo_path))
         bag_vbo, cbs_buurt = store.bag_vbo_path, store.cbs_buurt_path
         derived_paths = {"bag_vbo": bag_vbo, "cbs_buurt": cbs_buurt}
         proven = upstream and verify_cached_derivation(
@@ -220,5 +232,10 @@ def produce(
             target = bouw_autos(**kwargs, cbs_buurtgegevens_path=cbs).target_path
         else:
             target = bouw_inwoners(**kwargs).target_path
+        if run.software is not None:
+            output_files = [target]
+            if write_geoparquet:
+                output_files.append(run.path / f"{dataset}.parquet")
+            run.record_output_hashes(output_files)
         progress.update()
         return target

@@ -26,6 +26,7 @@ from wswo_lagen.functioneel_landgebruik.paths import source_path
 from waterlagen.logger import get_logger
 from waterlagen.raster.tiles import read_tiles, tile_filename, tile_from_row
 from waterlagen.settings import settings
+from waterlagen.software_provenance import SoftwareStep
 from waterlagen.source_provenance import SourceFile, derived_origin, sha256_file
 
 logger = get_logger(__name__)
@@ -56,10 +57,12 @@ def register_landuse_dependency(
             f"Landgebruikrun is gewijzigd tijdens de DEM-productie: {dependency.path}"
         )
     expected = metadata.get("output_hashes")
+    used = {}
     if expected is not None:
         for path in paths.values():
             relative = path.resolve().relative_to(dependency.path.resolve()).as_posix()
-            if expected.get(relative) != sha256_file(path):
+            used[relative] = sha256_file(path)
+            if expected.get(relative) != used[relative]:
                 raise ValueError(
                     f"Landgebruiktussenproduct wijkt af van de afgeronde run: {path}"
                 )
@@ -72,6 +75,17 @@ def register_landuse_dependency(
         "source_files": sources,
     }
     run.record_source("landuse_upstream", dependency_evidence)
+    software = metadata.get("software_provenance")
+    dependency_step = (
+        SoftwareStep.model_validate(software) if software is not None else None
+    )
+    if dependency_step is not None and dependency_step.outputs != expected:
+        raise ValueError(
+            f"Softwarebewijs hoort niet bij de vastgelegde landgebruikuitvoer: {dependency.path}"
+        )
+    run.record_software_dependency(
+        "functioneel_landgebruik", dependency_step, used=used
+    )
     inherited = {
         f"{group}/{name}": SourceFile.model_validate(file)
         for group, files in (sources or {}).items()

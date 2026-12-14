@@ -11,6 +11,7 @@ from tempfile import NamedTemporaryFile
 from urllib.parse import unquote, urlsplit
 
 from waterlagen.datastore import DataStore
+from waterlagen.software_provenance import SoftwareEnvironment, SoftwareStep
 from waterlagen.source_provenance import (
     SourceFile,
     SourceOrigin,
@@ -23,6 +24,7 @@ from waterlagen.source_provenance import (
 class _Download:
     store: DataStore
     origin: SourceOrigin
+    software: SoftwareEnvironment | None = None
     inputs: dict[str, SourceFile] = field(default_factory=dict)
 
 
@@ -30,9 +32,15 @@ _active: ContextVar[_Download | None] = ContextVar("download_evidence", default=
 
 
 @contextmanager
-def collect_download(store: DataStore | None, origin: SourceOrigin) -> Iterator[None]:
+def collect_download(
+    store: DataStore | None,
+    origin: SourceOrigin,
+    software: SoftwareEnvironment | None = None,
+) -> Iterator[None]:
     """Verzamel bewijs voor één download met de bijbehorende interne datastore."""
-    token = _active.set(_Download(store, origin) if store is not None else None)
+    token = _active.set(
+        _Download(store, origin, software) if store is not None else None
+    )
     try:
         yield
     finally:
@@ -137,9 +145,22 @@ def finish_download(
             details={"conversion": conversion} if conversion else None,
             unknown_conversion=bool(conversion and not active.inputs),
         )
-        if evidence.reference is not None:
+        if reference := evidence.reference:
             # Een CRS-controle kan de ontvangen bytes op het tijdelijke pad intact laten.
-            evidence = evidence.with_verified_location(evidence.reference)
+            evidence = evidence.with_verified_location(reference)
+            if active.software is not None:
+                step = SoftwareStep(
+                    name=f"Ontvangst {origin.source or target.name}",
+                    software=active.software,
+                    parameters={"conversion": conversion},
+                    inputs={
+                        name: parent.reference.sha256
+                        for name, parent in active.inputs.items()
+                        if parent.reference is not None
+                    },
+                    outputs={"file": reference.sha256},
+                )
+                evidence = evidence.model_copy(update={"software": step})
         write_json(
             target.with_name(target.name + ".source.json"),
             evidence.model_dump(mode="json"),

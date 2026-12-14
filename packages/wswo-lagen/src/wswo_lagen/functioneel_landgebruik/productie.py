@@ -14,7 +14,7 @@ from osgeo import gdal
 from waterlagen._filesystem import replace_file
 from waterlagen._geopackage import write_geopackage_layer_atomically
 from waterlagen._production import ProductionRun, production_run, validate_run_target
-from waterlagen._sources import SourcePreparation, source_options
+from waterlagen._sources import SourcePreparation, cached_software, source_options
 from waterlagen.areas import (
     Area,
     ProductionArea,
@@ -49,6 +49,7 @@ from waterlagen.logger import get_logger
 from waterlagen.raster.tiles import build_tiles, read_tiles
 from waterlagen.raster.vrt import create_cog_file, create_vrt_file
 from waterlagen.settings import settings
+from waterlagen.software_provenance import SoftwareStep
 
 # Instellingen voor landelijke productie.
 RESOLUTION_M = 0.5
@@ -150,6 +151,10 @@ def main(
         },
         producer="wswo-lagen",
         track_source_files=True,
+        software_store=store,
+        software_parameters={
+            "local_bgt": bgt_path is not None or store.bgt_file is not None
+        },
     ) as run:
         return _produce(
             store,
@@ -301,11 +306,20 @@ def _produce(
         stage(f"Rastertegels berekenen voor {area.value}")
         if (bag := recorded.get("bag_gpkg")) is not None and bag.reference is not None:
             # Alle tegelworkers lezen dezelfde, op BAG-inhoud gecontroleerde zoekindex.
+            environment = run.software
             bag_index = prepare_bag_link_index(
                 sources.bag_gpkg,
                 store.source_data_dir / "bag_zoekindex",
                 bag.reference.sha256,
+                software=SoftwareStep(
+                    name="BAG pand-VBO-index",
+                    software=environment,
+                    parameters={"layer": "verblijfsobject"},
+                )
+                if environment
+                else None,
             )
+            run.record_software_dependency("bag_zoekindex", cached_software(bag_index))
             buildings = ensure_building_index(
                 sources.bag_gpkg, output / "gebouw_index.sqlite"
             )
@@ -374,7 +388,7 @@ def _produce(
         status["result"] = str(tif)
         if "source_files" in run.metadata:
             # DEM leest deze tussenproducten rechtstreeks uit de landgebruikrun.
-            files = [output / "grid.gpkg", tiles, csv_path]
+            files = [output / "grid.gpkg", tiles, csv_path, tif, sources_tif]
             for path in result:
                 files.extend((path, source_path(path), *building_paths(path)))
             run.record_output_hashes(files)

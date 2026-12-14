@@ -1,0 +1,377 @@
+import json
+import sys
+from io import BytesIO
+from types import ModuleType
+from zipfile import ZipFile
+
+import pytest
+
+from waterlagen import _production, official_releases, software_provenance
+from waterlagen._filesystem import sha256_file, write_json
+from waterlagen._production import production_run
+from waterlagen._sources import cached_software, prepare_cached
+from waterlagen.datastore import DataStore
+from waterlagen.software_provenance import (
+    SoftwareStep,
+    capture_software,
+    verify_software_steps,
+)
+from waterlagen.source_provenance import SourceOrigin
+from wswo_lagen.production_evidence import verify_production_evidence
+
+
+@pytest.fixture
+def release_fixtures(tmp_path, monkeypatch):
+    store = DataStore(
+        _env_file=(),
+        data_dir=tmp_path / "data",
+        software_reference_dir=tmp_path / "references",
+    )
+    versions = {"waterlagen": "2026.1.1", "wswo-lagen": "2026.1.2"}
+    for package, version in (
+        *versions.items(),
+        ("waterlagen", "2026.2.1"),
+        ("wswo-lagen", "2026.2.2"),
+    ):
+        wheel = _write_fixture_wheel(store.software_reference_dir, package, version)
+        write_json(
+            wheel.parent / "release.json",
+            {
+                "package": package,
+                "version": version,
+                "filename": wheel.name,
+                "sha256": sha256_file(wheel),
+                "release_url": f"https://github.com/d2hydro/waterlagen/releases/tag/{package}-v{version}",
+            },
+        )
+    monkeypatch.setattr(software_provenance, "version", versions.__getitem__)
+    monkeypatch.setattr(_production, "version", versions.__getitem__)
+    return store, versions
+
+
+def _write_fixture_wheel(directory, package, version):
+    roots = {
+        "waterlagen": ("waterlagen", "waterlagen_paths", "waterlagen_run_script"),
+        "wswo-lagen": ("wswo_lagen", "wswo_lagen_entry"),
+    }
+    root, *modules = roots[package]
+    source = software_provenance._module_path(root).parent
+    dist = f"{package.replace('-', '_')}-{version}"
+    wheel = directory / "wheels" / package / version / f"{dist}-py3-none-any.whl"
+    wheel.parent.mkdir(parents=True)
+    with ZipFile(wheel, "w") as archive:
+        for path in source.rglob("*"):
+            if (
+                not path.is_file()
+                or "__pycache__" in path.parts
+                or path.suffix in {".pyc", ".pyo"}
+            ):
+                continue
+            archive.write(path, f"{root}/{path.relative_to(source).as_posix()}")
+        for module in modules:
+            archive.write(software_provenance._module_path(module), f"{module}.py")
+        archive.writestr(
+            f"{dist}.dist-info/METADATA", f"Name: {package}\nVersion: {version}\n"
+        )
+    return wheel
+
+
+def test_two_releases_keep_original_cache_and_landuse_proof(tmp_path, release_fixtures):
+    store, versions = release_fixtures
+    source = store.source_data_dir / "bron.bin"
+    source.parent.mkdir(parents=True)
+    source.write_bytes(b"vastgelegde bron")
+    target = store.processed_data_dir / "bgt.gpkg"
+    builder = SoftwareStep(
+        name="BGT-vlakken voorbereiden",
+        software=capture_software(store, "waterlagen"),
+        parameters={"crs": "EPSG:28992", "layers": ["waterdeel"]},
+    )
+    prepare_cached(
+        target,
+        {"gml": source},
+        lambda: target.write_bytes(b"afgeleid"),
+        software=builder,
+    )
+    original_cache = cached_software(target)
+    assert original_cache is not None
+    with production_run(
+        store.processed_data_dir,
+        "functioneel_landgebruik",
+        "nederland",
+        run_id="a",
+        parameters={"resolution_m": 0.5},
+        producer="wswo-lagen",
+        software_store=store,
+    ) as landuse:
+        for name in ("bgt_gpkg", "buitendijks_gpkg", "bag_zoekindex"):
+            landuse.record_software_dependency(name, original_cache)
+        tile = landuse.path / "tegel.tif"
+        tile.write_bytes(b"originele tegel")
+        landuse.record_output_hashes([tile])
+    landuse_metadata = json.loads(
+        (landuse.path / "run.json").read_text(encoding="utf-8")
+    )
+    landuse_step = SoftwareStep.model_validate(landuse_metadata["software_provenance"])
+    versions.update({"waterlagen": "2026.2.1", "wswo-lagen": "2026.2.2"})
+    prepare_cached(
+        target,
+        {"gml": source},
+        lambda: pytest.fail("De nieuwe release mag de cache niet herbouwen."),
+        software=SoftwareStep(
+            name=builder.name, software=capture_software(store, "waterlagen")
+        ),
+    )
+    assert cached_software(target) == original_cache
+    with production_run(
+        store.processed_data_dir,
+        "dem",
+        "nederland",
+        run_id="b",
+        parameters={"config": {"building_max_search_distance_m": 5}},
+        producer="wswo-lagen",
+        track_source_files=True,
+        software_store=store,
+    ) as dem:
+        held = dem.record_source_files(
+            store,
+            "landuse_dependency",
+            {"landuse": tile},
+            origins={
+                "landuse": SourceOrigin(
+                    source="Landgebruik",
+                    supplier="Fixture",
+                    version="a",
+                    original_filename=tile.name,
+                    license="Fixturelicentie",
+                    rights="Intern archiveren toegestaan",
+                    archive_allowed=True,
+                )
+            },
+        )["landuse"]
+        dem.record_software_dependency(
+            "functioneel_landgebruik",
+            landuse_step,
+            used={tile.name: held.reference.sha256},
+        )
+    (landuse.path / "run.json").unlink()
+    tile.unlink()
+    metadata = json.loads((dem.path / "run.json").read_text(encoding="utf-8"))
+    public = verify_production_evidence(store, metadata)["software"]
+    assert (
+        public["software"]["packages"]["wswo-lagen"]["release"]["version"] == "2026.2.2"
+    )
+    original = public["dependencies"]["functioneel_landgebruik"]
+    assert (
+        original["software"]["packages"]["wswo-lagen"]["release"]["version"]
+        == "2026.1.2"
+    )
+    assert (
+        original["dependencies"]["bgt_gpkg"]["software"]["packages"]["waterlagen"][
+            "version"
+        ]
+        == "2026.1.1"
+    )
+    assert original["outputs"]["tegel.tif"] == held.reference.sha256
+    assert public["software"]["runtime"]["gdal"]
+    assert public["software"]["runtime"]["proj"]
+    assert public["software"]["runtime"]["python"]
+    assert str(tmp_path) not in json.dumps(public)
+
+    mismatched = json.loads(json.dumps(metadata))
+    changed = mismatched["software_provenance"]
+    changed["dependency_inputs"]["functioneel_landgebruik"]["tegel.tif"] = "0" * 64
+    with pytest.raises(ValueError, match="tussenuitvoer wijkt af"):
+        verify_production_evidence(store, mismatched)
+    del changed["dependencies"]["functioneel_landgebruik"]
+    with pytest.raises(ValueError, match="ontbreekt voor functioneel_landgebruik"):
+        verify_production_evidence(store, mismatched)
+    del changed["software"]["packages"]["waterlagen"]
+    changed["dependencies"]["functioneel_landgebruik"] = original
+    with pytest.raises(
+        ValueError, match="pakketbewijs voor waterlagen en wswo-lagen vereist"
+    ):
+        verify_production_evidence(store, mismatched)
+
+
+def test_same_version_shadowed_entry_module_cannot_claim_release(
+    release_fixtures, tmp_path, monkeypatch
+):
+    store, versions = release_fixtures
+    official = capture_software(store, "wswo-lagen")
+    assert official.packages["wswo-lagen"].problem is None
+    module = ModuleType("wswo_lagen_entry")
+    path = tmp_path / "wswo_lagen_entry.py"
+    path.write_bytes(
+        software_provenance._module_path("wswo_lagen_entry").read_bytes()
+        + b"\n# lokale wijziging\n"
+    )
+    module.__file__ = str(path)
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    (tmp_path / "RECORD").write_text(
+        f"{path.name},sha256={sha256_file(path)},\n", encoding="utf-8"
+    )
+    observed = capture_software(store, "wswo-lagen")
+    assert observed.packages["wswo-lagen"].version == versions["wswo-lagen"]
+    assert (
+        observed.packages["wswo-lagen"].release
+        == official.packages["wswo-lagen"].release
+    )
+    with pytest.raises(ValueError, match="geladen bestanden wijken af"):
+        verify_software_steps(store, SoftwareStep(name="productie", software=observed))
+
+
+def test_old_cache_and_old_run_do_not_acquire_current_release(release_fixtures):
+    store, _ = release_fixtures
+    source = store.data_dir / "bron"
+    source.parent.mkdir(parents=True)
+    source.write_bytes(b"bron")
+    target = store.processed_data_dir / "vbo"
+    prepare_cached(target, {"bag": source}, lambda: target.write_bytes(b"legacy"))
+    environment = capture_software(store, "waterlagen", "wswo-lagen")
+    prepare_cached(
+        target,
+        {"bag": source},
+        lambda: pytest.fail("De cache moet hergebruikt worden."),
+        software=SoftwareStep(name="woon-VBO's", software=environment),
+    )
+    assert cached_software(target) is None
+    with pytest.raises(
+        ValueError, match="inwoners/vbo_buurt: softwarebewijs ontbreekt"
+    ):
+        verify_software_steps(
+            store,
+            SoftwareStep(
+                name="inwoners", software=environment, dependencies={"vbo_buurt": None}
+            ),
+        )
+    with production_run(
+        store.processed_data_dir, "dem", "alkmaar", run_id="oud", parameters={}
+    ) as run:
+        assert run.software is None
+    with production_run(
+        store.processed_data_dir,
+        "dem",
+        "alkmaar",
+        run_id="oud",
+        parameters={},
+        resume=True,
+        software_store=store,
+    ) as run:
+        assert "software_provenance" not in run.metadata
+    with pytest.raises(
+        ValueError, match="dem/functioneel_landgebruik: softwarebewijs ontbreekt"
+    ):
+        verify_software_steps(
+            store,
+            SoftwareStep(
+                name="dem",
+                software=environment,
+                dependencies={"functioneel_landgebruik": None},
+            ),
+        )
+
+
+def test_bundle_verifies_official_zip_lock_and_scripts(
+    release_fixtures, tmp_path, monkeypatch
+):
+    store, versions = release_fixtures
+    tag = "wswo-lagen-v2026.1.2"
+    original = tmp_path / "officieel"
+    original.mkdir()
+    work = tmp_path / "uitgepakt"
+    work.mkdir()
+    (work / "pixi.lock").write_bytes(b"exacte pixi lock")
+    (work / "run-maken.bat").write_bytes(b"officiele startopdracht")
+    (work / ".datastore").write_bytes(b"eigen profiel")
+    metadata = {
+        "release_tag": tag,
+        "revision": "2026.1.3",
+        "commit": "f" * 40,
+        "versions": versions,
+        "lock_sha256": sha256_file(work / "pixi.lock"),
+        "product": "wswo",
+    }
+    write_json(work / "productiepakket.json", metadata)
+    directory = store.software_reference_dir / "bundles" / tag
+    directory.mkdir(parents=True)
+    archive_path = directory / "wswo-productie.zip"
+    with ZipFile(archive_path, "w") as archive:
+        for name in ("pixi.lock", "run-maken.bat", "productiepakket.json"):
+            archive.write(work / name, name)
+        archive.writestr(".datastore", "oorspronkelijk profiel")
+    write_json(
+        directory / "production-manifest.json",
+        {
+            **metadata,
+            "assets": {
+                archive_path.name: sha256_file(archive_path),
+            },
+        },
+    )
+    monkeypatch.chdir(work)
+    software = capture_software(store, "waterlagen", "wswo-lagen")
+    assert software.bundle.problem is None
+    assert software.bundle.lock_sha256 == metadata["lock_sha256"]
+    assert software.bundle.commit == "f" * 40
+    monkeypatch.chdir(original)
+    verify_software_steps(store, SoftwareStep(name="productie", software=software))
+    monkeypatch.chdir(work)
+    (work / "run-maken.bat").write_bytes(b"gewijzigde startopdracht")
+    assert (
+        "run-maken.bat"
+        in capture_software(store, "waterlagen", "wswo-lagen").bundle.problem
+    )
+    (work / "pixi.lock").write_bytes(b"andere lock")
+    assert (
+        "pixi.lock"
+        in capture_software(store, "waterlagen", "wswo-lagen").bundle.problem
+    )
+
+
+def test_official_wheel_cache_checks_published_digest(
+    tmp_path, release_fixtures, monkeypatch
+):
+    source_store, versions = release_fixtures
+    expected, wheel = official_releases.wheel_reference(
+        source_store, "waterlagen", versions["waterlagen"]
+    )
+    store = DataStore(
+        _env_file=(),
+        data_dir=tmp_path / "empty",
+        software_reference_dir=tmp_path / "independent",
+    )
+    url = f"https://files.pythonhosted.org/packages/fixture/{wheel.name}"
+    release = {
+        "urls": [
+            {
+                "packagetype": "bdist_wheel",
+                "filename": wheel.name,
+                "url": url,
+                "digests": {"sha256": expected.sha256},
+            }
+        ]
+    }
+
+    def get(requested, *, timeout):
+        if requested == url:
+            return BytesIO(wheel.read_bytes())
+        assert requested == f"https://pypi.org/pypi/waterlagen/{expected.version}/json"
+        return BytesIO(json.dumps(release).encode())
+
+    monkeypatch.setattr(official_releases, "urlopen", get)
+    assert (
+        official_releases.cache_official_wheel(store, "waterlagen", expected.version)
+        == expected
+    )
+    assert (
+        official_releases.wheel_reference(store, "waterlagen", expected.version)[0]
+        == expected
+    )
+    release["urls"][0]["digests"]["sha256"] = "0" * 64
+    with pytest.raises(ValueError, match="SHA-256 van releasebestand wijkt af"):
+        official_releases.cache_official_wheel(store, "waterlagen", expected.version)
+    assert (
+        official_releases.wheel_reference(store, "waterlagen", expected.version)[0]
+        == expected
+    )

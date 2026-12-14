@@ -44,6 +44,7 @@ from waterlagen.datastore import DataStore
 from waterlagen.logger import get_logger
 from waterlagen.raster import vrt as raster_vrt
 from waterlagen.source_provenance import SourceOrigin, relocate_evidence
+from waterlagen.software_provenance import SoftwareEnvironment
 
 logger = get_logger(__name__)
 gdal.UseExceptions()
@@ -391,6 +392,7 @@ def _download_with_retries(
     *,
     store: DataStore | None,
     origin: SourceOrigin,
+    software: SoftwareEnvironment | None,
 ) -> tuple[int, Exception | None]:
     """Download, convert and validate one tile, replacing it only when valid.
 
@@ -428,7 +430,7 @@ def _download_with_retries(
             temporary_path.replace(file_path)
             if store is not None:
                 # De volgende poging begint zonder downloadouders van deze poging.
-                with collect_download(store, origin):
+                with collect_download(store, origin, software):
                     record_http_input(response.content, url=url)
                     finish_download(
                         file_path,
@@ -514,6 +516,7 @@ def _download_tile(
     batch: DownloadBatch,
     store: DataStore | None,
     origin: SourceOrigin,
+    software: SoftwareEnvironment | None,
 ) -> _TileResult:
     """Reuse a valid local tile or download its replacement."""
     name, url, path = tile.name, tile.url, tile.path
@@ -542,7 +545,7 @@ def _download_tile(
                 return _TileResult(failure=_TileFailure(name, url, reason))
 
     attempt, error = _download_with_retries(
-        tile, retries, timeout, batch, store=store, origin=origin
+        tile, retries, timeout, batch, store=store, origin=origin, software=software
     )
     if error is None and attempt:
         return _TileResult(retried=invalid_existing_tile or attempt > 1)
@@ -572,6 +575,7 @@ def _download_index_tiles(
     timeout: float = DEFAULT_HTTP_TIMEOUT,
     store: DataStore | None = None,
     origin: SourceOrigin = SourceOrigin(),
+    software: SoftwareEnvironment | None = None,
 ) -> None:
     """Fetch selected tiles and report all tiles that could not be completed."""
     if index.empty:
@@ -600,6 +604,7 @@ def _download_index_tiles(
         batch=batch,
         store=store,
         origin=origin,
+        software=software,
     )
 
     def download(tile: _TileDownload) -> _TileResult:
@@ -769,6 +774,7 @@ def _prepare_cached_tiles(
                 retries=retries,
                 timeout=timeout,
                 store=preparation.store,
+                software=preparation.download_software(),
                 origin=SourceOrigin(
                     source=f"AHN{storage.version}",
                     supplier="Rijkswaterstaat",

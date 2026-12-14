@@ -10,6 +10,11 @@ from waterlagen._download_evidence import collect_download
 from waterlagen._run_lock import cache_lock
 from waterlagen.datastore import DataStore
 from waterlagen.logger import get_logger
+from waterlagen.software_provenance import (
+    SoftwareEnvironment,
+    SoftwareStep,
+    capture_software,
+)
 from waterlagen.source_provenance import (
     SourceFile,
     SourceOrigin,
@@ -28,6 +33,22 @@ class SourcePreparation:
     offline: bool = False
     prepared: set[Path] = field(default_factory=set)
     store: DataStore | None = None
+    _software: SoftwareEnvironment | None = field(default=None, init=False)
+
+    def download_software(self) -> SoftwareEnvironment | None:
+        """Meet software eenmaal voor deze bronvoorbereiding en haar downloads."""
+        if self.store is not None and self._software is None:
+            self._software = capture_software(self.store, "waterlagen")
+        return self._software
+
+    def software_step(self, name: str, **parameters: object) -> SoftwareStep | None:
+        """Geef een stap met de software die deze bronbewerking uitvoert."""
+        software = self.download_software()
+        return (
+            SoftwareStep(name=name, software=software, parameters=parameters)
+            if software
+            else None
+        )
 
     def ensure(
         self,
@@ -53,7 +74,7 @@ class SourcePreparation:
             with lock:
                 if self.refresh or not path.is_file():
                     logger.info("Bron ophalen: %s", path)
-                    with collect_download(self.store, origin):
+                    with collect_download(self.store, origin, self.download_software()):
                         download()
             if not path.is_file():
                 raise FileNotFoundError(
@@ -71,6 +92,7 @@ def prepare_cached(
     companions: tuple[Path, ...] = (),
     refresh: bool = False,
     migration_paths: dict[str, dict[str, object]] | None = None,
+    software: SoftwareStep | None = None,
 ) -> Path:
     """Rebuild a derived cache when inputs change; record identity after success."""
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -105,13 +127,23 @@ def prepare_cached(
                 raise ValueError(
                     f"Invoer is veranderd tijdens bronvoorbereiding: {target}"
                 )
-            write_json(
-                manifest,
-                {
-                    "inputs": input_hashes,
-                    "outputs": {path.name: sha256_file(path) for path in outputs},
-                },
-            )
+            output_hashes = {path.name: sha256_file(path) for path in outputs}
+            evidence_path = target.with_name(target.name + ".software.json")
+            if software is None:
+                evidence_path.unlink(missing_ok=True)
+            else:
+                recorded = software.model_copy(
+                    update={
+                        "inputs": {
+                            name: digest
+                            for name, digest in input_hashes.items()
+                            if digest is not None
+                        },
+                        "outputs": output_hashes,
+                    }
+                )
+                write_json(evidence_path, recorded.model_dump(mode="json"))
+            write_json(manifest, {"inputs": input_hashes, "outputs": output_hashes})
         if (
             migration_paths is not None
             and _read_manifest(location_manifest) != migration_paths
@@ -126,6 +158,37 @@ def _read_manifest(path: Path) -> object:
         return json.loads(path.read_text(encoding="utf-8"))
     except (FileNotFoundError, ValueError):
         return None
+
+
+def cached_software(
+    target: Path, *, migration_paths: bool = False
+) -> SoftwareStep | None:
+    """Lees eerder vastgelegd cachebewijs voor de bijbehorende in- en uitvoer."""
+    manifest_suffix = ".sha256.json" if migration_paths else ".inputs.json"
+    identity = _read_manifest(target.with_name(target.name + manifest_suffix))
+    payload = _read_manifest(target.with_name(target.name + ".software.json"))
+    if not isinstance(identity, dict) or not isinstance(payload, dict):
+        return None
+    try:
+        step = SoftwareStep.model_validate(payload)
+        expected = identity["inputs"]
+        if (
+            step.inputs
+            != {name: digest for name, digest in expected.items() if digest is not None}
+            or step.outputs != identity["outputs"]
+        ):
+            return None
+        for filename, digest in step.outputs.items():
+            path = target.parent / filename
+            if (
+                Path(filename).name != filename
+                or not path.is_file()
+                or sha256_file(path) != digest
+            ):
+                return None
+    except (ValueError, KeyError, AttributeError):
+        return None
+    return step
 
 
 def _input_hashes(inputs: dict[str, Path]) -> dict[str, str | None]:
@@ -151,6 +214,8 @@ def source_options(
             "Bronnen vernieuwen vereist een nieuwe run zonder --resume, --overwrite of --offline"
         )
     if store is not None:
+        if preparation.store is not store:
+            preparation._software = None
         preparation.store = store
     return preparation
 

@@ -18,6 +18,11 @@ from waterlagen._run_lock import production_lock, run_is_locked
 from waterlagen._run_logging import run_log
 from waterlagen.datastore import DataStore
 from waterlagen.logger import get_logger
+from waterlagen.software_provenance import (
+    SoftwareEnvironment,
+    SoftwareStep,
+    capture_software,
+)
 from waterlagen.source_provenance import (
     SourceFile,
     SourceOrigin,
@@ -172,6 +177,78 @@ class ProductionRun:
             for path in paths
         }
         self._save()
+
+    @property
+    def software(self) -> SoftwareEnvironment | None:
+        """Geef het bij aanvang gemeten softwarebewijs van deze productie."""
+        proof = self.metadata.get("software_provenance")
+        return SoftwareEnvironment.model_validate(proof["software"]) if proof else None
+
+    def record_software_dependency(
+        self,
+        name: str,
+        evidence: SoftwareStep | None,
+        *,
+        used: dict[str, str] | None = None,
+    ) -> None:
+        """Bewaar het bewijs van de oorspronkelijke maker van een tussenproduct."""
+        self.record_software_dependencies(
+            {name: evidence}, used={name: used} if used is not None else None
+        )
+
+    def record_software_dependencies(
+        self,
+        steps: Mapping[str, SoftwareStep | None],
+        *,
+        used: Mapping[str, dict[str, str]] | None = None,
+    ) -> None:
+        """Leg de reeds gemaakte tussenstappen in één wijziging vast."""
+        proof = self.metadata.get("software_provenance")
+        if proof is not None:
+            dependencies = proof["dependencies"]
+            for name, evidence in steps.items():
+                snapshot = (
+                    evidence.model_dump(mode="json") if evidence is not None else None
+                )
+                if name in dependencies and dependencies[name] != snapshot:
+                    raise ValueError(
+                        f"Vastgelegd softwarebewijs voor {name} wijkt af. Kies een nieuwe --run-id."
+                    )
+                dependencies[name] = snapshot
+                if evidence is not None:
+                    input_hashes = (used or {}).get(name, evidence.outputs)
+                    recorded = proof["dependency_inputs"].setdefault(name, input_hashes)
+                    if recorded != input_hashes:
+                        raise ValueError(
+                            f"Vastgelegde tussenuitvoer voor {name} wijkt af. Kies een nieuwe --run-id."
+                        )
+            proof["required_dependencies"] = sorted(dependencies)
+            self._save()
+
+    def _finish_software_provenance(self) -> None:
+        proof = self.metadata.get("software_provenance")
+        if proof is None:
+            return
+        acquisitions: set[str] = set()
+        for group, records in self.metadata.get("source_files", {}).items():
+            for name, metadata in records.items():
+                source = SourceFile.model_validate(metadata)
+                if source.reference is not None:
+                    proof["inputs"][f"{group}/{name}"] = source.reference.sha256
+                if source.problem in {"legacy", "unknown_conversion"}:
+                    proof["dependencies"][f"{group}/{name}"] = None
+                for number, acquisition in enumerate(_source_acquisitions(source), 1):
+                    if acquisition is None:
+                        proof["dependencies"][f"{group}/{name}/ontvangst-{number}"] = (
+                            None
+                        )
+                    elif acquisition.model_dump_json() not in acquisitions:
+                        acquisitions.add(acquisition.model_dump_json())
+                        key = f"{group}/{name}/ontvangst-{number}"
+                        proof["dependencies"][key] = acquisition.model_dump(mode="json")
+                        proof["dependency_inputs"][key] = acquisition.outputs
+        proof["required_dependencies"] = sorted(proof["dependencies"])
+        proof["outputs"] = self.metadata.get("output_hashes", {})
 
     def check_source_files(self, labels: Mapping[str, str] | None = None) -> None:
         """Weiger gewijzigde vastgelegde invoer vóór hergebruik en na berekening."""
@@ -328,6 +405,8 @@ def production_run(
     producer: str = "waterlagen",
     track_source_files: bool = False,
     source_labels: Mapping[str, str] | None = None,
+    software_store: DataStore | None = None,
+    software_parameters: Mapping[str, object] | None = None,
 ) -> Iterator[ProductionRun]:
     """Create or explicitly reuse ``dataset/scope/run_id`` under processed data.
 
@@ -385,6 +464,20 @@ def production_run(
             if track_source_files:
                 metadata["source_files"] = {}
         run = ProductionRun(path, metadata)
+        if software_store is not None:
+            _check_run_software(
+                run,
+                software_store,
+                new=not (resume or overwrite),
+                parameters={
+                    **{
+                        name: value
+                        for name, value in parameters.items()
+                        if name not in ("datastore", "ahn_override", "landuse_override")
+                    },
+                    **(software_parameters or {}),
+                },
+            )
         run.check_source_files(source_labels)
         run.metadata.update(
             status="running",
@@ -401,10 +494,76 @@ def production_run(
             with run_log(path):
                 yield run
                 run.check_source_files(source_labels)
+                if software_store is not None:
+                    _check_run_software(run, software_store, new=False)
         except BaseException as error:
             run.metadata.update(status="failed", error=str(error))
             run._save()
             raise
         else:
+            run._finish_software_provenance()
             run.metadata["status"] = "complete"
             run._save()
+
+
+def _check_run_software(
+    run: ProductionRun,
+    store: DataStore,
+    *,
+    new: bool,
+    parameters: dict[str, object] | None = None,
+) -> None:
+    recorded = run.software
+    if not new and recorded is None:
+        return  # Geef een oudere run geen bewijs uit de huidige installatie.
+    actual = capture_software(store, "wswo-lagen", "waterlagen")
+    if recorded is None:
+        run.metadata["software_provenance"] = SoftwareStep(
+            name=run.metadata["dataset"],
+            software=actual,
+            parameters=parameters or {},
+        ).model_dump(mode="json")
+    elif (
+        recorded.runtime != actual.runtime
+        or {
+            name: (package.version, package.content_sha256)
+            for name, package in recorded.packages.items()
+        }
+        != {
+            name: (package.version, package.content_sha256)
+            for name, package in actual.packages.items()
+        }
+        or bool(recorded.bundle) != bool(actual.bundle)
+        or (
+            recorded.bundle
+            and actual.bundle
+            and (
+                recorded.bundle.model_dump(
+                    exclude={"problem", "manifest_sha256", "archive_sha256"}
+                )
+                != actual.bundle.model_dump(
+                    exclude={"problem", "manifest_sha256", "archive_sha256"}
+                )
+            )
+        )
+    ):
+        raise ValueError(
+            f"De daadwerkelijk gebruikte software is veranderd voor '{run.path}'. Kies een nieuwe --run-id."
+        )
+    elif (
+        recorded.bundle
+        and actual.bundle
+        and actual.bundle.problem
+        and not recorded.bundle.problem
+    ):
+        raise ValueError(
+            f"Het productiepakket is gewijzigd of niet meer controleerbaar. {actual.bundle.problem}"
+        )
+
+
+def _source_acquisitions(source: SourceFile) -> Iterator[SoftwareStep | None]:
+    if acquisition := source.parents.get("acquisition"):
+        yield acquisition.software
+    for role, parent in source.parents.items():
+        if role != "acquisition":
+            yield from _source_acquisitions(parent)

@@ -108,12 +108,20 @@ def test_landgebruik_en_hydrodem(reference_dirs, tmp_path, monkeypatch):
         products.append((landuse_raster.parent, dem_raster.parent))
 
     (landuse_run, dem_run), (wider_landuse, wider_dem) = products
-    landuse_sources = json.loads(
+    landuse_metadata = json.loads(
         (landuse_run / "run.json").read_text(encoding="utf-8")
-    )["source_files"]
-    dem_sources = json.loads((dem_run / "run.json").read_text(encoding="utf-8"))[
-        "source_files"
-    ]
+    )
+    landuse_sources = landuse_metadata["source_files"]
+    dem_metadata = json.loads((dem_run / "run.json").read_text(encoding="utf-8"))
+    dem_sources = dem_metadata["source_files"]
+    landuse_step = landuse_metadata["software_provenance"]
+    dem_step = dem_metadata["software_provenance"]
+    assert dem_step["dependencies"]["functioneel_landgebruik"] == landuse_step
+    assert landuse_step["dependencies"]["bgt_gpkg"] is None
+    assert (
+        landuse_step["dependencies"]["bag_zoekindex"]["inputs"]["bag"]
+        == landuse_sources["landuse_inputs"]["bag_gpkg"]["reference"]["sha256"]
+    )
     assert landuse_sources["landuse_selection"]["classification"]["reference"][
         "sha256"
     ] == sha256_file(landuse_run / "landgebruik_met_code.csv")
@@ -214,9 +222,13 @@ def test_inwoners_en_autos(reference_dirs, tmp_path, monkeypatch):
     assert calls == [CBS_WIJK_BUURTKAART_2025_URL]
     relevant = []
     for product in (inwoners, autos):
-        records = json.loads((product.parent / "run.json").read_text(encoding="utf-8"))[
-            "source_files"
-        ]
+        metadata = json.loads((product.parent / "run.json").read_text(encoding="utf-8"))
+        records = metadata["source_files"]
+        software = metadata["software_provenance"]
+        assert software["dependencies"]["vbo_buurt"]["outputs"][
+            "bag_vbo.gpkg"
+        ] == sha256_file(store.bag_vbo_path)
+        assert set(software["software"]["packages"]) == {"waterlagen", "wswo-lagen"}
         record = SourceFile.model_validate(records["cbs_inputs"]["buurtkaart"])
         relevant.append(record)
         assert record.reference.sha256 == original_hash

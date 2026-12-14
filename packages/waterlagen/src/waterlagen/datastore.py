@@ -93,6 +93,7 @@ class DataStore(BaseSettings):
     source_archive_dir: Path | None = None
     local_sources_dir: Path | None = None
     source_metadata_file: Path | None = None
+    software_reference_dir: Path | None = None
     model_config = SettingsConfigDict(
         env_file=None, env_file_encoding="utf-8-sig", extra="ignore"
     )

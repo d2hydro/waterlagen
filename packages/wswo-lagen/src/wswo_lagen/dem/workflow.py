@@ -175,6 +175,8 @@ def main(
         producer="wswo-lagen",
         track_source_files=True,
         source_labels={"ahn_selection": "AHN-bronbestand"},
+        software_store=store,
+        software_parameters={"ahn_m_to_cm": settings.m_to_cm},
     ) as run:
         logger = get_logger(__name__)
         dependency = resolve_landuse(
@@ -283,6 +285,17 @@ def main(
         )
         counts = _verify_products(run.path, area.geometry)
         verify_snapshot(ahn_vrt)
+        if run.software is not None:
+            products = [
+                run.path / name
+                for name in (
+                    "dem.tif",
+                    "dem_float.tif",
+                    "dem_bron.tif",
+                    "gebouwhoogten.gpkg",
+                )
+            ]
+            run.record_output_hashes([path for path in products if path.is_file()])
         if use_ahn:
             folders = {f"AHN{v}": str(store.ahn_tiles(v)) for v in versions}
             _write_ahn_summary(run, counts, ahn_version, folders)

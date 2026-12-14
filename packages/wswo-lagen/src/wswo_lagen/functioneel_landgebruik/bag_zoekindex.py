@@ -15,6 +15,7 @@ from pathlib import Path
 from waterlagen._run_lock import cache_lock
 from waterlagen._sources import prepare_cached
 from waterlagen.logger import get_logger
+from waterlagen.software_provenance import SoftwareStep
 
 logger = get_logger(__name__)
 
@@ -146,7 +147,9 @@ def _build_index(path: Path, layer: str, target: Path, fingerprint: str) -> None
     logger.info("BAG pand-VBO-index gereed: %s verblijfsobjecten", count)
 
 
-def prepare_bag_link_index(path: Path, cache: Path, source_hash: str) -> Path:
+def prepare_bag_link_index(
+    path: Path, cache: Path, source_hash: str, *, software: SoftwareStep | None = None
+) -> Path:
     """Maak de productie-index aan voor de vastgelegde BAG-inhoud."""
     layer = "verblijfsobject"
     target = cache / f"{source_hash}.sqlite"
@@ -154,6 +157,7 @@ def prepare_bag_link_index(path: Path, cache: Path, source_hash: str) -> Path:
         target,
         {"bag": path},
         lambda: _build_index(path, layer, target, _fingerprint(path, layer)),
+        software=software,
     )
 
 

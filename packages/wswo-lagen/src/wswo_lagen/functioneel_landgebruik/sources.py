@@ -5,6 +5,7 @@ from pathlib import Path
 from waterlagen._production import ProductionRun
 from waterlagen._sources import (
     SourcePreparation,
+    cached_software,
     prepare_cached,
     verify_cached_derivation,
 )
@@ -16,8 +17,10 @@ from waterlagen.bgt.download import (
     _download_validated_zip_archive,
 )
 from waterlagen.bgt.productie import main as prepare_bgt
+from waterlagen.bgt.prepare import SURFACE_LAYERS
 from waterlagen.brp import download_brp
 from waterlagen.datastore import DataStore
+from waterlagen.settings import settings
 from waterlagen.source_provenance import SourceFile, SourceOrigin
 from wswo_lagen import _source_origins as origins
 from wswo_lagen.functioneel_landgebruik.landgebruik_berekenen import (
@@ -94,6 +97,11 @@ def prepare_sources(
                 {"archive": archive},
                 lambda: prepare_bgt(store, overwrite=True, workers=workers),
                 refresh=preparation.refresh,
+                software=preparation.software_step(
+                    "BGT-vlakken voorbereiden",
+                    layers=list(SURFACE_LAYERS),
+                    crs=settings.crs,
+                ),
             )
     elif not Path(bgt_path).is_file():
         raise FileNotFoundError(f"Opgegeven BGT-bestand ontbreekt: {bgt_path}")
@@ -111,6 +119,9 @@ def prepare_sources(
             {"raster": raster},
             lambda: polygonize_selected(raster, paths.buitendijks_gpkg),
             refresh=preparation.refresh,
+            software=preparation.software_step(
+                "LIWO-klassen polygoniseren", classes=[1, 6], crs=settings.crs
+            ),
         )
     hydamo = store.source_folder("hydamo") / "hydamo.gpkg"
     preparation.ensure(
@@ -199,6 +210,7 @@ def register_landuse_inputs(
     for role, (target, key, original, conversion) in conversions.items():
         if role in local_sources:
             continue
+        run.record_software_dependency(role, cached_software(target))
         if original.is_file():
             upstream = run.record_source_files(
                 store, f"{role}_original", {key: original}
