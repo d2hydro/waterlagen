@@ -1,7 +1,9 @@
 """Toets welke gekoppelde invoer een Runmaker-stap gebruikt."""
 
+from hashlib import sha256
 from pathlib import Path
 from shutil import copyfile
+from unittest.mock import Mock
 
 import geopandas as gpd
 import numpy as np
@@ -12,7 +14,8 @@ from shapely.geometry import Point, box
 from test_runmaker_results import _files, _prepare
 from test_runmaker_results import analysis_run as analysis_run
 from test_runmaker_results import standalone_model as standalone_model
-from tools.runscript_maken import drainage_results, run_execution
+from tools.runscript_maken import drainage_design, drainage_results, run_execution
+from tools.runscript_maken.drainage_runfile import read_form
 
 
 def test_winterdebiet_blijft_gebonden_aan_getoetst_model(
@@ -142,3 +145,187 @@ def test_werkelijke_rasterbelasting(request, tmp_path, monkeypatch):
         return
     werkelijk = gpd.read_file(resultaat, layer="debieten")["q_m3s"]
     assert werkelijk.tolist() == pytest.approx(verwacht.tolist(), abs=1e-14)
+
+
+def test_export_bindt_rasterzijbestand_en_bewaart_bronpaden(request, tmp_path):
+    app, form, launcher, folder = request.getfixturevalue("analysis_run")
+    raster = tmp_path / "belasting.tif"
+    with rasterio.open(
+        raster,
+        "w",
+        driver="GTiff",
+        height=10,
+        width=10,
+        count=1,
+        transform=from_origin(-5, 5, 1, 1),
+        crs=28992,
+        dtype="float32",
+    ) as dataset:
+        dataset.write(np.full((10, 10), 2, dtype="float32"), 1)
+    sidecar = raster.with_suffix(".tif.aux.xml")
+    sidecar.write_text("<PAMDataset/>", encoding="utf-8")
+    run = form["run"]
+    run["points"] = []
+    run["scenarios"][0].update(load={"type": "kaart", "file": str(raster)}, factor=100)
+    run["scenarios"][1]["calc"] = False
+    run_execution.execute(*_prepare(app, form, launcher))
+
+    areas, winter, _ = _files(folder)
+    area_metadata = gpd.read_file(areas, layer="scenario")
+    assert area_metadata["doelbron"].item() == run["analyses"]["sets"][0]["path"]
+    winter_metadata = gpd.read_file(winter, layer="scenario")
+    assert winter_metadata["basisrun"].item() == run["basis"]
+    assert winter_metadata["afvoerraster"].item() == str(raster)
+    log = (folder / drainage_results.ANALYSIS_LOG).read_text(encoding="utf-8")
+    assert run["basis"] in log
+    assert "waterlagen-analyse-" not in log
+
+    app.dialogs.save.return_value = tmp_path / "raster.ps1"
+    snapshot = Path(drainage_design.dispatch(app, "export-run", form)["snapshot"])
+    inputs = run_execution._input_digest(read_form(snapshot))
+    content = snapshot.read_bytes()
+    before = [(path.stat().st_mtime_ns, path.read_bytes()) for path in (areas, winter)]
+    sidecar.write_text("<PAMDataset></PAMDataset>", encoding="utf-8")
+    with pytest.raises(ValueError, match="gekoppelde invoer wijkt af"):
+        run_execution.execute(
+            content,
+            sha256(content).hexdigest(),
+            inputs,
+            app.project,
+            snapshot_directory=snapshot.parent,
+        )
+    assert [
+        (path.stat().st_mtime_ns, path.read_bytes()) for path in (areas, winter)
+    ] == before
+    run_execution.execute(
+        content,
+        sha256(content).hexdigest(),
+        inputs.partition("-raster-")[0],
+        app.project,
+        snapshot_directory=snapshot.parent,
+    )
+    assert drainage_results.read_selection(folder)["status"] == "voltooid"
+
+
+def test_status_en_uitvinken_maken_geen_bronkopie(request, monkeypatch):
+    app, form, launcher, folder = request.getfixturevalue("analysis_run")
+    run_execution.execute(*_prepare(app, form, launcher))
+    capture = Mock(side_effect=AssertionError("Geen bronkopie nodig."))
+    monkeypatch.setattr(run_execution, "_capture_sources", capture)
+    assert drainage_results.read_selection(folder)["status"] == "voltooid"
+    for scenario in form["run"]["scenarios"]:
+        scenario["available"] = False
+    run_execution.execute(*_prepare(app, form, launcher))
+    assert drainage_results.read_selection(folder)["resultaten"] == []
+    capture.assert_not_called()
+
+
+def test_export_controleert_bewaarde_waterverdeling_voor_planning(
+    request, monkeypatch, tmp_path
+):
+    app, form, launcher, folder = request.getfixturevalue("analysis_run")
+    _prepare(app, form, launcher)
+    opened = drainage_design.dispatch(
+        app, "open-run", {"path": str(folder / "run.toml")}
+    )
+    app.dialogs.save.return_value = tmp_path / "bewaarde-bron.ps1"
+    snapshot = Path(drainage_design.dispatch(app, "export-run", opened)["snapshot"])
+    values = read_form(snapshot)
+    source = folder / "waterverdeling.gpkg"
+    assert values["run"]["source"] == str(source)
+    assert "waterverdeling" not in values["metadata"]
+    content = snapshot.read_bytes()
+    inputs = run_execution._input_digest(values)
+    source.write_bytes(source.read_bytes() + b"gewijzigd")
+
+    plan = Mock(side_effect=AssertionError("Geen plan met afwijkende bron."))
+    monkeypatch.setattr(run_execution, "_analysis_steps", plan)
+    with pytest.raises(ValueError, match="gekoppelde invoer wijkt af"):
+        run_execution.execute(
+            content,
+            sha256(content).hexdigest(),
+            inputs,
+            app.project,
+            snapshot_directory=snapshot.parent,
+        )
+    plan.assert_not_called()
+
+
+def test_ruimtegebrek_bij_vastleggen_behoudt_eerdere_bestanden(request, monkeypatch):
+    app, form, launcher, folder = request.getfixturevalue("analysis_run")
+    run_execution.execute(*_prepare(app, form, launcher))
+    paths = _files(folder)
+    previous = [(path.stat().st_mtime_ns, path.read_bytes()) for path in paths]
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            "afwateringseenheden.distribution_archive.copy_with_checksum",
+            Mock(side_effect=OSError("Onvoldoende schijfruimte.")),
+        )
+        with pytest.raises(OSError, match="Onvoldoende schijfruimte"):
+            run_execution.execute(*_prepare(app, form, launcher))
+    assert [(path.stat().st_mtime_ns, path.read_bytes()) for path in paths] == previous
+    status = drainage_results.read_selection(folder)
+    assert status["status"] == "mislukt"
+    assert status["resultaten"] == []
+
+
+@pytest.mark.parametrize("source_kind", ["model", "doelen", "raster"])
+def test_blijvende_bronwijziging_behoudt_eerder_resultaat(
+    request, monkeypatch, tmp_path, source_kind
+):
+    app, form, launcher, folder = request.getfixturevalue("analysis_run")
+    run = form["run"]
+    winter, summer = run["scenarios"]
+    summer["calc"] = False
+    if source_kind == "doelen":
+        winter["calc"] = False
+        goals = run["analyses"]["sets"][0]
+        source = Path(goals["path"])
+        target = _files(folder)[0]
+    else:
+        run["analyses"]["sets"] = []
+        target = _files(folder)[1]
+        source = Path(run["basis"])
+    if source_kind == "raster":
+        source = tmp_path / "blijvende-belasting.tif"
+        with rasterio.open(
+            source,
+            "w",
+            driver="GTiff",
+            height=10,
+            width=10,
+            count=1,
+            transform=from_origin(-5, 5, 1, 1),
+            crs=28992,
+            dtype="float32",
+        ) as dataset:
+            dataset.write(np.full((10, 10), 2, dtype="float32"), 1)
+        winter.update(load={"type": "kaart", "file": str(source)}, factor=100)
+
+    run_execution.execute(*_prepare(app, form, launcher))
+    expected = target.stat().st_mtime_ns, target.read_bytes()
+    if source_kind == "doelen":
+        goals["withLines"] = True
+    elif source_kind == "raster":
+        winter["factor"] = 50
+    else:
+        winter["load"]["mmd"] = 4
+    queued = _prepare(app, form, launcher)
+    calculate = drainage_results._run_step
+
+    def remove_or_change_source(step, log):
+        calculate(step, log)
+        if source_kind == "model":
+            with source.open("ab") as stream:
+                stream.write(b"gewijzigd")
+        else:
+            source.unlink()
+
+    monkeypatch.setattr(drainage_results, "_run_step", remove_or_change_source)
+    with pytest.raises((OSError, ValueError)):
+        run_execution.execute(*queued)
+    assert (target.stat().st_mtime_ns, target.read_bytes()) == expected
+    selection = drainage_results.read_selection(folder)
+    assert selection["status"] != "voltooid"
+    assert selection["resultaten"] == []
+    assert selection["eerdere_resultaten"] == [target.relative_to(folder).as_posix()]

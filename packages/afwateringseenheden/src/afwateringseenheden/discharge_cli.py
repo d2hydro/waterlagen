@@ -139,6 +139,7 @@ class DischargeOptions:
     loop_culvert_codes: dict[str, str] | None = None
     managed_raster_percentage: float | None = None
     output: Path | None = None
+    prepared_model_sha256: str | None = None
 
 
 @dataclass(frozen=True)
@@ -213,8 +214,10 @@ def _capture_distribution(
     temporary = TemporaryDirectory(prefix="waterlagen-waterverdeling-")
     try:
         folder = Path(temporary.name)
-        package = folder / DISTRIBUTION_FILE
-        snapshot_package(options.distribution, package)
+        package = options.distribution
+        if options.prepared_model_sha256 is None:
+            package = folder / DISTRIBUTION_FILE
+            snapshot_package(options.distribution, package)
         data = managed_input(package, selection=options.selected)
         origin = options.distribution_origin or options.distribution
         if options.selected in DEFAULT_SCENARIOS:
@@ -256,7 +259,8 @@ def _capture_distribution(
         raster_origin = raster
         if raster is not None:
             validate_discharge_raster(raster)
-            raster = snapshot_raster(raster, folder / "afvoerraster.tif")
+            if options.prepared_model_sha256 is None:
+                raster = snapshot_raster(raster, folder / "afvoerraster.tif")
         return (
             CapturedDistribution(
                 temporary, package, data, scenario, manifest, software, raster_origin
@@ -275,6 +279,9 @@ def _capture_distribution(
 
 
 def _discharge_manifest(options: DischargeOptions, basis: Path) -> dict[str, str]:
+    if options.prepared_model_sha256 is not None:
+        # De Runmaker leest en hasht het tijdelijke model vóór deze rekenstap.
+        return {basis.name: options.prepared_model_sha256}
     # Older scenario archives recorded the checksums of the full run folder.
     if options.expected_manifest and "run.json" in options.expected_manifest:
         basis = options.basisrun
@@ -565,7 +572,7 @@ def analyse_discharge(options: DischargeOptions) -> DischargeAnalysis:
                 warnings.append(
                     f"segment {segment}: afvoer blijft onverdeeld na toepassing van de scenarioafspraken."
                 )
-    if capture is not None:
+    if capture is not None and options.prepared_model_sha256 is None:
         _verify_manifest(
             capture.manifest,
             basis_manifest(run.path, include_classifications=False),
@@ -1860,7 +1867,11 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def main() -> None:
+def main(
+    *,
+    prepared_model_sha256: str | None = None,
+    distribution_origin: Path | None = None,
+) -> None:
     """Start de opdracht en vraag zo nodig in de terminal om bevestiging."""
     parser = _parser()
     args = parser.parse_args()
@@ -1939,8 +1950,10 @@ def main() -> None:
                 else None,
                 prefer_shortest_loop_route=not args.zonder_kortste_lusroute,
                 distribution=args.waterverdeling,
+                distribution_origin=distribution_origin,
                 selected=args.kies_scenario,
                 output=args.uitvoer,
+                prepared_model_sha256=prepared_model_sha256,
             )
         print(f"Stationaire afvoerkaart berekenen voor {options.basisrun}.", flush=True)
         analysis = analyse_discharge(options)

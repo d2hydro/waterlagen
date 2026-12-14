@@ -134,7 +134,13 @@ def area_sets(run: dict) -> list[dict]:
 
 
 def _area_set_commands(
-    run: dict, basis: Path, destination: Path, args: list[str], source: Path | None
+    run: dict,
+    basis: Path,
+    destination: Path,
+    args: list[str],
+    source: Path | None,
+    *,
+    validate_goals: bool,
 ) -> list[str]:
     commands = []
     for settings in area_sets(run):
@@ -155,12 +161,13 @@ def _area_set_commands(
         if settings.get("source") == ALL_WEIRS:
             words.extend(["--waterdoelen", ALL_WEIRS])
         elif settings.get("source") == "puntenbestand" and settings.get("path"):
-            goals = read_extra_goals(
-                Path(settings["path"]),
-                settings.get("layer"),
-                layer_option="--puntenlaag",
-            )
-            words.extend(["--waterdoelen", goals.path, "--puntenlaag", goals.layer])
+            path = Path(settings["path"]).resolve()
+            layer = settings.get("layer")
+            if validate_goals:
+                layer = read_extra_goals(path, layer, layer_option="--puntenlaag").layer
+            words.extend(["--waterdoelen", path])
+            if layer is not None:
+                words.extend(["--puntenlaag", layer])
         else:
             raise ValueError(f"{name}: kies een GeoPackage met punten of Alle stuwen.")
         if source is not None:
@@ -181,6 +188,7 @@ def _commands(
     preview: bool = False,
     analysis_folder: Path | None = None,
     verified_model: str | None = None,
+    validate_goals: bool = True,
 ) -> list[str]:
     r = values["run"]
     production = values["production"]
@@ -260,7 +268,11 @@ def _commands(
     basis_directory = basis.parent if basis.suffix.casefold() == ".gpkg" else basis
     result_directory = destination or basis_directory
     if "sets" in a:
-        commands.extend(_area_set_commands(r, basis, result_directory, args, source))
+        commands.extend(
+            _area_set_commands(
+                r, basis, result_directory, args, source, validate_goals=validate_goals
+            )
+        )
     upstream_scenario = a.get("scenario")
     run_upstream = (
         "sets" not in a

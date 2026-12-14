@@ -6,8 +6,8 @@ import json
 import os
 import subprocess
 import sys
+from dataclasses import dataclass
 from pathlib import Path
-from shutil import copyfile
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from typing import TYPE_CHECKING, cast
 from uuid import NAMESPACE_URL, uuid4, uuid5
@@ -15,10 +15,19 @@ from uuid import NAMESPACE_URL, uuid4, uuid5
 from .script import format_command, quote, read_commands, start_commands
 from .waterlagen import _drainage_environment, _existing_layers
 
+_RASTER_DIGEST_SEPARATOR = "-raster-"
+
 if TYPE_CHECKING:
     from .browser_app import RunApplication
-    from .drainage_results import AnalysisStep, SavedAnalysisInputs
+    from .drainage_results import AnalysisCopies, AnalysisStep, SavedAnalysisInputs
     from .native_dialogs import NativeDialogs
+
+
+@dataclass(frozen=True)
+class _BoundAnalysis:
+    model_sha256: str
+    distribution_sha256: str | None
+    steps: list["AnalysisStep"] | None
 
 
 def _launcher(project: Path) -> str:
@@ -64,40 +73,93 @@ def _distribution_checksum(values: dict, *, for_status: bool = False) -> str | N
     return digest
 
 
-def _input_digest(values: dict) -> str:
+def _input_digest(
+    values: dict, *, bound: _BoundAnalysis | None = None, include_rasters: bool = True
+) -> str:
     """Signaleer wijzigingen aan gekoppelde invoer voordat de export draait."""
     from afwateringseenheden.extra_goals import read_extra_goals
 
-    from .drainage_design import area_sets
-    from .drainage_results import model_checksum, uses_standalone_model
+    from .drainage_design import _available_scenarios, _scenario_load_error, area_sets
+    from .drainage_results import model_checksum, raster_identity, uses_standalone_model
     from .drainage_reuse import extra_goal_identity
 
     digest = hashlib.sha256()
     if basis := values["run"].get("basis"):
         model = Path(basis)
         if uses_standalone_model(model, values["run"].get("basis_sha256")):
-            digest.update(bytes.fromhex(model_checksum(model)))
-    if source_digest := _distribution_checksum(values):
+            model_digest = (
+                bound.model_sha256 if bound is not None else model_checksum(model)
+            )
+            digest.update(bytes.fromhex(model_digest))
+    source_digest = (
+        bound.distribution_sha256
+        if bound is not None
+        else _distribution_checksum(values)
+    )
+    if source_digest:
         digest.update(bytes.fromhex(source_digest))
     if not values["run"].get("basis"):
         goals = extra_goal_identity(values["production"])
         if goals is not None:
             digest.update(json.dumps(goals, sort_keys=True).encode())
+    bound_steps = bound.steps if bound is not None else None
+    goals_by_set = {
+        step.options["--setnaam"]: step.inputs["doelen"]
+        for step in (bound_steps or ())
+        if step.command[0] == "bovenstrooms" and step.inputs["doelen"] is not None
+    }
     for settings in area_sets(values["run"]):
         if settings["source"] == "puntenbestand":
-            goals = read_extra_goals(
-                Path(settings["path"]),
-                settings.get("layer"),
-                layer_option="--puntenlaag",
+            goals = (
+                goals_by_set[settings["name"]]
+                if bound_steps is not None
+                else read_extra_goals(
+                    Path(settings["path"]),
+                    settings.get("layer"),
+                    layer_option="--puntenlaag",
+                ).identity()
             )
-            digest.update(json.dumps(goals.identity(), sort_keys=True).encode())
-    return digest.hexdigest()
+            digest.update(json.dumps(goals, sort_keys=True).encode())
+    base = digest.hexdigest()
+    if not include_rasters or not values["run"].get("basis"):
+        return base
+    if bound_steps is not None:
+        rasters = {
+            step.options["--kies-scenario"]: step.inputs["raster"]
+            for step in bound_steps
+            if step.inputs["raster"] is not None
+        }
+    else:
+        run = values["run"]
+        available = _available_scenarios(run)
+        rasters = {
+            scenario["code"]: raster_identity(Path(scenario["load"]["file"]))
+            for scenario in run.get("scenarios", ())
+            if scenario.get("calc")
+            and scenario["code"] in available
+            and scenario["load"]["type"] != "vast"
+            and _scenario_load_error(scenario) is None
+        }
+    if not rasters:
+        return base
+    raster_digest = hashlib.sha256(
+        json.dumps(rasters, sort_keys=True).encode()
+    ).hexdigest()
+    return base + _RASTER_DIGEST_SEPARATOR + raster_digest
 
 
-def _check_input_digest(values: dict, expected: str | None) -> None:
-    if expected and _input_digest(values) != expected:
+def _check_input_digest(
+    values: dict, expected: str | None, *, bound: _BoundAnalysis | None = None
+) -> None:
+    # Eerdere exports bevatten alleen de controlesom van model, beheer en doelen.
+    if expected and (
+        _input_digest(
+            values, bound=bound, include_rasters=_RASTER_DIGEST_SEPARATOR in expected
+        )
+        != expected
+    ):
         raise ValueError(
-            "De gekoppelde invoer wijkt af. Controleer de waterverdeling en afwateringsdoelen en exporteer opnieuw."
+            "De gekoppelde invoer wijkt af. Controleer de waterverdeling, afwateringsdoelen en afvoerrasters en exporteer opnieuw."
         )
 
 
@@ -379,10 +441,9 @@ def _create_run_form(
 def _copy_bound_distribution(
     source: Path, destination: Path, expected: str | None
 ) -> None:
-    from afwateringseenheden.distribution_archive import checksum
+    from afwateringseenheden.distribution_archive import copy_with_checksum
 
-    copyfile(source, destination)
-    if checksum(destination) != expected:
+    if copy_with_checksum(source, destination) != expected:
         raise ValueError(
             "De gekoppelde waterverdeling is gewijzigd tijdens het kopiëren."
         )
@@ -393,7 +454,7 @@ def _execute_analyses(
 ) -> None:
     from waterlagen._run_lock import production_lock
 
-    from .drainage_design import _check_bound_model, _run_path, analysis_distribution
+    from .drainage_design import _check_bound_model, _run_path
     from .drainage_results import (
         calculate_results,
         model_checksum,
@@ -423,45 +484,50 @@ def _execute_analyses(
         if create:
             _check_bound_model(run, basis)
             distribution = _distribution_checksum(values)
-            _check_input_digest(values, inputs)
+            _check_input_digest(
+                values,
+                inputs.partition(_RASTER_DIGEST_SEPARATOR)[0] if inputs else None,
+                bound=_BoundAnalysis(digest, distribution, None),
+            )
             _create_run_form(values, folder, owner, distribution)
-        with TemporaryDirectory(dir=folder) as temp:
-            source = analysis_distribution(values["run"])
+        with TemporaryDirectory(prefix="waterlagen-analyse-") as temp:
             try:
-                _check_bound_model(run, basis)
                 distribution = _distribution_checksum(values)
-                _check_input_digest(values, inputs)
-
-                def verify_inputs() -> None:
-                    _check_bound_model(run, basis)
-                    if _distribution_checksum(values) != distribution:
-                        raise ValueError(
-                            "De gekoppelde waterverdeling is gewijzigd. Start opnieuw."
-                        )
-
-                calculation = values
-                if source is not None:
-                    staged = Path(temp) / source.name
-                    _copy_bound_distribution(source, staged, distribution)
-                    calculation = values | {
-                        "run": values["run"] | {"source": str(staged)}
-                    }
-                steps, skipped = _analysis_steps(app, calculation, folder, digest)
-                verify_inputs()
-                _check_input_digest(values, inputs)
+                if (
+                    inputs
+                    and distribution is not None
+                    and not values.get("metadata", {}).get("waterverdeling")
+                ):
+                    # Een export die het bewaarde beheerbestand hergebruikt kan
+                    # de binding alleen in de gezamenlijke controlesom hebben.
+                    _check_input_digest(
+                        values,
+                        inputs.partition(_RASTER_DIGEST_SEPARATOR)[0],
+                        bound=_BoundAnalysis(digest, distribution, None),
+                    )
+                steps, skipped = _analysis_steps(
+                    app,
+                    values,
+                    folder,
+                    digest,
+                    capture_directory=Path(temp),
+                    distribution_sha256=distribution,
+                )
+                _check_input_digest(
+                    values, inputs, bound=_BoundAnalysis(digest, distribution, steps)
+                )
             except (OSError, ValueError, KeyError) as error:
                 record_planning_failure(folder, owner, revision, digest, error)
                 raise
             calculate_results(
                 folder,
-                model_file(basis),
+                steps[0].copies["--bestaande-run"] if steps else model_file(basis),
                 steps,
                 owner,
                 skipped,
                 expected_model=digest,
                 revision=revision,
-                verify_inputs=verify_inputs,
-                distribution_source=source,
+                distribution_sha256=distribution,
             )
 
 
@@ -472,6 +538,8 @@ def _analysis_steps(
     model_sha256: str,
     *,
     for_status: bool = False,
+    capture_directory: Path | None = None,
+    distribution_sha256: str | None = None,
 ) -> tuple[list["AnalysisStep"], dict[str, str]]:
     from .drainage_design import AnalysisOutputs, _commands, area_sets
     from .drainage_results import describe_steps
@@ -483,13 +551,51 @@ def _analysis_steps(
         outputs=outputs,
         analysis_folder=folder,
         verified_model=model_sha256,
+        validate_goals=capture_directory is None,
     )
     steps = _planned_steps(app.project, commands)
     set_ids = {item["name"]: item["id"] for item in area_sets(values["run"])}
+    captured = None
+    if capture_directory is not None:
+        if steps:
+            captured = _capture_sources(
+                values, capture_directory, model_sha256, distribution_sha256
+            )
+        else:
+            from .drainage_design import _check_bound_model
+
+            _check_bound_model(values["run"], Path(values["run"]["basis"]))
     return (
-        describe_steps(folder, steps, set_ids, for_status=for_status),
+        describe_steps(
+            folder, steps, set_ids, for_status=for_status, captured=captured
+        ),
         outputs.skipped_scenarios,
     )
+
+
+def _capture_sources(
+    values: dict, directory: Path, model_sha256: str, distribution_sha256: str | None
+) -> "AnalysisCopies":
+    from afwateringseenheden.distribution_archive import copy_with_checksum
+
+    from .drainage_design import analysis_distribution
+    from .drainage_results import AnalysisCopies, _check_sqlite_sidecars, model_file
+
+    run = values["run"]
+    model = model_file(Path(run["basis"]).resolve())
+    target = directory / "model" / model.name
+    target.parent.mkdir()
+    _check_sqlite_sidecars(model)
+    if copy_with_checksum(model, target) != model_sha256:
+        raise ValueError(
+            "De inhoud van het afwateringsmodel is gewijzigd. Wijs het oorspronkelijke model aan of begin een nieuwe run."
+        )
+    _check_sqlite_sidecars(model)
+    distribution = None
+    if source := analysis_distribution(run):
+        distribution = directory / source.name
+        _copy_bound_distribution(source, distribution, distribution_sha256)
+    return AnalysisCopies(directory, target, distribution)
 
 
 def saved_analysis_inputs(folder: Path) -> "SavedAnalysisInputs":

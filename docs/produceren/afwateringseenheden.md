@@ -41,6 +41,8 @@ Kies **Bestaande run** om verder te werken aan een opgeslagen configuratie. Via 
 
 Bij een herhaling worden ongewijzigde resultaten hergebruikt. Een gewijzigde zomerbelasting raakt alleen de zomerafvoer. Een wijziging van 50% naar 60% verandert bij gelijke doorgangen alleen de afvoer. Een wijziging naar 0% kan ook de afwateringsgebieden wijzigen. Uitvinken of verwijderen werkt bij de volgende uitvoering de kaartselectie bij. De bestanden blijven in de runmap.
 
+Voor de geselecteerde analyses worden het model en de gebruikte invoer tijdelijk vastgelegd. De tijdelijke opslag moet ruimte bieden aan het model, de GeoPackages en eventuele rasters met hun zijbestanden. De resultaten verwijzen naar de oorspronkelijke bronnen.
+
 Na opslaan of heropenen geeft de Runmaker aan of de uitgevoerde analyse bij de opgeslagen invoer past. Onder **Eerdere resultaten in de runmap** staan bestanden uit een eerdere of onvoltooide uitvoering die niet actueel zijn voor de opgeslagen selectie.
 
 Bekijk `analyse.log` bij een afgebroken of mislukte analyse. Sluit een vergrendeld GeoPackage of herstel de invoer en start opnieuw. Een eerder resultaat blijft beschikbaar totdat de vervangende berekening is geslaagd. Per run kan tegelijk één productie schrijven.
@@ -49,7 +51,7 @@ Bekijk `analyse.log` bij een afgebroken of mislukte analyse. Sluit een vergrende
 
 Kies **Runnen** en daarna **Runscript exporteren…**. Kies een vrije naam en locatie. Bewaar bijvoorbeeld `zomer.ps1` en `zomer.toml` samen. Start het script vanuit PowerShell met `.\zomer.ps1`. Het script gebruikt de instellingen van het exportmoment en schrijft naar de eigen runmap. Bij wijziging van de bijbehorende TOML stopt het script. Exporteer opnieuw onder een andere naam voor een gewijzigde berekening.
 
-Het script heeft Pixi, de oorspronkelijke projectmap, de datastore en de gekoppelde invoerbestanden nodig. Als de waterverdeling is gewijzigd of nog niet in de runmap staat, schrijft de export bijvoorbeeld `zomer-waterverdeling.gpkg`. Houd dat bestand bij het script en de TOML. Bij het starten wordt de waterverdeling gecontroleerd. Een bestand dat sinds opslaan of exporteren is gewijzigd, stopt de uitvoering vóór de eerste rekenstap.
+Het script heeft Pixi, de oorspronkelijke projectmap, de datastore en de gekoppelde invoerbestanden nodig. Als de waterverdeling is gewijzigd of nog niet in de runmap staat, schrijft de export bijvoorbeeld `zomer-waterverdeling.gpkg`. Houd dat bestand bij het script en de TOML. De export bewaart ook de inhoudscontroles van de gebruikte afvoerrasters en hun zijbestanden. Exporteer opnieuw na een wijziging in een gekoppeld invoerbestand.
 
 <span id="verdeelpunten-invoeren"></span>
 <span id="inlaten-en-doorlaten-instellen"></span>

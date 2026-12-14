@@ -8,7 +8,7 @@ import sys
 from collections import deque
 from collections.abc import Callable
 from contextlib import closing
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from functools import lru_cache
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -17,9 +17,11 @@ from typing import TextIO
 from afwateringseenheden import area_sets, discharge_cli
 from afwateringseenheden.analysis_plan import _TASKS
 from afwateringseenheden.distribution_archive import (
+    capture_raster,
     checksum,
     manifest_hash,
     raster_file_pairs,
+    snapshot_package,
 )
 from afwateringseenheden.extra_goals import read_extra_goals
 from afwateringseenheden.management_input import (
@@ -38,6 +40,7 @@ SELECTION_FILE = "kaartselectie.json"
 ANALYSIS_LOG = "analyse.log"
 _RESULT_TABLE = "waterlagen_runmaker_resultaat"
 _FORMAT = 1
+_INPUT_VERSION = 2
 
 
 def model_file(path: Path) -> Path:
@@ -116,11 +119,22 @@ def _validate_result(path: Path, required: set[str]) -> None:
 
 
 def _publish_result(
-    staged: Path, target: Path, identity: dict, previous: dict, source: Path | None
+    staged: Path, item: "AnalysisStep", identity: dict, previous: dict
 ) -> None:
+    target = item.target
     with closing(_sqlite(staged, writable=True)) as db, db:
-        if source is not None:
-            db.execute("UPDATE scenario SET waterverdeling = ?", (str(source),))
+        for option, field_name in (
+            ("--waterverdeling", "waterverdeling"),
+            ("--waterdoelen", "doelbron"),
+            ("--afvoerraster", "afvoerraster"),
+        ):
+            if option in item.copies:
+                db.execute(
+                    f"UPDATE scenario SET {field_name} = ?", (item.options[option],)
+                )
+        if item.command[0] == "afvoerkaart":
+            model = model_file(Path(item.options["--bestaande-run"]))
+            db.execute("UPDATE scenario SET basisrun = ?", (str(model),))
         db.execute(f"CREATE TABLE {_RESULT_TABLE} (identiteit TEXT NOT NULL)")
         db.execute(f"INSERT INTO {_RESULT_TABLE} VALUES (?)", (json.dumps(identity),))
     check_local_path(target)
@@ -342,11 +356,13 @@ def _step_options(step: list[str]) -> dict[str, str]:
     return result
 
 
-def _raster_identity(path: Path, *, for_status: bool = False) -> dict[str, str]:
+def raster_identity(path: Path, *, for_status: bool = False) -> dict[str, str]:
     digest = status_checksum if for_status else checksum
     return {
         suffix: digest(source)
-        for suffix, (source, _) in raster_file_pairs(path, path).items()
+        for suffix, (source, _) in raster_file_pairs(
+            path, path, include_overviews=True
+        ).items()
     }
 
 
@@ -397,11 +413,31 @@ def _distribution_identity(path: Path, scenario: str, *, fish: bool) -> dict:
     }
 
 
-def _run_step(step: list[str], log: TextIO) -> None:
+@dataclass(frozen=True)
+class _StepLog:
+    output: TextIO
+    origins: dict[str, str]
+    model_sha256: str
+    distribution_origin: str | None
+
+
+def _run_step(step: list[str], log: _StepLog) -> None:
     env = os.environ | {"PYTHONIOENCODING": "utf-8"}
+    task = _TASKS[step[0]]
+    args = step[1:]
+    if step[0] == "afvoerkaart":
+        task = (
+            "-c",
+            "import sys; from pathlib import Path; "
+            "from afwateringseenheden.discharge_cli import main; "
+            "digest = sys.argv.pop(1); origin = sys.argv.pop(1); "
+            "main(prepared_model_sha256=digest, "
+            "distribution_origin=Path(origin) if origin else None)",
+        )
+        args = [log.model_sha256, log.distribution_origin or "", *args]
     tail: deque[str] = deque(maxlen=5)
     with subprocess.Popen(
-        [sys.executable, *_TASKS[step[0]], *step[1:]],
+        [sys.executable, *task, *args],
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
@@ -411,8 +447,10 @@ def _run_step(step: list[str], log: TextIO) -> None:
     ) as process:
         assert process.stdout is not None
         for line in process.stdout:
+            for staged, source in log.origins.items():
+                line = line.replace(staged, source)
             print(line, end="", flush=True)
-            log.write(line)
+            log.output.write(line)
             tail.append(line.strip())
         if process.wait():
             raise ValueError(
@@ -471,6 +509,36 @@ class AnalysisStep:
     options: dict[str, str]
     required_layers: set[str]
     inputs: dict
+    copies: dict[str, Path]
+
+
+@dataclass
+class AnalysisCopies:
+    """Bewaar de private bronbestanden die de rekenstappen delen."""
+
+    directory: Path
+    model: Path
+    distribution: Path | None
+    goals: dict[Path, Path] = field(default_factory=dict)
+    rasters: dict[Path, tuple[Path, dict[str, str]]] = field(default_factory=dict)
+
+    def goal_file(self, source: Path) -> Path:
+        if source not in self.goals:
+            directory = self.directory / f"doelen-{len(self.goals)}"
+            directory.mkdir()
+            target = directory / source.name
+            snapshot_package(source, target)
+            self.goals[source] = target
+        return self.goals[source]
+
+    def raster_file(self, source: Path) -> tuple[Path, dict[str, str]]:
+        if source not in self.rasters:
+            directory = self.directory / f"raster-{len(self.rasters)}"
+            directory.mkdir()
+            target = directory / source.name
+            digest = capture_raster(source, target, include_overviews=True)
+            self.rasters[source] = target, digest
+        return self.rasters[source]
 
 
 def describe_steps(
@@ -479,30 +547,42 @@ def describe_steps(
     set_ids: dict[str, str],
     *,
     for_status: bool = False,
+    captured: AnalysisCopies | None = None,
 ) -> list[AnalysisStep]:
     """Leg de effectieve selectie, gekoppelde bronnen en rekenopties vast."""
     distributions: dict[tuple[Path, str], str] = {}
     plan = []
     for step in steps:
         target, options, required = _target_options(step, folder)
+        copies = {"--bestaande-run": captured.model} if captured is not None else {}
         scenario = options["--kies-scenario"]
         area = step[0] == "bovenstrooms"
         points = area and options["--waterdoelen"] != "alle-stuwen"
         goals = None
         if points:
+            source = Path(options["--waterdoelen"])
+            if captured is not None:
+                copies["--waterdoelen"] = captured.goal_file(source)
             goals = read_extra_goals(
-                Path(options["--waterdoelen"]),
-                options["--puntenlaag"],
+                copies.get("--waterdoelen", source),
+                options.get("--puntenlaag"),
                 layer_option="--puntenlaag",
             ).identity()
+            goals["path"] = str(source)
+            options["--puntenlaag"] = goals["layer"]
         raster = None
         if "--afvoerraster" in options:
-            raster = _raster_identity(
-                Path(options["--afvoerraster"]), for_status=for_status
-            )
+            source = Path(options["--afvoerraster"])
+            if captured is not None:
+                copies["--afvoerraster"], raster = captured.raster_file(source)
+            else:
+                raster = raster_identity(source, for_status=for_status)
         management = None
         if "--waterverdeling" in options:
-            key = Path(options["--waterverdeling"]), scenario
+            if captured is not None and captured.distribution is not None:
+                copies["--waterverdeling"] = captured.distribution
+            source = copies.get("--waterverdeling", Path(options["--waterverdeling"]))
+            key = source, scenario
             if key not in distributions:
                 # Zonder het model te openen is dit ook bewijs als er vispassages zijn.
                 distributions[key] = manifest_hash(
@@ -512,6 +592,7 @@ def describe_steps(
         inputs: dict = {
             "resultaat": set_ids[options["--setnaam"]] if area else scenario,
             "soort": step[0],
+            "invoerbinding": _INPUT_VERSION,
             "waterverdeling": management,
             "doelen": goals,
             "raster": raster,
@@ -528,7 +609,7 @@ def describe_steps(
                 }
             },
         }
-        plan.append(AnalysisStep(step, target, options, required, inputs))
+        plan.append(AnalysisStep(step, target, options, required, inputs, copies))
     return plan
 
 
@@ -541,8 +622,7 @@ def calculate_results(
     *,
     expected_model: str,
     revision: str,
-    verify_inputs: Callable[[], None],
-    distribution_source: Path | None,
+    distribution_sha256: str | None,
 ) -> None:
     """Schrijf alleen gewijzigde resultaten en bewaar de selectie onder het runslot."""
     selection: dict = {
@@ -569,14 +649,7 @@ def calculate_results(
         try:
             progress(f"Analyses in {folder}. Log: {logfile}")
             _calculate_selected(
-                folder,
-                model,
-                steps,
-                selection,
-                verify_inputs,
-                distribution_source,
-                progress,
-                log,
+                folder, model, steps, selection, distribution_sha256, progress, log
             )
             selection["status"] = "voltooid"
             progress("Kaartselectie bijgewerkt.")
@@ -602,14 +675,24 @@ def analysis_inputs(folder: Path, steps: list[AnalysisStep]) -> dict[str, str]:
     }
 
 
-def _verify_step_inputs(item: AnalysisStep, verify_inputs: Callable[[], None]) -> None:
-    verify_inputs()
+def _verify_step_inputs(
+    item: AnalysisStep, model_sha256: str, distribution_sha256: str | None
+) -> None:
+    """Controleer vóór publicatie of de originele bronnen nog overeenkomen."""
     options = item.options
+    if model_checksum(Path(options["--bestaande-run"])) != model_sha256:
+        raise ValueError(
+            "De inhoud van het afwateringsmodel is gewijzigd. Start opnieuw."
+        )
+    if distribution_sha256 is not None and (
+        model_checksum(Path(options["--waterverdeling"])) != distribution_sha256
+    ):
+        raise ValueError("De gekoppelde waterverdeling is gewijzigd. Start opnieuw.")
     goals = item.inputs["doelen"]
     raster = item.inputs["raster"]
     if (
         raster is not None
-        and _raster_identity(Path(options["--afvoerraster"])) != raster
+        and raster_identity(Path(options["--afvoerraster"])) != raster
         or goals is not None
         and read_extra_goals(Path(goals["path"]), goals["layer"]).identity() != goals
     ):
@@ -623,13 +706,11 @@ def _calculate_selected(
     model: Path,
     steps: list[AnalysisStep],
     selection: dict,
-    verify_inputs: Callable[[], None],
-    distribution_source: Path | None,
+    distribution_sha256: str | None,
     progress: Callable[[str], None],
     log: TextIO,
 ) -> None:
     expected_model = selection["model_sha256"]
-    verify_inputs()
     if not steps:
         return
     version = capture_source_version(Path(discharge_cli.__file__)).metadata[
@@ -640,11 +721,8 @@ def _calculate_selected(
     for index, item in enumerate(steps, start=1):
         step, target, options = item.command, item.target, item.options
         _validate_target(target)
-        _verify_step_inputs(item, verify_inputs)
         scenario = options["--kies-scenario"]
-        distribution = (
-            Path(options["--waterverdeling"]) if "--waterverdeling" in options else None
-        )
+        distribution = item.copies.get("--waterverdeling")
         area = step[0] == "bovenstrooms"
         points = area and options["--waterdoelen"] != "alle-stuwen"
         if points not in networks:
@@ -679,6 +757,7 @@ def _calculate_selected(
             "run": selection["run"],
             "resultaat": item.inputs["resultaat"],
             "soort": item.inputs["soort"],
+            "invoerbinding": item.inputs["invoerbinding"],
             "model_sha256": expected_model,
             "rekenversie": version,
             "scenarioregels_sha256": management,
@@ -698,7 +777,7 @@ def _calculate_selected(
             )
         if previous == identity:
             _validate_result(target, item.required_layers)
-            _verify_step_inputs(item, verify_inputs)
+            _verify_step_inputs(item, expected_model, distribution_sha256)
             progress(f"Stap {index} van {len(steps)}. Hergebruik {target.name}.")
         else:
             progress(f"Stap {index} van {len(steps)}. Bereken {target.name}.")
@@ -706,11 +785,22 @@ def _calculate_selected(
             with TemporaryDirectory(dir=target.parent) as temp:
                 staged = Path(temp) / target.name
                 command = step.copy()
+                for option, path in item.copies.items():
+                    command[command.index(option) + 1] = str(path)
                 command[command.index("--uitvoer") + 1] = str(staged)
-                _run_step(command, log)
+                origins = {
+                    str(path): options[option] for option, path in item.copies.items()
+                }
+                origins[str(model)] = str(model_file(Path(options["--bestaande-run"])))
+                _run_step(
+                    command,
+                    _StepLog(
+                        log, origins, expected_model, options.get("--waterverdeling")
+                    ),
+                )
                 _validate_result(staged, item.required_layers)
-                _verify_step_inputs(item, verify_inputs)
-                _publish_result(staged, target, identity, previous, distribution_source)
+                _verify_step_inputs(item, expected_model, distribution_sha256)
+                _publish_result(staged, item, identity, previous)
         name = target.relative_to(folder).as_posix()
         selection["resultaten"].append(name)
         selection["bestanden"][name] = manifest_hash(identity)
