@@ -413,6 +413,37 @@ def test_no_stable_update_keeps_installed_version(
     assert (tmp_path / "pixi.toml").read_bytes() == manifest
 
 
+@pytest.mark.parametrize("product", ["wswo", "afwateringseenheden"])
+@pytest.mark.parametrize(("payload", "invalid_page"), [(b"{}", 1), (b"[null]", 2)])
+def test_invalid_release_list_fails_cli(
+    tmp_path, monkeypatch, capsys, product, payload, invalid_page
+):
+    manifest = builder.render_manifest(
+        ROOT, ProductVersions("2026.12.2", "0.1.0", "0.1.0"), {}
+    ).encode()
+    (tmp_path / "pixi.toml").write_bytes(manifest)
+    (tmp_path / updater.METADATA).write_text(json.dumps({"product": product}))
+
+    def get(url):
+        if url.endswith(f"&page={invalid_page}"):
+            return payload
+        assert invalid_page == 2 and url.endswith("&page=1")
+        return json.dumps(
+            [{"tag_name": "waterlagen-v2027.1.0", "assets": []}] * 100
+        ).encode()
+
+    monkeypatch.setattr(updater, "_get", get)
+    monkeypatch.setattr(
+        sys, "argv", ["code_bijwerken.py", "--project-dir", str(tmp_path)]
+    )
+
+    assert updater.main() == 1
+    output = capsys.readouterr()
+    assert f"Ongeldige releaselijst van GitHub op pagina {invalid_page}" in output.err
+    assert "geen officiële update" not in output.out
+    assert (tmp_path / "pixi.toml").read_bytes() == manifest
+
+
 def test_product_release_search_paginates_and_accepts_explicit_full_tag(monkeypatch):
     tag = "wswo-lagen-v0.1.0"
     release = {
@@ -446,6 +477,9 @@ def test_product_release_search_paginates_and_accepts_explicit_full_tag(monkeypa
     assert calls[0].endswith("/tags/" + tag)
     with pytest.raises(ValueError, match="volledige"):
         updater._product_release("0.1.0", "wswo")
+    monkeypatch.setattr(updater, "_get", lambda url: b'{"prerelease": true}')
+    with pytest.raises(ValueError, match="bevat geen stabiele update"):
+        updater._product_release(tag, "wswo")
 
 
 def test_stable_download_links_match_the_two_actual_assets():

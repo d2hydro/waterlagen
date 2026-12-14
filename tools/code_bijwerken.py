@@ -248,6 +248,13 @@ def _product_release(tag: str | None, product: str) -> tuple[str, dict] | None:
         releases = []
         for page in range(1, 101):
             batch = json.loads(_get(f"{base}?per_page=100&page={page}"))
+            if not isinstance(batch, list) or any(
+                not isinstance(release, dict) for release in batch
+            ):
+                raise ValueError(
+                    f"Ongeldige releaselijst van GitHub op pagina {page}. "
+                    "Er werd een lijst met releaseobjecten verwacht."
+                )
             releases.extend(batch)
             if len(batch) < 100:
                 break
