@@ -44,7 +44,7 @@ from waterlagen.ahn.storage import TileStorage
 from waterlagen.datastore import DataStore
 from waterlagen.logger import get_logger
 from waterlagen.raster import vrt as raster_vrt
-from waterlagen.source_provenance import SourceOrigin
+from waterlagen.source_provenance import SourceOrigin, relocate_evidence
 
 logger = get_logger(__name__)
 gdal.UseExceptions()
@@ -777,11 +777,8 @@ def _prepare_cached_tiles(
                             raise ValueError(
                                 f"AHN-revisie heeft afwijkende inhoud: {target}"
                             )
-                stage_evidence = path.with_name(path.name + ".source.json")
-                if stage_evidence.is_file():
-                    replace_file(
-                        stage_evidence, target.with_name(target.name + ".source.json")
-                    )
+                if preparation.store is not None:
+                    relocate_evidence(storage.store, path, target, verified_sha256=key)
             paths[position] = target
     if managed:
         bronindex.record_batch(

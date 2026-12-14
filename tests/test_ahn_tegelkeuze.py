@@ -213,6 +213,10 @@ def test_ahn_revision_proof_survives_download_staging(tmp_path, monkeypatch):
     received = sources["ahn4_M_01_tif"]
     assert received.reference is not None
     assert received.reference.sha256 != download_sha256
+    acquisition = received.parents["acquisition"]
+    assert acquisition.reference == received.reference
+    assert acquisition.parents["input_1"].origin.download_url == url
+    assert acquisition.parents["input_1"].origin.downloaded_at is not None
     downloaded = received.parents["acquisition"].parents["input_1"].reference
     assert downloaded is not None and downloaded.sha256 == download_sha256
     assert resolve_source_file(store, downloaded).read_bytes() == raw

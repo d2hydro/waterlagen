@@ -310,7 +310,9 @@ def public_source_file(source: SourceFile) -> dict[str, object]:
     }
 
 
-def read_evidence(path: Path) -> SourceFile | None:
+def read_evidence(
+    path: Path, *, verified_sha256: str | None = None
+) -> SourceFile | None:
     """Lees een gekoppeld manifest als het bij de huidige bytes hoort."""
     try:
         record = SourceFile.model_validate_json(
@@ -318,9 +320,26 @@ def read_evidence(path: Path) -> SourceFile | None:
         )
     except (OSError, ValueError):
         return None
-    if record.reference and record.reference.sha256 == sha256_file(path):
+    if record.reference and record.reference.sha256 == (
+        verified_sha256 or sha256_file(path)
+    ):
         return record
     return None
+
+
+def relocate_evidence(
+    store: DataStore, staged: Path, target: Path, *, verified_sha256: str
+) -> None:
+    """Schrijf hetzelfde ontvangstbewijs bij de verplaatste, geverifieerde bytes."""
+    record = read_evidence(staged, verified_sha256=verified_sha256)
+    if record is not None:
+        final = record.model_copy(
+            update={"reference": _reference(store, target.resolve(), verified_sha256)}
+        )
+        write_json(
+            target.with_name(target.name + ".source.json"),
+            final.model_dump(mode="json"),
+        )
 
 
 def prepare_public_source_files(
