@@ -449,15 +449,17 @@ def _ahn_search_area(
 
 
 def _verify_products(run_path: Path, area_geometry: BaseGeometry) -> np.ndarray:
-    """Verify VRT and COG pixels and count final provenance within the area."""
+    """Verify final height and provenance together and count origins in the area."""
     counts = np.zeros(256, dtype=np.int64)
     boundary = prep(area_geometry)
     valid_codes = [code for code in herkomst.LABELS if code != herkomst.BATHYMETRY]
-    for name in ("dem", "dem_bron"):
-        with (
-            rasterio.open(run_path / f"{name}.vrt") as vrt,
-            rasterio.open(run_path / f"{name}.tif") as cog,
-        ):
+    with (
+        rasterio.open(run_path / "dem.vrt") as height_vrt,
+        rasterio.open(run_path / "dem.tif") as height_cog,
+        rasterio.open(run_path / "dem_bron.vrt") as source_vrt,
+        rasterio.open(run_path / "dem_bron.tif") as source_cog,
+    ):
+        for vrt, cog in ((height_vrt, height_cog), (source_vrt, source_cog)):
             if (
                 vrt.shape,
                 vrt.transform,
@@ -473,43 +475,57 @@ def _verify_products(run_path: Path, area_geometry: BaseGeometry) -> np.ndarray:
                 cog.offsets,
                 cog.units,
             ):
-                raise ValueError(f"VRT/COG metadata wijkt af: {name}")
-            if name == "dem_bron" and (
-                cog.dtypes != ("uint8",)
-                or cog.nodata != 0
-                or cog.compression != rasterio.enums.Compression.zstd
+                raise ValueError(f"VRT/COG metadata wijkt af: {cog.name}")
+        if (height_cog.shape, height_cog.transform) != (
+            source_cog.shape,
+            source_cog.transform,
+        ):
+            raise ValueError("Rastergrid wijkt af tussen DEM en herkomst")
+        if (
+            source_cog.dtypes != ("uint8",)
+            or source_cog.nodata != 0
+            or source_cog.compression != rasterio.enums.Compression.zstd
+        ):
+            raise ValueError(f"Ongeldige herkomstmetadata: {source_cog.name}")
+        block_height, block_width = height_cog.block_shapes[0]
+        block_count = ceil(height_cog.height / block_height) * ceil(
+            height_cog.width / block_width
+        )
+        for _, window in tqdm(
+            height_cog.block_windows(1),
+            total=block_count,
+            desc="Controle DEM en herkomst (VRT/COG)",
+            unit="blok",
+        ):
+            heights = height_cog.read(1, window=window, masked=True)
+            sources = source_cog.read(1, window=window, masked=True)
+            if not np.array_equal(
+                height_vrt.read(1, window=window), heights.data, equal_nan=True
             ):
-                raise ValueError(f"Ongeldige herkomstmetadata: {cog.name}")
-            block_height, block_width = cog.block_shapes[0]
-            block_count = ceil(cog.height / block_height) * ceil(
-                cog.width / block_width
-            )
-            for _, window in tqdm(
-                cog.block_windows(1),
-                total=block_count,
-                desc=f"Controle {name}.vrt / {name}.tif",
-                unit="blok",
+                raise ValueError("VRT/COG pixels wijken af: dem")
+            values = sources.data
+            if not np.array_equal(source_vrt.read(1, window=window), values):
+                raise ValueError("VRT/COG pixels wijken af: dem_bron")
+            if not np.isin(values, valid_codes).all():
+                raise ValueError(f"Ongeldige herkomstcodes: {source_cog.name}")
+            missing = np.ma.getmaskarray(heights) | ~np.isfinite(heights.data)
+            if not (
+                np.array_equal(missing, values == 0)
+                and np.array_equal(missing, np.ma.getmaskarray(sources))
             ):
-                values = cog.read(1, window=window)
-                if name == "dem_bron":
-                    if not np.isin(values, valid_codes).all():
-                        raise ValueError(f"Ongeldige herkomstcodes: {cog.name}")
-                    extent = box(*window_bounds(window, cog.transform))
-                    if boundary.intersects(extent):
-                        inside = values.ravel()
-                        if not boundary.covers(extent):
-                            mask = geometry_mask(
-                                [area_geometry],
-                                values.shape,
-                                cog.window_transform(window),
-                                invert=True,
-                            )
-                            inside = values[mask]
-                        counts += np.bincount(inside, minlength=len(counts))
-                if not np.array_equal(
-                    vrt.read(1, window=window), values, equal_nan=True
-                ):
-                    raise ValueError(f"VRT/COG pixels wijken af: {name}")
+                raise ValueError("NoData-maskers wijken af tussen DEM en herkomst")
+            extent = box(*window_bounds(window, height_cog.transform))
+            if boundary.intersects(extent):
+                inside = values.ravel()
+                if not boundary.covers(extent):
+                    mask = geometry_mask(
+                        [area_geometry],
+                        values.shape,
+                        height_cog.window_transform(window),
+                        invert=True,
+                    )
+                    inside = values[mask]
+                counts += np.bincount(inside, minlength=len(counts))
     return counts
 
 

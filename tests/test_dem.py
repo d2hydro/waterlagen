@@ -233,19 +233,51 @@ def test_dem_pipeline_provenance_precedence_cogs_and_resume(
         )
 
 
+@pytest.mark.parametrize("legacy", [False, True], ids=["fresh", "legacy"])
 def test_dem_provenance_marks_interpolation_at_nodata_as_missing(
-    tmp_path, landuse_inputs
+    tmp_path, landuse_inputs, monkeypatch, legacy
 ):
+    from wswo_lagen.dem.workflow import _verify_products
+
     data = np.zeros((9, 9), dtype="int16")
     data[4, 3] = -1
     data[4, 5] = 1
     source = write_ahn(tmp_path / "external.tif", data, nodata=0)
-    output = bouw_dem_tiles(
-        tmp_path / "dem",
+    target = tmp_path / "dem"
+    tile = landuse_inputs[0]
+    options = dict(
         ahn_vrt_path=source,
-        landuse_tiles=[landuse_inputs[0]],
+        landuse_tiles=[tile],
         config=DemConfig(interpolation_max_distance_m=4),
     )
+    output = bouw_dem_tiles(target, **options)
+    if legacy:
+        paths = _tile_paths(target, tile)
+        with rasterio.open(paths.provenance) as current:
+            profile = current.profile
+            tags = current.tags()
+            codes = current.read(1)
+            row, column = current.index(4.5, 4.5)
+        codes[codes == 50] = 1
+        codes[codes == 30] = 2
+        codes[codes == 20] = 3
+        codes[row, column] = 3
+        del tags["provenance_version"]
+        with rasterio.open(
+            paths.provenance.with_name("dem_bron.tif"), "w", **profile
+        ) as old:
+            old.write(codes, 1)
+            old.update_tags(**tags)
+        paths.provenance.unlink()
+        stored_terrain = paths.terrain.read_bytes()
+
+        def unexpected_interpolation(*args, **kwargs):
+            pytest.fail("Hervatten moet het bestaande terrein hergebruiken")
+
+        monkeypatch.setattr(interpolate, "interpolate_masked", unexpected_interpolation)
+        assert bouw_dem_tiles(target, **options) == output
+        assert paths.terrain.read_bytes() == stored_terrain
+
     with (
         rasterio.open(output) as height,
         rasterio.open(output.with_name("dem_bron.tif")) as provenance,
@@ -255,6 +287,21 @@ def test_dem_provenance_marks_interpolation_at_nodata_as_missing(
         assert not height.read_masks(1)[row, column]
         assert provenance.read(1)[row, column] == 0
         np.testing.assert_array_equal(provenance.read_masks(1), height.read_masks(1))
+    _verify_products(target, box(0, 0, 32, 32))
+
+
+def test_dem_product_check_rejects_inconsistent_nodata_masks(tmp_path):
+    from wswo_lagen.dem.workflow import _verify_products
+
+    height = np.array([[0, 1], [1, 1]], dtype="int16")
+    provenance = np.array([[20, 50], [50, 50]], dtype="uint8")
+    for product, values in (("dem", height), ("dem_bron", provenance)):
+        tile = write_ahn(tmp_path / f"{product}_tile.tif", values, nodata=0)
+        vrt = create_vrt_file(tmp_path / f"{product}.vrt", files=[tile])
+        create_cog_file(vrt, tmp_path / f"{product}.tif")
+
+    with pytest.raises(ValueError, match="NoData-maskers wijken af"):
+        _verify_products(tmp_path, box(0, 0, 2, 2))
 
 
 def test_dem_gti_provenance_and_legacy_export_upgrade(

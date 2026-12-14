@@ -401,7 +401,11 @@ def _upgrade_tile_provenance(
         return False
     provenance = herkomst.original_codes(ahn, reference, old == 1)
     provenance[old == 2] = herkomst.BUILDING
-    provenance[old == 3] = herkomst.INTERPOLATED
+    interpolated = old == 3
+    if interpolated.any():
+        with rasterio.open(paths.terrain) as terrain:
+            interpolated &= terrain.read_masks(1) != 0
+    provenance[interpolated] = herkomst.INTERPOLATED
     _write_tile(
         paths.provenance,
         provenance,
@@ -562,7 +566,8 @@ def _build_tile(
         terrain[~original & ~filled] = _nodata(ahn)
         del raw, result, valid
         provenance = herkomst.original_codes(ahn, reference, original)
-        provenance[filled] = herkomst.INTERPOLATED
+        # A rounded interpolation may equal the stored NoData sentinel.
+        provenance[filled & (terrain != _nodata(ahn))] = herkomst.INTERPOLATED
         ids_path, _ = building_paths(tile)
         with rasterio.open(ids_path) as ids_src:
             ids = ids_src.read(1)
