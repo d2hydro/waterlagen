@@ -52,6 +52,7 @@ from wswo_lagen.dem.workflow import main as produce_dem
 from wswo_lagen.functioneel_landgebruik import parallel as landuse_parallel
 from wswo_lagen.functioneel_landgebruik import productie as landuse
 from wswo_lagen.inwoners.productie import main as produce_inwoners
+from wswo_lagen.quality import verify_quality_for_publication
 
 WSWO_AREA = (111420, 515250, 111560, 515360)
 WSWO_INTERIOR = (111430, 515230, 111570, 515370)
@@ -108,6 +109,17 @@ def test_landgebruik_en_hydrodem(reference_dirs, tmp_path, monkeypatch):
         products.append((landuse_raster.parent, dem_raster.parent))
 
     (landuse_run, dem_run), (wider_landuse, wider_dem) = products
+    for path in (landuse_run, wider_landuse, dem_run, wider_dem):
+        quality = verify_quality_for_publication(path)
+        main_raster = path / (
+            "dem.tif" if quality.dataset == "dem" else "functioneel_landgebruik.tif"
+        )
+        with rasterio.open(main_raster) as raster:
+            assert quality.measurement.total.cells == raster.width * raster.height
+        if quality.dataset == "dem":
+            assert quality.measurement.same_dem_coverage is True
+            assert quality.measurement.open_water is not None
+            assert quality.measurement.other_land is not None
     landuse_metadata = json.loads(
         (landuse_run / "run.json").read_text(encoding="utf-8")
     )
@@ -186,6 +198,10 @@ def test_inwoners_en_autos(reference_dirs, tmp_path, monkeypatch):
     store = _store(source, tmp_path / "cbs")
     store.bag_file = source / "bag" / "bag-oud-rochdale.gpkg"
     area = area_from_bounds(WSWO_AREA)
+    stats = buurtgegevens_2025_path(store.cbs_dir)
+    statline = json.loads(stats.read_bytes())
+    statline["metadata"] = {"report_year": 2025, "table_identifier": "86165NED"}
+    stats.write_text(json.dumps(statline), encoding="utf-8")
     wijkkaart = wijk_buurtkaart_2025_path(store.administratieve_gebieden_dir)
     zip_path = tmp_path / "cbs.zip"
     with zipfile.ZipFile(zip_path, "w") as archive:
@@ -220,6 +236,13 @@ def test_inwoners_en_autos(reference_dirs, tmp_path, monkeypatch):
     inwoners = produce_inwoners(store, area=area, run_id="referentie")
     autos = produce_autos(store, area=area, run_id="referentie", offline=True)
     assert calls == [CBS_WIJK_BUURTKAART_2025_URL]
+    inwoners_quality = verify_quality_for_publication(inwoners.parent).measurement
+    autos_quality = verify_quality_for_publication(autos.parent).measurement
+    assert inwoners_quality.methods["inwoners_obv_woonvbo"].reference == 760
+    assert inwoners_quality.methods["inwoners_obv_huishoudens"].result == pytest.approx(
+        526 * 760 / 480
+    )
+    assert autos_quality.methods["personenautos"].reference == 322
     relevant = []
     for product in (inwoners, autos):
         metadata = json.loads((product.parent / "run.json").read_text(encoding="utf-8"))

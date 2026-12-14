@@ -48,6 +48,18 @@ def same_crs(left: str | int | CRS, right: str | int | CRS) -> bool:
     return _same_crs(left, right)
 
 
+def horizontal_crs(value: str | int | CRS) -> CRS:
+    """Geef het horizontale deel van een samengesteld CRS, bijvoorbeeld RD uit RD/NAP."""
+    crs = _canonical_crs(value)
+    if crs.is_compound:
+        horizontal = [
+            part for part in crs.sub_crs_list if part.is_projected or part.is_geographic
+        ]
+        if len(horizontal) == 1:
+            return horizontal[0]
+    return crs
+
+
 def read_layer_crs_info(path: Path) -> list[LayerCRSInfo]:
     """Read CRS metadata for every layer without loading feature data."""
     path = Path(path)

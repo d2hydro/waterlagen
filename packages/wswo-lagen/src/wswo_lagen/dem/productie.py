@@ -155,7 +155,7 @@ def _check_coverage(
                 )
     logger.info(
         "DEM NoData: %s buiten landgebied; %s in open water; "
-        "%s binnen landgebied anders dan water; publicatie gaat door",
+        "%s binnen landgebied anders dan water",
         counts.outside_landgebied,
         counts.open_water,
         counts.inside_landgebied_nonwater,

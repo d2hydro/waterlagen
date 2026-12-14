@@ -45,6 +45,8 @@ from wswo_lagen.functioneel_landgebruik.sources import (
     prepare_sources,
     register_landuse_inputs,
 )
+from wswo_lagen.quality import save_quality_control
+from wswo_lagen.raster_quality import measure_raster_quality
 from waterlagen.logger import get_logger
 from waterlagen.raster.tiles import build_tiles, read_tiles
 from waterlagen.raster.vrt import create_cog_file, create_vrt_file
@@ -156,7 +158,7 @@ def main(
             "local_bgt": bgt_path is not None or store.bgt_file is not None
         },
     ) as run:
-        return _produce(
+        result, land_boundary = _produce(
             store,
             run,
             mapping_csv=mapping_csv,
@@ -168,6 +170,15 @@ def main(
             building_context_m=building_context_m,
             preparation=preparation,
         )
+    save_quality_control(
+        run,
+        {result.name: result},
+        {"landgebied": land_boundary},
+        lambda control: measure_raster_quality(
+            result, land_boundary, control, diagnostics=run.path / "nodata.gpkg"
+        ),
+    )
+    return result
 
 
 def _produce(
@@ -182,7 +193,7 @@ def _produce(
     workers: int,
     building_context_m: float,
     preparation: SourcePreparation,
-) -> Path:
+) -> tuple[Path, Path]:
     if int(gdal.VersionInfo()) < 3120000:
         raise RuntimeError("Embedded raster attribute tables require GDAL >= 3.12")
     output = run.path
@@ -393,7 +404,7 @@ def _produce(
                 files.extend((path, source_path(path), *building_paths(path)))
             run.record_output_hashes(files)
         stage("Voltooid")
-        return tif
+        return tif, landgebied_path
     except Exception as error:
         status["error"] = repr(error)
         stage("Mislukt")

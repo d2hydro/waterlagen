@@ -23,6 +23,12 @@ from waterlagen.datastore import DataStore
 from waterlagen.settings import settings
 from waterlagen.software_provenance import SoftwareStep
 from wswo_lagen import _source_origins as origins
+from wswo_lagen.cbs_quality import (
+    CBS_YEAR,
+    measure_cbs_quality,
+    select_whole_neighbourhoods,
+)
+from wswo_lagen.quality import save_quality_control
 from wswo_lagen.vbo_buurt import bouw_vbo_buurt
 from wswo_lagen.vbo_buurt.build import BAG_VBO_LAYER, CBS_BUURT_OUTPUT_LAYER
 
@@ -32,15 +38,7 @@ def select_buurt_context(
 ) -> tuple[Path, Path]:
     """Retain complete intersecting CBS buurten, including all their woon-VBOs."""
     buurten = read_file(buurt_path, layer=CBS_BUURT_OUTPUT_LAYER)
-    from waterlagen._crs import same_crs
-
-    if not same_crs(buurten.crs, area.crs):
-        raise ValueError("CBS-buurt-CRS verschilt van gebieds-CRS")
-    selected = buurten.loc[
-        buurten.intersects(area.geometry) & ~buurten.touches(area.geometry)
-    ]
-    if selected.empty:
-        raise ValueError(f"Geen CBS-buurten in {area.value}")
+    selected = select_whole_neighbourhoods(buurten, area)
     target_dir.mkdir(parents=True, exist_ok=True)
     bag_target, buurt_target = (
         target_dir / "bag_vbo.gpkg",
@@ -107,7 +105,7 @@ def produce(
             software_store=store,
             parameters={
                 "area": selected_area.identity,
-                "cbs_year": 2025,
+                "cbs_year": CBS_YEAR,
                 "crs": settings.crs,
                 "write_geoparquet": write_geoparquet,
             },
@@ -184,7 +182,7 @@ def produce(
             software=SoftwareStep(
                 name="BAG-woonverblijfsobjecten aan CBS-buurten koppelen",
                 software=environment,
-                parameters={"crs": settings.crs, "cbs_year": 2025},
+                parameters={"crs": settings.crs, "cbs_year": CBS_YEAR},
             )
             if environment
             else None,
@@ -238,4 +236,23 @@ def produce(
                 output_files.append(run.path / f"{dataset}.parquet")
             run.record_output_hashes(output_files)
         progress.update()
-        return target
+    parquet = run.path / f"{dataset}.parquet" if write_geoparquet else None
+    output = {target.name: target}
+    if parquet is not None:
+        output[parquet.name] = parquet
+    save_quality_control(
+        run,
+        output,
+        {"statline": cbs, "buurtkaart": buurt, "woonvbos": bag_vbo},
+        lambda control: measure_cbs_quality(
+            dataset,
+            target,
+            cbs,
+            buurt,
+            bag_vbo,
+            selected_area,
+            control,
+            parquet=parquet,
+        ),
+    )
+    return target

@@ -43,8 +43,11 @@ from waterlagen.datastore import DataStore
 from wswo_lagen.dem import DemConfig, bouw_dem_tiles
 from wswo_lagen.dem import herkomst
 from wswo_lagen.dem.inputs import register_landuse_dependency, resolve_landuse
+from wswo_lagen.dem.productie import WATER_CODES
 from wswo_lagen.functioneel_landgebruik.gebouwen import building_paths
 from wswo_lagen.functioneel_landgebruik.paths import source_path
+from wswo_lagen.quality import save_quality_control
+from wswo_lagen.raster_quality import measure_raster_quality
 from waterlagen.logger import get_logger
 from waterlagen.settings import settings
 
@@ -300,7 +303,25 @@ def main(
             folders = {f"AHN{v}": str(store.ahn_tiles(v)) for v in versions}
             _write_ahn_summary(run, counts, ahn_version, folders)
         logger.info("DEM %s voltooid: identieke VRT/COG-pixels", area)
-        return result
+    float_dem = run.path / "dem_float.tif"
+    save_quality_control(
+        run,
+        {result.name: result, float_dem.name: float_dem},
+        {
+            "landgebied": land_boundary,
+            **{f"landgebruik_{i}": path for i, path in enumerate(paths)},
+        },
+        lambda control: measure_raster_quality(
+            result,
+            land_boundary,
+            control,
+            float_dem=float_dem,
+            water_tiles=paths,
+            water_codes=WATER_CODES,
+            diagnostics=run.path / "nodata.gpkg",
+        ),
+    )
+    return result
 
 
 def dem_parameters(

@@ -31,6 +31,7 @@ Open `functioneel_landgebruik.tif` in QGIS. U vindt het raster in `data/processe
 
 - **Welke bron leverde deze cel?** Bekijk `functioneel_landgebruik_bronnen.tif` met de bijbehorende JSON-legenda.
 - **Waarom ontbreekt hier een klasse?** Open `nodata.gpkg` en lees `bron` en `reden`. De controle toont resterende gaten binnen het landgebied.
+- **Hoeveel cellen ontbreken?** Bekijk de [kwaliteitscontrole van het eindraster](kwaliteit.md#rasterdekking).
 - **Hoe is een klasse bepaald?** Zie [indeling, bronvolgorde en beperkingen](../bewerkte-lagen/functioneel-landgebruik.md).
 
 <span id="bag-controleren-brongegevens-en-statusselectie"></span>

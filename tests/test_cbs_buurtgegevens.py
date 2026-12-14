@@ -192,6 +192,8 @@ def test_download_buurtgegevens_selects_only_buurten_and_requested_measures(
     )
 
     payload = json.loads(result.target_path.read_text(encoding="utf-8"))
+    assert payload["metadata"]["report_year"] == 2025
+    assert payload["metadata"]["table_identifier"] == CBS_KERNCIJFERS_2025_TABLE
     assert payload["metadata"]["columns"] == list(BUURTGEGEVENS_COLUMNS)
     assert payload["metadata"]["buurt_count"] == 2
     assert payload["rows"] == [

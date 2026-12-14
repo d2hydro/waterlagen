@@ -18,7 +18,7 @@ Publiceer `dem.tif` en `dem.tif.aux.xml` in dezelfde Nextcloud-map. Open de rech
 
 - Open `dem_bron.tif` voor de herkomst van de uiteindelijke hoogte per cel. Kopieer `dem_bron.tif.aux.xml` mee voor GIS-software die de ingebouwde rasterattribuuttabel niet leest. Bij een mislukte vloerpeilschatting blijft de code van het gebruikte terrein staan.
 - Klik na een AHN-run in de **Laagopties** van DEM op **AHN-resultaat bekijken** of open `ahn_overzicht.html` in de runmap. Het overzicht toont de verdeling van herkomstcodes binnen het gekozen gebied. De gebruikte AHN-bladen staan in `run.json` onder `source_provenance`.
-- Bekijk `nodata.gpkg` voor ontbrekende terrein- en gebouwhoogtes. In `dem_coverage.json` staat hoeveel cellen in het **eindraster** leeg zijn. Een afgeronde productie kan gaten bevatten.
+- Bekijk `nodata.gpkg` voor ontbrekende terrein- en gebouwhoogtes. Open de [kwaliteitscontrole](kwaliteit.md#rasterdekking) voor het aantal lege cellen en hun ligging in het eindraster.
 - Hervat met dezelfde runnaam, invoer en rekeninstellingen. De productie gebruikt de eerder vastgelegde AHN-bladen. Het aantal workers mag wijzigen. Gebruik een nieuwe runnaam bij ontbrekende of gewijzigde bronbestanden of bij een andere AHN-selectiemethode.
 - Bij hervatten of overschrijven blijft de eerder gekoppelde landgebruikrun in gebruik. Kies een nieuwe DEM-runnaam om van landgebruikrun te wisselen.
 
