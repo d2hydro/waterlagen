@@ -52,11 +52,11 @@ pixi run --locked dem --area alkmaar_centrum --run-id proef --ahn-version latest
 
 De release biedt twee downloads. `afwateringseenheden-productie.zip` start de Pixi-omgeving voor Afwateringseenheden en `wswo-productie.zip` die voor WSWO. Beide bevatten dezelfde Runmaker rechtstreeks uit de repository op de releasetag. De Runmaker blijft buiten de drie Python-packages. Zo kan een gebruiker elk product met Runmaker bedienen of het zelfstandig via CLI en Python installeren.
 
-Eén productie-`pixi.lock` legt beide omgevingen vast. Beide zips bevatten dit bestand byte voor byte identiek. Wijzigt de lockfile, dan bouwt de releaseworkflow beide zips opnieuw, ook als alleen de versie van Afwateringseenheden is gewijzigd. De overige packages behouden dan hun versie. [Runmaker (#138)](https://github.com/d2hydro/waterlagen/issues/138) · [Releasecontroles (#139)](https://github.com/d2hydro/waterlagen/issues/139)
+Eén productie-`pixi.lock` legt beide omgevingen vast. Beide zips bevatten dit bestand byte voor byte identiek. Wijzigt de lockfile, dan bouwt de releaseworkflow beide zips opnieuw, ook als alleen de versie van Afwateringseenheden is gewijzigd. [Runmaker (#138)](https://github.com/d2hydro/waterlagen/issues/138) · [Releasecontroles (#139)](https://github.com/d2hydro/waterlagen/issues/139)
 
 Op 10 december 2026 is de levering voor #139 verder vastgelegd. Beide zips krijgen samen één oplopend productierevisienummer, los van de drie packageversies. Zo ziet ook een WSWO-installatie een update van de gedeelde lockfile of Runmaker wanneer alleen Afwateringseenheden een nieuwe packageversie krijgt.
 
-Eén releaseprocedure bouwt en publiceert het gekozen package en bereidt beide productdownloads voor. De release blijft concept totdat beide zips zijn getest en samen met de bijbehorende lockfile en het manifest zijn toegevoegd. Pas dan wordt de complete stabiele release gepubliceerd als `latest`. Bij een mislukte levering blijven de bestaande downloadlinks naar de vorige complete release verwijzen.
+Eén releaseprocedure bouwt en publiceert het gekozen package en bereidt voor een stabiele tag beide productdownloads voor. De GitHub-uitgifte blijft een prerelease totdat beide zips zijn getest en met de bijbehorende lockfile en het manifest zijn toegevoegd. Alleen een complete stabiele levering kan `latest` worden. Bij een mislukte levering blijven de downloadlinks naar de vorige complete release verwijzen. [Releaseprocedure](../bijdragen/releases.md).
 
 De documentatie verwijst per product naar het gelijknamige asset via `releases/latest/download/afwateringseenheden-productie.zip` en `releases/latest/download/wswo-productie.zip`. Beide zijn ook te vinden onder **Assets** op `releases/latest`. Eén updater gebruikt dit kanaal, vergelijkt de productierevisie en kiest de zip voor het geïnstalleerde product. Een expliciete versie verwijst naar de volledige package-releasetag. Gebruikers van de oude gecombineerde zip kiezen eenmalig handmatig hun productzip en kunnen hun bestaande datastore blijven gebruiken.
 
@@ -70,4 +70,10 @@ Meet deze testgroep op dezelfde ingerichte CI-runner met Pixi en pytest, zowel s
 
 De uitvoeringsvolgorde staat in de [sub-issues van #126](https://github.com/d2hydro/waterlagen/issues/126). Na het vastleggen van referentie-uitvoer en bronselectie kunnen #125 en #130 op dat contract voortbouwen. Hun publicatie- en prestatieonderzoek hoeft de packageverhuizing niet op te houden. #117 kan parallel doorwerken op de grens tussen bron en product. De definitieve Docker-image gebruikt de geteste combinatie van packages en CLI’s. [Docker-distributie (#124)](https://github.com/d2hydro/waterlagen/issues/124)
 
-De drie softwarepackages behouden de MIT-licentie en bestaande rechtenvermeldingen. De betrokken partijen stellen rechthebbenden, credits en beheer per package vast. Het beoogde beheer door LVO en de beheersafspraken voor Afwateringseenheden worden bij de overdracht bevestigd. Datasetlicenties worden per product bepaald. [Auteurschap en beheer (#131)](https://github.com/d2hydro/waterlagen/issues/131)
+De drie packages behouden hun MIT-licentie en copyrightvermelding. De licentie van een dataset wordt per product bepaald.
+
+## Beheer
+
+LVO/Rijkswaterstaat beheert en onderhoudt Waterlagen en de WSWO-basislagen. D2Hydro verzorgt in 2027 het reguliere onderhoud van Afwateringseenheden. Dit omvat bugfixes, compatibiliteit met Waterlagen en releases. Nieuwe functionaliteit valt buiten het reguliere onderhoud.
+
+Eind 2027 bespreken D2Hydro, Waterschap Aa en Maas en Waterschap Brabantse Delta hoe ze het beheer voortzetten. Daarna doen ze dit jaarlijks. Zie [de afspraken over auteurschap en beheer](https://github.com/d2hydro/waterlagen/issues/131).

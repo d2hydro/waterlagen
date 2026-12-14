@@ -211,6 +211,7 @@ def build_bundles(
             (project / "run-maken.sh").write_text(
                 f'#!/bin/sh\ncd -- "$(dirname -- "$0")" || exit 1\nexec pixi run --locked --environment {product} run-maken\n',
                 encoding="utf-8",
+                newline="\n",
             )
             (project / "README.md").write_text(
                 f"# {product} produceren\n\nPak de zip uit en start `run-maken.bat` (Windows) of `sh run-maken.sh` (Linux).\nInstalleer eerst Pixi. Kies een datastoreprofiel en een gebied.\nVia de terminal: `pixi run --locked --environment {product} run-maken`.\nOpen resultaten in QGIS; voortgang en fouten staan in het runvenster en het productielog.\n",
@@ -264,7 +265,8 @@ def build_bundles(
                 for name in sorted(files):
                     archive.write(project / name, name)
             prepared.append(archive_path)
-        # Publish exactly the shared solution and the hashes of both complete archives.
+        # Record the hashes of both archives and the standalone release files.
+        standalone_updater = project / "tools/code_bijwerken.py"
         manifest_path = project / "production-manifest.json"
         manifest_path.write_text(
             json.dumps(
@@ -274,6 +276,9 @@ def build_bundles(
                     "commit": commit,
                     "versions": metadata["versions"],
                     "lock_sha256": metadata["lock_sha256"],
+                    "updater_sha256": hashlib.sha256(
+                        standalone_updater.read_bytes()
+                    ).hexdigest(),
                     "assets": {
                         path.name: hashlib.sha256(path.read_bytes()).hexdigest()
                         for path in prepared
@@ -287,7 +292,7 @@ def build_bundles(
             *prepared,
             project / "pixi.lock",
             manifest_path,
-            project / "tools/code_bijwerken.py",
+            standalone_updater,
         ]
         artifact_targets = [output_dir / path.name for path in artifacts]
         targets = tuple(output_dir / path.name for path in prepared)
@@ -316,6 +321,7 @@ def main() -> None:
     parser.add_argument(
         "--versions", type=Path, default=REPO_ROOT / "production/versions.toml"
     )
+    parser.add_argument("--plan", type=Path, help="Frozen GitHub production plan")
     parser.add_argument("--waterlagen-version")
     parser.add_argument("--wswo-version")
     parser.add_argument("--afwateringseenheden-version")
@@ -326,20 +332,41 @@ def main() -> None:
     parser.add_argument("--offline", action="store_true")
     parser.add_argument("--lockfile", type=Path)
     args = parser.parse_args()
-    spec = tomllib.loads(args.versions.read_text("utf-8"))
+    if args.plan is not None:
+        from tools.production_release import read_plan
+        from tools.release_event import read_event
+
+        plan = read_plan(args.plan, read_event())
+        versions = plan["versions"]
+        revision = plan["revision"]
+        release_tag = plan["release_tag"]
+        commit = plan["commit"]
+    else:
+        spec = tomllib.loads(args.versions.read_text("utf-8"))
+        versions = {
+            "waterlagen": args.waterlagen_version or spec["packages"]["waterlagen"],
+            "wswo-lagen": args.wswo_version or spec["packages"]["wswo-lagen"],
+            "afwateringseenheden": (
+                args.afwateringseenheden_version
+                or spec["packages"]["afwateringseenheden"]
+            ),
+        }
+        revision = spec["revision"]
+        release_tag = args.release_tag
+        commit = args.commit
     for path in build_bundles(
         ProductVersions(
-            args.waterlagen_version or spec["packages"]["waterlagen"],
-            args.wswo_version or spec["packages"]["wswo-lagen"],
-            args.afwateringseenheden_version or spec["packages"]["afwateringseenheden"],
+            versions["waterlagen"],
+            versions["wswo-lagen"],
+            versions["afwateringseenheden"],
         ),
         args.output_dir,
         wheel_dir=args.wheel_dir,
         offline=args.offline,
         lockfile=args.lockfile,
-        revision=spec["revision"],
-        release_tag=args.release_tag,
-        commit=args.commit,
+        revision=revision,
+        release_tag=release_tag,
+        commit=commit,
     ):
         print(path)
 

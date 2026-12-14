@@ -8,14 +8,14 @@ version = "0.1.0"
 description = "Afwateringseenheden produceren en bovenstrooms afvoergebied berekenen"
 readme = "README.md"
 authors = [
-  { name = "Daniel Tollenaar" },
-  { name = "Neeltje Goorden" },
+  { name = "D2Hydro" },
+  { email = "daniel@d2hydro.nl" },
 ]
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = [
-  "waterlagen",
+  "waterlagen>=2026.12.2,<=2026.12.2",
   "affine",
   "geopandas",
   "numpy",

@@ -51,7 +51,7 @@ def main() -> None:
                         == citation
                     )
         print(
-            f"{package}: CFF, README citation, personal authors and LICENSE verified in wheel and sdist"
+            f"{package}: CFF, README citation, developer credits and LICENSE verified in wheel and sdist"
         )
 
 
