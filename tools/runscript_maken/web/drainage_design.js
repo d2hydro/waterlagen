@@ -182,6 +182,34 @@ const KCOL={inlaat:"#1d6b3a",doorlaat:"#115d59",uitlaat:"#a3262a"};
 function closedRule(r){return r?.regel==="dicht"||r?.v===0;}
 function ruleLabel(r){return r?distributionRuleText(r):"Restant";}
 function drawing(){const r=S.run;return r&&S.view==="area"&&r.area.mode==="eigen"&&r.area.how==="teken";}
+function drawingSaved(area){
+  return Boolean(area.closed&&area.saved&&area.file&&area.layer&&area.savedOutline===JSON.stringify(area.draw));
+}
+function updateDrawingActions(){
+  const actions=$("draw-actions");
+  actions.hidden=!drawing()||!S.run.area.draw.length;
+  if(actions.hidden)return;
+  const area=S.run.area,saved=drawingSaved(area);
+  const undo=actions.querySelector("[data-act=drawundo]"),save=actions.querySelector("[data-act=drawsave]");
+  undo.title=area.closed?"Sluiting ongedaan maken":"Punt terug";
+  undo.setAttribute("aria-label",undo.title);
+  actions.querySelector("[data-act=drawclose]").disabled=area.closed||area.draw.length<3;
+  save.title=saved?"Opgeslagen":"Opslaan";
+  save.setAttribute("aria-label",save.title);
+  save.disabled=!area.closed||saved;
+}
+function positionDrawingActions(){
+  const actions=$("draw-actions"),points=S.run?.area.draw;
+  if(actions.hidden||!points?.length)return;
+  const [x,y]=sp(...points.at(-1)),[firstX,firstY]=sp(...points[0]);
+  const width=actions.offsetWidth,height=actions.offsetHeight,edge=6,gap=18;
+  const left=Math.max(edge,Math.min(x-width/2,M.w-width-edge));
+  const above=y-gap-height,below=y+gap;
+  const coversFirst=firstX>=left-gap&&firstX<=left+width+gap&&firstY>=above-gap&&firstY<y;
+  const top=above<edge||(coversFirst&&below+height<=M.h-edge)?below:above;
+  actions.style.left=left+"px";
+  actions.style.top=Math.max(edge,Math.min(top,M.h-height-edge))+"px";
+}
 function rectMode(){const r=S.run;return r&&S.view==="area"&&r.area.mode==="eigen"&&r.area.how==="rechthoek";}
 function drawTiles(){const el=$("tiles"),bg=BG[M.bg];
   const tz=Math.min(bg.max,Math.floor(M.z+0.3)),sc=2**(M.z-tz),[cx,cy]=ll2w(M.c[0],M.c[1],tz);
@@ -353,21 +381,15 @@ function drawMap(){
   $("overlay").innerHTML=p.join("");
   M.hoverSource=null;
   drawPop();
-  // tekenbalk op de kaart, zoals in de oude Runmaker
+  positionDrawingActions();
   const tb=$("drawbar"), a=r&&r.area;
-  if(drawing()){tb.hidden=false;
-    tb.innerHTML=`<b>${a.closed?"Gesloten":a.draw.length+(a.draw.length===1?" punt":" punten")}</b>
-     <span class="hint">${a.closed?"Bewaar het gebied of teken opnieuw.":"Klik voor punten · klik op het eerste punt of dubbelklik om te sluiten · sleep om te verschuiven · muiswiel om te zoomen"}</span>
-     <span class="acts"><button class="btn small" data-act="drawundo" ${a.draw.length?"":"disabled"}>${a.closed?"Sluiting ongedaan maken":"Punt terug"}</button>
-     ${a.closed?`<button class="btn small primary" data-act="drawsave">Opslaan als GeoPackage…</button>`:`<button class="btn small primary" data-act="drawclose" ${a.draw.length>=3?"":"disabled"}>Polygoon sluiten</button>`}
-     <button class="btn small" data-act="drawclear" ${a.draw.length?"":"disabled"}>Opnieuw tekenen</button></span>`;}
-  else if(pickText()){tb.hidden=false;tb.className="drawbar pick";tb.innerHTML=`<b>${pickText()[0]}</b><span class="hint">${pickText()[1]}</span><span class="acts"><button class="btn small" data-act="${S.linkStep&&!S.exitPick?"linkstop":"pickcancel"}">${S.exitPick?"Annuleren":(S.linkStep||S.goalPick)?"Klaar":"Annuleren"}</button></span>`;}
+  if(pickText()){tb.hidden=false;tb.className="drawbar pick";tb.innerHTML=`<b>${pickText()[0]}</b><span class="hint">${pickText()[1]}</span><span class="acts"><button class="btn small" data-act="${S.linkStep&&!S.exitPick?"linkstop":"pickcancel"}">${S.exitPick?"Annuleren":(S.linkStep||S.goalPick)?"Klaar":"Annuleren"}</button></span>`;}
   else if(rectMode()){tb.hidden=false;tb.innerHTML=`<b>Rechthoek</b><span class="hint">Sleep met de muis een rechthoek op de kaart, of vul rechts de coördinaten in. Houd Shift ingedrukt om te verschuiven.</span>`;}
   else tb.hidden=true;
   if(!pickText())tb.className="drawbar";
   $("map").style.cursor=drawing()&&!a.closed||rectMode()||S.placing||S.pickFor||S.exitPick||S.linkStep==="spot"?"crosshair":M.drag&&M.moved?"grabbing":"grab";
   const mapTitle=$("maptitle");
-  mapTitle.title=mapTitle.textContent=!r?"Gebied":(r.status==="voltooid"?"Basisrun · "+r.name:r.area.label);
+  mapTitle.title=mapTitle.textContent=!r?"Gebied":(r.status==="voltooid"?"Basisrun · "+(r.label||r.area.label):r.area.label);
   const h=$("maphint");
   h.hidden=drawing()||rectMode()||!!pickText();
   h.className="maphint"+(S.placing||S.pickFor?" act":"");
@@ -421,7 +443,7 @@ function popAction(a){const r=S.run,P=M.pop,g=r.groups.find(q=>q.id===S.group);M
   drawMap();
 }
 function pickText(){
-  if(S.goalPick)return ["Punten voor Afstroomgebieden",S.goalHint||"Klik op een waterloop of kunstwerk. Elke klik voegt een punt toe. Esc stopt."];
+  if(S.goalPick)return ["Punten voor Afwateringsgebieden",S.goalHint||"Klik op een waterloop of kunstwerk. Elke klik voegt een punt toe. Esc stopt."];
   if(S.placing&&!S.run.basis)return ["Open een voltooide basisrun","Het netwerk is nodig om de locatie te kiezen."];
   if(S.placing==="groep")return ["Plaats het verdeelpunt","Klik op de kaart waar het water wordt verdeeld."];
   if(S.placing)return [`${KLASS[S.placing]} toevoegen`,"Klik op een kunstwerk of waterloop. Esc annuleert."];
@@ -648,7 +670,7 @@ function openPoint(id,centre=false){
 }
 function setupMap(){
   const m=$("map");
-  const controls=".mapctl,.background-toggle,.map-layers,.drawbar,.mappop";
+  const controls=".mapctl,.background-toggle,.map-layers,.drawbar,.mappop,#draw-actions";
   m.addEventListener("wheel",e=>{
     if(e.target.closest(controls))return;
     e.preventDefault();
@@ -662,6 +684,10 @@ function setupMap(){
       if(!M.moved){M.moved=true;m.setPointerCapture(e.pointerId);}
       if(M.drag.rect){updateRectangle(ps(...M.drag.scr), ps(...scr));return;}
       const [cx,cy]=ll2w(M.drag.c[0],M.drag.c[1],M.z);M.c=w2ll(cx-(e.clientX-M.drag.x),cy-(e.clientY-M.drag.y),M.z);drawMap();return;}
+    if(e.target.closest("#draw-actions")){
+      if(M.hover){M.hover=null;drawMap();}
+      return;
+    }
     const tip=$("maptip");
     let hit=e.target.closest("[data-tip]");
     if(S.placing&&!hit?.dataset.pt){
@@ -682,7 +708,7 @@ function setupMap(){
     else hoverWaterway(hit?.dataset.wl);});
   m.addEventListener("pointerup",e=>{const d=M.drag;M.drag=null;
     if(d&&M.moved){if(d.rect){areaLabel();render();}else drawMap();return;}
-    if(!e.target.closest(controls))mapClick(e);});
+    if((d||!drawing())&&!e.target.closest(controls))mapClick(e);});
   m.addEventListener("pointerleave",()=>{$("maptip").hidden=true;hoverWaterway(null);M.hoverWork?.classList.remove("near-work");M.hoverWork=null;if(M.hover){M.hover=null;drawMap();}});
   m.addEventListener("dblclick",e=>{if(e.target.closest(controls))return;
     if(drawing()&&!S.run.area.closed){const a=S.run.area;a.draw.pop();if(a.draw.length>=3){a.closed=true;areaLabel();render();}return;}
@@ -710,7 +736,7 @@ function setupMap(){
 // ---------- hulpfuncties ----------
 const MANUAL="https://d2hydro.github.io/waterlagen/";
 const SCREEN_HELP={
-  start:"starten",home:"starten",area:"gebied-kiezen",network:"waternetwerk-kiezen",
+  home:"starten",area:"gebied-kiezen",network:"waternetwerk-kiezen",
   brand:"afwateringseenheden-instellen/#extra-duikers-en-waterlopen-inbranden",settings:"afwateringseenheden-instellen/#hoofdbestand-of-hoogtebron-kiezen",
   points:"waterverdeling/",groups:"waterverdeling/#water-over-meerdere-bestemmingen-verdelen",
   scenarios:"afvoerkaarten/",upstream:"afstroomgebieden/",
@@ -771,7 +797,7 @@ function waterverdelingFooter(back,label){
 function foot(html,note=""){$("foot").innerHTML=(note?`<span class="note">${note}</span>`:"")+html;}
 function row(t,v,act,dis,chip=""){return `<button class="row${dis?" disabled":""}" ${dis?"disabled":""} data-go="${act}"><span class="t">${t}${chip}</span><span class="v">${v}</span></button>`;}
 function wvChip(r){return r.wvSaved?"":'<span class="chip warn">niet bewaard</span>';}
-function statusChip(r){return r.status==="voltooid"?'<span class="chip ok">voltooid</span>':r.status==="mislukt"?'<span class="chip bad">mislukt</span>':'<span class="chip info">nieuw</span>';}
+
 function dialog(html,buttons){$("dlgbody").innerHTML=html;$("dlgfoot").innerHTML="";buttons.forEach(([t,cls,fn])=>{const b=document.createElement("button");b.className="btn "+cls;b.textContent=t;b.onclick=()=>{$("dlg").close();fn&&fn();};$("dlgfoot").appendChild(b);});$("dlg").showModal();}
 function nl(v){return String(v).replace(".",",");}
 function curScen(){const r=S.run;if(!r.scenarios.length)return null;if(!r.scenarios.some(s=>s.code===S.scen))S.scen=r.scenarios[0].code;return S.scen;}
@@ -814,50 +840,136 @@ function basisSummary(run){
   if(settings.duiker_tolerance!=null)calculation.push(nl(settings.duiker_tolerance)+" m duikertolerantie");
   return {network:network.join(" · ")||unknown,brand:brand||unknown,calculation:calculation.join(" · ")||unknown};
 }
-V.start=()=>{
-  $("body").innerHTML=`${screenHeader("start","Run maken")}<p class="sub">Maak een nieuwe run of open een bestaande run uit de datastore <b>${esc($("dsname").textContent)}</b>.</p>
-  <div class="steps">
-    <div class="start-step"><span class="num">1</span><div><b>Basisrun</b> · afwateringseenheden en waternetwerk voor een gebied. Duurt minuten tot uren.</div></div>
-    <div class="start-step"><span class="num">2</span><div><b>Analyses op een voltooide basisrun</b> · afvoerkaarten per scenario, waterverdeling en afstroomgebieden.</div></div>
+function runStep(id,title,status,content){
+  const symbol={"Open":"○","Geblokkeerd":"⊘","Voltooid":"✓","Mislukt":"!"}[status];
+  const expanded=S.step===id;
+  return `<section class="run-step" data-status="${status}">
+    <h3><button type="button" class="step-heading" data-step="${id}" aria-expanded="${expanded}" aria-controls="step-${id}">
+      <span class="step-number">${id}</span><span>${title}</span>
+      <span class="step-status" data-status="${status}">${symbol?`<span aria-hidden="true">${symbol}</span>`:""} ${status}</span>
+    </button></h3>
+    <div id="step-${id}" class="step-content" ${expanded?"":"hidden"}>${content}</div>
+  </section>`;
+}
+function expandStep(id){
+  S.step=id;
+  for(const button of $("body").querySelectorAll("[data-step]")){
+    const expanded=button.dataset.step===id;
+    button.setAttribute("aria-expanded",String(expanded));
+    $(button.getAttribute("aria-controls")).hidden=!expanded;
+  }
+}
+function runTime(value){
+  const date=new Date(value);
+  if(!value||Number.isNaN(date.getTime()))return "";
+  return date.toLocaleString("nl-NL",{day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit"});
+}
+function runDescription(r){
+  return [r.area.label,runTime(r.saved_at||S.createdAt)].filter(Boolean).join(" · ");
+}
+function runChooser(r){
+  if(!r)return "";
+  const completed=r.basis||r.status==="voltooid";
+  const name=completed
+    ?(r.label?`<strong>${esc(r.label)}</strong>`:"")
+    :`<label for="run-label">Naam</label>
+      <input id="run-label" type="text" autocomplete="off" placeholder="Optioneel" value="${esc(r.label||"")}">`;
+  return `<div class="screen-heading run-chooser">
+    <button class="btn" type="button" data-act="new">Nieuwe run</button>
+    <button class="btn" type="button" id="existing-runs" aria-controls="stored-runs" aria-expanded="false">Bestaande run</button>
+    ${screenHelp("home","Runs")}
   </div>
-  <div class="start-actions"><button class="btn primary" data-act="new">Nieuwe run</button><button class="btn" data-act="opendone">Voltooide run openen…</button></div>
-  <p class="sub">Kies <code>afwateringseenheden.gpkg</code> van de run in de resultatenmap.<br><code>${esc($("dsname").dataset.resultsRoot||"")}\\afwateringseenheden\\&lt;gebied&gt;\\&lt;run&gt;</code></p>`;
-};
-V.home=()=>{
-  const r=S.run, done=r.status==="voltooid", np=r.points.length, ng=r.groups.length;
-  const calc=r.scenarios.filter(s=>s.calc);
+  <section id="stored-runs" aria-label="Bestaande runs" hidden>
+    <div id="run-list" aria-live="polite"></div>
+    <div class="run-files">
+      <button class="btn small" type="button" data-act="openrun">Runbestand openen…</button>
+    </div>
+  </section>
+  <div class="chosen-run">
+    ${name}
+    <div class="run-save-actions">
+      <button class="btn small" type="button" data-act="saverun">Opslaan</button>
+      <button class="btn small" type="button" data-act="saverunas">Opslaan als…</button>
+    </div>
+    <span class="run-description">${esc(runDescription(r))}</span>
+    ${r.run_directory||r.basis?'<button class="btn small" type="button" data-act="openfolder">Runmap openen</button>':""}
+  </div>`;
+}
+function bindRunChooser(r){
+  if(!r)return;
+  const label=$("run-label");
+  if(label)label.oninput=()=>{r.label=label.value.trim();};
+  const button=$("existing-runs"),panel=$("stored-runs");
+  button.onclick=()=>{
+    panel.hidden=!panel.hidden;
+    button.setAttribute("aria-expanded",String(!panel.hidden));
+    if(!panel.hidden)showStoredRuns($("run-list"));
+  };
+  panel.addEventListener("click",event=>{
+    if(event.target.closest("button")){
+      panel.hidden=true;
+      button.setAttribute("aria-expanded","false");
+    }
+  });
+}
+function basisRows(r,done){
+  if(!r)return '<p class="sub" role="status">Basisruns zoeken…</p>';
   const recorded=done?basisSummary(r):null;
-  $("body").innerHTML=`<div class="run-summary">${screenHeader("home",r.name,{badge:statusChip(r)})}
-  <p class="sub">${esc(r.area.label)} · ${done?"analyses kunnen direct op deze run":"basisrun nog maken"}</p>
-  ${r.reopenWarning?`<p class="box warn" role="status">${esc(r.reopenWarning)}</p>`:""}
-  ${r.status==="mislukt"?`<div class="box bad"><b>Run gestopt:</b> ${esc(r.error)}.<br>Pas de invoer aan en kies bij Controleren <i>Hervatten</i>, of maak de run opnieuw.</div>`:""}
-  <h3><span class="num" style="display:inline-grid;margin:0 6px 0 0;width:20px;height:20px;font-size:11px">1</span>Basisrun</h3>
-  <div class="rows">
+  return `<div class="rows">
    ${row("Gebied",esc(r.area.label),"area",done)}
    ${row("Waternetwerk",esc(recorded?.network||(r.network.source==="eigen"?"Eigen HyDAMO":"GKW + rijkswateren")),"network",done)}
    ${row("Extra waterlopen en duikers",esc(recorded?.brand||brandSummary(r.brand)),"brand",done,!r.brand.saved&&!done?'<span class="chip warn">niet bewaard</span>':"")}
    ${row("Bronnen en rekeninstellingen",esc(recorded?.calculation||("Standaard"+(r.settings.workers!==4?" · "+r.settings.workers+" workers":""))),"settings",done)}
-  </div>
-  ${done?'<div class="box info">Maak een nieuwe run om de basisinstellingen te wijzigen.</div>':""}
-  <h3><span class="num" style="display:inline-grid;margin:0 6px 0 0;width:20px;height:20px;font-size:11px">2</span>Analyses <span class="sub" style="text-transform:none;letter-spacing:0;font-weight:400">· op de basisrun</span></h3>
-  ${!done?'<p class="sub">Beschikbaar zodra de basisrun voltooid is. Ze rekenen op de waterlopen en kunstwerken van de basisrun. Open de run daarna via Run openen.</p>':""}
-  <div class="rows">
-   ${row("Scenario's <span class=\"sub\" style=\"font-weight:400;font-size:12.5px\">· specifieke afvoer, afvoerkaart</span>",!done?"Na de basisrun":r.scenarios.length?r.scenarios.map(s=>esc(s.code)).join(", ")+` · ${calc.length} afvoerkaart${calc.length===1?"":"en"}${calc.length?" + QGIS-kaart":""}`:"Nog geen","scenarios",!done)}
-   ${row("Waterverdeling <span class=\"sub\" style=\"font-weight:400;font-size:12.5px\">· debiet of % per scenario</span>",
-      !done?"Na de basisrun":[np?np+(np===1?" punt":" punten"):"",ng?ng+(ng===1?" verdeelpunt":" verdeelpunten"):""].filter(Boolean).join(" · ")||"Optioneel","points",!done,done?wvChip(r):"")}
-   ${row('Afstroomgebieden <span class="sub">· per stuw of gekozen punt</span>',
-      !done?"Na de basisrun":esc(upstreamSummary(r)),"upstream",!done)}
-  </div></div>
-`;
+  </div>${done?'<button class="btn small" type="button" data-act="forkbasis">Stap 1 wijzigen</button>':""}`;
+}
+function distributionRows(r){
+  const np=r.points.length,ng=r.groups.length;
+  const counts=[np?np+(np===1?" punt":" punten"):"",ng?ng+(ng===1?" verdeelpunt":" verdeelpunten"):""];
+  return `<div class="rows">
+    ${row("Scenario’s",r.scenarios.length?r.scenarios.map(s=>esc(s.code)).join(", "):"Toevoegen","scenarios")}
+    ${row("Waterverdeling",counts.filter(Boolean).join(" · ")||"Optioneel","points",false,wvChip(r))}
+  </div>`;
+}
+V.home=()=>{
+  const r=S.run, done=r?.status==="voltooid";
+  S.step??=done?"2":"1";
+  const basisStatus=done?"Voltooid":r?.status==="mislukt"?"Mislukt":"Open";
+  const status=done?"Open":"Geblokkeerd";
+  const blocked='<p class="sub">Bereken eerst afwateringseenheden of open een voltooide <b>Bestaande run</b>.</p>';
+  const canDischarge=done&&(r.scenarios.length||PREVIOUS.length);
+  const noScenario='<p class="sub">Maak eerst een scenario met specifieke afvoer aan bij stap 2.</p>';
+  $("body").innerHTML=`<div class="run-summary">${runChooser(r)}
+  ${r?.reopenWarning?`<p class="box warn" role="status">${esc(r.reopenWarning)}</p>`:""}
+  ${r?.status==="mislukt"?`<div class="box bad"><b>Run gestopt:</b> ${esc(r.error)}.<br>Pas de invoer aan en kies bij Runnen <i>Hervatten</i>, of maak de run opnieuw.</div>`:""}
+  ${runStep("1","Afwateringseenheden",basisStatus,basisRows(r,done))}
+  ${runStep("2","Waterverdeling en scenario’s",status,done?distributionRows(r):blocked)}
+  ${runStep("3A","Afwateringsgebieden",status,done?`<div class="rows">${row("Afwateringsdoelen en inlaten",esc(upstreamSummary(r)),"upstream")}</div>`:blocked)}
+  ${runStep("3B","Stationaire afvoer",canDischarge?"Open":"Geblokkeerd",!done?blocked:canDischarge?dischargeChoices(r):noScenario)}
+  ${r?`<div class="run-action">
+    <button class="btn primary" type="button" data-act="script" aria-describedby="run-note">Runnen</button>
+    <span class="sub" id="run-note" aria-live="polite"></span>
+  </div>`:""}
+  </div>`;
+  for(const button of $("body").querySelectorAll("[data-step]")){
+    button.onclick=()=>expandStep(button.dataset.step);
+  }
+  bindRunChooser(r);
   $("body").querySelectorAll(".run-summary .row .v").forEach(value=>{value.title=value.textContent;});
-  const nothing=done&&!hasAnalysis(r), needArea=r.status==="nieuw"&&!S.areaSeen;
-  const button=needArea?'<button class="btn primary" data-go="area">Gebied kiezen</button>'
-    :`<button class="btn primary" data-act="script" ${nothing?"disabled":""}>Controleren</button>`;
-  foot(button,needArea?"Begin met het gebied. Daarna controleer je de run en start je hem."
-    :nothing?"Kies een afvoerkaart bij Scenario's of bereken afstroomgebieden.":"Je ziet eerst wat er gaat draaien.");
+  if(canDischarge)bindDischargeChoices(r);
+  foot("");
+  if(r)updateRunAction(r);
 };
+function updateRunAction(r){
+  const done=r.status==="voltooid",nothing=done&&!hasAnalysis(r);
+  $("body").querySelector("[data-act=script]").disabled=nothing;
+  const count=r.scenarios.filter(s=>s.calc).length+r.discharge.replay.length;
+  const selected=[];
+  if(r.analyses.upstream)selected.push("3A · Afwateringsgebieden");
+  if(count)selected.push(`3B · ${count} afvoerkaart${count===1?"":"en"}`);
+  $("run-note").textContent=!done?""
+    :nothing?"Kies een berekening bij 3A of 3B.":selected.join(" en ");
+}
 V.area=()=>{
-  S.areaSeen=true;
   const a=S.run.area;
   $("body").innerHTML=`${screenHeader("area","Gebied",{back:"home"})}
   <label class="radio"><input type="radio" name="am" value="waterschap" ${a.mode==="waterschap"?"checked":""}><span><b>Waterschappen</b><br><span class="sub">Klik op de kaart of kies uit de lijst. Geselecteerd: ${esc(a.label)}</span></span></label>
@@ -866,7 +978,7 @@ V.area=()=>{
   ${a.mode==="waterschap"?authorityChoices(a.codes):""}
   ${a.mode==="eigen"?`<div style="margin:8px 0 0 26px">
    <div class="seg" style="margin-bottom:10px">${[["teken","Tekenen op de kaart"],["rechthoek","Rechthoek"],["bestand","Gebied uit bestand"]].map(([k,t])=>`<button class="${a.how===k?"on":""}" data-how="${k}">${t}</button>`).join("")}</div>
-   ${a.how==="teken"?`<div class="box ${a.closed?"info":"warn"}">${a.closed?`Polygoon met ${a.draw.length} hoekpunten. Bij opslaan bewaard als <code>gebied-${esc(S.run.name)}.gpkg</code>.`:`Teken op de kaart: klik de hoekpunten, sluit op het eerste punt of met een dubbelklik. De knoppen staan in de balk boven de kaart.`}</div>
+   ${a.how==="teken"?`<div class="box ${a.closed?"info":"warn"}" role="status">${drawingSaved(a)?`Opgeslagen in de runmap als <b>${esc(rasterName(a.file))}</b>.`:a.closed?`Polygoon gesloten met ${a.draw.length} hoekpunten. Klik naast het laatste hoekpunt op <b>Opslaan</b> of laat de Runmaker het gebied bewaren bij het starten of exporteren.`:`${a.draw.length} ${a.draw.length===1?"hoekpunt":"hoekpunten"}. Klik op de kaart om punten toe te voegen. Sluit de polygoon via het eerste punt, een dubbelklik of de knop <b>Polygoon sluiten</b> bij het laatste hoekpunt. Sleep om de kaart te verschuiven en zoom met het muiswiel.`}</div>
       `:""}
    ${a.how==="rechthoek"?`<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">${["xmin","ymin","xmax","ymax"].map(k=>`<div class="field" style="margin:0"><label class="l">${k.replace("min"," min").replace("max"," max").toUpperCase()}</label><input type="number" data-bnd="${k}" value="${a.bounds[k]}" style="width:100%"></div>`).join("")}</div>
       <div class="h" style="font-size:12.5px;color:var(--muted);margin-top:4px">RD New (EPSG:28992), in meters. ${(a.bounds.xmax>a.bounds.xmin&&a.bounds.ymax>a.bounds.ymin)?"Oppervlak "+Math.round((a.bounds.xmax-a.bounds.xmin)*(a.bounds.ymax-a.bounds.ymin)/1e6)+" km².":'<b style="color:var(--bad)">Max moet groter zijn dan min.</b>'}</div>`:""}
@@ -1889,15 +2001,14 @@ function groupDiagram(g,gs){
 function addToGroup(dir,code){const r=S.run,g=r.groups.find(x=>x.id===S.group);if(!g)return;
   const list=dir==="in"?g.ins:g.outs;if(!list.includes(code)){list.push(code);if(dir!=="in")Object.values(g.rules).forEach(gs=>gs.r[code]={regel:"%",v:null});}S.pickFor=null;r.wvSaved=false;render();}
 V.scenarios=()=>{
-  const r=S.run, d=r.discharge;
+  const r=S.run;
   const src=s=>s.load.type==="vast"?"vast":s.load.raster;
   $("body").innerHTML=`${screenHeader("scenarios","Scenario’s",{back:"home"})}
-  <p class="sub">Kies per scenario de specifieke afvoer. Vink <b>Afvoerkaart</b> aan om die kaart te berekenen; de regels bij Waterverdeling gelden per scenario.</p>
+  <p class="sub">Stel de specifieke afvoer en afvoerfactor per scenario in. Kies bij 3B welke scenario’s je wilt berekenen.</p>
   ${r.scenarios.length?"":'<div class="box info">Nog geen scenario\'s. Voeg er een toe; de naam gebruik je daarna bij punten en verdelingen.</div>'}
   <table class="st">
-   <tr><th title="Afvoerkaart berekenen" style="font-size:11px;line-height:1.1;font-weight:600">Afvoer-<br>kaart</th><th>Scenario</th><th>Specifieke afvoer</th><th>Afvoerfactor (%)</th><th></th></tr>
-   ${r.scenarios.map((s,i)=>{const e=scenErrors(s);return `<tr class="${s.calc?"":"off"}">
-    <td><input type="checkbox" data-calc="${i}" ${s.calc?"checked":""} title="Afvoerkaart maken"></td>
+   <tr><th>Scenario</th><th>Specifieke afvoer</th><th>Afvoerfactor (%)</th><th></th></tr>
+   ${r.scenarios.map((s,i)=>{const e=scenErrors(s);return `<tr>
     <td><input type="text" data-sc="${i}" value="${esc(s.code)}" style="width:120px;font-weight:600"></td>
     <td><select data-src="${i}" title="${src(s)==="eigen"?esc(s.load.file||""):""}"><option value="vast" ${src(s)==="vast"?"selected":""}>Vaste waarde</option>${Object.keys(RASTERS).map(k=>`<option value="${k}" ${src(s)===k?"selected":""}>${k==="eigen"&&s.load.file?esc(rasterName(s.load.file)):RASTERS[k].label}</option>`).join("")}</select>
      ${s.load.type==="vast"?`<input type="number" step="any" min="0" style="width:70px" data-qmmd="${i}" value="${s.load.mmd}"> mm/dag`:""}
@@ -1906,9 +2017,23 @@ V.scenarios=()=>{
     <td style="white-space:nowrap"><input type="number" step="any" min="0" style="width:58px" aria-label="Afvoerfactor (%) voor ${esc(s.code)}" data-qfac="${i}" value="${s.factor}"> %</td>
     <td><button class="btn small" data-remove-scenario="${i}" aria-label="Scenario ${esc(s.code)} verwijderen" title="Scenario verwijderen">🗑</button></td></tr>`;}).join("")}
   </table>
-  ${r.scenarios.some(s=>s.calc)?`<p class="sub">Je krijgt één QGIS-kaart met alle scenario’s: <b>${esc(r.name)}-scenarios.qgz</b>. Per stuw zie je welk gebied er in elk scenario op afwatert${d.references!==false&&r.points.length?", en ter vergelijking met inlaten open en dicht":""}.</p>`:""}
-  <button class="btn small" data-act="addscen" style="margin-top:8px">＋ Scenario</button>
-  <details style="margin-top:16px"><summary style="cursor:pointer;font-weight:600">Meer opties</summary>
+  <button class="btn small" data-act="addscen" style="margin-top:8px">＋ Scenario</button>`;
+  const B=$("body");
+  B.querySelectorAll("[data-remove-scenario]").forEach(button=>button.onclick=()=>removeScenario(r.scenarios[+button.dataset.removeScenario]));
+  B.querySelectorAll("[data-src]").forEach(el=>el.onchange=e=>{e.stopPropagation();const s=r.scenarios[+el.dataset.src],v=el.value;
+    if(v==="vast"){s.load.type="vast";}else if(v==="eigen"&&!s.load.file){pickRaster(s);return;}else{s.load.type="kaart";s.load.raster=v;}r.wvSaved=false;render();});
+  B.querySelectorAll("[data-qfile]").forEach(b=>b.onclick=()=>pickRaster(r.scenarios[+b.dataset.qfile]));
+  waterverdelingFooter("home","Gereed");
+};
+function dischargeChoices(r){
+  const d=r.discharge;
+  return `${r.scenarios.length?`<p class="sub">Kies de scenario’s voor de afvoerkaart.</p>
+    ${r.scenarios.map((s,i)=>`<label class="discharge-choice">
+      <input type="checkbox" data-calc="${i}" ${s.calc?"checked":""}>
+      <strong>${esc(s.code)}</strong><span>${esc(loadText(s))}</span>
+    </label>`).join("")}
+    <p class="sub">De gekozen scenario’s komen samen in één QGIS-project.</p>`:""}
+  <details ${!r.scenarios.length?"open":""}><summary style="cursor:pointer;font-weight:600">Meer opties</summary>
    <div class="field"><label><input type="checkbox" id="dr" ${d.references!==false?"checked":""}> Vergelijk stuwgebieden met inlaten open en dicht</label><div class="h">Deze vergelijking vraagt twee berekeningen. Gekozen eigen punten staan apart in de kaart.</div></div>
    <div class="field"><label><input type="checkbox" id="shortestLoop" ${d.shortestLoopRoute!==false?"checked":""}> Bij een onbesliste lus de kortste route gebruiken</label></div>
    <div class="field"><label><input type="checkbox" id="dz" ${d.zip?"checked":""}> QGIS-kaart ook als ZIP om te versturen</label></div>
@@ -1917,18 +2042,16 @@ V.scenarios=()=>{
    <div class="field"><label class="l">Resultatenmap</label><div class="file"><code>${esc(d.root||"naast de basisrun")}</code><button class="btn small" data-act="droot">Kiezen…</button>${d.root?'<button class="btn small" data-act="drootreset">Standaard</button>':""}</div></div>
    <div class="field"><label class="l">Eerdere afvoerkaart opnieuw maken</label>${PREVIOUS.map(p=>`<label style="display:block;font-size:13.5px"><input type="checkbox" data-replay="${esc(p)}" ${d.replay.includes(p)?"checked":""}> ${esc(p)}</label>`).join("")}<div class="h">Met dezelfde opgeslagen invoer.</div></div>
   </details>`;
-  const B=$("body");
-  B.querySelectorAll("[data-remove-scenario]").forEach(button=>button.onclick=()=>removeScenario(r.scenarios[+button.dataset.removeScenario]));
-  $("dr").onchange=e=>{d.references=e.target.checked;render();$("dr").closest("details").open=true;$("dr").focus();};
+
+}
+function bindDischargeChoices(r){
+  const B=$("step-3B"), d=r.discharge;
+  $("dr").onchange=e=>{d.references=e.target.checked;};
   $("shortestLoop").onchange=e=>d.shortestLoopRoute=e.target.checked;
   $("dz").onchange=e=>d.zip=e.target.checked;
-  B.querySelectorAll("[data-src]").forEach(el=>el.onchange=e=>{e.stopPropagation();const s=r.scenarios[+el.dataset.src],v=el.value;
-    if(v==="vast"){s.load.type="vast";}else if(v==="eigen"&&!s.load.file){pickRaster(s);return;}else{s.load.type="kaart";s.load.raster=v;}r.wvSaved=false;render();});
-  B.querySelectorAll("[data-qfile]").forEach(b=>b.onclick=()=>pickRaster(r.scenarios[+b.dataset.qfile]));
-  B.querySelectorAll("[data-replay]").forEach(i=>i.onchange=()=>{const p=i.dataset.replay;d.replay=i.checked?[...d.replay,p]:d.replay.filter(x=>x!==p);});
+  B.querySelectorAll("[data-replay]").forEach(i=>i.onchange=()=>{const p=i.dataset.replay;d.replay=i.checked?[...d.replay,p]:d.replay.filter(x=>x!==p);updateRunAction(r);});
   $("dq").onchange=e=>d.qgis=e.target.checked;$("da").onchange=e=>d.accept=e.target.checked;
-  waterverdelingFooter("home","Gereed");
-};
+}
 function removeScenario(scenario){
   const r=S.run, code=scenario.code;
   const count=r.points.filter(p=>Object.hasOwn(p.vals,code)).length+r.groups.filter(g=>Object.hasOwn(g.rules,code)).length;
@@ -1954,8 +2077,8 @@ V.upstream=()=>{
     ?[["allebei","Allebei, om het effect van de inlaten te zien"],["dicht","Alle inlaten dicht"],["open","Alle inlaten open"]]
     :[["open","Alle inlaten open"]];
   if(r.hasBasisInlets)inletOptions.push(["inherit","Inlaten overnemen uit de basisrun"]);
-  $("body").innerHTML=`${screenHeader("upstream","Afstroomgebieden",{back:"home"})}
-  <p class="sub">Het afstroomgebied van een punt is het gebied dat bovenstrooms via dat punt afwatert.</p>
+  $("body").innerHTML=`${screenHeader("upstream","Afwateringsgebieden",{back:"home"})}
+  <p class="sub">Kies voor welke punten je het potentiële bovenstroomse afwateringsgebied wilt berekenen.</p>
   <fieldset><legend>Voor welke punten?</legend>
     <label class="radio"><input type="radio" name="up" value="uit" ${!a.upstream?"checked":""}> Niet berekenen</label>
     <label class="radio"><input type="radio" name="up" value="alle-stuwen" ${a.upstream&&a.upstreamTargets==="alle-stuwen"?"checked":""}> Alle stuwen</label>
@@ -1989,16 +2112,24 @@ V.upstream=()=>{
   foot('<button class="btn primary" data-go="home">Gereed</button>');
 };
 // ---------- acties ----------
+function newRunId(){
+  return "run-"+(crypto.randomUUID?.()||Date.now()+"-"+Math.random().toString(36).slice(2));
+}
 const ACT={
-  new:()=>{S.run=freshRun("new");S.run.name=defaults?.run_id || "basisrun";areaLabel();S.ifExists="hervatten";go("home");},
+  new:()=>{
+    S.run=freshRun("new");
+    S.run.name=newRunId();
+    S.run.label="";
+    S.createdAt=new Date().toISOString();
+    areaLabel();S.ifExists="hervatten";go("home");
+  },
 
   script:()=>go("script"),
-  save:()=>doSave(false), start:()=>doSave(true),
 
   drawundo:()=>{const a=S.run.area;if(a.closed)a.closed=false;else a.draw.pop();a.saved=false;areaLabel();render();},
 
   drawclose:()=>{S.run.area.closed=true;areaLabel();render();},
-  drawclear:()=>{const a=S.run.area;a.draw=[];a.closed=false;areaLabel();render();},
+  drawclear:()=>{const a=S.run.area;a.draw=[];a.closed=false;a.saved=false;areaLabel();render();},
 
 
   brandstd:()=>{const b=S.run.brand;b.layers=brandDefaults();b.saved=false;render();},
@@ -2054,7 +2185,7 @@ document.addEventListener("change",e=>{
   if(t.dataset.qmmd!==undefined){sc("qmmd").load.mmd=t.value===""?NaN:+t.value;return dirty();}
   if(t.dataset.qras!==undefined){const s=sc("qras");if(t.value==="eigen"&&!s.load.file){pickRaster(s);return;}s.load.raster=t.value;return dirty();}
   if(t.dataset.qfac!==undefined){sc("qfac").factor=t.value===""?NaN:+t.value;return dirty();}
-  if(t.dataset.calc!==undefined){sc("calc").calc=t.checked;return render();}
+  if(t.dataset.calc!==undefined){sc("calc").calc=t.checked;return updateRunAction(r);}
   if(t.dataset.sc!==undefined){
     const scenario=sc("sc"), name=t.value.trim(), old=scenario.code;
     if(name===old){t.value=old;return;}
@@ -2094,8 +2225,9 @@ function render(){
   mapScenario.parentElement.hidden=!editingGroup()||!scenarios.length;
   mapScenario.innerHTML='<option value="">Geen scenario</option>'+scenarios.map(s=>`<option value="${esc(s.code)}">${esc(s.code)}</option>`).join("");
   mapScenario.value=S.mapScen||"";
-  if(!S.run) S.view="start"; else ensureRules(S.run);
+  if(S.run)ensureRules(S.run);
   (V[S.view]||V.home)();
+  updateDrawingActions();
   const ruleTable=$("body").querySelector(".vp-table-scroll");
   if(ruleTable){
     ruleTable.scrollLeft=rulesScroll;

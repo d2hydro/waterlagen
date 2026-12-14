@@ -1,0 +1,176 @@
+"""Start een getoetste Runmaker-configuratie met of zonder kaartvenster."""
+
+import argparse
+import hashlib
+import os
+import subprocess
+import sys
+from pathlib import Path
+from tempfile import NamedTemporaryFile, TemporaryDirectory
+from typing import TYPE_CHECKING, cast
+from uuid import uuid4
+
+from .script import format_command, quote, read_commands, start_commands
+from .waterlagen import _drainage_environment, _existing_layers
+
+if TYPE_CHECKING:
+    from .native_dialogs import NativeDialogs
+
+
+def _launcher(project: Path) -> str:
+    return format_command(
+        [
+            "pixi",
+            "run",
+            "--locked",
+            *_drainage_environment(project),
+            "python",
+            "-m",
+            "tools.runscript_maken.run_execution",
+        ]
+    )
+
+
+def _input_digest(values: dict) -> str:
+    """Signaleer wijzigingen in gekoppelde waterverdeling en brandinstellingen."""
+    sources = [values["run"].get("source")]
+    sources.extend(
+        item["value"]
+        for item in values["production"].get("extra_options", [])
+        if item["flag"] == "brandlagen-config"
+    )
+    digest = hashlib.sha256()
+    for source in sources:
+        if source:
+            with Path(source).open("rb") as stream:
+                digest.update(hashlib.file_digest(stream, "sha256").digest())
+    return digest.hexdigest()
+
+
+def export_run(path: Path, project: Path, content: bytes) -> None:
+    """Bewaar een nieuw paar en laat bestaande scripts en configuraties intact."""
+    from .drainage_runfile import read_form_bytes
+
+    if path.suffix.lower() != ".ps1":
+        raise ValueError("Gebruik de extensie .ps1.")
+    config = path.with_suffix(".toml")
+    if path.exists() or config.exists():
+        raise ValueError("Kies een vrije naam voor het script en de bijbehorende TOML.")
+    checksum = hashlib.sha256(content).hexdigest()
+    inputs = _input_digest(read_form_bytes(content))
+    script = f"""$ErrorActionPreference = 'Stop'
+$config = [IO.Path]::ChangeExtension($PSCommandPath, '.toml')
+Push-Location -LiteralPath {quote(str(project.resolve()))}
+try {{
+    {_launcher(project)} $config {checksum} --inputs {inputs}
+    if ($LASTEXITCODE -ne 0) {{ throw "Berekening gestopt met foutcode $LASTEXITCODE." }}
+}} finally {{
+    Pop-Location
+}}
+"""
+    _write_new(config, content)
+    try:
+        _write_new(path, script.encode("utf-8-sig"))
+    except OSError:
+        config.unlink(missing_ok=True)
+        raise
+
+
+def _write_new(path: Path, content: bytes) -> None:
+    stream = path.open("xb")
+    try:
+        with stream:
+            stream.write(content)
+    except OSError:
+        path.unlink(missing_ok=True)
+        raise
+
+
+def start_run(project: Path, content: bytes) -> subprocess.Popen:
+    """Geef het nieuwe proces een eigen kopie, ook als het concept meteen wijzigt."""
+    with NamedTemporaryFile(suffix=".toml", delete=False) as file:
+        path = Path(file.name)
+        file.write(content)
+    if os.getenv("PIXI_ENVIRONMENT_NAME") == "afwateringseenheden":
+        launcher = format_command(
+            [Path(sys.executable), "-m", "tools.runscript_maken.run_execution"]
+        )
+    else:
+        launcher = _launcher(project)
+    command = f"{launcher} {quote(str(path))} {hashlib.sha256(content).hexdigest()}"
+    try:
+        return start_commands(
+            f"try {{ {command} }} finally {{ Remove-Item -LiteralPath {quote(str(path))} }}",
+            project,
+            env=os.environ | {"WATERLAGEN_INTERACTIVE_DOWNLOAD": "1"},
+        )
+    except OSError:
+        path.unlink(missing_ok=True)
+        raise
+
+
+def execute(content: bytes, checksum: str, inputs: str | None, project: Path) -> None:
+    """Plan nieuwe uitvoerpaden op het moment van uitvoeren."""
+    if hashlib.sha256(content).hexdigest() != checksum:
+        raise ValueError(
+            "De TOML is gewijzigd. Gebruik de oorspronkelijke configuratie."
+        )
+    from afwateringseenheden.analysis_plan import execute_plan
+
+    from .browser_app import RunApplication, run_settings
+    from .drainage_design import AnalysisOutputs, _commands, _upstream_targets
+    from .drainage_runfile import read_form_bytes
+
+    values = read_form_bytes(content)
+    if inputs and _input_digest(values) != inputs:
+        raise ValueError(
+            "De waterverdeling of brandlagen zijn gewijzigd sinds de export."
+        )
+    if values.get("datastore"):
+        os.environ["WATERLAGEN_DATASTORE"] = values["datastore"]
+    production = values["production"]
+    if (
+        inputs
+        and not values["run"].get("basis")
+        and _existing_layers(run_settings(production))
+    ):
+        # Herhaling buiten de Runmaker mag een gedeelde basis nooit overschrijven.
+        production.update(run_id=f"run-{uuid4().hex[:16]}", run_mode="new")
+    app = RunApplication(project, cast("NativeDialogs", None))
+    outputs = AnalysisOutputs()
+    commands = _commands(app, values, outputs=outputs, reuse_scenarios=inputs is None)
+    prefix = ["pixi", "run", "--locked", *_drainage_environment(project)]
+    steps = []
+    for command in commands:
+        words = read_commands(command)[0]
+        if words[: len(prefix)] != prefix:
+            raise ValueError("Onverwachte Pixi-opdracht.")
+        steps.append(words[len(prefix) :])
+    if outputs.goal_file:
+        target, basis, picks = outputs.goal_file
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=target.parent) as temp:
+            staging = Path(temp) / target.name
+            _upstream_targets(app, basis, picks).to_file(
+                staging, layer="doelen", index=False
+            )
+            staging.rename(target)
+    execute_plan(steps, outputs.discharge_root, outputs.guarded)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("config", type=Path)
+    parser.add_argument("checksum")
+    parser.add_argument("--inputs")
+    args = parser.parse_args()
+    try:
+        execute(args.config.read_bytes(), args.checksum, args.inputs, Path.cwd())
+    except subprocess.CalledProcessError as error:
+        parser.exit(error.returncode, "Berekening gestopt.\n")
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        parser.exit(1, f"Berekening gestopt: {error}\n")
+
+
+if __name__ == "__main__":
+    main()

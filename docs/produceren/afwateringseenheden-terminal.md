@@ -89,7 +89,7 @@ pixi run --locked --environment afwateringseenheden afvoerkaart --bestaande-run 
 
 ??? info "Eerdere uitvoering herhalen of migreren"
 
-    Kies **Scenario’s → Meer opties → Eerdere afvoerkaart opnieuw maken**. In de terminal gebruik je het bewaarde `run.bat` of `pixi run --locked --environment afwateringseenheden afvoerkaart --opnieuw .\basisrun\afvoerkaart\controle-droog`. Een herhaling gebruikt de vastgelegde invoer en maakt een nieuwe uitvoermap. De herhaling controleert de inhoud van de oorspronkelijke basisbestanden en de vastgelegde rekenversie. Bij een afwijking vermeldt de melding het betreffende bestand.
+    Kies **3B Stationaire afvoer → Meer opties → Eerdere afvoerkaart opnieuw maken**. In de terminal gebruik je het [geëxporteerde PowerShell-script](afwateringseenheden.md#uitvoeren-buiten-de-runmaker) of `pixi run --locked --environment afwateringseenheden afvoerkaart --opnieuw .\basisrun\afvoerkaart\controle-droog`. Een herhaling gebruikt de vastgelegde invoer en maakt een nieuwe uitvoermap. De herhaling controleert de inhoud van de oorspronkelijke basisbestanden en de vastgelegde rekenversie. Bij een afwijking vermeldt de melding het betreffende bestand.
 
     Historische beheerbestanden met vijf tabellen blijven leesbaar met hun eigen scenarionamen en belasting. Maak voor verder beheer een nieuw bestand en kies welke scenario’s je wilt meenemen. Dit voorbeeld zet de oude hoogwaternamen om naar de oorspronkelijke seizoensnamen.
 

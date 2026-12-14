@@ -6,10 +6,10 @@ editorial_status: ai
 
 <span id="starten"></span>
 
-1. Open **Afwateringseenheden** in de [Runmaker](index.md) en klik op **Nieuwe run**.
-2. <span id="gebied-kiezen"></span>Open **Gebied**, kies een waterschap en klik op **Gereed**. Voor een eigen gebied teken je de grens of open je een bestand.
+1. Open **Afwateringseenheden** in de [Runmaker](index.md). Je kunt direct beginnen. Vul eventueel een **Naam** in. Zonder naam herken je de run aan het gebied, de datum en het tijdstip.
+2. <span id="gebied-kiezen"></span>Open **Gebied**, kies een waterschap en klik op **Gereed**. Voor een eigen gebied teken je de grens of open je een bestand. Bij het eerste hoekpunt verschijnt een menu dat met het laatst geplaatste punt meebeweegt. Kies na minimaal drie punten **Polygoon sluiten** en klik op **Opslaan** om het GeoPackage in de runmap op te slaan. Bij tussentijds opslaan blijft de tekening in het concept bewaard. Bij **Starten** of **Runscript exporteren…** maakt de Runmaker zo nodig het GeoPackage.
 3. <span id="waternetwerk-kiezen"></span>Open **Waternetwerk**. Kies **GKW en rijkswateren** of selecteer via **Eigen HyDAMO-levering** het GeoPackage van het waterschap.
-4. <span id="run-controleren-en-starten"></span>Kies **Controleren**. Bekijk de instellingen en klik op **Starten**. Met **Alleen opslaan** bewaar je het script voor later.
+4. <span id="run-controleren-en-starten"></span>Kies **Runnen** onder 3B. De Runmaker controleert de instellingen. Kies **Starten** om de instellingen op te slaan en de berekening te starten.
 
 <span id="doelmodi-en-bronnen"></span>
 <span id="duikers-sifons-en-hevels"></span>
@@ -35,7 +35,15 @@ Kies **Extra waterlopen en duikers** om bijvoorbeeld BGT-duikers in te branden. 
 
 Open `afwateringseenheden.gpkg` in QGIS en bekijk meldingen in `controle.gpkg`. [Bekijk welke bestanden je nodig hebt](afwateringseenheden-qgis.md).
 
-Open het oorspronkelijke runscript om een onderbroken basisrun met dezelfde bronbestanden en instellingen te hervatten. Houd de runmap en de bijbehorende bronbestanden bij elkaar.
+Kies bovenaan **Opslaan** om de instellingen en alle scenario’s te bewaren in één `run.toml` in de datastore. Dit kan ook als je nog niet alles hebt ingevuld. Met **Runmap openen** bekijk je de bestanden.
+
+Kies **Bestaande run** om verder te werken aan een opgeslagen configuratie. De lijst toont de meest recente eerst. Met **Opslaan als…** maak je onder een nieuwe naam een eigen versie. De resultaten worden niet gekopieerd. Zolang stap 1 gelijk blijft, gebruiken beide versies dezelfde voltooide afwateringseenheden.
+
+## Uitvoeren buiten de Runmaker
+
+Kies **Runnen** en daarna **Runscript exporteren…**. Kies een vrije naam en locatie. Bewaar bijvoorbeeld `zomer.ps1` en `zomer.toml` samen. Start het script vanuit PowerShell met `.\zomer.ps1`. De berekening gebruikt de instellingen van het exportmoment. Bij wijziging van de bijbehorende TOML stopt het script. Exporteer opnieuw onder een andere naam voor een gewijzigde berekening.
+
+Het script heeft Pixi, de oorspronkelijke projectmap, de datastore en de gekoppelde invoerbestanden nodig. Je kunt het bestandspaar samen verplaatsen.
 
 <span id="verdeelpunten-invoeren"></span>
 <span id="inlaten-en-doorlaten-instellen"></span>
@@ -46,7 +54,9 @@ Open het oorspronkelijke runscript om een onderbroken basisrun met dezelfde bron
 
 ## Verder rekenen
 
-Kies **Voltooide run openen…** en selecteer `afwateringseenheden.gpkg` uit die run. Kies daarna de analyses die je op die basisrun wilt uitvoeren.
+Kies **Bestaande run** en open een configuratie waarvan de afwateringseenheden zijn berekend. Je kunt nu de waterverdeling en de scenario’s aanpassen. De Runmaker hergebruikt bestaande afvoerkaarten als de invoer aantoonbaar gelijk is. Kies **Stap 1 wijzigen** om met de huidige instellingen een nieuwe basisrun te maken. De vorige resultaten blijven beschikbaar.
+
+Kies **Nieuwe run** om opnieuw te beginnen.
 
 - [Waterverdeling invoeren](waterverdeling.md)
 - [Afstroomgebieden berekenen](afstroomgebieden.md)

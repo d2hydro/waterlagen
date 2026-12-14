@@ -15,7 +15,7 @@ const fixture = {
 async function run() {
   const browser = await chromium.launch({channel: "msedge", headless: true});
   try {
-    const page = await browser.newPage({viewport: {width: 1280, height: 640}});
+    const page = await browser.newPage({viewport: {width: 1280, height: 640},hasTouch:true});
     page.setDefaultTimeout(5000);
     const errors = [];
     const saves = [];
@@ -51,13 +51,67 @@ async function run() {
       }
       await page.locator("#map-background").click();
     }
-    const startHelp=page.getByRole("link",{name:"Handleiding · Run maken",exact:true});
+    const startHelp=page.getByRole("link",{name:"Handleiding · Runs",exact:true});
     assert.match(await startHelp.getAttribute("href"), /afwateringseenheden\/#starten$/);
     await page.context().route("https://d2hydro.github.io/waterlagen/**", route=>
       route.fulfill({contentType:"text/html",body:'<h1 id="starten">Afwateringseenheden produceren</h1>'}));
     const [manual] = await Promise.all([page.waitForEvent("popup"), startHelp.click()]);
     assert.match(manual.url(), /afwateringseenheden\/#starten$/);
     await manual.close();
+    const runButton=page.getByRole("button",{name:"Runnen",exact:true});
+    assert.equal(await runButton.count(),1);
+    assert.ok(await runButton.isEnabled());
+    const saveDraft=page.locator(".chosen-run").getByRole("button",{name:"Opslaan",exact:true});
+    const saveCopy=page.getByRole("button",{name:"Opslaan als…",exact:true});
+    assert.ok(await saveDraft.isEnabled() && await saveCopy.isEnabled());
+    await saveCopy.click();
+    assert.ok(await page.getByLabel("Nieuwe runnaam").isVisible());
+    await page.getByRole("button",{name:"Annuleren",exact:true}).click();
+    const lastStep=await page.locator(".run-step").last().boundingBox();
+    const runBounds=await runButton.boundingBox();
+    const gap=runBounds.y-lastStep.y-lastStep.height;
+    assert.ok(gap>=0 && gap<=20);
+    assert.ok(await page.locator("#foot").isHidden());
+    await page.evaluate(()=>{
+      Object.assign(S.run.area,{mode:"eigen",how:"teken",draw:[]});
+      go("area");
+    });
+    const drawingTools=page.locator("#map #draw-actions");
+    for(const width of [760,1280]){
+      await page.setViewportSize({width,height:640});
+      const mapBox=await page.locator("#map").boundingBox();
+      const x=mapBox.x+mapBox.width/2,y=mapBox.y+mapBox.height/2;
+      assert.ok(await drawingTools.isHidden());
+      await page.touchscreen.tap(x-50,y+60);
+      assert.ok(await drawingTools.isVisible());
+      assert.equal(await drawingTools.getByRole("button").count(),4);
+      const closePolygon=drawingTools.getByRole("button",{name:"Polygoon sluiten"});
+      const savePolygon=drawingTools.getByRole("button",{name:"Opslaan"});
+      assert.ok(await closePolygon.isDisabled() && await savePolygon.isDisabled());
+      await page.mouse.click(x+50,y+60);
+      await page.mouse.click(x,y);
+      const tools=await drawingTools.boundingBox();
+      assert.ok(tools.x>=mapBox.x && tools.x+tools.width<=mapBox.x+mapBox.width);
+      assert.ok(tools.y>=mapBox.y && tools.y+tools.height<=mapBox.y+mapBox.height);
+      assert.ok(Math.abs(tools.x+tools.width/2-x)<2 && tools.y+tools.height<y);
+      await page.mouse.move(x+50,y+120);
+      assert.deepEqual(await drawingTools.boundingBox(),tools);
+      for(const button of await drawingTools.getByRole("button").all()){
+        const bounds=await button.boundingBox();
+        assert.ok(bounds.width>=36 && bounds.width<=40 && bounds.height>=36 && bounds.height<=40);
+      }
+      assert.ok(await closePolygon.isEnabled() && await savePolygon.isDisabled());
+      await closePolygon.tap();
+      assert.equal(await page.evaluate(()=>S.run.area.draw.length),3);
+      assert.deepEqual(await drawingTools.boundingBox(),tools);
+      assert.ok(await closePolygon.isDisabled() && await savePolygon.isEnabled());
+      assert.ok(await page.locator("#drawbar").isHidden());
+      await drawingTools.getByRole("button",{name:"Sluiting ongedaan maken"}).press("Enter");
+      assert.equal(await page.evaluate(()=>S.run.area.closed),false);
+      await drawingTools.getByRole("button",{name:"Opnieuw tekenen"}).click();
+      assert.ok(await drawingTools.isHidden());
+    }
+    await page.evaluate(()=>{S.run=freshRun("new");go("home");});
     for (const [preview, firstField] of [
       [{format:"aa-en-maas",name:"Bron.gdb",count:1,seasons:["zomer"],
         classification_examples:{RIBASIM:["Inlaat"],FUNCTIE:["Verdelen"]}}, "#import-classification"],
@@ -570,20 +624,20 @@ async function run() {
         assert.ok((await help.getAttribute("href")).endsWith("/produceren/"+topic),view);
         assert.ok(Math.abs((await panel.boundingBox()).x-firstPanelX)<=1,view);
         const geometry = await title.evaluate(element=>{
-          const h=element.querySelector("h2"), a=element.querySelector("a");
+          const h=element.querySelector("h2, [data-act=new]"), a=element.querySelector("a");
           const r=h.getBoundingClientRect(), l=a.getBoundingClientRect();
           return {font:getComputedStyle(h).fontFamily,size:getComputedStyle(h).fontSize,
             y:r.y+r.height/2-(l.y+l.height/2), spread:l.right-element.getBoundingClientRect().right};
         });
         assert.match(geometry.font,/Segoe UI/);
-        assert.equal(geometry.size,"24px");
+        assert.equal(geometry.size,view==="home"?"15px":"24px");
         assert.ok(Math.abs(geometry.y)<=1 && Math.abs(geometry.spread)<=1,view);
         assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth),view);
       }
     }
     await page.setViewportSize({width:1280,height:640});
     await page.evaluate(()=>{go("home");S.run.wvSaved=false;});
-    await page.locator("#openrun").selectOption("new");
+    await page.getByRole("button",{name:"Nieuwe run",exact:true}).click();
     const dialog=page.getByRole("dialog");
     const box=await dialog.boundingBox();
     for(const action of await dialog.getByRole("button").all()){

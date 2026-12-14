@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -19,12 +20,19 @@ from afwateringseenheden.upstream_network import CompletedRun
 from afwateringseenheden.upstream_scenario import ALL_WEIRS, scenario_preview
 from pyproj import Transformer
 from shapely import STRtree, get_point
+from waterlagen._production import validate_run_options
 from waterlagen.datastore import DataStore
 
-from . import drainage_import, drainage_input
+from . import drainage_import, drainage_input, drainage_runfile
 from .brandlagen import custom_layer_names
-from .map_data import save_polygon
-from .script import build_batch_script, format_command, save_script
+from .drainage_reuse import ScenarioReuse, is_completed_basis, same_basis_settings
+from .map_data import map_feature, save_polygon
+from .script import (
+    build_batch_script,
+    format_command,
+    quote,
+    save_script,
+)
 from .upstream_map import UpstreamMap
 from .upstream_run import (
     basis_metadata,
@@ -85,10 +93,16 @@ class AnalysisOutputs:
     guarded: list[Path] = field(default_factory=list)
     paths: dict[str, Path] = field(default_factory=dict)
     existing: bool = False
+    basis_directory: Path | None = None
 
 
 def _commands(
-    app, values: dict, *, outputs: AnalysisOutputs | None = None, preview: bool = False
+    app,
+    values: dict,
+    *,
+    outputs: AnalysisOutputs | None = None,
+    preview: bool = False,
+    reuse_scenarios: bool = True,
 ) -> list[str]:
     r = values["run"]
     production = values["production"]
@@ -112,6 +126,8 @@ def _commands(
             / _scope(options.area_arguments)
             / options.run_id
         )
+    if outputs is not None:
+        outputs.basis_directory = basis
     if not r.get("basis"):
         return commands
     source = Path(r["source"]).resolve() if r.get("source") else None
@@ -220,7 +236,12 @@ def _commands(
 
     scenario_outputs = []
     checked_rasters = set()
+    reuse = ScenarioReuse(basis, root, source) if reuse_scenarios else None
     for s in scenarios:
+        existing = reuse.find(s, discharge) if reuse is not None else None
+        if existing is not None:
+            scenario_outputs.append(existing)
+            continue
         directory = _free_scenario(root, s["code"], planned)
         guarded.append(directory)
         scenario_outputs.append(directory / "afvoerkaart.gpkg")
@@ -522,8 +543,11 @@ def _save_waterverdeling(app, run: dict, *, save_as: bool) -> dict:
 
 
 def _preview_commands(app, values: dict, outputs: AnalysisOutputs) -> list[str]:
+    values = _execution_values(values)
     drawing = values.get("previewDrawing")
     brand = values.get("previewBrand")
+    if values["run"].get("basis"):
+        return _commands(app, values, outputs=outputs, preview=True)
     if not drawing and not brand:
         return _commands(app, values, outputs=outputs, preview=True)
     production = dict(values["production"])
@@ -535,7 +559,9 @@ def _preview_commands(app, values: dict, outputs: AnalysisOutputs) -> list[str]:
             production.update(
                 drawing_saved=True, area_file=str(stage), area_layer="gebied"
             )
-            provisional_paths[str(stage)] = str(app.project / stage.name)
+            provisional_paths[str(stage)] = str(
+                _drawn_area_path(values["run"]["name"], drawing)
+            )
         if brand:
             stage = Path(temp) / "brandlagen.toml"
             stage.write_text(brand, encoding="utf-8")
@@ -605,10 +631,307 @@ def _reopened_distribution(app, run: dict) -> dict:
     }
 
 
+def _managed_run_root() -> Path:
+    return DataStore().processed_data_dir.resolve() / "runmaker" / "afwateringseenheden"
+
+
+def _named_run_path(run_id: str) -> Path:
+    if not isinstance(run_id, str) or not run_id:
+        raise ValueError("Geef de run een naam.")
+    validate_run_options(run_id, resume=False, overwrite=False)
+    target = _managed_run_root() / run_id / "run.toml"
+    if target.resolve() != target:
+        raise ValueError("Deze runmap verwijst naar een andere locatie.")
+    return target
+
+
+def _drawn_area_path(run_id: str, coordinates: list) -> Path:
+    folder = _named_run_path(run_id).parent
+    encoded = json.dumps(coordinates, allow_nan=False, separators=(",", ":")).encode()
+    fingerprint = hashlib.sha256(encoded).hexdigest()[:16]
+    return folder / f"gebied-{fingerprint}.gpkg"
+
+
+def _run_values(values: dict) -> dict:
+    # The run file must remain portable if its parent directory is moved.
+    run = {
+        key: value
+        for key, value in values.get("draft_run", values["run"]).items()
+        if key not in {"run_file", "run_script", "run_directory", "saved_at"}
+    }
+    return {
+        "run": run,
+        "production": dict(values.get("production", {})),
+        "when": values.get("when", ""),
+        "datastore": os.environ.get("WATERLAGEN_DATASTORE"),
+    }
+
+
+def _save_run(values: dict, *, basis: Path | None = None) -> dict:
+    form = _run_values(values)
+    run = form["run"]
+    name = run.get("name")
+    target = _named_run_path(name)
+    previous = values.get("draft_run", values["run"]).get("run_file")
+    same_run = previous and Path(previous).resolve() == target
+    save_as = bool(values.get("save_as"))
+    if save_as and same_run:
+        raise ValueError("Kies een andere naam voor de nieuwe run.")
+    overwrite = bool(same_run and target.is_file())
+    metadata = {"saved_at": datetime.now(UTC).isoformat()}
+    copied_basis = None
+    if save_as:
+        run["wvOwned"] = False
+        if not run.get("basis") and previous:
+            source = Path(previous).resolve()
+            if (
+                source.name == "run.toml"
+                and source.parent.parent == target.parent.parent
+                and source.is_file()
+            ):
+                old = drainage_runfile.read_form(source)
+                copied_basis = _completed_basis(
+                    old | {"production": form["production"]}
+                )
+                if copied_basis:
+                    run["basis"] = str(copied_basis)
+                    form["when"] = "analyse"
+        if form["production"]:
+            form["production"]["run_id"] = name
+    old_metadata = {}
+    if overwrite:
+        old = drainage_runfile.read_form(target)
+        if old["kind"] != "run":
+            raise ValueError("Kies een andere runnaam om deze instellingen te bewaren.")
+        old_metadata = old.get("metadata", {})
+    if basis is not None:
+        metadata["basis_result"] = str(basis.resolve())
+        metadata["basis_production"] = form["production"]
+    elif overwrite:
+        for key in ("basis_result", "basis_production"):
+            if key in old_metadata:
+                metadata[key] = old_metadata[key]
+    content = drainage_runfile.encode_form(form, metadata=metadata)
+    drainage_runfile.write_form(target, content, overwrite=overwrite)
+    result = {
+        "path": str(target),
+        "run_file": str(target),
+        "run_directory": str(target.parent),
+        "run_id": name,
+        "saved_at": metadata["saved_at"],
+        "started": False,
+    }
+    if copied_basis:
+        result["completed_basis"] = str(copied_basis)
+    return result
+
+
+def _matches_started_basis(production: dict, previous: dict) -> bool:
+    return (production.get("output_root") or "") == (
+        previous.get("output_root") or ""
+    ) and same_basis_settings(production, previous)
+
+
+def _execution_values(values: dict) -> dict:
+    """Hergebruik stap 1 alleen als de ingestelde invoer nog overeenkomt."""
+    run = values["run"]
+    run_file = run.get("run_file")
+    if run.get("basis") or not run_file:
+        return values
+    path = Path(run_file).resolve()
+    if not path.is_file() or path != _named_run_path(run["name"]):
+        return values
+    previous = drainage_runfile.read_form(path).get("metadata", {})
+    basis_result = previous.get("basis_result")
+    if not basis_result:
+        return values
+    basis = Path(basis_result)
+    production = values["production"]
+    same = not (values.get("previewDrawing") or values.get("previewBrand")) and (
+        _matches_started_basis(production, previous.get("basis_production", {}))
+    )
+    if same:
+        complete = is_completed_basis(basis)
+        if complete and (
+            run.get("analyses", {}).get("upstream")
+            or any(scenario.get("calc") for scenario in run.get("scenarios", []))
+            or run.get("discharge", {}).get("replay")
+        ):
+            return values | {"run": run | {"basis": str(basis)}, "when": "analyse"}
+        updates = {"run_id": basis.name}
+        if complete:
+            updates["run_mode"] = "resume"
+    else:
+        edition = hashlib.sha256(os.fsencode(basis)).hexdigest()[:16]
+        updates = {"run_id": f"run-{edition}", "run_mode": "new"}
+    return values | {"production": production | updates}
+
+
+def _completed_basis(form: dict) -> Path | None:
+    basis = form["run"].get("basis")
+    metadata = form.get("metadata", {})
+    if not basis and _matches_started_basis(
+        form["production"], metadata.get("basis_production", {})
+    ):
+        basis = metadata.get("basis_result")
+    if isinstance(basis, str) and basis and is_completed_basis(Path(basis)):
+        return Path(basis)
+    return None
+
+
+def _list_saved_runs() -> list[dict]:
+    rows = []
+    for path, form in drainage_runfile.iter_runs(_managed_run_root()):
+        run = form["run"]
+        basis = _completed_basis(form)
+        rows.append(
+            {
+                "path": str(path),
+                "run_file": str(path),
+                "run_directory": str(path.parent),
+                "name": run["name"],
+                "label": run.get("label", ""),
+                "scope": (run.get("area") or {}).get("label") or "",
+                "saved_at": form.get("metadata", {}).get("saved_at", ""),
+                "status": "complete" if basis else "draft",
+            }
+        )
+    return sorted(rows, key=lambda row: row["saved_at"], reverse=True)
+
+
+def _open_run(app, values: dict) -> dict:
+    root = _managed_run_root()
+    if values.get("path"):
+        path = Path(values["path"]).resolve()
+        if path.name != "run.toml" or path.parent.parent != root:
+            raise ValueError("Dit bestand staat niet in de lijst van opgeslagen runs.")
+    else:
+        path = app.dialogs.open("Run openen", "*.toml", initialdir=root)
+    if path is None:
+        return {"cancelled": True}
+    form = drainage_runfile.read_form(path)
+    run = form["run"]
+    run.update(
+        run_file=str(path),
+        run_directory=str(path.parent),
+        saved_at=form.get("metadata", {}).get("saved_at"),
+        wvOwned=False,
+    )
+    app.drainage_run_directory = path.parent.resolve()
+    source = run.get("source")
+    if source:
+        with app.waterverdeling_lock:
+            app.waterverdeling_original = Path(source).resolve()
+    basis = _completed_basis(form)
+    if basis and not run.get("basis"):
+        form["completed_basis"] = str(basis)
+    return form
+
+
+def _basis_list(bases: list[dict]) -> list[dict]:
+    rows = []
+    for base in bases:
+        path = Path(base["path"]).resolve()
+        if not (path / "afwateringseenheden.gpkg").is_file():
+            continue
+        try:
+            modified = (path / "run.json").stat().st_mtime
+        except OSError:
+            continue
+        rows.append(
+            base
+            | {
+                "status": "complete",
+                "run_directory": str(path),
+                "saved_at": datetime.fromtimestamp(modified, UTC).isoformat(),
+            }
+        )
+    return sorted(rows, key=lambda row: row["saved_at"], reverse=True)
+
+
+def _powershell_run(commands: list[str], project: Path) -> str:
+    lines = [
+        "$ErrorActionPreference = 'Stop'",
+        "$previousDatastore = $env:WATERLAGEN_DATASTORE",
+        f"Push-Location -LiteralPath {quote(str(project.resolve()))}",
+        "try {",
+    ]
+    if datastore := os.environ.get("WATERLAGEN_DATASTORE"):
+        lines.append(f"    $env:WATERLAGEN_DATASTORE = {quote(datastore)}")
+    for command in commands:
+        lines.extend(
+            [
+                f"    {command}",
+                "    if ($LASTEXITCODE -ne 0) {",
+                '        throw "Pixi-opdracht gestopt met foutcode $LASTEXITCODE."',
+                "    }",
+            ]
+        )
+    lines.extend(["} finally {", "    Pop-Location"])
+    lines.extend(["    $env:WATERLAGEN_DATASTORE = $previousDatastore", "}", ""])
+    return "\n".join(lines)
+
+
 def dispatch(app, action: str, values: dict) -> dict:
+    if action == "save-area":
+        from waterlagen.areas import area_from_file
+
+        coordinates = values["coordinates"]
+        path = _drawn_area_path(values["name"], coordinates)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if path.is_file():
+            feature = map_feature(area_from_file(path, layer="gebied"))
+        else:
+            feature = save_polygon(coordinates, path)
+        return {
+            "path": str(path),
+            "layer": "gebied",
+            "feature": feature,
+            "run_directory": str(path.parent),
+        }
+    if action == "save-run":
+        return _save_run(values)
+    if action == "open-run":
+        return _open_run(app, values)
+    if action == "listed-runs":
+        return {"runs": _list_saved_runs()}
+    if action in {"start-run", "export-run"}:
+        from .run_execution import export_run, start_run
+
+        name = values["run"]["name"]
+        _named_run_path(name)
+        execution = _execution_values(values)
+        outputs = AnalysisOutputs()
+        _commands(
+            app, execution, outputs=outputs, reuse_scenarios=action == "start-run"
+        )
+        form = _run_values(execution)
+        if execution["run"].get("basis"):
+            form["run"]["basis"] = execution["run"]["basis"]
+        content = drainage_runfile.encode_form(form, snapshot=action == "export-run")
+        if action == "export-run":
+            path = app.dialogs.save(
+                "Runscript exporteren", ".ps1", name + ".ps1", confirmoverwrite=False
+            )
+            if path is None:
+                return {"cancelled": True}
+            if path.suffix.casefold() != ".ps1":
+                raise ValueError("Gebruik de extensie .ps1.")
+            export_run(path, app.project, content)
+            if form["run"].get("source"):
+                with app.waterverdeling_lock:
+                    source = Path(form["run"]["source"]).resolve()
+                    app.waterverdeling_original = source
+                    app.waterverdeling_writes.pop(source, None)
+            return {"path": str(path), "snapshot": str(path.with_suffix(".toml"))}
+        saved = _save_run(values, basis=outputs.basis_directory)
+        proc = start_run(app.project, content)
+        app._production_windows.append(proc)
+        return saved | {"started": True}
     if action in {"preview", "save"}:
         name = Path(values["run"]["name"]).name
         path = None
+        powershell = action == "preview" and values.get("managed", False)
         if action == "save":
             path = app.dialogs.save("Runscript opslaan", ".bat", name + ".bat")
             if not path:
@@ -621,9 +944,14 @@ def dispatch(app, action: str, values: dict) -> dict:
             if action == "preview"
             else _commands(app, values, outputs=outputs)
         )
-        script = build_batch_script(commands, app.project, paths=outputs.paths)
+        run = values["run"]
+        script = (
+            _powershell_run(commands, app.project)
+            if powershell
+            else build_batch_script(commands, app.project, paths=outputs.paths)
+        )
         state = {
-            "run": values["run"],
+            "run": run,
             "when": values["when"],
             "datastore": os.environ.get("WATERLAGEN_DATASTORE"),
         }
@@ -648,27 +976,30 @@ def dispatch(app, action: str, values: dict) -> dict:
             checksum = hashlib.sha256(content).hexdigest()
             filename = f"afvoeranalyse-{checksum[:12]}.json"
             command = format_command([*prefix, "afvoeranalyses", filename])
-            script = build_batch_script([command], app.project).replace(
-                f"afvoeranalyses {filename}", f'afvoeranalyses "%~dp0{filename}"'
-            )
+            if powershell:
+                relative_plan = f"(Join-Path $PSScriptRoot {quote(filename)})"
+                script = _powershell_run(
+                    [command.removesuffix(filename) + relative_plan], app.project
+                )
+            else:
+                script = build_batch_script([command], app.project).replace(
+                    f"afvoeranalyses {filename}", f'afvoeranalyses "%~dp0{filename}"'
+                )
             state = {"runbestand": filename, "sha256": checksum}
             if path is not None:
                 target = path.with_name(filename)
                 with TemporaryDirectory(dir=target.parent) as temp:
                     staged = Path(temp) / filename
                     staged.write_bytes(content)
-                    try:
-                        target.hardlink_to(staged)
-                    except FileExistsError:
-                        if target.read_bytes() != content:
-                            raise ValueError(
-                                f"Runbestand is gewijzigd: {target}"
-                            ) from None
+                    if not target.exists():
+                        staged.replace(target)
+                    elif target.read_bytes() != content:
+                        raise ValueError(f"Runbestand is gewijzigd: {target}")
         if action == "preview":
             visible = [
-                line
+                line.lstrip()
                 for line in script.splitlines()
-                if line.startswith(("pixi run ", "cd /d "))
+                if line.lstrip().startswith(("pixi run ", "cd /d "))
                 or any(line.startswith(f'set "{name}=') for name in outputs.paths)
             ]
             return {
@@ -679,14 +1010,15 @@ def dispatch(app, action: str, values: dict) -> dict:
             }
         encoded = base64.b64encode(json.dumps(state, allow_nan=False).encode()).decode()
         digest = hashlib.sha256(script.encode()).hexdigest()
-        header = "".join(
-            "rem waterlagen-ontwerp " + encoded[i : i + 3000] + "\n"
+        comment = "#" if powershell else "rem"
+        header = f"{comment} waterlagen-script {digest}\n" + "".join(
+            f"{comment} waterlagen-ontwerp " + encoded[i : i + 3000] + "\n"
             for i in range(0, len(encoded), 3000)
         )
-        script = script.replace(
-            "@echo off\n",
-            "@echo off\nrem waterlagen-script " + digest + "\n" + header,
-            1,
+        script = (
+            header + script
+            if powershell
+            else script.replace("@echo off\n", "@echo off\n" + header, 1)
         )
         if outputs.goal_file is not None:
             target, basis, picks = outputs.goal_file
@@ -706,26 +1038,27 @@ def dispatch(app, action: str, values: dict) -> dict:
         if not path:
             return {"cancelled": True}
         saved = path.read_text(encoding="utf-8-sig")
+        comment = "#" if path.suffix.lower() == ".ps1" else "rem"
+        design_tag = f"{comment} waterlagen-ontwerp "
+        digest_tag = f"{comment} waterlagen-script "
         chunks = [
-            line.removeprefix("rem waterlagen-ontwerp ")
+            line.removeprefix(design_tag)
             for line in saved.splitlines()
-            if line.startswith("rem waterlagen-ontwerp ")
+            if line.startswith(design_tag)
         ]
         if chunks:
             digest = next(
                 (
                     line.split()[-1]
                     for line in saved.splitlines()
-                    if line.startswith("rem waterlagen-script ")
+                    if line.startswith(digest_tag)
                 ),
                 "",
             )
             script = "".join(
                 line
                 for line in saved.splitlines(keepends=True)
-                if not line.startswith(
-                    ("rem waterlagen-script ", "rem waterlagen-ontwerp ")
-                )
+                if not line.startswith((digest_tag, design_tag))
             )
             if hashlib.sha256(script.encode()).hexdigest() != digest:
                 raise ValueError(
@@ -777,7 +1110,7 @@ def dispatch(app, action: str, values: dict) -> dict:
         basis = Path(values["path"]).resolve()
         picked = _upstream_targets(app, basis, [values["pick"]])
         return {"segments": picked.segment_id.tolist()}
-    if action == "listed-runs":
+    if action == "listed-bases":
         root = DataStore().processed_data_dir
         runs = completed_runs(root)
         recent = recent_basis(root)
@@ -793,7 +1126,7 @@ def dispatch(app, action: str, values: dict) -> dict:
                     "scope": meta.get("scope") or recent.parent.name,
                 }
             runs.insert(0, {**last, "recent": True})
-        return {"runs": runs}
+        return {"runs": _basis_list(runs)}
     if action in {"network", "basis"}:
         root = DataStore().processed_data_dir
         if action == "network":
@@ -803,8 +1136,25 @@ def dispatch(app, action: str, values: dict) -> dict:
             if path is None:
                 return {"cancelled": True}
         result = _network(path)
+        entry = next(iter(_basis_list([result])), result)
+        result.update(
+            {key: entry[key] for key in ("saved_at", "run_directory") if key in entry}
+        )
         remember_basis(root, path)
         return result
+    if action == "open-run-folder":
+        path = Path(values["path"]).resolve()
+        if not path.is_dir() or not (
+            path.is_relative_to(DataStore().processed_data_dir.resolve())
+            or path == recent_basis(DataStore().processed_data_dir)
+            or path == getattr(app, "drainage_run_directory", None)
+        ):
+            raise ValueError("Deze runmap is niet beschikbaar.")
+        try:
+            os.startfile(path)
+        except PermissionError:
+            return {"folder_path": str(path)}
+        return {}
     if action == "open-input":
         path = app.dialogs.water_distribution()
         if path is None:

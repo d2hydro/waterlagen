@@ -1,6 +1,8 @@
 """Controleer dat het kaartformulier dezelfde Waterlagen-invoer bewaart en uitvoert."""
 
 import importlib
+import tomllib
+from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
@@ -11,6 +13,20 @@ from test_runscript_browser import app
 
 drainage_design = importlib.import_module("runscript_tool_tests.drainage_design")
 drainage_input = importlib.import_module("runscript_tool_tests.drainage_input")
+
+
+def test_runmap_geeft_pad_als_windows_openen_weigert(tmp_path, monkeypatch):
+    store = Mock(processed_data_dir=tmp_path)
+    monkeypatch.setattr(drainage_design, "DataStore", lambda: store)
+    folder = tmp_path / "run"
+    folder.mkdir()
+    startfile = Mock(side_effect=PermissionError)
+    monkeypatch.setattr(drainage_design.os, "startfile", startfile, raising=False)
+
+    result = drainage_design.dispatch(Mock(), "open-run-folder", {"path": str(folder)})
+
+    startfile.assert_called_once_with(folder)
+    assert result == {"folder_path": str(folder)}
 
 
 @pytest.mark.parametrize("kind", ["inlaat", "doorlaat", "uitlaat"])
@@ -159,6 +175,30 @@ def test_bestaande_basis_genereert_analyse_en_heropent_script(tmp_path, monkeypa
     script.write_text(script.read_text().replace("pixi run", "ander-programma"))
     with pytest.raises(ValueError, match="buiten de Runmaker gewijzigd"):
         drainage_design.dispatch(application, "open-script", {})
+
+    monkeypatch.setattr(
+        drainage_design, "DataStore", lambda: Mock(processed_data_dir=tmp_path)
+    )
+    managed_form = form | {"managed": True}
+    preview = drainage_design.dispatch(application, "preview", managed_form)
+    assert "pixi run --locked afvoeranalyses" in preview["commands"]
+    assert "Join-Path $PSScriptRoot" in preview["script"]
+    script = tmp_path / "analyse.ps1"
+    dialogs.save.return_value = script
+    exported = drainage_design.dispatch(application, "export-run", form)
+    snapshot = script.with_suffix(".toml")
+    assert exported == {"path": str(script), "snapshot": str(snapshot)}
+    assert script.is_file()
+    design = tomllib.loads(snapshot.read_text(encoding="utf-8"))
+    assert design["kind"] == "snapshot"
+    assert design["run"] == run
+    assert drainage_design.dispatch(application, "listed-runs", {}) == {"runs": []}
+    original_script, original_config = script.read_bytes(), snapshot.read_bytes()
+    drainage_design.dispatch(application, "save-run", form)
+    with pytest.raises(ValueError, match="vrije naam"):
+        drainage_design.dispatch(application, "export-run", form)
+    assert script.read_bytes() == original_script
+    assert snapshot.read_bytes() == original_config
 
 
 def test_opgeslagen_batch_start_pixi_en_controleert_uitvoer(tmp_path):
@@ -910,6 +950,238 @@ def test_import_koppelt_scenarios_functies_en_eenheden(tmp_path):
     assert not bad.exists()
 
 
+def test_opgeslagen_run_zonder_berekening_is_te_heropenen(tmp_path, monkeypatch):
+    from waterlagen.datastore import DataStore
+
+    store = DataStore(data_dir=tmp_path / "data", _env_file=None)
+    monkeypatch.setattr(drainage_design, "DataStore", lambda: store)
+    monkeypatch.setattr(app, "DataStore", lambda: store)
+    dialogs = Mock()
+    browser = app.RunApplication(tmp_path, dialogs)
+    form = {
+        "run": {
+            "name": "run-20261214",
+            "label": "Peelkanaal",
+            "area": {"label": "Aa en Maas"},
+            "scenarios": [
+                {"code": "winter", "calc": False, "load": {"mmd": None}},
+                {"code": "zomer", "calc": True, "load": {"mmd": 2.5}},
+            ],
+            "wvOwned": True,
+        },
+        "production": {
+            "mode": "",
+            "authorities": [],
+            "layers": ["afwateringseenheden"],
+            "run_id": "run-20261214",
+            "workers": "1",
+            "output_root": str(store.processed_data_dir),
+        },
+        "when": "hervatten",
+    }
+
+    saved = browser.dispatch("drainage-design-save-run", form)
+    drafts = browser.dispatch("drainage-design-listed-runs", {})["runs"]
+    assert len(drafts) == 1
+    (draft,) = drafts
+    assert draft["status"] == "draft"
+    assert draft["label"] == "Peelkanaal"
+    assert draft["scope"] == "Aa en Maas"
+    run_file = Path(draft["path"])
+    assert run_file.is_relative_to(store.processed_data_dir)
+    assert run_file.is_file()
+    assert run_file.name == "run.toml"
+    assert run_file.parent == Path(draft["run_directory"])
+    assert list(run_file.parent.iterdir()) == [run_file]
+    assert (
+        len(tomllib.loads(run_file.read_text(encoding="utf-8"))["run"]["scenarios"])
+        == 2
+    )
+    dialogs.save.assert_not_called()
+    assert saved["run_id"] == "run-20261214"
+
+    reopened = browser.dispatch("drainage-design-open-run", {"path": str(run_file)})
+    assert reopened["run"]["label"] == "Peelkanaal"
+    assert reopened["run"]["saved_at"] == draft["saved_at"]
+    dialogs.open.assert_not_called()
+
+    assert reopened["run"]["scenarios"] == form["run"]["scenarios"]
+
+    previous = run_file.read_bytes()
+    copy = reopened | {
+        "run": reopened["run"] | {"name": "tweede-run", "label": "Tweede run"},
+        "save_as": True,
+    }
+    copied = browser.dispatch("drainage-design-save-run", copy)
+    copy_path = Path(copied["path"])
+    assert copy_path != run_file
+    assert run_file.read_bytes() == previous
+    copied_form = tomllib.loads(copy_path.read_text(encoding="utf-8"))
+    assert copied_form["run"]["wvOwned"] is False
+    assert copied_form["production"]["run_id"] == "tweede-run"
+    with pytest.raises(ValueError, match="runnaam bestaat al"):
+        browser.dispatch("drainage-design-save-run", copy)
+
+    moved = tmp_path / "externe run.toml"
+    moved.write_bytes(previous)
+    dialogs.open.return_value = moved
+    imported = browser.dispatch("drainage-design-open-run", {})
+    assert imported["run"]["run_file"] == str(moved)
+    assert imported["run"]["scenarios"] == form["run"]["scenarios"]
+    assert dialogs.open.call_args.args[1] == "*.toml"
+
+
+def test_getekend_gebied_en_runinstellingen_worden_samen_bewaard(tmp_path, monkeypatch):
+    from waterlagen.areas import area_from_file
+    from waterlagen.datastore import DataStore
+
+    store = DataStore(data_dir=tmp_path / "data", _env_file=None)
+    monkeypatch.setattr(drainage_design, "DataStore", lambda: store)
+    dialogs = Mock()
+    browser = app.RunApplication(tmp_path, dialogs)
+    drawing = {
+        "name": "run-tekening",
+        "coordinates": [[5.0, 52.0], [5.1, 52.0], [5.1, 52.1]],
+    }
+
+    result = browser.dispatch("drainage-design-save-area", drawing)
+    path = Path(result["path"])
+    assert result["layer"] == "gebied"
+    assert path.is_relative_to(store.processed_data_dir)
+    assert area_from_file(path, layer="gebied").geometry.is_valid
+    assert browser.dispatch("drainage-design-save-area", drawing)["path"] == str(path)
+    assert browser.dispatch("drainage-design-listed-runs", {}) == {"runs": []}
+
+    form = {
+        "run": {
+            "name": drawing["name"],
+            "label": "Eigen gebied",
+            "area": {"mode": "eigen", "how": "teken", "file": str(path)},
+        },
+        "production": {
+            "mode": "draw",
+            "layers": ["afwateringseenheden"],
+            "run_id": drawing["name"],
+            "drawing_saved": True,
+            "area_file": str(path),
+            "area_layer": "gebied",
+            "output_root": str(store.processed_data_dir),
+        },
+        "when": "hervatten",
+    }
+
+    saved = browser.dispatch("drainage-design-save-run", form)
+    assert Path(saved["run_file"]).parent == path.parent
+    assert Path(saved["run_file"]).name == "run.toml"
+    reopened = browser.dispatch("drainage-design-open-run", {"path": saved["run_file"]})
+    assert reopened["run"]["area"]["file"] == str(path)
+
+    original = path.read_bytes()
+    updated = browser.dispatch(
+        "drainage-design-save-area",
+        drawing
+        | {
+            "run_file": saved["run_file"],
+            "coordinates": [[5.0, 52.0], [5.2, 52.0], [5.1, 52.1]],
+        },
+    )
+    assert Path(updated["path"]).parent == path.parent
+    assert Path(updated["path"]) != path
+    assert path.read_bytes() == original
+    dialogs.save.assert_not_called()
+
+
+def test_start_bewaart_het_formulier_en_beschermt_een_voltooide_basis(
+    tmp_path, monkeypatch
+):
+    from waterlagen.datastore import DataStore
+
+    execution = importlib.import_module("runscript_tool_tests.run_execution")
+    store = DataStore(data_dir=tmp_path / "data", _env_file=None)
+    monkeypatch.setattr(drainage_design, "DataStore", lambda: store)
+    browser = app.RunApplication(tmp_path, Mock())
+    basis_root = store.processed_data_dir / "afwateringseenheden" / "waterschap_38"
+
+    def commands(_app, values, *, outputs, reuse_scenarios):
+        assert reuse_scenarios is True
+        basis = values["run"].get("basis")
+        outputs.basis_directory = (
+            Path(basis) if basis else (basis_root / values["production"]["run_id"])
+        )
+        return ["pixi run afwateringseenheden"]
+
+    config = (
+        store.processed_data_dir
+        / "runmaker"
+        / "afwateringseenheden"
+        / "eerste"
+        / "run.toml"
+    )
+    started = []
+
+    def start(project, content):
+        assert project == tmp_path
+        assert config.is_file()
+        started.append(tomllib.loads(content.decode()))
+        return Mock()
+
+    monkeypatch.setattr(drainage_design, "_commands", commands)
+    monkeypatch.setattr(execution, "start_run", start)
+    run = {"name": "eerste", "scenarios": [{"code": "zomer", "calc": True}]}
+    form = {
+        "run": run,
+        "production": {
+            "mode": "authorities",
+            "authorities": ["38"],
+            "run_id": "eerste",
+        },
+        "when": "hervatten",
+    }
+    result = browser.dispatch("drainage-design-start-run", form)
+    assert result["started"]
+    assert result["path"] == str(config)
+    assert started[0]["production"]["run_id"] == "eerste"
+    assert (
+        browser.dispatch("drainage-design-open-run", {"path": str(config)}).get(
+            "completed_basis"
+        )
+        is None
+    )
+
+    basis = basis_root / "eerste"
+    basis.mkdir(parents=True)
+    (basis / "run.json").write_text(
+        '{"dataset":"afwateringseenheden","status":"complete"}', encoding="utf-8"
+    )
+    (basis / "afwateringseenheden.gpkg").touch()
+    assert browser.dispatch("drainage-design-open-run", {"path": str(config)})[
+        "completed_basis"
+    ] == str(basis)
+    form["run"]["run_file"] = str(config)
+    original = config.read_bytes()
+    copied = browser.dispatch(
+        "drainage-design-save-run",
+        form | {"save_as": True, "run": form["run"] | {"name": "tweede"}},
+    )
+    assert copied["completed_basis"] == str(basis)
+    reopened = browser.dispatch("drainage-design-open-run", {"path": copied["path"]})
+    assert reopened["run"]["basis"] == str(basis)
+    assert reopened["when"] == "analyse"
+    assert config.read_bytes() == original
+
+    browser.dispatch("drainage-design-start-run", form)
+    assert started[1]["run"]["basis"] == str(basis)
+    assert started[1]["when"] == "analyse"
+
+    form["production"]["workers"] = 2
+    browser.dispatch("drainage-design-save-run", form)
+    browser.dispatch("drainage-design-start-run", form)
+    assert (basis / "run.json").is_file()
+    assert started[2]["production"]["run_id"] != "eerste"
+    assert started[2]["production"]["run_mode"] == "new"
+    assert "basis" not in started[2]["run"]
+
+
 def test_basisrun_menu_en_bestandskeuze(tmp_path, monkeypatch):
     monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "voorkeuren"))
     from waterlagen.datastore import DataStore
@@ -930,11 +1202,13 @@ def test_basisrun_menu_en_bestandskeuze(tmp_path, monkeypatch):
     file.touch()
     dialogs = Mock()
     browser = app.RunApplication(tmp_path, dialogs)
-    assert browser.dispatch("drainage-design-listed-runs", {}) == {
-        "runs": [
-            {"path": str(completed), "name": "voltooid", "scope": "waterschap_38"}
-        ],
-    }
+    assert browser.dispatch("drainage-design-listed-runs", {}) == {"runs": []}
+    (entry,) = browser.dispatch("drainage-design-listed-bases", {})["runs"]
+    assert entry["path"] == str(completed)
+    assert entry["name"] == "voltooid"
+    assert entry["scope"] == "waterschap_38"
+    assert entry["status"] == "complete"
+    assert entry["saved_at"]
     monkeypatch.setattr(
         drainage_design, "_network", lambda folder: {"path": str(folder)}
     )
@@ -942,7 +1216,7 @@ def test_basisrun_menu_en_bestandskeuze(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match=r"Kies het bestand afwateringseenheden\.gpkg"):
         browser.dispatch("drainage-design-basis", {})
     dialogs.open.return_value = file
-    assert browser.dispatch("drainage-design-basis", {}) == {"path": str(completed)}
+    assert browser.dispatch("drainage-design-basis", {})["path"] == str(completed)
     assert dialogs.open.call_args.args[1] == "afwateringseenheden.gpkg"
     assert dialogs.open.call_args.kwargs["initialdir"] == root
     assert browser.dispatch("upstream-run-choose", {"kind": "basis"}) == {
@@ -950,20 +1224,10 @@ def test_basisrun_menu_en_bestandskeuze(tmp_path, monkeypatch):
     }
     assert dialogs.open.call_args.kwargs["initialdir"] == completed
     reopened = app.RunApplication(tmp_path, dialogs)
-    recent = reopened.dispatch("drainage-design-listed-runs", {})["runs"]
-    assert recent == [
-        {
-            "path": str(completed),
-            "name": "voltooid",
-            "scope": "waterschap_38",
-            "recent": True,
-        }
-    ]
+    recent = reopened.dispatch("drainage-design-listed-bases", {})["runs"]
+    assert recent == [entry | {"recent": True}]
     file.unlink()
-    assert not any(
-        run.get("recent")
-        for run in reopened.dispatch("drainage-design-listed-runs", {})["runs"]
-    )
+    assert reopened.dispatch("drainage-design-listed-bases", {}) == {"runs": []}
 
 
 def test_automatische_inlaat_gebruikt_begin_van_de_waterloop(tmp_path):

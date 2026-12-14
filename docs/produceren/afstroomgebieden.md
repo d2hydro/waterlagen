@@ -4,11 +4,11 @@ editorial_status: ai
 
 # Afstroomgebieden berekenen
 
-1. Kies **Voltooide run openen…** en open `afwateringseenheden.gpkg`.
-2. Open **Analyses → Afstroomgebieden**. Kies **Alle stuwen**, **Punten op de kaart kiezen** of **Punten uit een GeoPackage**.
-   Kies bij een GeoPackage de puntenlaag. Leg elk punt op één waterloop of geef het segment uit de basisrun op in de kolom `segment_id`. **Controleren** meldt welk punt je moet aanpassen.
-3. Open zo nodig het bestand met inlaten via **Waterverdeling**. Kies onder **Inlaten** of je met inlaten dicht, open of beide wilt rekenen. Met **Meer opties** voeg je waterlopen en afwateringseenheden per doel toe.
-4. Kies **Gereed → Controleren → Starten**.
+1. Kies bij **Bestaande run** een [voltooide basisrun](afwateringseenheden.md#verder-rekenen). Open zo nodig het bestand met inlaten via **Waterverdeling** in stap 2.
+2. Open **3A Afwateringsgebieden → Afwateringsdoelen en inlaten**. Kies **Alle stuwen**, **Punten op de kaart kiezen** of **Punten uit een GeoPackage**.
+   Kies bij een GeoPackage de puntenlaag. Leg elk punt op één waterloop of geef het segment uit de basisrun op in de kolom `segment_id`. Na **Runnen** zie je welk punt je eventueel moet aanpassen.
+3. Kies onder **Inlaten** of je met inlaten dicht, open of beide wilt rekenen. Met **Meer opties** voeg je waterlopen en afwateringseenheden per doel toe.
+4. Kies **Gereed → Runnen**. Controleer de instellingen en kies **Starten**. Je hoeft geen afvoerkaart te selecteren bij stap 3B.
 
 Een doel op een waterloop rekent tot de aangeklikte rastercel. Bij een kunstwerk gebruikt Waterlagen de bijbehorende aanvoersegmenten.
 
