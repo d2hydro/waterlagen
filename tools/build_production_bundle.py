@@ -86,7 +86,6 @@ RUNSCRIPT_FILES = (
     "tools/runscript_maken/waterlagen_options.py",
     "tools/runscript_maken/waterlagen_runfile.py",
     "tools/runscript_maken/brandlagen.py",
-    "docs/reference/voorbeelden/brandlagen.toml",
     "docs/icons/logo.png",
     "docs/icons/favicon.png",
 )

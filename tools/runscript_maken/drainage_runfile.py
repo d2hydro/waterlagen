@@ -169,9 +169,9 @@ def write_form(path: Path, content: bytes, *, overwrite: bool) -> None:
                 ) from None
 
 
-def iter_runs(root: Path) -> Iterator[tuple[Path, dict]]:
+def iter_runs(root: Path, pattern: str = "*/run.toml") -> Iterator[tuple[Path, dict]]:
     """Geef leesbare, bewerkbare runbestanden uit de opslagmap terug."""
-    for path in root.glob("*/run.toml"):
+    for path in root.glob(pattern):
         try:
             if path.resolve() != path:
                 continue

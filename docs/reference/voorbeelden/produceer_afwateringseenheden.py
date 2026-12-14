@@ -9,7 +9,6 @@ from afwateringseenheden import (
     calculate_afwateringseenheden_tiles,
     prepare_watersysteem,
     read_brandlagen,
-    read_brandlagen_config,
     read_watersysteem_sources,
     write_watersysteem,
 )
@@ -45,7 +44,7 @@ MAX_AANSLUITLENGTE_M: float | None = None
 BURN_DEPTH_M = 100.0
 MAX_FILL_DEPTH_M = 50.0
 WORKERS = 1
-BRANDLAGEN_CONFIG: Path | None = None  # Bijvoorbeeld Path("brandlagen.toml").
+BRANDLAGEN = BrandlagenConfig()
 WATERBEHEERCODE: str | None = None  # Zonder code levert ook RWS doelen.
 OVERIGE_WATERSCHAPPEN = False
 EIGEN_HYDAMO: Path | None = None
@@ -95,10 +94,8 @@ if __name__ == "__main__":
     ]
 
     with production_logging():
-        # De TOML kiest bronnen; lezen alleen start geen downloads.
-        brandlagen = BrandlagenConfig()
-        if BRANDLAGEN_CONFIG is not None:
-            brandlagen = read_brandlagen_config(BRANDLAGEN_CONFIG)
+        brandlagen = BRANDLAGEN
+        if brandlagen.lagen:
             voorbereide_bronnen = prepare_brand_sources(
                 brandlagen, store, context, SourcePreparation()
             )

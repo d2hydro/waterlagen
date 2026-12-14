@@ -142,8 +142,6 @@ def test_bundle_is_standalone_and_contains_only_public_inputs(
             "tools/runscript_maken/web/upstream.js",
             "tools/runscript_maken/web/workspace_tabs.js",
         } <= members
-        template = "docs/reference/voorbeelden/brandlagen.toml"
-        assert archive.read(template) == (repository / template).read_bytes()
         assert archive.read(".datastore") == b"DATA_DIR=./data\n"
         metadata = json.loads(archive.read("productiepakket.json"))
         assert metadata["version"] == tag.removeprefix("v")

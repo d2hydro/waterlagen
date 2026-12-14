@@ -5,7 +5,7 @@ const {SourceTextModule}=require('node:vm');
 const {JSDOM,VirtualConsole}=require('jsdom');
 const acorn=require('acorn');
 const directory=path.resolve(__dirname,'../../tools/runscript_maken/web');
-if(process.argv.includes('--waterverdeling') || process.argv.includes('--brandlagen')){
+if(process.argv.includes('--waterverdeling')){
  runWaterverdeling().catch(error=>{console.error(error);process.exitCode=1;});
  return;
 }
@@ -84,8 +84,6 @@ window.fetch=async(url,init)=>{
  else if(action==='browse' && window.invalidBrowse){result={path:'tekst.txt',error:'Kies een TOML-bestand.'};}
  else if(action==='validate_path' && values.path==='tekst.txt'){result={error:'Kies een TOML-bestand.'};}
  else if(action==='browse' && values.flag==='landuse-run'){result={path:'D:/gekozen-run'};}
- else if(action==='browse'){result={path:'D:\\brandlagen.toml'};}
- else if(action==='brand_edit'){result={path:window.cancelBrandEdit?'':'D:\\brandlagen-nieuw.toml'};}
  return {ok:true,json:async()=>result};
 };
 window.eval(fs.readFileSync(path.join(directory,'d3.min.js'),'utf8'));
@@ -302,55 +300,6 @@ const checks=process.argv.includes('--product-only') ? `
  analysisLink.click();await settle();
  assert.equal(q('#up-run-form'),analysisApp);
  q('#rm-back-to-layer-options').click();
- const brandInput=q('[data-layer="afwateringseenheden"][data-kind="toml"]');
- const brandGroup=brandInput.closest('.brandlagen-group');
- const brandToggle=brandGroup.querySelector('.brandlagen-toggle');
- const brandContent=brandGroup.querySelector('.brandlagen-content');
- assert.equal(optionPanels.get('afwateringseenheden').querySelector('.extra-fields').firstElementChild,brandGroup);
- assert(brandContent.hidden);
- brandToggle.click();assert(!brandContent.hidden);
- brandToggle.click();assert(brandContent.hidden);
- brandToggle.click();
- const createBrand=brandContent.querySelector('button');
- const editBrand=brandContent.querySelector('.option-actions:last-child button');
- assert.equal(createBrand.textContent,'Nieuw maken');
- assert(brandContent.querySelector('.brandlagen-selected').hidden);
- assert(editBrand.hidden);
- const browseButton=brandContent.querySelector('.brandlagen-choices button:last-child');
- assert.equal(browseButton.textContent,'TOML kiezen');
- window.deferBrowse=true;browseButton.click();
- assert(browseButton.disabled);
- assert(q('#rm-message').hidden,'Het Windows-venster heeft geen extra wachtmelding nodig');
- window.cancelBrowse();window.deferBrowse=false;await settle();
- assert(q('#rm-message').hidden);assert(!browseButton.disabled);
- window.failBrowse=true;browseButton.click();await settle();
- assert(q('#rm-message').textContent.includes('run-maken.bat opnieuw'));
- assert(!browseButton.disabled);
- window.failBrowse=false;window.invalidBrowse=true;browseButton.click();await settle();
- const feedback=q('.file-error[id="rm-error-afwateringseenheden-brandlagen-config"]');
- assert.equal(brandInput.getAttribute('aria-invalid'),'true');
- assert.equal(feedback.textContent,'Kies een TOML-bestand.');
- assert(q('#rm-message').hidden,'Het bestandsveld toont de foutmelding');
- window.invalidBrowse=false;
- window.failBrowse=false;browseButton.click();await settle();
- assert(brandInput.value.endsWith('brandlagen.toml'));
- assert.equal(feedback.textContent,'');
- assert(!editBrand.hidden);
- assert(!brandContent.querySelector('.brandlagen-selected').hidden);
- editBrand.click();await settle();
- assert.equal(window.requests.filter(r=>r.action==='brand_edit').at(-1).values.path,'D:\\\\brandlagen.toml');
- assert(brandInput.value.endsWith('brandlagen-nieuw.toml'));
- window.cancelBrandEdit=true;createBrand.click();await settle();
- assert(brandInput.value.endsWith('brandlagen-nieuw.toml'),'Annuleren behoudt de gekozen TOML');
- window.cancelBrandEdit=false;createBrand.click();await settle();
- assert.equal(window.requests.filter(r=>r.action==='brand_edit').at(-1).values.path,'');
- assert(brandInput.value.endsWith('brandlagen-nieuw.toml'));
- assert(collectValues().extra_options.some(o=>o.flag==='brandlagen-config'&&o.value===brandInput.value));
- brandInput.value='tekst.txt';brandInput.dispatchEvent(new Event('change'));await settle();
- assert.equal(feedback.textContent,'Kies een TOML-bestand.');
- brandInput.value='';brandInput.dispatchEvent(new Event('input'));
- assert.equal(feedback.textContent,'');assert(editBrand.hidden);
- assert(brandContent.querySelector('.brandlagen-selected').hidden);
  closeOptions();
  // Het oude maximum van 32 is ruim gepasseerd.
  const overviewZoom=zoom;
@@ -632,7 +581,9 @@ async function runWaterverdeling(){
   const action=url.replace('api/','');
   const values=JSON.parse(request.body);
   requests.push({action,values});
-  const savedRun={path:'D:/concept/run.toml',run_file:'D:/concept/run.toml',run_directory:'D:/concept',
+  const area=values.run?.area;
+  const savedArea=values.drawing&&area?{...area,file:'D:/concept/gebied-123.gpkg',layer:'gebied',saved:true,savedOutline:values.drawing_outline}:undefined;
+  const savedRun={area:savedArea,path:'D:/concept/run.toml',run_file:'D:/concept/run.toml',run_directory:'D:/concept',
    run_id:values.run?.name,saved_at:'2026-12-14T11:00:00'};
   const openedRun=values.path?.endsWith('/run.toml')?{
    run:{...run("freshRun('new')"),name:'testbasis',label:'Beek',run_file:values.path,run_directory:'D:/basis'},
@@ -640,7 +591,7 @@ async function runWaterverdeling(){
   }:win.openedRun;
   const result={
    bootstrap:fixture,'drainage-design-settings':{datastore:'D:/data'},'drainage-design-network':network,
-   'drainage-design-listed-runs':{runs:fixture.brand?[]:[
+   'drainage-design-listed-runs':{runs:[
     {path:'D:/andere-basis/run.toml',name:'testbasis',scope:'waterschap_12',label:'Beek',saved_at:'2026-12-10T08:30:00',status:'complete'},
     {path:'D:/concept/run.toml',name:'intern',scope:'waterschap_12',saved_at:'2026-12-13T10:30:00',status:'draft'},
     {path:'D:/basis/run.toml',name:'testbasis',scope:'waterschap_38',label:'Beek',saved_at:'2026-12-11T09:30:00',status:'complete'},
@@ -653,10 +604,10 @@ async function runWaterverdeling(){
    'drainage-design-save-input':win.continueSave||{path:'D:/waterverdeling.gpkg',owned:true},
    'drainage-design-open-input':{format:'points',source:'D:/locaties.gdb',name:'locaties.gdb',
     layers:[{name:'Intakes',count:1,columns:['Code','Soort','Taken','Qwin'],examples:{Code:['DL-001'],Soort:['Doorlaat'],Taken:['Verdelen'],Qwin:['1.5']}}]},
-   'drainage-design-save-area':{path:'D:/concept/gebied-123.gpkg',layer:'gebied',run_directory:'D:/concept'},
+   'drainage-design-confirm-area':{confirmed:true},
    'drainage-design-import-input':{path:'D:/locaties-waterverdeling.gpkg',owned:true,scenarios:[],groups:[],
     points:[{id:'P0',code:'DL-001',xy:[5.49,51.57],klass:'doorlaat',aansl:'',van:'',naar:'',vals:{}}]},
-   'drainage-design-choose':values.kind==='brand'?fixture.brand:{path:'D:/eigen.gpkg',layers:['meetlocaties','innamepunten']},
+   'drainage-design-choose':{path:'D:/eigen.gpkg',layers:['meetlocaties','innamepunten']},
    'drainage-design-preview':{script:'pixi run --locked afvoeranalyses afvoeranalyse-oud.json',
     steps:'pixi run --locked bovenstrooms --bestaande-run "D:\\basis"'},
   }[action]||{};
@@ -700,18 +651,6 @@ async function runWaterverdeling(){
   assert.equal($('header [data-act=new], #openrun'),null);
   assert.deepEqual([...win.document.querySelectorAll('[data-step]')].map(b=>b.dataset.step),['1','2','3A','3B']);
   assert.equal(requests.some(r=>['drainage-design-save-run','drainage-design-network'].includes(r.action)),false);
-  if(process.argv.includes('--brandlagen')){
-    assert.equal(run('S.run.status'),'nieuw');
-    assert.ok($('[data-go=area]'));
-    run("go('brand')");
-    $('[data-act=pickbrand]').click();
-    await settle();
-    assert.equal($('[data-bval=o0]').value, '');
-    assert.equal($('[data-bprio=o0]').value, '');
-    assert.equal($('[data-bval=o1]').value, '-1.235');
-    fs.writeFileSync(process.argv[4], run("brandToml()"));
-    return;
-  }
   assert.equal(run('S.run.status'),'nieuw');
   const initialId=run('S.run.name');
   assert.match(initialId,/^run-/);
@@ -764,7 +703,7 @@ async function runWaterverdeling(){
   $('#body .back').click();
   delete win.openedRun;
   $('#step-1 [data-go=area]').click();await settle();
-  $('#foot [data-go=home]').click();
+  $('#foot [data-act=confirmarea]').click();await settle();
   assert.equal($('.run-action [data-act=script]').textContent,'Runnen');
   typeLabel('  ');
   $('.run-action [data-act=script]').click();await settle();
@@ -1267,7 +1206,8 @@ async function runWaterverdeling(){
 
   const brandDraft=run("freshRun('new')");
   brandDraft.settings.metRws=true;
-  Object.assign(brandDraft.brand,{file:'D:/oude-brandlagen.toml',own:[
+  brandDraft.area.confirmed=run("areaSelection")(brandDraft.area);
+  Object.assign(brandDraft.brand,{own:[
    {path:'D:/duikers.gpkg',layer:'eigen_duikers',value:-4,prio:2,on:true},
   ]});
   win.openedRun={run:brandDraft};
@@ -1275,9 +1215,11 @@ async function runWaterverdeling(){
   $('[data-go=brand]').click();
   assert.match($('#body').textContent,/eigen_duikers/);
   assert.equal($('[data-bval=o0]').value,'-4');
-  assert.equal(run('payload().production.extra_options.filter(o=>o.flag==="brandlagen-config").length'),1);
+  assert.equal($('[data-act=pickbrand], [data-act=savebrand]'),null);
+  assert(!$('#body').textContent.includes('TOML bekijken'));
+  assert.equal(run('payload().run.brand.own[0].on'),true);
   $('[data-act=brandnone]').click();
-  assert.equal(run('payload().production.extra_options.filter(o=>o.flag==="brandlagen-config").length'),0);
+  assert.equal(run('payload().run.brand.own[0].on'),false);
   $('#foot [data-go=home]').click();
   $('[data-go=settings]').click();
   assert.ok($('#metrws').checked);
@@ -1321,9 +1263,16 @@ async function runWaterverdeling(){
   assert.ok($('#foot [data-act=start]').disabled && $('#foot [data-act=export]').disabled);
   $('#body .back').click();
   assert.equal($('.chosen-run [data-act=saverun]').textContent,'Opslaan');
+  assert.ok($('[data-act=saverun]').disabled && $('[data-act=saverunas]').disabled);
   const beforeSave=requests.length;
   $('[data-act=saverun]').click();await settle();
-  assert.deepEqual(requests.slice(beforeSave).map(req=>req.action),['drainage-design-save-run']);
+  assert.equal(requests.length,beforeSave);
+  $('[data-go=area]').click();
+  $('[name=am][value=waterschap]').click();
+  $('#foot [data-act=confirmarea]').click();await settle();
+  assert.ok(!$('[data-act=saverun]').disabled);
+  $('[data-act=saverun]').click();await settle();
+  assert.deepEqual(requests.slice(beforeSave).map(req=>req.action),['drainage-design-confirm-area','drainage-design-save-run']);
   const draftRequest=requests.at(-1).values;
   assert.equal(draftRequest.save_as,false);
   assert.equal(draftRequest.run.network.hydamo,null);
@@ -1380,8 +1329,8 @@ async function runWaterverdeling(){
     pointEvent($('#map'),'pointerup',x,y);
   };
   placeCorner(360,350);
-  checkDrawingTools(['Punt terug','Polygoon sluiten','Opslaan','Opnieuw tekenen']);
-  assert.deepEqual(drawingButtons.map(b=>b.disabled),[false,true,true,false]);
+  checkDrawingTools(['Punt terug','Polygoon sluiten','Opnieuw tekenen']);
+  assert.deepEqual(drawingButtons.map(b=>b.disabled),[false,true,false]);
   const menuPosition=()=>[parseFloat(drawingMenu.style.left),parseFloat(drawingMenu.style.top)];
   const [left,top]=menuPosition();
   assert.ok(Math.abs(left+87-360)<1 && top+48<350);
@@ -1418,7 +1367,7 @@ async function runWaterverdeling(){
   assert.ok(Math.abs(menuPosition()[0]-zoomedLeft+100)<1);
   delete mapElement.clientWidth;
   win.dispatchEvent(new win.Event('resize'));
-  drawingButtons[3].click();
+  drawingButtons[2].click();
   assert.ok(drawingMenu.hidden);
   $('[data-how=rechthoek]').click();
   assert.ok($('#draw-actions').hidden);
@@ -1427,36 +1376,30 @@ async function runWaterverdeling(){
   $('[data-how=teken]').click();
   const drawPolygon=()=>{
     run('S.run.area.draw='+JSON.stringify(outline)+'.map(point=>ll2sch(...point));render()');
-    assert.deepEqual(drawingButtons.map(b=>b.disabled),[false,false,true,false]);
+    assert.deepEqual(drawingButtons.map(b=>b.disabled),[false,false,false]);
     $('[data-act=drawclose]').click();
   };
-  const areaSaves=()=>requests.filter(x=>x.action==='drainage-design-save-area');
+  const confirmations=()=>requests.filter(x=>x.action==='drainage-design-confirm-area');
   drawPolygon();
   const closedPosition=menuPosition();
-  checkDrawingTools(['Sluiting ongedaan maken','Polygoon sluiten','Opslaan','Opnieuw tekenen']);
+  checkDrawingTools(['Sluiting ongedaan maken','Polygoon sluiten','Opnieuw tekenen']);
   drawingButtons[0].click();
   assert.deepEqual(menuPosition(),closedPosition);
-  checkDrawingTools(['Punt terug','Polygoon sluiten','Opslaan','Opnieuw tekenen']);
+  checkDrawingTools(['Punt terug','Polygoon sluiten','Opnieuw tekenen']);
   assert.equal(run('S.run.area.closed'),false);
   drawingButtons[0].click();
   assert.equal(run('S.run.area.draw.length'),2);
   assert.ok(drawingButtons[1].disabled);
-  drawingButtons[3].click();
+  drawingButtons[2].click();
   assert.equal(run('S.run.area.draw.length'),0);
   drawPolygon();
-  const saveArea=$('[data-act=drawsave]');
-  assert.equal(saveArea,drawingButtons[2]);
-  assert.deepEqual(drawingButtons.map(b=>b.disabled),[false,true,false,false]);
-  saveArea.click();saveArea.click();
-  await settle();
-  assert.equal(areaSaves().length,1);
-  assert.deepEqual(areaSaves()[0].values,{name:'nieuw-id',run_file:'D:/concept/run.toml',coordinates:outline});
-  assert.ok($('[data-act=drawsave]').disabled);
-  checkDrawingTools(['Sluiting ongedaan maken','Polygoon sluiten','Opgeslagen','Opnieuw tekenen']);
-  assert.match($('#body').textContent,/gebied-123.gpkg/);
-  assert.equal(run('payload().production.area_file'),'D:/concept/gebied-123.gpkg');
-  assert.equal(run('pendingRunFiles(S.run).drawing'),false);
-  $('#foot [data-go=home]').click();
+  assert.equal($('[data-act=drawsave]'),null);
+  const confirmed=confirmations().length;
+  $('#foot [data-act=confirmarea]').click();await settle();
+  assert.equal(confirmations().length,confirmed+1);
+  assert.deepEqual(confirmations().at(-1).values.drawing,outline);
+  assert.equal(run('areaConfirmed(S.run)'),true);
+  assert.equal(run('pendingRunFiles(S.run).drawing'),true);
   assert.ok($('#draw-actions').hidden);
   $('[data-act=script]').click();await settle();
   win.exportedRun={cancelled:true};
@@ -1464,7 +1407,7 @@ async function runWaterverdeling(){
   assert.equal($('#dlg').open,false);
   delete win.exportedRun;
   $('[data-act=export]').click();await settle();
-  assert.equal(areaSaves().length,1);
+  assert.equal(confirmations().length,confirmed+1);
   assert.match($('#dlgbody').textContent,/Runscript geëxporteerd.*export.ps1/s);
   assert.equal(run('S.run.run_file'),'D:/concept/run.toml');
   assert.equal(run('hasUnsavedRunChanges()'),true);
@@ -1475,20 +1418,20 @@ async function runWaterverdeling(){
   $('#step-1 [data-go=area]').click();
   $('[name=am][value=eigen]').click();
   drawPolygon();
-  $('[data-act=drawsave]').click();
-  run('S.run.area.draw[0][0]+=1');
-  await settle();
-  assert.equal(run('pendingRunFiles(S.run).drawing'),true);
-  $('#foot [data-go=home]').click();
+  $('#foot [data-act=confirmarea]').click();await settle();
+  run('S.run.area.draw[0][0]+=1;render()');
+  assert.equal(run('areaConfirmed(S.run)'),false);
+  assert.ok($('[data-act=saverun]').disabled);
+  $('[data-go=area]').click();
+  $('#foot [data-act=confirmarea]').click();await settle();
   $('[data-act=script]').click();await settle();
   const beforeStart=requests.length;
   $('[data-act=start]').click();await settle();
   const writes=requests.slice(beforeStart).filter(x=>x.action!=='drainage-design-preview');
-  assert.deepEqual(writes.map(x=>x.action),['drainage-design-save-area','drainage-design-start-run']);
-  assert.equal(writes[0].values.run_file,null);
-  assert.equal(writes[1].values.production.drawing_saved,true);
-  assert.equal(writes[1].values.production.area_file,'D:/concept/gebied-123.gpkg');
-  assert.equal(writes[1].values.draft_run.area.saved,true);
+  assert.deepEqual(writes.map(x=>x.action),['drainage-design-start-run']);
+  assert.equal(writes[0].values.area_confirmed,true);
+  assert.equal(writes[0].values.drawing.length,3);
+  assert.equal(run('S.run.area.file'),'D:/concept/gebied-123.gpkg');
   assert.equal(run('S.run.run_file'),'D:/concept/run.toml');
   assert.equal(run('hasUnsavedRunChanges()'),false);
   assert.equal(requests.some(x=>x.action==='draw_save'),false);

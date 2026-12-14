@@ -61,6 +61,7 @@ from afwateringseenheden.tiles import (
 from ._resampling import _validate_dem_resampling
 from .brandlagen import _empty_brandlagen
 from .brandlagen_overzicht import _write_brandlagen_overzicht
+from .runmaker_draft import is_runmaker_draft
 from .complexen import COMPLEX_POLICY, validate_complex_length
 from .duikers import CULVERT_POLICY, _validate_culvert_options
 from .model import MODEL_FILENAME
@@ -232,6 +233,7 @@ def main(
     inlaten_doorlaten: Path | None = None,
     classificatielaag: str | None = None,
     classificatieveld: str | None = None,
+    _runmaker: bool = False,
 ) -> Path:
     """Produce full tiles with separate drainage targets and surrounding burn context.
 
@@ -306,6 +308,7 @@ def main(
         logger.warning(_CLASSIFICATION_DEPRECATION)
     require_pcraster()
     store = data_store or DataStore()
+    prepared = is_runmaker_draft if _runmaker else None
     validate_run_target(
         store.processed_data_dir,
         "afwateringseenheden",
@@ -313,6 +316,7 @@ def main(
         run_id,
         resume=resume,
         overwrite=overwrite,
+        prepared=prepared,
     )
     preparation = source_options(
         preparation,
@@ -398,6 +402,7 @@ def main(
         overwrite=overwrite,
         parameters=run_parameters,
         producer="afwateringseenheden",
+        prepared=prepared,
     ) as run:
         saved_parameters = run.metadata["parameters"]
         save_parameters = "kunstwerkclassificaties" in saved_parameters

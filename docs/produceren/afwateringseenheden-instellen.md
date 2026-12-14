@@ -7,11 +7,11 @@ editorial_status: ai
 ## Extra duikers en waterlopen inbranden
 
 1. Open **Extra waterlopen en duikers**.
-2. Vink **BGT – duikers** aan of open een bestaande TOML. Selecteer een eigen GeoPackage en laag via **Eigen laag uit GeoPackage…**.
+2. Vink bijvoorbeeld **BGT – duikers** aan. Selecteer een eigen GeoPackage en laag via **Eigen laag uit GeoPackage…**.
 3. Controleer de brandwaarde en prioriteit. Een negatieve waarde verlaagt het terrein. De hoogste prioriteit wint bij overlap.
-4. Klik op **Gereed**. Gebruik **Brandlagen bewaren** om de instellingen in een andere map op te slaan. De TOML blijft verwijzen naar de gekozen duikerlaag.
+4. Klik op **Gereed**. Gebruik **Opslaan** op het runoverzicht om de instellingen in `run.toml` te bewaren.
 
-[Voorbeeld-TOML](../reference/voorbeelden/brandlagen.toml) · [Werking van brandlagen](../bewerkte-lagen/afwateringseenheden.md#optionele-brandlagen)
+[Werking van brandlagen](../bewerkte-lagen/afwateringseenheden.md#optionele-brandlagen)
 
 ## Hoofdbestand of hoogtebron kiezen
 

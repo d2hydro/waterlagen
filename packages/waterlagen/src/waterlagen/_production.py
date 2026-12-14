@@ -4,7 +4,7 @@ import argparse
 import hashlib
 import json
 import re
-from collections.abc import Collection, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -165,13 +165,19 @@ def validate_run_target(
     *,
     resume: bool,
     overwrite: bool,
+    prepared: Callable[[Path], bool] | None = None,
 ) -> None:
     """Reject an invalid destination before any source downloads or refreshes."""
     validate_run_options(run_id, resume=resume, overwrite=overwrite)
     if run_id is None:
         return
     path = processed_data_dir / dataset / scope / run_id
-    if not resume and not overwrite and path.exists():
+    if (
+        not resume
+        and not overwrite
+        and path.exists()
+        and not (prepared and prepared(path))
+    ):
         raise ValueError(
             f"Runfolder '{path}' bestaat al. Gebruik --resume om verder te gaan, "
             "of kies een nieuwe --run-id."
@@ -197,12 +203,13 @@ def production_run(
     overwrite: bool = False,
     parameters: dict[str, object],
     producer: str = "waterlagen",
+    prepared: Callable[[Path], bool] | None = None,
 ) -> Iterator[ProductionRun]:
     """Create or explicitly reuse ``dataset/scope/run_id`` under processed data.
 
     Reuse requires matching parameters, software version and recorded inputs.
     Overwrite permits rebuilding outputs, not changing a run's identity. Existing
-    directories without run metadata are never adopted. No outputs are deleted.
+    directories require an explicit preparation check. No outputs are deleted.
     """
     validate_run_options(run_id, resume=resume, overwrite=overwrite)
     run_id = run_id or default_run_id()
@@ -223,6 +230,7 @@ def production_run(
         "software_version": producer_version,
         "parameters": parameters,
     }
+    adopting = False
     if resume or overwrite:
         if not (path / "run.json").is_file():
             raise ValueError(
@@ -232,10 +240,14 @@ def production_run(
         try:
             path.mkdir(parents=True, exist_ok=False)
         except FileExistsError as error:
-            raise ValueError(
-                f"Runfolder '{path}' bestaat al. Kies een andere --run-id, of gebruik --resume of --overwrite met dezelfde instellingen."
-            ) from error
+            if not (prepared and prepared(path)):
+                raise ValueError(
+                    f"Runfolder '{path}' bestaat al. Kies een andere --run-id, of gebruik --resume of --overwrite met dezelfde instellingen."
+                ) from error
+            adopting = True
     with production_lock(path):
+        if adopting and not (prepared and prepared(path)):
+            raise ValueError(f"Runfolder '{path}' is intussen in gebruik genomen.")
         if resume or overwrite:
             metadata = json.loads((path / "run.json").read_text(encoding="utf-8"))
             if (

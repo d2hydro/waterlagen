@@ -11,7 +11,6 @@ from tempfile import TemporaryDirectory
 
 import pandas as pd
 import pyogrio
-from afwateringseenheden.config import read_brandlagen_config
 from afwateringseenheden.discharge_supply import validate_discharge_raster
 from afwateringseenheden.model import (
     CONNECTIONS_LAYER,
@@ -31,9 +30,10 @@ from waterlagen._production import validate_run_options
 from waterlagen.datastore import DataStore
 
 from . import drainage_import, drainage_input, drainage_runfile
-from .brandlagen import custom_layer_names
+from .brandlagen import brand_config, custom_layer_names
+from .browser_app import area_arguments
 from .drainage_reuse import ScenarioReuse, is_completed_basis, same_basis_settings
-from .map_data import map_feature, save_polygon
+from .map_data import save_polygon
 from .script import (
     build_batch_script,
     format_command,
@@ -121,10 +121,11 @@ def _commands(
         basis = Path(r["basis"]).resolve()
         basis_metadata(basis)
     else:
-        options, _ = app._command_options(production)
+        brand_config(r.get("brand", {}))
+        options, _ = app._command_options(production, runmaker=True)
         if options.layers != ("afwateringseenheden",):
             raise ValueError("Kies afwateringseenheden als basislaag.")
-        commands.extend(app.commands(production))
+        commands.extend(app.commands(production, runmaker=True))
         if outputs is not None:
             outputs.existing = options.resume or options.overwrite
         basis = (
@@ -592,70 +593,24 @@ def _save_waterverdeling(app, run: dict, *, save_as: bool) -> dict:
 
 
 def _preview_commands(app, values: dict, outputs: AnalysisOutputs) -> list[str]:
-    values = _execution_values(values)
     drawing = values.get("previewDrawing")
-    brand = values.get("previewBrand")
-    if values["run"].get("basis"):
-        return _commands(app, values, outputs=outputs, preview=True)
-    if not drawing and not brand:
-        return _commands(app, values, outputs=outputs, preview=True)
-    production = dict(values["production"])
-    provisional_paths = {}
+    if values["run"].get("basis") or not drawing:
+        return _commands(app, _execution_values(values), outputs=outputs, preview=True)
     with TemporaryDirectory() as temp:
-        if drawing:
-            stage = Path(temp) / "eigen-gebied.gpkg"
-            save_polygon(drawing, stage)
-            production.update(
-                drawing_saved=True, area_file=str(stage), area_layer="gebied"
-            )
-            provisional_paths[str(stage)] = str(
-                _drawn_area_path(values["run"]["name"], drawing)
-            )
-        if brand:
-            stage = Path(temp) / "brandlagen.toml"
-            stage.write_text(brand, encoding="utf-8")
-            production["extra_options"] = [
-                option | {"value": str(stage)}
-                if option["flag"] == "brandlagen-config"
-                else option
-                for option in production["extra_options"]
-            ]
-            provisional_paths[str(stage)] = str(app.project / stage.name)
-        commands = _commands(
-            app, values | {"production": production}, outputs=outputs, preview=True
-        )
-    for staged, proposed in provisional_paths.items():
-        commands = [
-            command.replace(format_command([staged]), format_command([proposed]))
+        stage = Path(temp) / "gebied.gpkg"
+        save_polygon(drawing, stage)
+        production = values["production"] | {
+            "drawing_saved": True,
+            "area_file": str(stage),
+            "area_layer": "gebied",
+        }
+        execution = _execution_values(values | {"production": production})
+        proposed = _run_path(execution).with_name(_drawing_name(drawing))
+        commands = _commands(app, execution, outputs=outputs, preview=True)
+        return [
+            command.replace(format_command([stage]), format_command([proposed]))
             for command in commands
         ]
-    return commands
-
-
-def _brand_input(path: Path) -> dict:
-    config = read_brandlagen_config(path)
-    return {
-        "path": str(path),
-        "config": {
-            "lagen": [
-                {
-                    **(
-                        {"bron": layer.bron}
-                        if layer.bron
-                        else {"path": str(layer.required_path), "layer": layer.layer}
-                    ),
-                    "brandwaarde": layer.brandwaarde,
-                    "prioriteit": layer.prioriteit,
-                }
-                for layer in config.lagen
-            ],
-            "defaults": {
-                "brandwaarde": config.brandwaarde,
-                "prioriteit": config.prioriteit,
-            },
-            "geisoleerde_branddiepte_m": config.geisoleerde_branddiepte_m,
-        },
-    }
 
 
 def _reopened_distribution(app, run: dict) -> dict:
@@ -681,24 +636,97 @@ def _reopened_distribution(app, run: dict) -> dict:
 
 
 def _managed_run_root() -> Path:
+    """Geef de oude conceptlocatie voor het heropenen van bestaande runs."""
     return DataStore().processed_data_dir.resolve() / "runmaker" / "afwateringseenheden"
 
 
-def _named_run_path(run_id: str) -> Path:
-    if not isinstance(run_id, str) or not run_id:
+def _product_run_root(output_root: str | Path | None = None) -> Path:
+    root = Path(output_root) if output_root else DataStore().processed_data_dir
+    return root.resolve() / "afwateringseenheden"
+
+
+def _run_path(values: dict) -> Path:
+    run = values["run"]
+    production = values["production"]
+    name = run.get("name")
+    if not isinstance(name, str) or not name:
         raise ValueError("Geef de run een naam.")
-    validate_run_options(run_id, resume=False, overwrite=False)
-    target = _managed_run_root() / run_id / "run.toml"
-    if target.resolve() != target:
+    validate_run_options(name, resume=False, overwrite=False)
+    root = _product_run_root(production.get("output_root"))
+    if run.get("basis"):
+        basis = Path(run["basis"]).resolve()
+        scope = basis_metadata(basis).get("scope") or basis.parent.name
+        if not production.get("output_root") and basis.parent.parent.name == root.name:
+            root = basis.parent.parent
+    else:
+        scope = _scope(area_arguments(production))
+    if not isinstance(scope, str) or not scope or Path(scope).name != scope:
+        raise ValueError("Het gebied heeft geen geldige mapnaam.")
+    target = root / scope / name / "run.toml"
+    if not target.is_relative_to(root) or target.resolve() != target:
         raise ValueError("Deze runmap verwijst naar een andere locatie.")
     return target
 
 
-def _drawn_area_path(run_id: str, coordinates: list) -> Path:
-    folder = _named_run_path(run_id).parent
+def _drawing_name(coordinates: list) -> str:
     encoded = json.dumps(coordinates, allow_nan=False, separators=(",", ":")).encode()
-    fingerprint = hashlib.sha256(encoded).hexdigest()[:16]
-    return folder / f"gebied-{fingerprint}.gpkg"
+    return f"gebied-{hashlib.sha256(encoded).hexdigest()[:16]}.gpkg"
+
+
+def _with_saved_drawing(values: dict) -> dict:
+    drawing = values.get("drawing")
+    if not drawing or values["run"].get("basis"):
+        return values
+    with TemporaryDirectory() as temp:
+        stage = Path(temp) / _drawing_name(drawing)
+        save_polygon(drawing, stage)
+        production = values["production"] | {
+            "drawing_saved": True,
+            "area_file": str(stage),
+            "area_layer": "gebied",
+        }
+        run_path = _run_path(values | {"production": production})
+        previous = Path(values["run"].get("run_file") or "")
+        if (
+            previous != run_path
+            and run_path.parent.is_dir()
+            and any(run_path.parent.iterdir())
+        ):
+            raise ValueError("Kies een vrije runnaam in dit gebied.")
+        target = run_path.with_name(stage.name)
+        if not target.exists():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with TemporaryDirectory(dir=target.parent) as spool:
+                staged = Path(spool) / "invoer.gpkg"
+                staged.write_bytes(stage.read_bytes())
+                try:
+                    if os.name == "nt":
+                        staged.rename(target)
+                    else:
+                        target.hardlink_to(staged)
+                except FileExistsError:
+                    pass
+        if (
+            _scope(area_arguments(production | {"area_file": str(target)}))
+            != run_path.parent.parent.name
+        ):
+            raise ValueError("Het opgeslagen gebied komt niet overeen met de tekening.")
+    updates = {
+        "file": str(target),
+        "layer": "gebied",
+        "layers": ["gebied"],
+        "saved": True,
+        "savedOutline": values.get("drawing_outline"),
+    }
+    run = values["run"]
+    result = values | {
+        "run": run | {"area": (run.get("area") or {}) | updates},
+        "production": production | {"area_file": str(target)},
+    }
+    if "draft_run" in values:
+        draft = values["draft_run"]
+        result["draft_run"] = draft | {"area": (draft.get("area") or {}) | updates}
+    return result
 
 
 def _run_values(values: dict) -> dict:
@@ -708,6 +736,12 @@ def _run_values(values: dict) -> dict:
         for key, value in values.get("draft_run", values["run"]).items()
         if key not in {"run_file", "run_script", "run_directory", "saved_at"}
     }
+    if "brand" in run:
+        run["brand"] = {
+            key: value
+            for key, value in run["brand"].items()
+            if key in {"iso", "layers", "own"}
+        }
     return {
         "run": run,
         "production": dict(values.get("production", {})),
@@ -720,27 +754,30 @@ def _save_run(values: dict, *, basis: Path | None = None) -> dict:
     form = _run_values(values)
     run = form["run"]
     name = run.get("name")
-    target = _named_run_path(name)
+    target = _run_path(form)
     previous = values.get("draft_run", values["run"]).get("run_file")
     same_run = previous and Path(previous).resolve() == target
     save_as = bool(values.get("save_as"))
     if save_as and same_run:
         raise ValueError("Kies een andere naam voor de nieuwe run.")
     overwrite = bool(same_run and target.is_file())
+    if not overwrite and target.parent.is_dir():
+        drawn_file = Path(form["production"].get("area_file") or "")
+        permitted = {drawn_file} if values.get("drawing") else set()
+        if any(item not in permitted for item in target.parent.iterdir()):
+            raise ValueError(
+                "Deze runnaam bestaat al in dit gebied. Kies een vrije runnaam."
+            )
     metadata = {"saved_at": datetime.now(UTC).isoformat()}
     copied_basis = None
     if save_as:
         run["wvOwned"] = False
         if not run.get("basis") and previous:
             source = Path(previous).resolve()
-            if (
-                source.name == "run.toml"
-                and source.parent.parent == target.parent.parent
-                and source.is_file()
-            ):
+            if source.name == "run.toml" and source.is_file():
                 old = drainage_runfile.read_form(source)
                 copied_basis = _completed_basis(
-                    old | {"production": form["production"]}
+                    old | {"run": run, "production": form["production"]}
                 )
                 if copied_basis:
                     run["basis"] = str(copied_basis)
@@ -756,8 +793,9 @@ def _save_run(values: dict, *, basis: Path | None = None) -> dict:
     if basis is not None:
         metadata["basis_result"] = str(basis.resolve())
         metadata["basis_production"] = form["production"]
+        metadata["basis_brand"] = run.get("brand", {})
     elif overwrite:
-        for key in ("basis_result", "basis_production"):
+        for key in ("basis_result", "basis_production", "basis_brand"):
             if key in old_metadata:
                 metadata[key] = old_metadata[key]
     content = drainage_runfile.encode_form(form, metadata=metadata)
@@ -770,15 +808,25 @@ def _save_run(values: dict, *, basis: Path | None = None) -> dict:
         "saved_at": metadata["saved_at"],
         "started": False,
     }
+    if run.get("area", {}).get("saved"):
+        result["area"] = run["area"]
     if copied_basis:
         result["completed_basis"] = str(copied_basis)
     return result
 
 
-def _matches_started_basis(production: dict, previous: dict) -> bool:
-    return (production.get("output_root") or "") == (
-        previous.get("output_root") or ""
-    ) and same_basis_settings(production, previous)
+def _matches_started_basis(values: dict, metadata: dict) -> bool:
+    production = values["production"]
+    previous = metadata.get("basis_production", {})
+    try:
+        return (
+            (production.get("output_root") or "") == (previous.get("output_root") or "")
+            and same_basis_settings(production, previous)
+            and brand_config(values["run"].get("brand", {}))
+            == brand_config(metadata.get("basis_brand", {}))
+        )
+    except (TypeError, ValueError, KeyError):
+        return False
 
 
 def _execution_values(values: dict) -> dict:
@@ -788,7 +836,9 @@ def _execution_values(values: dict) -> dict:
     if run.get("basis") or not run_file:
         return values
     path = Path(run_file).resolve()
-    if not path.is_file() or path != _named_run_path(run["name"]):
+    if not path.is_file():
+        return values
+    if _run_path(values) != path:
         return values
     previous = drainage_runfile.read_form(path).get("metadata", {})
     basis_result = previous.get("basis_result")
@@ -796,9 +846,7 @@ def _execution_values(values: dict) -> dict:
         return values
     basis = Path(basis_result)
     production = values["production"]
-    same = not (values.get("previewDrawing") or values.get("previewBrand")) and (
-        _matches_started_basis(production, previous.get("basis_production", {}))
-    )
+    same = _matches_started_basis(values, previous)
     if same:
         complete = is_completed_basis(basis)
         if complete and (
@@ -812,16 +860,22 @@ def _execution_values(values: dict) -> dict:
             updates["run_mode"] = "resume"
     else:
         edition = hashlib.sha256(os.fsencode(basis)).hexdigest()[:16]
-        updates = {"run_id": f"run-{edition}", "run_mode": "new"}
+        run_id = f"run-{edition}"
+        updates = {"run_id": run_id, "run_mode": "new"}
+        copied_run = run | {"name": run_id, "run_file": None}
+        values = values | {"run": copied_run}
+        if "draft_run" in values:
+            values["draft_run"] = values["draft_run"] | {
+                "name": run_id,
+                "run_file": None,
+            }
     return values | {"production": production | updates}
 
 
 def _completed_basis(form: dict) -> Path | None:
     basis = form["run"].get("basis")
     metadata = form.get("metadata", {})
-    if not basis and _matches_started_basis(
-        form["production"], metadata.get("basis_production", {})
-    ):
+    if not basis and _matches_started_basis(form, metadata):
         basis = metadata.get("basis_result")
     if isinstance(basis, str) and basis and is_completed_basis(Path(basis)):
         return Path(basis)
@@ -830,7 +884,11 @@ def _completed_basis(form: dict) -> Path | None:
 
 def _list_saved_runs() -> list[dict]:
     rows = []
-    for path, form in drainage_runfile.iter_runs(_managed_run_root()):
+    candidates = [
+        *drainage_runfile.iter_runs(_product_run_root(), "*/*/run.toml"),
+        *drainage_runfile.iter_runs(_managed_run_root()),
+    ]
+    for path, form in candidates:
         run = form["run"]
         basis = _completed_basis(form)
         rows.append(
@@ -849,10 +907,14 @@ def _list_saved_runs() -> list[dict]:
 
 
 def _open_run(app, values: dict) -> dict:
-    root = _managed_run_root()
+    root = _product_run_root()
     if values.get("path"):
         path = Path(values["path"]).resolve()
-        if path.name != "run.toml" or path.parent.parent != root:
+        if path.name != "run.toml" or (
+            not path.is_relative_to(root)
+            and not path.is_relative_to(_managed_run_root())
+            and path.parent != getattr(app, "drainage_run_directory", None)
+        ):
             raise ValueError("Dit bestand staat niet in de lijst van opgeslagen runs.")
     else:
         path = app.dialogs.open("Run openen", "*.toml", initialdir=root)
@@ -860,6 +922,25 @@ def _open_run(app, values: dict) -> dict:
         return {"cancelled": True}
     form = drainage_runfile.read_form(path)
     run = form["run"]
+    # Oudere runbestanden hebben dezelfde laagkeuzes plus een verwijzing naar het
+    # losse bestand. Alleen de ingebedde keuzes zijn nog uitvoerbaar.
+    for container, key in (
+        (form["production"], "extra_options"),
+        (run, "importedOptions"),
+    ):
+        options = container.get(key, [])
+        if any(option["flag"] == "brandlagen-config" for option in options):
+            if "brand" not in run:
+                raise ValueError(
+                    "Kies de brandlagen opnieuw. Deze run bevat alleen een verwijzing "
+                    "naar een oud brandlagenbestand."
+                )
+            container[key] = [
+                option for option in options if option["flag"] != "brandlagen-config"
+            ]
+    if "brand" in run:
+        for key in ("file", "saved", "loaded"):
+            run["brand"].pop(key, None)
     run.update(
         run_file=str(path),
         run_directory=str(path.parent),
@@ -874,6 +955,8 @@ def _open_run(app, values: dict) -> dict:
     basis = _completed_basis(form)
     if basis and not run.get("basis"):
         form["completed_basis"] = str(basis)
+    if path.is_relative_to(_managed_run_root()):
+        form["legacy_location"] = True
     return form
 
 
@@ -921,25 +1004,34 @@ def _powershell_run(commands: list[str], project: Path) -> str:
     return "\n".join(lines)
 
 
-def dispatch(app, action: str, values: dict) -> dict:
-    if action == "save-area":
-        from waterlagen.areas import area_from_file
+def _require_confirmed_area(values: dict) -> None:
+    if not values["run"].get("basis") and not values.get("area_confirmed"):
+        raise ValueError("Bevestig het gebied eerst met Gereed.")
 
-        coordinates = values["coordinates"]
-        path = _drawn_area_path(values["name"], coordinates)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        if path.is_file():
-            feature = map_feature(area_from_file(path, layer="gebied"))
+
+def dispatch(app, action: str, values: dict) -> dict:
+    if action == "confirm-area":
+        production = values["production"]
+        if production.get("mode") == "draw":
+            with TemporaryDirectory() as temp:
+                stage = Path(temp) / "gebied.gpkg"
+                save_polygon(values["drawing"], stage)
+                area_arguments(
+                    production
+                    | {
+                        "drawing_saved": True,
+                        "area_file": str(stage),
+                        "area_layer": "gebied",
+                    }
+                )
         else:
-            feature = save_polygon(coordinates, path)
-        return {
-            "path": str(path),
-            "layer": "gebied",
-            "feature": feature,
-            "run_directory": str(path.parent),
-        }
+            area_arguments(production)
+        return {"confirmed": True}
     if action == "save-run":
-        return _save_run(values)
+        _require_confirmed_area(values)
+        saved = _save_run(_with_saved_drawing(values))
+        app.drainage_run_directory = Path(saved["run_directory"])
+        return saved
     if action == "open-run":
         return _open_run(app, values)
     if action == "listed-runs":
@@ -947,9 +1039,31 @@ def dispatch(app, action: str, values: dict) -> dict:
     if action in {"start-run", "export-run"}:
         from .run_execution import export_run, start_run
 
-        name = values["run"]["name"]
-        _named_run_path(name)
+        _require_confirmed_area(values)
+        path = None
+        if action == "export-run":
+            name = values["run"]["name"]
+            validate_run_options(name, resume=False, overwrite=False)
+            path = app.dialogs.save(
+                "Runscript exporteren", ".ps1", name + ".ps1", confirmoverwrite=False
+            )
+            if path is None:
+                return {"cancelled": True}
+            if path.suffix.casefold() != ".ps1":
+                raise ValueError("Gebruik de extensie .ps1.")
+        values = _with_saved_drawing(values)
         execution = _execution_values(values)
+        if execution["run"]["name"] != values["run"]["name"]:
+            execution = _with_saved_drawing(execution)
+        draft = {}
+        if execution.get("drawing") and not execution["run"].get("basis"):
+            target = _run_path(_run_values(execution))
+            if not target.is_file():
+                draft = _save_run(execution)
+                execution["run"]["run_file"] = draft["run_file"]
+                if "draft_run" in execution:
+                    execution["draft_run"]["run_file"] = draft["run_file"]
+                app.drainage_run_directory = target.parent
         outputs = AnalysisOutputs()
         _commands(
             app, execution, outputs=outputs, reuse_scenarios=action == "start-run"
@@ -958,22 +1072,25 @@ def dispatch(app, action: str, values: dict) -> dict:
         if execution["run"].get("basis"):
             form["run"]["basis"] = execution["run"]["basis"]
         content = drainage_runfile.encode_form(form, snapshot=action == "export-run")
-        if action == "export-run":
-            path = app.dialogs.save(
-                "Runscript exporteren", ".ps1", name + ".ps1", confirmoverwrite=False
-            )
-            if path is None:
-                return {"cancelled": True}
-            if path.suffix.casefold() != ".ps1":
-                raise ValueError("Gebruik de extensie .ps1.")
+        if path is not None:
             export_run(path, app.project, content)
             if form["run"].get("source"):
                 with app.waterverdeling_lock:
                     source = Path(form["run"]["source"]).resolve()
                     app.waterverdeling_original = source
                     app.waterverdeling_writes.pop(source, None)
-            return {"path": str(path), "snapshot": str(path.with_suffix(".toml"))}
-        saved = _save_run(values, basis=outputs.basis_directory)
+            return draft | {
+                "path": str(path),
+                "snapshot": str(path.with_suffix(".toml")),
+            }
+        # Een automatisch hergebruikte basis blijft de basis van het bestaande formulier.
+        saved_values = (
+            values
+            if execution["run"].get("basis") and not values["run"].get("basis")
+            else execution
+        )
+        saved = _save_run(saved_values, basis=outputs.basis_directory)
+        app.drainage_run_directory = Path(saved["run_directory"])
         proc = start_run(app.project, content)
         app._production_windows.append(proc)
         return saved | {"started": True}
@@ -981,7 +1098,15 @@ def dispatch(app, action: str, values: dict) -> dict:
         name = Path(values["run"]["name"]).name
         path = None
         powershell = action == "preview" and values.get("managed", False)
+        brand = brand_config(values["run"].get("brand", {}))
+        has_brand = not values["run"].get("basis") and (
+            brand.lagen or brand.geisoleerde_branddiepte_m != 10
+        )
         if action == "save":
+            if has_brand:
+                raise ValueError(
+                    "Exporteer deze run als PowerShell-script met de bijbehorende TOML."
+                )
             path = app.dialogs.save("Runscript opslaan", ".bat", name + ".bat")
             if not path:
                 return {"cancelled": True}
@@ -1005,6 +1130,12 @@ def dispatch(app, action: str, values: dict) -> dict:
             "datastore": os.environ.get("WATERLAGEN_DATASTORE"),
         }
         details = script
+        if powershell and not run.get("basis"):
+            details += "\nStart de opgeslagen run vanuit de Runmaker of via het geëxporteerde PowerShell-script.\n"
+        if has_brand:
+            details += (
+                "\nBrandlagen worden bij uitvoering gelezen uit de runinstellingen.\n"
+            )
         if outputs.discharge_root is not None:
             prefix = ["pixi", "run", "--locked", *_drainage_environment(app.project)]
             steps = []
@@ -1143,18 +1274,7 @@ def dispatch(app, action: str, values: dict) -> dict:
             "WATERLAGEN_DATASTORE"
         ):
             raise ValueError(f"Open dit script met datastore {options.datastore_file}.")
-        result = {"production": form_values(options)}
-        brand = next(
-            (
-                option.value
-                for option in options.extra_options
-                if option.flag == "brandlagen-config"
-            ),
-            None,
-        )
-        if brand:
-            result["brand"] = _brand_input(Path(brand))
-        return result
+        return {"production": form_values(options)}
     if action == "goal-propose":
         basis = Path(values["path"]).resolve()
         picked = _upstream_targets(app, basis, [values["pick"]])
@@ -1254,7 +1374,6 @@ def dispatch(app, action: str, values: dict) -> dict:
     if action == "choose":
         patterns = {
             "raster": "*.tif *.tiff",
-            "brand": "*.toml",
             "own": "*.gpkg",
             "goals": "*.gpkg",
         }
@@ -1262,8 +1381,6 @@ def dispatch(app, action: str, values: dict) -> dict:
         path = app.dialogs.open("Bestand kiezen", patterns[kind])
         if not path:
             return {"cancelled": True}
-        if kind == "brand":
-            return _brand_input(path)
         if kind == "raster":
             validate_discharge_raster(path)
         result = {"path": str(path)}
@@ -1272,17 +1389,4 @@ def dispatch(app, action: str, values: dict) -> dict:
         if kind == "own":
             result["layers"] = custom_layer_names(path)
         return result
-    if action == "save-brand":
-        content = values["toml"]
-        path = app.dialogs.save("Brandlagen opslaan", ".toml", "brandlagen.toml")
-        if not path:
-            return {"cancelled": True}
-        if path.suffix.lower() != ".toml":
-            raise ValueError("Gebruik de extensie .toml.")
-        with TemporaryDirectory(dir=path.parent) as temp:
-            stage = Path(temp) / path.name
-            stage.write_text(content, encoding="utf8")
-            read_brandlagen_config(stage)
-            stage.replace(path)
-        return {"path": str(path)}
     raise ValueError("Onbekende kaartopdracht.")

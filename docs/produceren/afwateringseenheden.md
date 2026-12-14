@@ -7,7 +7,7 @@ editorial_status: ai
 <span id="starten"></span>
 
 1. Open **Afwateringseenheden** in de [Runmaker](index.md). Je kunt direct beginnen. Vul eventueel een **Naam** in. Zonder naam herken je de run aan het gebied, de datum en het tijdstip.
-2. <span id="gebied-kiezen"></span>Open **Gebied**, kies een waterschap en klik op **Gereed**. Voor een eigen gebied teken je de grens of open je een bestand. Bij het eerste hoekpunt verschijnt een menu dat met het laatst geplaatste punt meebeweegt. Kies na minimaal drie punten **Polygoon sluiten** en klik op **Opslaan** om het GeoPackage in de runmap op te slaan. Bij tussentijds opslaan blijft de tekening in het concept bewaard. Bij **Starten** of **Runscript exporteren…** maakt de Runmaker zo nodig het GeoPackage.
+2. <span id="gebied-kiezen"></span>Open **Gebied**, kies een waterschap en klik op **Gereed**. Voor een eigen gebied teken je de grens of open je een bestand. Bij het eerste hoekpunt verschijnt een menu dat met het laatst geplaatste punt meebeweegt. Kies na minimaal drie punten **Polygoon sluiten** en bevestig het gebied met **Gereed**. Bij het opslaan komt de polygoon als GeoPackage in de runmap.
 3. <span id="waternetwerk-kiezen"></span>Open **Waternetwerk**. Kies **GKW en rijkswateren** of selecteer via **Eigen HyDAMO-levering** het GeoPackage van het waterschap.
 4. <span id="run-controleren-en-starten"></span>Kies **Runnen** onder 3B. De Runmaker controleert de instellingen. Kies **Starten** om de instellingen op te slaan en de berekening te starten.
 
@@ -35,7 +35,9 @@ Kies **Extra waterlopen en duikers** om bijvoorbeeld BGT-duikers in te branden. 
 
 Open `afwateringseenheden.gpkg` in QGIS. Deel dit bestand om de afwateringseenheden en het netwerk op een andere machine te bekijken. [Bekijk de controlebestanden](afwateringseenheden-qgis.md).
 
-Kies bovenaan **Opslaan** om de instellingen en alle scenario’s te bewaren in één `run.toml` in de datastore. Dit kan ook als je nog niet alles hebt ingevuld. Met **Runmap openen** bekijk je de bestanden.
+Bevestig het gebied met **Gereed** en kies bovenaan **Opslaan**. De instellingen en alle scenario’s staan in `processed_data/afwateringseenheden/<gebied>/<run-id>/run.toml`. De basisberekening schrijft de uitvoer en het productielog in diezelfde map. Bij een afwijkende resultatenmap volgt `run.toml` die map. Open zo’n run via **Runbestand openen…**.
+
+Kies je voor een ander gebied, dan worden de instellingen bij het opslaan in een nieuwe runmap bewaard. Een afzonderlijk opgeslagen analyse heeft een eigen runmap met een verwijzing naar de bestaande basis. Met **Runmap openen** bekijk je de bestanden.
 
 Kies **Bestaande run** om verder te werken aan een opgeslagen configuratie. De lijst toont de meest recente eerst. Met **Opslaan als…** maak je onder een nieuwe naam een eigen versie. De resultaten worden niet gekopieerd. Zolang stap 1 gelijk blijft, gebruiken beide versies dezelfde voltooide afwateringseenheden.
 

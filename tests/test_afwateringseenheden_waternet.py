@@ -9,7 +9,6 @@ import rasterio
 from afwateringseenheden.config import (
     Brandlaag,
     BrandlagenConfig,
-    read_brandlagen_config,
 )
 from afwateringseenheden.sources import WatersysteemSources
 from afwateringseenheden.waternet import (
@@ -504,22 +503,6 @@ def test_culvert_preserves_crossing_allowed_primary_and_secondary(
     assert not excluded[point]
     assert treatment[cell(grid(), 15, 21)] == (2 if side_connection else 3)
     assert codes[cell(grid(), 15, 21)] != 0
-
-
-def test_waternet_config_public_source_without_roles(tmp_path):
-    path = tmp_path / "config.toml"
-    path.write_text('geisoleerde_branddiepte_m = 10\n[[lagen]]\nbron="bgt_duikers"\n')
-    config = read_brandlagen_config(path)
-    assert config.geisoleerde_branddiepte_m == 10
-    assert config.lagen[0].bron == "bgt_duikers"
-
-
-@pytest.mark.parametrize("value", ["true", "false"])
-def test_waternet_switch_is_no_longer_accepted(tmp_path, value):
-    path = tmp_path / "config.toml"
-    path.write_text(f"waternet = {value}\n")
-    with pytest.raises(ValueError, match="Unknown configuration keys: waternet"):
-        read_brandlagen_config(path)
 
 
 @pytest.mark.parametrize("additional_sources", [False, True])

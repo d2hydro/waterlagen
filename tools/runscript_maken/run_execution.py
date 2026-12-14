@@ -32,18 +32,12 @@ def _launcher(project: Path) -> str:
 
 
 def _input_digest(values: dict) -> str:
-    """Signaleer wijzigingen in gekoppelde waterverdeling en brandinstellingen."""
-    sources = [values["run"].get("source")]
-    sources.extend(
-        item["value"]
-        for item in values["production"].get("extra_options", [])
-        if item["flag"] == "brandlagen-config"
-    )
+    """Signaleer wijzigingen aan de gekoppelde waterverdeling."""
+    source = values["run"].get("source")
     digest = hashlib.sha256()
-    for source in sources:
-        if source:
-            with Path(source).open("rb") as stream:
-                digest.update(hashlib.file_digest(stream, "sha256").digest())
+    if source:
+        with Path(source).open("rb") as stream:
+            digest.update(hashlib.file_digest(stream, "sha256").digest())
     return digest.hexdigest()
 
 
@@ -116,7 +110,9 @@ def execute(content: bytes, checksum: str, inputs: str | None, project: Path) ->
             "De TOML is gewijzigd. Gebruik de oorspronkelijke configuratie."
         )
     from afwateringseenheden.analysis_plan import execute_plan
+    from afwateringseenheden.runmaker_draft import is_runmaker_draft
 
+    from .brandlagen import brand_config
     from .browser_app import RunApplication, run_settings
     from .drainage_design import AnalysisOutputs, _commands, _upstream_targets
     from .drainage_runfile import read_form_bytes
@@ -124,7 +120,7 @@ def execute(content: bytes, checksum: str, inputs: str | None, project: Path) ->
     values = read_form_bytes(content)
     if inputs and _input_digest(values) != inputs:
         raise ValueError(
-            "De waterverdeling of brandlagen zijn gewijzigd sinds de export."
+            "De gekoppelde invoer wijkt af. Controleer de waterverdeling en exporteer de run opnieuw."
         )
     if values.get("datastore"):
         os.environ["WATERLAGEN_DATASTORE"] = values["datastore"]
@@ -132,7 +128,7 @@ def execute(content: bytes, checksum: str, inputs: str | None, project: Path) ->
     if (
         inputs
         and not values["run"].get("basis")
-        and _existing_layers(run_settings(production))
+        and _existing_layers(run_settings(production), runmaker=True)
     ):
         # Herhaling buiten de Runmaker mag een gedeelde basis nooit overschrijven.
         production.update(run_id=f"run-{uuid4().hex[:16]}", run_mode="new")
@@ -155,6 +151,16 @@ def execute(content: bytes, checksum: str, inputs: str | None, project: Path) ->
                 staging, layer="doelen", index=False
             )
             staging.rename(target)
+    if len(steps) == 1 and steps[0][0] == "afwateringseenheden":
+        brand = brand_config(values["run"].get("brand", {}))
+        folder = outputs.basis_directory
+        draft = folder is not None and is_runmaker_draft(folder)
+        if draft or brand.lagen or brand.geisoleerde_branddiepte_m != 10:
+            from afwateringseenheden.cli import cli
+
+            print("Stap 1 van 1: afwateringseenheden", flush=True)
+            cli(steps[0][1:], brandlagen=brand, runmaker=draft)
+            return
     execute_plan(steps, outputs.discharge_root, outputs.guarded)
 
 

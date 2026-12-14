@@ -8,6 +8,8 @@ import pytest
 
 pytest.importorskip("afwateringseenheden")
 from afwateringseenheden import analysis_plan
+from afwateringseenheden import cli as drainage_cli
+from afwateringseenheden.config import Brandlaag, BrandlagenConfig
 
 from tools.runscript_maken import run_execution
 from tools.runscript_maken.drainage_runfile import encode_form, read_form
@@ -76,6 +78,109 @@ def test_basis_herhalen_laat_oorspronkelijke_run_staan(tmp_path, monkeypatch):
     step = plan.call_args.args[0][0]
     assert step[step.index("--run-id") + 1] != "voorbeeld"
     assert "--overwrite" not in step
+
+
+@pytest.mark.parametrize("export", [False, True])
+def test_basis_gebruikt_brandlagen_uit_run_toml(tmp_path, monkeypatch, export):
+    source = tmp_path / "Eigen duikers.gpkg"
+    values = _basis(tmp_path)
+    values["run"]["brand"] = {
+        "iso": 7,
+        "layers": [
+            {"bron": "bgt_duikers", "on": True, "value": -3, "prio": 1},
+            {"bron": "osm_duikers", "on": False, "value": -1},
+        ],
+        "own": [
+            {"path": str(source), "layer": 'Duikers "beheer"', "on": True, "prio": 0}
+        ],
+    }
+    content = encode_form(values, snapshot=export)
+    inputs = None
+    if export:
+        script = tmp_path / "run.ps1"
+        run_execution.export_run(script, tmp_path, content)
+        content = script.with_suffix(".toml").read_bytes()
+        inputs = run_execution._input_digest(values)
+    production = Mock(return_value=tmp_path / "result")
+    monkeypatch.setattr(drainage_cli.productie, "main", production)
+    run_execution.execute(
+        content, hashlib.sha256(content).hexdigest(), inputs, tmp_path
+    )
+    assert production.call_args.kwargs["brandlagen"] == BrandlagenConfig(
+        (
+            Brandlaag(bron="bgt_duikers", brandwaarde=-3, prioriteit=1),
+            Brandlaag(source, 'Duikers "beheer"', prioriteit=0),
+        ),
+        geisoleerde_branddiepte_m=7,
+    )
+    assert not (tmp_path / "brandlagen.toml").exists()
+
+
+def test_productie_cli_weigert_losse_brandlagen_toml(capsys):
+    with pytest.raises(SystemExit) as error:
+        drainage_cli.cli(["--brandlagen-config", "brandlagen.toml"])
+    assert error.value.code == 2
+    assert "unrecognized arguments: --brandlagen-config" in capsys.readouterr().err
+
+
+def test_eerste_start_neemt_het_opgeslagen_concept_over(tmp_path, monkeypatch):
+    from afwateringseenheden.runmaker_draft import is_runmaker_draft
+    from waterlagen._production import production_run, validate_run_target
+
+    values = _basis(tmp_path)
+    target = tmp_path / "afwateringseenheden/waterschap_38/voorbeeld"
+    target.mkdir(parents=True)
+    config = target / "run.toml"
+    config.write_bytes(encode_form(values))
+    assert is_runmaker_draft(target)
+
+    def production(data_store, *, area, run_id, resume, overwrite, _runmaker, **kwargs):
+        assert _runmaker and not resume and not overwrite
+        prepared = is_runmaker_draft if _runmaker else None
+        scope = _scope(("--waterbeheercode", "38"))
+        with pytest.raises(ValueError, match="bestaat al"):
+            validate_run_target(
+                data_store.processed_data_dir,
+                "afwateringseenheden",
+                scope,
+                run_id,
+                resume=False,
+                overwrite=False,
+            )
+        with production_run(
+            data_store.processed_data_dir,
+            "afwateringseenheden",
+            scope,
+            run_id=run_id,
+            parameters={},
+            prepared=prepared,
+        ) as result:
+            assert result.path == target
+            assert config.is_file()
+        return result.path
+
+    monkeypatch.setattr(drainage_cli.productie, "main", production)
+    content = encode_form(values)
+    run_execution.execute(content, hashlib.sha256(content).hexdigest(), None, tmp_path)
+    assert config.read_bytes() == content
+    assert (target / "run.json").is_file()
+    assert not is_runmaker_draft(target)
+
+
+def test_bestanden_van_een_andere_productie_blokkeren_eerste_start(tmp_path):
+    values = _basis(tmp_path)
+    target = tmp_path / "afwateringseenheden/waterschap_38/voorbeeld"
+    target.mkdir(parents=True)
+    (target / "run.toml").write_bytes(encode_form(values))
+    result = target / "afwateringseenheden.gpkg"
+    result.write_bytes(b"bestaande productie")
+    content = encode_form(values)
+
+    with pytest.raises(ValueError, match="geen run.json"):
+        run_execution.execute(
+            content, hashlib.sha256(content).hexdigest(), None, tmp_path
+        )
+    assert result.read_bytes() == b"bestaande productie"
 
 
 def test_export_herplant_scenario_en_weigert_gewijzigde_invoer(tmp_path, monkeypatch):

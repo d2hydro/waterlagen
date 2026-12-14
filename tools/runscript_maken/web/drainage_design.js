@@ -19,7 +19,7 @@ function pt(id,code,klass,functie,eenheid,aansl,van,naar,x,y,vals){return {id,co
 function freshRun(kind){
   const base={
     kind, name:"aa-en-maas-basis", status:"nieuw", area:{mode:"waterschap",codes:["38"],label:"Aa en Maas",how:"teken",draw:[],closed:false,bounds:{xmin:150000,ymin:375000,xmax:175000,ymax:395000},file:null,layer:"gebied"},
-    network:{source:"gkw",hydamo:null}, brand:{file:"brandlagen.toml",saved:true,iso:10,layers:brandDefaults().map(l=>({...l,on:false})),own:[]},
+    network:{source:"gkw",hydamo:null}, brand:{iso:10,layers:brandDefaults().map(l=>({...l,on:false})),own:[]},
     settings:{workers:4,offline:false,refresh:false,debug:false,dem:"min",duiker:"0.5",aansluit:"",complex:"100",rws:"",metRws:false,overige:false},
     analyses:{upstream:false,upstreamTargets:"alle-stuwen",withLines:true,withSub:false,inlets:"allebei",goals:[]},
     discharge:{qgis:false,references:true,zip:false,accept:false,root:"",replay:[]},
@@ -189,14 +189,11 @@ function updateDrawingActions(){
   const actions=$("draw-actions");
   actions.hidden=!drawing()||!S.run.area.draw.length;
   if(actions.hidden)return;
-  const area=S.run.area,saved=drawingSaved(area);
-  const undo=actions.querySelector("[data-act=drawundo]"),save=actions.querySelector("[data-act=drawsave]");
+  const area=S.run.area;
+  const undo=actions.querySelector("[data-act=drawundo]");
   undo.title=area.closed?"Sluiting ongedaan maken":"Punt terug";
   undo.setAttribute("aria-label",undo.title);
   actions.querySelector("[data-act=drawclose]").disabled=area.closed||area.draw.length<3;
-  save.title=saved?"Opgeslagen":"Opslaan";
-  save.setAttribute("aria-label",save.title);
-  save.disabled=!area.closed||saved;
 }
 function positionDrawingActions(){
   const actions=$("draw-actions"),points=S.run?.area.draw;
@@ -874,6 +871,7 @@ function runChooser(r){
     ?(r.label?`<strong>${esc(r.label)}</strong>`:"")
     :`<label for="run-label">Naam</label>
       <input id="run-label" type="text" autocomplete="off" placeholder="Optioneel" value="${esc(r.label||"")}">`;
+  const saveDisabled=areaConfirmed(r)?"":'disabled title="Bevestig eerst het gebied met Gereed"';
   return `<div class="screen-heading run-chooser">
     <button class="btn" type="button" data-act="new">Nieuwe run</button>
     <button class="btn" type="button" id="existing-runs" aria-controls="stored-runs" aria-expanded="false">Bestaande run</button>
@@ -888,8 +886,8 @@ function runChooser(r){
   <div class="chosen-run">
     ${name}
     <div class="run-save-actions">
-      <button class="btn small" type="button" data-act="saverun">Opslaan</button>
-      <button class="btn small" type="button" data-act="saverunas">Opslaan als…</button>
+      <button class="btn small" type="button" data-act="saverun" ${saveDisabled}>Opslaan</button>
+      <button class="btn small" type="button" data-act="saverunas" ${saveDisabled}>Opslaan als…</button>
     </div>
     <span class="run-description">${esc(runDescription(r))}</span>
     ${r.run_directory||r.basis?'<button class="btn small" type="button" data-act="openfolder">Runmap openen</button>':""}
@@ -918,7 +916,7 @@ function basisRows(r,done){
   return `<div class="rows">
    ${row("Gebied",esc(r.area.label),"area",done)}
    ${row("Waternetwerk",esc(recorded?.network||(r.network.source==="eigen"?"Eigen HyDAMO":"GKW + rijkswateren")),"network",done)}
-   ${row("Extra waterlopen en duikers",esc(recorded?.brand||brandSummary(r.brand)),"brand",done,!r.brand.saved&&!done?'<span class="chip warn">niet bewaard</span>':"")}
+   ${row("Extra waterlopen en duikers",esc(recorded?.brand||brandSummary(r.brand)),"brand",done)}
    ${row("Bronnen en rekeninstellingen",esc(recorded?.calculation||("Standaard"+(r.settings.workers!==4?" · "+r.settings.workers+" workers":""))),"settings",done)}
   </div>${done?'<button class="btn small" type="button" data-act="forkbasis">Stap 1 wijzigen</button>':""}`;
 }
@@ -978,7 +976,7 @@ V.area=()=>{
   ${a.mode==="waterschap"?authorityChoices(a.codes):""}
   ${a.mode==="eigen"?`<div style="margin:8px 0 0 26px">
    <div class="seg" style="margin-bottom:10px">${[["teken","Tekenen op de kaart"],["rechthoek","Rechthoek"],["bestand","Gebied uit bestand"]].map(([k,t])=>`<button class="${a.how===k?"on":""}" data-how="${k}">${t}</button>`).join("")}</div>
-   ${a.how==="teken"?`<div class="box ${a.closed?"info":"warn"}" role="status">${drawingSaved(a)?`Opgeslagen in de runmap als <b>${esc(rasterName(a.file))}</b>.`:a.closed?`Polygoon gesloten met ${a.draw.length} hoekpunten. Klik naast het laatste hoekpunt op <b>Opslaan</b> of laat de Runmaker het gebied bewaren bij het starten of exporteren.`:`${a.draw.length} ${a.draw.length===1?"hoekpunt":"hoekpunten"}. Klik op de kaart om punten toe te voegen. Sluit de polygoon via het eerste punt, een dubbelklik of de knop <b>Polygoon sluiten</b> bij het laatste hoekpunt. Sleep om de kaart te verschuiven en zoom met het muiswiel.`}</div>
+   ${a.how==="teken"?`<div class="box ${a.closed?"info":"warn"}" role="status">${drawingSaved(a)?`Opgeslagen in de runmap als <b>${esc(rasterName(a.file))}</b>.`:a.closed?`Polygoon gesloten met ${a.draw.length} hoekpunten. Klik op <b>Gereed</b> om het gebied te bevestigen.`:`${a.draw.length} ${a.draw.length===1?"hoekpunt":"hoekpunten"}. Klik op de kaart om punten toe te voegen. Sluit de polygoon via het eerste punt, een dubbelklik of de knop <b>Polygoon sluiten</b> bij het laatste hoekpunt. Sleep om de kaart te verschuiven en zoom met het muiswiel.`}</div>
       `:""}
    ${a.how==="rechthoek"?`<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">${["xmin","ymin","xmax","ymax"].map(k=>`<div class="field" style="margin:0"><label class="l">${k.replace("min"," min").replace("max"," max").toUpperCase()}</label><input type="number" data-bnd="${k}" value="${a.bounds[k]}" style="width:100%"></div>`).join("")}</div>
       <div class="h" style="font-size:12.5px;color:var(--muted);margin-top:4px">RD New (EPSG:28992), in meters. ${(a.bounds.xmax>a.bounds.xmin&&a.bounds.ymax>a.bounds.ymin)?"Oppervlak "+Math.round((a.bounds.xmax-a.bounds.xmin)*(a.bounds.ymax-a.bounds.ymin)/1e6)+" km².":'<b style="color:var(--bad)">Max moet groter zijn dan min.</b>'}</div>`:""}
@@ -989,8 +987,8 @@ V.area=()=>{
   $("body").querySelectorAll('[data-bnd]').forEach(i=>i.onchange=()=>{a.bounds[i.dataset.bnd]=+i.value;areaLabel();render();});
   if($("alay")) $("alay").onchange=e=>{a.layer=e.target.value;refreshArea();};
   refreshArea();
-  const ok=a.mode!=="eigen"||(a.how==="teken"&&a.closed)||(a.how==="bestand"&&a.file)||(a.how==="rechthoek"&&a.bounds.xmax>a.bounds.xmin&&a.bounds.ymax>a.bounds.ymin);
-  foot(`<button class="btn primary" data-go="home" ${ok?"":"disabled"}>Gereed</button>`, ok?"":"Maak het gebied eerst af.");
+  const ok=a.mode==="nl"||(a.mode==="waterschap"&&a.codes.length)||(a.how==="teken"&&a.closed)||(a.how==="bestand"&&a.file)||(a.how==="rechthoek"&&a.bounds.xmax>a.bounds.xmin&&a.bounds.ymax>a.bounds.ymin);
+  foot(`<button class="btn primary" data-act="confirmarea" ${ok?"":"disabled"}>Gereed</button>`, ok?"":"Maak het gebied eerst af.");
 };
 function areaLabel(){const a=S.run.area;
   a.label=a.mode==="waterschap"?authorityNames(a.codes):a.mode==="nl"?"Heel Nederland":
@@ -1021,7 +1019,6 @@ V.brand=()=>{
   <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:6px">
     <button class="btn small" data-act="brandstd">Standaardset</button>
     <button class="btn small" data-act="brandnone">Alles uit</button>
-    <button class="btn small" data-act="pickbrand">Bestaande TOML openen…</button>
   </div>
   <table class="pts">
    <tr><th>Openbare bron</th><th>Brandwaarde</th><th>Prioriteit</th><th></th></tr>
@@ -1031,10 +1028,9 @@ V.brand=()=>{
   </table>
   <button class="btn small" style="margin-top:8px" data-act="addownbrand">＋ Eigen laag uit GeoPackage…</button>
   <div class="field"><label class="l">Verlaging geïsoleerde HyDAMO-waterlopen (m)</label><input type="number" step="0.5" id="iso" value="${b.iso}"></div>
-  <div class="file"><code>${esc(b.file)}</code>${b.saved?'<span class="chip ok">bewaard</span>':'<span class="chip warn">niet bewaard</span>'}</div>
-  <details style="margin-top:8px"><summary style="cursor:pointer;font-size:13px">TOML bekijken</summary><pre>${esc(brandToml())}</pre></details>`;
-  $("iso").onchange=e=>{b.iso=+e.target.value;b.saved=false;render();};
-  foot(`<button class="btn" data-act="savebrand" ${b.saved?"disabled":""}>Brandlagen bewaren</button><button class="btn primary" data-go="home">Gereed</button>`,
+  `;
+  $("iso").onchange=e=>{b.iso=+e.target.value;render();};
+  foot(`<button class="btn primary" data-go="home">Gereed</button>`,
        n?`${n} lagen gekozen. Bronnen worden bij de run opgehaald.`:"Geen brandlagen: alleen HyDAMO en rijkswateren.");
 };
 const BRAND_STD=[
@@ -1049,19 +1045,8 @@ const BRAND_STD=[
  ["osm_drains","OSM – afvoerwatergangen","osm",-5,1,""],
  ["osm_streams","OSM – beken","osm",-5,1,""]];
 function brandDefaults(){return BRAND_STD.map(([bron,label,group,value,prio,note,on])=>({bron,label,group,value,prio,note,on:on!==false}));}
-function brandToml(){
-  const b=S.run.brand, L=["# Aanvullende lagen die de berekende afstroming sturen.","# Negatief verlaagt en positief verhoogt.",`geisoleerde_branddiepte_m = ${b.iso}`];
-  for(const l of [...b.layers,...b.own].filter(layer=>layer.on)){
-    L.push("", "[[lagen]]");
-    if(l.bron)L.push(`bron = ${JSON.stringify(l.bron)}`);
-    else L.push(`path = ${JSON.stringify(l.path)}`, `layer = ${JSON.stringify(l.layer)}`);
-    if(l.value!=null)L.push(`brandwaarde = ${l.value}`);
-    if(l.prio!=null)L.push(`prioriteit = ${l.prio}`);
-  }
-  return L.join("\n");
-}
 function brandSummary(b){const n=b.layers.filter(l=>l.on).length, o=b.own.filter(l=>l.on).length;
-  if(!n&&!o) return b.saved&&b.loaded?rasterName(b.file):"Geen";
+  if(!n&&!o) return "Geen";
   const std=JSON.stringify(b.layers.map(l=>[l.on,l.value,l.prio]))===JSON.stringify(brandDefaults().map(l=>[l.on,l.value,l.prio]));
   return (std?"Standaardset":n+" openbare lagen")+(o?" + "+o+" eigen":"");}
 V.settings=()=>{
@@ -2132,8 +2117,8 @@ const ACT={
   drawclear:()=>{const a=S.run.area;a.draw=[];a.closed=false;a.saved=false;areaLabel();render();},
 
 
-  brandstd:()=>{const b=S.run.brand;b.layers=brandDefaults();b.saved=false;render();},
-  brandnone:()=>{const b=S.run.brand;b.layers.forEach(l=>l.on=false);b.own.forEach(l=>l.on=false);b.saved=false;render();},
+  brandstd:()=>{const b=S.run.brand;b.layers=brandDefaults();render();},
+  brandnone:()=>{const b=S.run.brand;b.layers.forEach(l=>l.on=false);b.own.forEach(l=>l.on=false);render();},
 
 
 
@@ -2162,7 +2147,7 @@ document.addEventListener("click",e=>{
   if((x=c("[data-place]"))){M.pop=null;S.placing=S.placing===x.dataset.place?null:x.dataset.place;S.linkStep=null;render();return;}
   if(c("input,select,textarea,label")&&(c("tr[data-sel]")||c("tr[data-grpsel]")))return;
   if((x=c("[data-sel]"))&&!c("[data-grpsel]")){e.preventDefault();openPoint(x.dataset.sel,true);return;}
-  if((x=c("[data-bdel]"))){S.run.brand.own.splice(+x.dataset.bdel,1);S.run.brand.saved=false;render();return;}
+  if((x=c("[data-bdel]"))){S.run.brand.own.splice(+x.dataset.bdel,1);render();return;}
   if((x=c("[data-scentab]"))){S.scen=x.dataset.scentab;render();return;}
   if((x=c("[data-grpsel]"))){e.preventDefault();openGroup(x.dataset.grpsel,false,x.dataset.scenario||null);return;}
   if((x=c("[data-gpick]"))){S.pickFor=x.dataset.gpick;render();return;}
@@ -2195,9 +2180,9 @@ document.addEventListener("change",e=>{
     return dirty();
   }
   const bl=k=>{const b=r.brand;return k[0]==="o"?b.own[+k.slice(1)]:b.layers[+k.slice(1)];};
-  if(t.dataset.bon){bl(t.dataset.bon).on=t.checked;r.brand.saved=false;render();return;}
-  if(t.dataset.bval){bl(t.dataset.bval).value=t.value===""?null:+t.value;r.brand.saved=false;render();return;}
-  if(t.dataset.bprio){bl(t.dataset.bprio).prio=t.value===""?null:Math.max(0,Math.round(+t.value));r.brand.saved=false;render();return;}
+  if(t.dataset.bon){bl(t.dataset.bon).on=t.checked;render();return;}
+  if(t.dataset.bval){bl(t.dataset.bval).value=t.value===""?null:+t.value;render();return;}
+  if(t.dataset.bprio){bl(t.dataset.bprio).prio=t.value===""?null:Math.max(0,Math.round(+t.value));render();return;}
 });
 document.addEventListener("keydown",e=>{if(e.key==="Escape"&&S.goalPick){ACT.goalpick();e.stopImmediatePropagation();}},true);
 document.addEventListener("keydown",e=>{if(e.key==="Escape"&&(M.pop?.candidate||M.pop?.exit)){M.pop=null;drawMap();e.stopImmediatePropagation();return;}if(e.key==="Escape"&&S.exitPick){S.exitPick=null;render();e.stopImmediatePropagation();return;}},true);

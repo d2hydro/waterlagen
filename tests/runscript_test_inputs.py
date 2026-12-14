@@ -26,10 +26,6 @@ def make_input(folder, option):
         )
     elif option.flag == "mapping-csv":
         shutil.copyfile(DEFAULT_MAPPING_CSV, path)
-    elif option.flag == "brandlagen-config":
-        path.write_text(
-            '[[lagen]]\npath="bron.gpkg"\nlayer="correcties"\n', encoding="utf-8"
-        )
     elif option.flag == "inlaten-doorlaten":
         gpd.GeoDataFrame(
             {"functie": ["Inlaat"]}, geometry=[Point(10, 10)], crs=28992

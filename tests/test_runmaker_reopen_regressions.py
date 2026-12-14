@@ -91,16 +91,7 @@ def test_heropend_afvoerscript_leest_actuele_punten_en_behoudt_belastingkeuze(
         drainage_design.dispatch(application, "open-script", {})
 
 
-def test_open_legacy_productiescript_geeft_werkelijke_brandlagen_en_rijkswateren(
-    tmp_path, completed_run
-):
-    source = completed_run / "watersysteem.gpkg"
-    config = tmp_path / "brand.toml"
-    config.write_text(
-        f'[[lagen]]\npath = "{source.as_posix()}"\n'
-        'layer = "hydroobject_segment"\nbrandwaarde = -6.5\nprioriteit = 3\n',
-        encoding="utf-8",
-    )
+def test_open_legacy_productiescript_geeft_rijkswateren(tmp_path):
     application, _ = _open_batch(
         tmp_path,
         [
@@ -110,27 +101,11 @@ def test_open_legacy_productiescript_geeft_werkelijke_brandlagen_en_rijkswateren
             "--waterbeheercode",
             "38",
             "--met-rijkswateren",
-            "--brandlagen-config",
-            str(config),
         ],
     )
     data = drainage_design.dispatch(application, "open-script", {})
     assert data["production"]["extra_options"] == [
-        {
-            "layer": "afwateringseenheden",
-            "flag": "brandlagen-config",
-            "value": str(config),
-        },
         {"layer": "afwateringseenheden", "flag": "met-rijkswateren", "value": True},
-    ]
-    assert data["brand"]["path"] == str(config)
-    assert data["brand"]["config"]["lagen"] == [
-        {
-            "path": str(source),
-            "layer": "hydroobject_segment",
-            "brandwaarde": -6.5,
-            "prioriteit": 3,
-        },
     ]
 
 

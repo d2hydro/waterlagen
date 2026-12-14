@@ -51,21 +51,15 @@ Gebruik `write_duiker_signaalkaart(run_dir)` om de signaalkaart van een bestaand
 
 <span id="brandlagen-meegeven"></span>
 
-??? info "Een brandlagenbestand meegeven"
+??? info "Brandlagen meegeven"
 
-    Lees het TOML-bestand en geef de configuratie mee aan dezelfde productiefunctie:
+    Maak een `BrandlagenConfig` en geef die als `brandlagen=` mee aan de productiefunctie.
 
     ```python
-    from pathlib import Path
-    from afwateringseenheden import read_brandlagen_config
+    from afwateringseenheden import Brandlaag, BrandlagenConfig
 
-    brandlagen = read_brandlagen_config(Path("brandlagen.toml"))
+    brandlagen = BrandlagenConfig((Brandlaag(bron="bgt_duikers", brandwaarde=-2),))
     ```
-
-    Geef de configuratie als `brandlagen=brandlagen` mee aan de productiefunctie.
-
-    [Download een voorbeeld-TOML](voorbeelden/brandlagen.toml){ .md-button .md-button--primary download="brandlagen.toml" }
-
 
 ## Bovenstrooms afvoergebied
 

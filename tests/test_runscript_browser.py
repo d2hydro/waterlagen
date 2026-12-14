@@ -163,9 +163,6 @@ def test_browse_checks_selected_file_and_invalid_path_stops_save(application, va
         application.dispatch("validate_path", {**selection, "path": str(path)})
         == chosen
     )
-    assert application.dispatch("browse", {**selection, "flag": "brandlagen-config"})[
-        "error"
-    ]
     values["layers"] = ["afwateringseenheden"]
     values["extra_options"] = [{**selection, "value": str(path)}]
     with pytest.raises(ValueError, match="Eigen HyDAMO.*.gpkg"):

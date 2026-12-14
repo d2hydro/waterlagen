@@ -37,9 +37,7 @@ class ExtraOption:
     flag: str
     label: str
     help: HelpText
-    kind: Literal[
-        "number", "integer", "file", "directory", "toml", "text", "choice", "boolean"
-    ]
+    kind: Literal["number", "integer", "file", "directory", "text", "choice", "boolean"]
     default: str | bool = ""
     file_pattern: str = "*"
     minimum: float | None = None
@@ -251,17 +249,6 @@ EXTRA_OPTIONS = {
         ),
     ),
     "afwateringseenheden": (
-        ExtraOption(
-            "brandlagen-config",
-            "Extra brandlagen (.toml)",
-            HelpText(
-                "Open, maak of bewerk de instellingen voor extra brandlagen.",
-                "afwateringseenheden",
-                "extra-brandlagen-kiezen",
-            ),
-            "toml",
-            file_pattern="*.toml",
-        ),
         ExtraOption(
             "eigen-hydamo",
             "Eigen HyDAMO (.gpkg)",
@@ -487,13 +474,6 @@ def validate_option_path(option: ExtraOption, value: str | Path) -> Path:
             raise ValueError(
                 "Ongeldige codetabel. Gebruik UTF-8 en puntkomma’s."
             ) from error
-    elif suffix == ".toml":
-        from afwateringseenheden.config import read_brandlagen_config
-
-        try:
-            read_brandlagen_config(path)
-        except (OSError, TypeError, ValueError) as error:
-            raise ValueError(f"Ongeldige brandlagen-TOML: {error}") from error
     return path
 
 
@@ -539,7 +519,7 @@ def extra_arguments(
                 is_default = number == float(str(option.default))
             if layer == "dem" and option.flag != "building-workers":
                 dem_numbers[option.flag.replace("-", "_")] = number
-        elif option.kind in {"file", "directory", "toml"}:
+        elif option.kind in {"file", "directory"}:
             try:
                 argument = validate_option_path(option, value)
             except ValueError as error:

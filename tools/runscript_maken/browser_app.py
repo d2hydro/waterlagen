@@ -211,7 +211,7 @@ class RunApplication:
         self.startup_message = message
 
     def _command_options(
-        self, values: dict
+        self, values: dict, *, runmaker: bool = False
     ) -> tuple[RunSettings, CoverageReport | None]:
         options = run_settings(values)
         fixed = _fixed_ahn(options)
@@ -220,7 +220,18 @@ class RunApplication:
             report = self.coverage.selected(
                 options, fixed, values.get("ahn_coverage_result")
             )
-        existing = _existing_layers(options)
+        existing = _existing_layers(options, runmaker=runmaker)
+        if runmaker and any(
+            not (
+                options.results_directory
+                / layer
+                / _scope(options.area_arguments)
+                / options.run_id
+                / "run.json"
+            ).is_file()
+            for layer in existing
+        ):
+            raise ValueError("De runmap bevat geen run.json. Kies een vrije runnaam.")
         if existing and values.get("run_mode") not in {"resume", "overwrite"}:
             raise ValueError("Deze run bestaat al. Kies hervatten of overschrijven.")
         options = replace(
@@ -231,11 +242,11 @@ class RunApplication:
         _validate(options)
         return options, report
 
-    def commands(self, values: dict) -> list[str]:
-        options, report = self._command_options(values)
+    def commands(self, values: dict, *, runmaker: bool = False) -> list[str]:
+        options, report = self._command_options(values, runmaker=runmaker)
         if report is not None and values.get("ahn_coverage_result"):
             options = replace(options, ahn_coverage_report=Path(report.filename))
-        return _window_commands(options, self.project)
+        return _window_commands(options, self.project, runmaker=runmaker)
 
     def dispatch(self, action: str, values: dict) -> dict:
         if action == "drainage-design-settings":
@@ -560,8 +571,6 @@ class RunApplication:
             except ValueError as error:
                 return {"path": str(path), "error": str(error)}
             return {"path": str(checked)}
-        if action == "brand_edit":
-            return {"path": self.dialogs.brandlagen(values.get("path", ""))}
         if action == "update":
             with self._upstream_lock:
                 if (

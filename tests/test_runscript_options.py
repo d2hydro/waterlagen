@@ -18,12 +18,6 @@ options = importlib.import_module("runscript_tool_tests.waterlagen_options")
     [
         ("afwateringseenheden", "eigen-hydamo", ".txt", "type .gpkg"),
         ("afwateringseenheden", "eigen-hydamo", ".gpkg", "GeoPackage niet openen"),
-        (
-            "afwateringseenheden",
-            "brandlagen-config",
-            ".toml",
-            "Ongeldige brandlagen-TOML",
-        ),
         ("functioneel_landgebruik", "mapping-csv", ".csv", "Ongeldige codetabel"),
         ("dem", "ahn-vrt", ".vrt", "DTM-VRT niet openen"),
     ],

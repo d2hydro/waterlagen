@@ -28,8 +28,7 @@ def test_example_arguments_and_failure_propagation(tmp_path, monkeypatch, exit_c
         "}\n"
         "[System.Threading.Thread]::CurrentThread.CurrentCulture = "
         "[System.Globalization.CultureInfo]::GetCultureInfo('nl-NL')\n"
-        "& $env:BOUNDS_EXAMPLE -BrandlagenConfig '.\\map met spaties\\brandlagen.toml' "
-        "-Xmin 184285.5\n"
+        "& $env:BOUNDS_EXAMPLE -Xmin 184285.5\n"
         "exit $LASTEXITCODE\n",
         encoding="utf-8",
     )
@@ -54,6 +53,4 @@ def test_example_arguments_and_failure_propagation(tmp_path, monkeypatch, exit_c
         "392054",
         "185285",
         "393054",
-        "--brandlagen-config",
-        str(tmp_path / "map met spaties" / "brandlagen.toml"),
     ]

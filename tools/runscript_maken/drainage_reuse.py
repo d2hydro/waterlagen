@@ -25,11 +25,12 @@ from geopandas import GeoDataFrame
 
 from .browser_app import area_arguments
 from .upstream_run import BASIS_FILENAME, basis_metadata
+from .waterlagen import _scope
 
 
 def _basis_settings(production: dict) -> tuple:
     return (
-        area_arguments(production, validate_file=False),
+        _scope(area_arguments(production, validate_file=False)),
         production.get("layers", []),
         int(production.get("workers", 8)),
         production.get("extra_options", []),

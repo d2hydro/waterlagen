@@ -123,6 +123,7 @@ async function openRun(item){
   const {removedPointHistory=[],...r}=d.run;
   r.basis??=d.completed_basis;
   r.analyses.goals??=[];
+  if(d.legacy_location&&r.area.mode&&!r.area.confirmed)r.area.confirmed=areaSelection(r.area);
   let network;
   if(r.basis){
     try{
@@ -175,49 +176,32 @@ function readCompletedBasis(run,data){
 }
 ACT.pickhydamo=attempt(async()=>{const v=await call("browse",{layer:"afwateringseenheden",flag:"eigen-hydamo"});if(v.error)throw Error(v.error);if(v.path){S.run.network.hydamo=v.path;render();}});
 ACT.pickarea=attempt(async()=>{const d=await call("polygon_file");if(d.path){Object.assign(S.run.area,{file:d.path,layers:d.layers,layer:d.layers[0],saved:false});areaLabel();render();}});
-ACT.drawsave=attempt(async()=>{
-  const run=S.run,area=run.area;
-  if(S.savingArea||!area.closed)return false;
-  if(drawingSaved(area))return true;
-  const outline=JSON.stringify(area.draw);
-  const workspace=document.querySelector("main"),wasInert=workspace.inert;
-  S.savingArea=true;
-  workspace.inert=true;
-  try{
-    const saved=await command("save-area",{
-      name:run.name,run_file:run.run_file||null,
-      coordinates:area.draw.map(point=>sch2ll(...point)),
-    });
-    if(!saved.path||run!==S.run||!area.closed||outline!==JSON.stringify(area.draw))return false;
-    Object.assign(area,{file:saved.path,layer:saved.layer,layers:[saved.layer],saved:true,savedOutline:outline});
-    run.run_directory=saved.run_directory;
-    if(S.view==="area")render();
-    return true;
-  }finally{
-    S.savingArea=false;
-    workspace.inert=wasInert;
-  }
-});
-function loadBrand(b,d){
-  if(!d?.path)return;
-  b.file=d.path;b.layers=brandDefaults().map(l=>({...l,on:false}));b.own=[];
-  for(const entry of d.config.lagen||[]){
-    const val=entry.brandwaarde??d.config.defaults?.brandwaarde;
-    const prio=entry.prioriteit??d.config.defaults?.prioriteit??null;
-    if(entry.bron){const item=b.layers.find(l=>l.bron===entry.bron);if(!item)throw Error("Onbekende bron: "+entry.bron);Object.assign(item,{value:val,prio,on:true});}
-    else b.own.push({path:entry.path,layer:entry.layer,value:val,prio,on:true});
-  }
-  b.iso=d.config.geisoleerde_branddiepte_m??10;b.saved=true;b.loaded=true;
+function areaSelection(area){
+  if(area.mode==="nl")return JSON.stringify([area.mode]);
+  if(area.mode==="waterschap")return JSON.stringify([area.mode,[...area.codes].sort()]);
+  const selection=area.how==="teken"?[area.closed,area.draw]:
+    area.how==="bestand"?[area.file,area.layer]:Object.values(area.bounds);
+  return JSON.stringify([area.mode,area.how,selection]);
 }
-ACT.pickbrand=attempt(async()=>{
-  const d=await choose("brand");if(!d.path)return;
-  loadBrand(S.run.brand,d);
-  render();
+function areaConfirmed(run){
+  return Boolean(run.basis||run.area.confirmed===areaSelection(run.area));
+}
+function drawingForRun(run){
+  const area=run.area;
+  if(run.basis||area.mode!=="eigen"||area.how!=="teken"||!area.closed)return null;
+  return area.draw.map(point=>sch2ll(...point));
+}
+ACT.confirmarea=attempt(async()=>{
+  const run=S.run,area=run.area,selection=areaSelection(area);
+  const result=await command("confirm-area",{production:productionOptions(run),drawing:drawingForRun(run)});
+  if(result.confirmed&&S.view==="area"&&run===S.run&&selection===areaSelection(area)){
+    area.confirmed=selection;
+    go("home");
+  }
 });
 ACT.addownbrand=attempt(async()=>{const f=await choose("own");if(!f.path)return;
-  dialog("<h2>Kies een laag</h2><select id='ownlayer'>"+f.layers.map(l=>"<option>"+esc(l)+"</option>").join("")+"</select>",[["Annuleren",""],["Toevoegen","primary",()=>{S.run.brand.own.push({path:f.path,layer:$("ownlayer").value,value:-1,prio:0,on:true});S.run.brand.saved=false;render();}]]);
+  dialog("<h2>Kies een laag</h2><select id='ownlayer'>"+f.layers.map(l=>"<option>"+esc(l)+"</option>").join("")+"</select>",[["Annuleren",""],["Toevoegen","primary",()=>{S.run.brand.own.push({path:f.path,layer:$("ownlayer").value,value:-1,prio:0,on:true});render();}]]);
 });
-ACT.savebrand=attempt(async()=>{const d=await command("save-brand",{toml:brandToml()});if(d.path){S.run.brand.file=d.path;S.run.brand.saved=true;render();}return !!d.path;});
 function applyInput(r,d,lines) {
   const points=d.points.map(p=>{const [x,y]=ll2sch(...p.xy);const isAnchor=/^ANK-\d+-(BEGIN|EINDE)(-\d+)?$/.test(p.code) && ["begin","einde"].includes(p.aansl);
     return {...p,x,y,anker:isAnchor,naam:isAnchor?waterwayName(p.van||p.naar,lines):undefined};});
@@ -530,7 +514,6 @@ function productionOptions(r){
   if(r.network.source==="eigen"){
     set("eigen-hydamo",r.network.hydamo);
   }
-  if(usesBrandConfig(r.brand))set("brandlagen-config",r.brand.file);
   if(st.dem!=="min")set("dem-resampling",st.dem);if(st.duiker!=="0.5")set("duiker-tolerance",st.duiker);
   set("max-aansluitlengte",st.aansluit);if(st.complex!=="100")set("max-complex-routelengte",st.complex);
   set("rijkswateren-url",st.rws);
@@ -543,12 +526,11 @@ function productionOptions(r){
     layers:["afwateringseenheden"],run_id:r.name,workers:st.workers,extra_options:extra,offline:st.offline,refresh_sources:st.refresh,debug:st.debug,
     run_mode:S.ifExists==="overschrijven"?"overwrite":"resume",output_root:r.outputRoot||""};
 }
-function payload(){
-  return {production:productionOptions(S.run),run:inputData(),when:S.ifExists};
+function runAreaValues(run){
+  return {area_confirmed:areaConfirmed(run),drawing:drawingForRun(run),drawing_outline:JSON.stringify(run.area.draw)};
 }
-function usesBrandConfig(brand){
-  return brand.layers.some(layer=>layer.on)||brand.own.some(layer=>layer.on)
-    ||brand.iso!==10||Boolean(brand.saved&&brand.loaded);
+function payload(){
+  return {production:productionOptions(S.run),run:inputData(),when:S.ifExists,...runAreaValues(S.run)};
 }
 function willRunBasis(run){
   return !run.basis;
@@ -558,14 +540,11 @@ function pendingRunFiles(run){
   const basis=willRunBasis(run);
   return {
     drawing:basis&&area.mode==="eigen"&&area.how==="teken"&&!drawingSaved(area),
-    brand:basis&&!run.brand.saved&&usesBrandConfig(run.brand),
     water:!run.wvSaved,
   };
 }
 async function prepare(){
   const files=pendingRunFiles(S.run);
-  if(files.drawing&&!await ACT.drawsave())return false;
-  if(files.brand&&!await ACT.savebrand())return false;
   if(files.water&&!await saveWaterverdeling())return false;
   return true;
 }
@@ -599,10 +578,11 @@ function changeRun(open){
     }
   });
   if(!hasUnsavedRunChanges())return proceed(false);
-  dialog("<h2>Niet bewaarde wijzigingen</h2><p>Bewaar de run voordat je wisselt.</p>",[
+  const message=areaConfirmed(S.run)?"Bewaar de run voordat je wisselt.":"Bevestig eerst het gebied om de run te kunnen bewaren.";
+  dialog("<h2>Niet bewaarde wijzigingen</h2><p>"+message+"</p>",[
     ["Annuleren",""],
     ["Doorgaan zonder bewaren","",()=>proceed(false)],
-    ["Bewaren en doorgaan","primary",()=>proceed(true)],
+    ...(areaConfirmed(S.run)?[["Bewaren en doorgaan","primary",()=>proceed(true)]]:[]),
   ]);
 }
 window.addEventListener("beforeunload",event=>{
@@ -644,9 +624,8 @@ function runReviewErrors(run){
   if(scenarioErrors.length)issues.push({target:"scenarios",messages:scenarioErrors});
   if(distributionErrors.length)issues.push({target:"points",messages:distributionErrors});
   if(willRunBasis(run)){
-    const area=run.area;
-    if(area.mode==="eigen"&&area.how==="teken"&&!area.closed)
-      issues.push({target:"area",messages:["Sluit de getekende polygoon."]});
+    if(!areaConfirmed(run))
+      issues.push({target:"area",messages:["Bevestig het gebied eerst met Gereed."]});
     if(run.network.source==="eigen"&&!run.network.hydamo)
       issues.push({target:"network",messages:["Kies de eigen HyDAMO-levering."]});
   }
@@ -694,7 +673,6 @@ V.script=()=>{
       ?`De wijzigingen in waterverdeling worden eerst bewaard in <code>${esc(rasterName(r.wvFile))}</code>.`
       :"Kies bij starten of exporteren een bestand voor de gewijzigde waterverdeling.");
     if(files.drawing)warnings.push("Bij starten of exporteren wordt het getekende gebied in de runmap bewaard.");
-    if(files.brand)warnings.push("De brandlagen krijgen een definitief pad bij het bewaren.");
     checks.innerHTML=issues.map(({target,messages})=>`<li class="bad">${esc(messages.join(" · "))}
       <button class="vp-link" data-go="${target}">Bekijken</button></li>`).join("")
       +warnings.map(message=>`<li class="warn">${message}</li>`).join("");
@@ -709,7 +687,6 @@ V.script=()=>{
       const data=await command("preview",{
         ...payload(),managed:true,
         previewDrawing:files.drawing?r.area.draw.map(p=>sch2ll(...p)):null,
-        previewBrand:files.brand?brandToml():null,
       });
       if(!pre.isConnected)return;
       if(existing)existing.hidden=!(r.status==="mislukt"||data.existing);
@@ -732,6 +709,7 @@ function applyRunSave(result){
   r.run_directory=result.run_directory;
   r.run_file=result.run_file;
   r.saved_at=result.saved_at;
+  if(result.area)r.area=result.area;
   rememberRunSetup();
 }
 async function saveDraft(label){
@@ -743,7 +721,7 @@ async function saveDraft(label){
     run.wvOwned=false;
     production.run_id=run.name;
   }
-  const result=await command("save-run",{run,production,when:S.ifExists,save_as:Boolean(label)});
+  const result=await command("save-run",{run,production,when:S.ifExists,save_as:Boolean(label),...runAreaValues(run)});
   if(result.run_file){
     if(label){
       S.run.label=label;
@@ -755,7 +733,7 @@ async function saveDraft(label){
   return result;
 }
 const saveDraftFromHome=attempt(async label=>{
-  if(S.saving||S.switching)return;
+  if(S.saving||S.switching||!areaConfirmed(S.run))return;
   const workspace=document.querySelector("main");
   const wasInert=workspace.inert;
   S.saving=true;
@@ -773,7 +751,7 @@ const saveDraftFromHome=attempt(async label=>{
 });
 ACT.saverun=()=>saveDraftFromHome();
 ACT.saverunas=()=>{
-  if(S.saving||S.switching)return;
+  if(S.saving||S.switching||!areaConfirmed(S.run))return;
   const save=()=>saveDraftFromHome($("copy-run-name").value.trim());
   dialog(`<h2>Run opslaan als</h2><form id="copy-run-form">
     <label class="l" for="copy-run-name">Nieuwe runnaam</label>
@@ -803,6 +781,7 @@ async function runReviewed(start){
       if(S.run.run_directory||S.run.basis)buttons.unshift(["Runmap openen","",ACT.openfolder]);
       dialog("<h2>Run gestart</h2><p>"+esc(runDescription(S.run))+"</p>",buttons);
     }else if(!start&&d.path){
+      if(d.run_file)applyRunSave(d);
       dialog("<h2>Runscript geëxporteerd</h2><p>"+esc(d.path)+"</p>",[["Sluiten","primary"]]);
     }
   }finally{
