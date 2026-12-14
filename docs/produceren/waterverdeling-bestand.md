@@ -17,7 +17,7 @@ Vul de drie tabellen in.
 | Laag | Wat je invult |
 | --- | --- |
 | `scenario` | Geef elk scenario een unieke naam. `afvoerfactor_pct` schaalt de rasterbelasting van het scenario. Zie de [standaardwaarden](afvoerkaarten.md). |
-| `inlaten_doorlaten` | Gebruik één punt per fysieke locatie. Vul de kunstwerkcode, functie, eenheid (`%` of `m³/s`) en de numerieke waarde per scenario in. Beschrijf het punt zo nodig met kunstwerktype, classificatie, waterloop en opmerkingen. Een leeg scenarioveld levert geen afspraak op. Een waarde `0` is een expliciete opgave. |
+| `inlaten_doorlaten` | Gebruik één punt per fysieke locatie. Vul de kunstwerkcode, functie, eenheid (`%` of `m³/s`) en de numerieke waarde per scenario in. Gebruik de functie `externe aanvoer` met `m³/s` voor water van buiten het model. Beschrijf het punt zo nodig met kunstwerktype, classificatie, waterloop en opmerkingen. Een leeg scenarioveld levert geen afspraak op. Een waarde `0` is een expliciete opgave. |
 | `verdeelgroepen` | Maak voor elke aansluiting en elk scenario één rij. Vul `groep`, `scenario`, `aansluiting` en `richting` in. Kies `%`, `m³/s` of `max m³/s` met een getal. Laat beide velden leeg bij `In` om alle aanvoer te gebruiken. Kies zo nodig `Restant` bij `Uit` en laat de waarde leeg. |
 
 Plaats de punten op hun aansluiting. Valideer het bestand voor je de analyse start.

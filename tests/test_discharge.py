@@ -778,7 +778,7 @@ def test_inlaatstatus_bij_vrijgegeven_splitsingen(percentage_zijtak, status):
         assert not warnings
 
 
-@pytest.mark.parametrize("functie", ["RWZI", "Overige"])
+@pytest.mark.parametrize("functie", ["RWZI", "Externe aanvoer"])
 def test_rwzi_of_pomp_voegt_debiet_toe_en_laat_waterloop_open(functie):
     run = _seasons_run()
     graph = downstream(run.network)
@@ -792,13 +792,9 @@ def test_rwzi_of_pomp_voegt_debiet_toe_en_laat_waterloop_open(functie):
     assert _balance(result, "onverdeeld") == 0
 
 
-@pytest.mark.parametrize(("afstand", "aan_rijkswater"), [(40, True), (400, False)])
-def test_inlaat_aan_rijkswater_buiten_netwerk_krijgt_gevraagd_debiet(
-    afstand, aan_rijkswater
-):
+def test_inlaat_met_onvoldoende_voeding_krijgt_geen_aanvulling():
     run = _seasons_run()
     graph = downstream(run.network)
-    rijkswater = LineString([(3, afstand), (10, afstand)])
     local = {1: Flow(0.01), 2: Flow(0.02)}
     rules = prepare_rules(
         run,
@@ -808,19 +804,10 @@ def test_inlaat_aan_rijkswater_buiten_netwerk_krijgt_gevraagd_debiet(
         graph,
         {(4, 5)},
         local_flows=local,
-        rijkswateren=rijkswater,
     )
     result = _route_intake(graph, local, rules)
-    if aan_rijkswater:
-        # Geen controle op aanvoer: het rijkswater levert de volle 0,5 m³/s.
-        assert rules.external_supply == {(4, 5): 0.5}
-        assert result.flows[5].value == pytest.approx(0.5)
-        assert result.passages[1, 3].value == pytest.approx(0.01)
-        assert _balance(result, "restant_inlaat") == pytest.approx(0.02)
-        assert "rijkswater" in rules.points[0]["reden"]
-    else:
-        assert not rules.external_supply
-        assert result.flows[5].value == pytest.approx(0.03)
+    assert not rules.external_supply
+    assert result.flows[5].value == pytest.approx(0.03)
 
 
 @pytest.mark.parametrize(

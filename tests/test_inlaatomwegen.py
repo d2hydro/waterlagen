@@ -2,6 +2,8 @@
 
 import json
 import shutil
+from contextlib import closing
+from sqlite3 import connect
 
 import geopandas as gpd
 import pandas as pd
@@ -9,6 +11,12 @@ import pytest
 import test_afwateringseenheden_upstream
 from afwateringseenheden import tiles
 from afwateringseenheden.brand_sources import _save_manifest, bgt_kunstwerkdeel_source
+from afwateringseenheden.discharge_cli import (
+    DischargeOptions,
+    analyse_discharge,
+    write_discharge_scenario,
+)
+from afwateringseenheden.management_input import create_management_input
 from afwateringseenheden.model import (
     CONNECTIONS_LAYER,
     SEGMENTS_LAYER,
@@ -23,10 +31,15 @@ from afwateringseenheden.omwegen import (
     read_omwegen,
     write_omwegen,
 )
+from afwateringseenheden.scenario_routing import prepare_scenario
+from afwateringseenheden.specific_discharge import Flow, route_discharge
 from afwateringseenheden.upstream_network import CompletedRun, DrainageNetwork
+from afwateringseenheden.upstream import analyze
 from afwateringseenheden.upstream_scenario import write_control
 from afwateringseenheden.vispassages import recognize_vispassages
+from afwateringseenheden.water_distribution import Scenario
 from shapely.geometry import LineString, Point, box
+from test_management_input import _write_points
 
 completed_run = test_afwateringseenheden_upstream.completed_run
 DIRECT = {(20, 40), (20, 50)}
@@ -253,6 +266,24 @@ def test_basisherkenning_zonder_inlaat(extra, expected_reason):
     assert network.select([6], entrances)[1] == 2
 
 
+def test_onzekere_vispassage_houdt_zelfstandige_tak_open_in_beide_analyses():
+    network = DrainageNetwork(*parallel_network(extra="zijtak"))
+    recognized = recognize_vispassages(network, OmwegBronnen(None, FISH_EVIDENCE, True))
+    routing = prepare_scenario(
+        network,
+        recognized.routes,
+        Scenario("alles_open", "alles_open", "Alles open", 6, None, 100),
+        None,
+        1,
+    )
+    result = route_discharge(
+        routing.graph, {1: Flow(4)}, routing.blocked, routing.rules, set(), set()
+    )
+    assert recognized.controls.reden.str.contains("zelfstandige tak").any()
+    assert set(routing.select(network, [7])) == {1, 4, 7}
+    assert result.passages[4, 7].known == 1
+
+
 @pytest.mark.parametrize(
     ("visstuw_at", "ordinary_structure", "proven"),
     [
@@ -374,3 +405,134 @@ def test_basisuitvoer_bewaart_bgt_bewijs_in_gekopieerd_model(tmp_path):
     damaged.to_file(copied, layer=VISPASSAGES_LAYER)
     with pytest.raises(ValueError, match="Ongeldige gerichte passages"):
         read_model(copied)
+
+
+def test_gebied_en_afvoer_volgen_hetzelfde_scenario_uit_gekopieerd_model(tmp_path):
+    segments, connections = parallel_network()
+    network = tmp_path / "net.gpkg"
+    segments.to_file(network, layer=SEGMENTS_LAYER)
+    connections.to_file(network, layer=CONNECTIONS_LAYER)
+    units = gpd.GeoDataFrame(
+        segments[["segment_id", "segment_key"]],
+        geometry=[box(i, 0, i + 1, 1) for i in segments.segment_id],
+        crs=CRS,
+    )
+    metadata = {
+        "area_name": "Testgebied",
+        "run_id": "basis",
+        "scope": "testgebied",
+        "created": "2026-12-14T00:00:00Z",
+        "software_version": "1.0.0",
+        "parameters": {"crs": CRS, "resolution_m": 1, "max_segment_length_m": 500},
+        "inputs": {},
+        "source_versions": {},
+    }
+    original = tmp_path / "afwateringseenheden.gpkg"
+    recognized = recognize_vispassages(
+        DrainageNetwork(segments, connections), OmwegBronnen(None, FISH_EVIDENCE, True)
+    )
+    tiles._write_merged_subcatchments(
+        original,
+        units,
+        watersysteem_path=network,
+        coverage=box(-1, -8, 12, 8),
+        model_metadata=metadata,
+        vispassages=recognized.routes,
+    )
+    standalone = tmp_path / "alleen-model"
+    standalone.mkdir()
+    model = shutil.copyfile(original, standalone / original.name)
+    assert list(standalone.iterdir()) == [model]
+    assert read_model(model).vispassages.ingangen.tolist() == ["[[1, 4]]"]
+
+    distribution = create_management_input(
+        tmp_path / "beheer.gpkg",
+        scenarios=("winter", "zomer", "dicht", "controle", "fout"),
+    )
+    inlet = {
+        "code": "S1",
+        "functie": "inlaten",
+        "classificatie": "inlaat",
+        "eenheid": "m³/s",
+        "van_waterloop": "waterloop-2",
+        "naar_waterloop": "waterloop-3",
+        "geometry": Point(5, 4),
+        "zomer": 0.0,
+        "dicht_status": "dicht",
+    }
+    _write_points(distribution, [inlet])
+    goals = tmp_path / "doel.gpkg"
+    gpd.GeoDataFrame(
+        {"segment_id": [6], "heel_segment": [True]}, geometry=[Point(10, 0)], crs=CRS
+    ).to_file(goals, layer="doelen")
+
+    def calculate(code, source, contributing, ordinary, fish_flow, fish_status):
+        label = f"{code}-met-beheer" if source is not None else code
+        area = analyze(
+            model,
+            goals,
+            output=tmp_path / f"{label}.gpkg",
+            selected=code,
+            distribution=source,
+            areas_only=True,
+        )
+        result = gpd.read_file(area, layer="afvoergebied").geometry.iloc[0]
+        assert result.equals(
+            units.loc[units.segment_id.isin(contributing)].geometry.union_all()
+        )
+        analysis = analyse_discharge(
+            DischargeOptions(
+                model,
+                constant=86_400_000,
+                distribution=source,
+                selected=code,
+                prefer_loop_main_route=False,
+            )
+        )
+        assert analysis.result.passages.get((2, 3), Flow()).known == ordinary
+        assert analysis.result.passages.get((1, 4), Flow()).known == fish_flow
+        assert analysis.scenario_routing.fish.status.tolist() == [fish_status]
+        assert gpd.read_file(area, layer="vispassages").status.tolist() == [fish_status]
+        assert analysis.scenario_routing.fish.reden.str.len().gt(0).all()
+        if source is None:
+            edition = write_discharge_scenario(analysis, tmp_path, confirmed=True)
+            saved = gpd.read_file(edition / "controle.gpkg", layer="vispassages")
+            assert saved.status.tolist() == [fish_status]
+            assert saved.reden.tolist() == analysis.scenario_routing.fish.reden.tolist()
+
+    calculate("alles_open", None, {1, 2, 3, 4, 5, 6}, 2, 0, "dicht")
+    calculate("inlaten_dicht", distribution, {3, 4, 5, 6}, 0, 0, "dicht")
+    with pytest.raises(ValueError, match="vereist minstens één inlaat"):
+        analyse_discharge(DischargeOptions(model, selected="inlaten_dicht"))
+
+    _write_points(
+        distribution,
+        [
+            {
+                "code": "VK",
+                "functie": "verdelen",
+                "classificatie": "doorlaat",
+                "eenheid": "%",
+                "van_waterloop": "waterloop-4",
+                "naar_waterloop": "waterloop-5",
+                "geometry": Point(5, -4),
+                "winter": 100.0,
+                "zomer": 0.0,
+                "controle_status": "te beoordelen",
+            }
+        ],
+    )
+    with closing(connect(distribution)) as db, db:
+        db.execute("ALTER TABLE inlaten_doorlaten DROP COLUMN fout")
+        db.execute(
+            "ALTER TABLE inlaten_doorlaten ADD COLUMN fout REAL DEFAULT 'ongeldig'"
+        )
+    calculate("winter", distribution, {1, 2, 3, 4, 5, 6}, 1, 1, "open")
+    calculate("zomer", distribution, {3, 5, 6}, 0, 0.5, "dicht")
+    calculate("dicht", distribution, {1, 4, 3, 5, 6}, 0, 1, "open")
+    calculate("controle", distribution, {1, 2, 3, 4, 5, 6}, 1.5, 0.5, "open")
+    calculate("alles_open", distribution, {1, 2, 3, 4, 5, 6}, 1.5, 0.5, "open")
+    with pytest.raises(ValueError, match="numerieke waarde"):
+        analyse_discharge(
+            DischargeOptions(model, distribution=distribution, selected="fout")
+        )

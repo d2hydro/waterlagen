@@ -34,13 +34,9 @@ Bij de functies `Inlaten` en `Verdelen` volgt Waterlagen elke aanvoertak terug t
 
 Een splitsing blijft vrij als de percentages van inlaten samen boven 100% komen, of als alle open takken een regel hebben en minstens één daarvan een debiet of maximum is. Op die splitsing vervallen de betrokken inlaatregels. Andere bruikbare splitsingen houden hun regel. Vervallen alle splitsingen van een inlaat, dan krijgt die inlaat de status `te beoordelen` en noemt de waarschuwing de betrokken segmenten.
 
-Een gekoppelde inlaat met de bronfunctie `RWZI` of `Overige` (pomp) voegt het opgegeven debiet benedenstrooms toe. De waterloop blijft open voor de bovenstroomse afvoer. De waterbalans telt de toevoeging mee in `q_aanvoer_extern_m3s`.
+Expliciete **m³/s extern** wordt eenmaal benedenstrooms van de bevestigde aansluiting toegevoegd. Regionale doorvoer kan dezelfde passage blijven gebruiken. Een gewone inlaat op een beginsegment zonder voedende tak krijgt een melding. Bij een gewone doorlaat met een vaste vraag blijft een tekort in de controle zichtbaar. Zie [Scenarioregels voor beide analyses](../produceren/waterverdeling.md#scenarioregels-voor-beide-analyses).
 
-Ook inname uit rijkswater telt mee in `q_aanvoer_extern_m3s`. In een run zonder rijkswateren in het rekennetwerk gebruikt Waterlagen de beschikbare lijnen met waterbeheercode 80. Bij een gekoppelde inlaat binnen 150 m van zo’n lijn kan het opgegeven debiet van buiten het netwerk komen. Waterlagen neemt dan aan dat dit debiet beschikbaar is en leidt de regionale afvoer bij een bruikbare splitsing naar de andere tak. Bij rijkswateren in het rekennetwerk geldt de gewone inlaatregel.
-
-Bij beheerinvoer kan een inlaat of doorlaat met een vast debiet externe aanvoer krijgen via een open, onvertakte route naar water van een externe beheerder. Waterlagen vult alleen het tekort aan. Bij meerdere bronwaterlopen van dezelfde beheerder noemt de controlelaag alle mogelijke bronnen. Bij meerdere beheerders blijft de herkomst ter beoordeling.
-
-Eenduidige bronregels krijgen de status `toegepast`. In `verdeelpunten` staat bij `q_kunstwerk_m3s` de berekende doorvoer op het kunstwerk. Een parallelle omweg gaat alleen dicht als een opgeslagen keuze of de brongegevens dat voldoende onderbouwen. Expliciete doorlaten en uitlaten houden hun passage beschikbaar. Bij een doorlaat is een expliciete nul een opgegeven debiet. Een leeg seizoensveld laat de netwerkberekening de afvoer bepalen.
+Eenduidige bronregels krijgen de status `toegepast`. In `verdeelpunten` staat bij `q_kunstwerk_m3s` de berekende doorvoer op het kunstwerk. Een leeg seizoensveld laat de netwerkberekening de afvoer bepalen.
 
 Open `lusafvoer` in `controle.gpkg` om te zien welke route Waterlagen door een lus koos. Bij een enkele open uitgang volgt de afvoer de kortste gerichte route volgens de segmentlengtes. Een bestaande onderbouwde routekeuze of actieve sturing gaat voor. Een ongeregelde zijtak die naar dezelfde splitsing terugkeert, kan worden overgeslagen. Een opgegeven retourdebiet blijft via het kunstwerk lopen. Alleen de nettoaanvoer verlaat de lus. Lokale afvoer op een retourtak blijft meetellen.
 
@@ -62,7 +58,7 @@ Open in QGIS **05 Invoer voor waterverdeling** en kies **Inlaten, doorlaten en u
 | --- | --- |
 | `afvoerkaart.gpkg` · `debieten` | `q_lokaal_m3s` is de lokale bijdrage, `q_m3s` het debiet inclusief bovenstroomse aanvoer. Bij `status = ondergrens` toont `q_m3s` de bijdrage die Waterlagen al aan het segment kan toewijzen. Extra aanvoer is mogelijk. Een lege waarde betekent dat het debiet nog geheel onbekend is. Een berekende nul is 0. |
 | `controle.gpkg` · `verdeelpunten` en `verdeeltakken` | Bronwaarde, eenheid, gekozen seizoen en koppelreden. Bij een eenduidige splitsing toont de kaart de gevonden lijnen en hun bronpercentage of berekend restant. Anders blijft de bronlocatie beschikbaar voor controle. |
-| `controle.gpkg` · `lussen`, `meldingen` en `omwegen` | Lussegmenten, meldingen en beoordeelde omwegen bij inlaten. Bij een samenkomst noemt de melding de onzekere aanvoertak en de ondergrens in m³/s. |
+| `controle.gpkg` · `lussen`, `meldingen` en `vispassages` | Lussegmenten, meldingen en toegepaste vispassageregels. Bij een samenkomst noemt de melding de onzekere aanvoertak en de ondergrens in m³/s. |
 | `controle.gpkg` · `onverdeelde_afvoer` | Segmenten met een positief onverdeeld debiet, met het bekende restant in m³/s, de reden en de gekoppelde kunstwerkcode indien bekend. |
 | `controle.gpkg` · `waterbalans` en `balansposten` | Lokale afvoer, externe aanvoer uit rijkswater, RWZI’s en pompen, afvoer via opgegeven uitlaten, afvoer naar eindknopen met onbekende bestemming, onverdeelde of onzekere bijdragen, restant voor inlaten, rekenkundig verschil en hectares zonder bronterm. |
 

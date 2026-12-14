@@ -213,13 +213,6 @@ def cli(
         )
         analysis.add_argument(area_only_flag, action="store_true", help=area_only_help)
         args = analysis.parse_args(argv)
-        extra = (
-            {"inherit_classifications": False}
-            if args.zonder_basisclassificaties
-            else {}
-        )
-        if args.alleen_afvoergebieden:
-            extra["areas_only"] = True
         with production_logging(namespaces=("afwateringseenheden",)):
             try:
                 path = analyze(
@@ -229,7 +222,8 @@ def cli(
                     args.analyse_uitvoer,
                     classification_layer=args.classificatielaag,
                     classification_field=args.classificatieveld,
-                    **extra,
+                    inherit_classifications=not args.zonder_basisclassificaties,
+                    areas_only=args.alleen_afvoergebieden,
                 )
             except (OSError, ValueError, KeyError) as error:
                 analysis.exit(1, f"Analyse gestopt: {error}\n")

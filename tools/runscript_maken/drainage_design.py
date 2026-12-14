@@ -215,7 +215,7 @@ def _commands(
 
     own_points = run_upstream and selected_goals != ALL_WEIRS
 
-    def upstream(mode, purpose, targets, *, explicit, inherit=False):
+    def upstream(mode, purpose, targets, *, explicit, inherit=False, selection=None):
         directory = (
             _free_path(output_root / f"{purpose}-inlaten-{mode}", planned)
             if explicit
@@ -225,19 +225,21 @@ def _commands(
         words = analysis_arguments(
             basis,
             targets,
-            source if mode == "dicht" and not inherit else None,
+            source if selection is None and mode == "dicht" and not inherit else None,
             goal_layer=a.get("goalLayer")
             if own_points and targets != ALL_WEIRS and selected_goals != "punten"
             else None,
-            inherit=inherit,
+            inherit=inherit or selection is not None,
             include_waterways=a["withLines"]
             if purpose == "afstroomgebieden"
             else False,
             include_parts=a["withSub"] if purpose == "afstroomgebieden" else False,
             qgis_project=purpose == "afstroomgebieden",
             command=(*args, "bovenstrooms"),
+            selection=selection,
+            distribution=source if selection is not None else None,
         )
-        if mode == "dicht" and source is not None and not inherit:
+        if selection is None and mode == "dicht" and source is not None and not inherit:
             words.extend(["--classificatielaag", "inlaten_doorlaten"])
         if output is not None:
             words.extend(["--uitvoer", output])
@@ -260,7 +262,11 @@ def _commands(
         mode = a.get("inlets") or ("open" if a.get("noInlets") else "dicht")
         if upstream_scenario == "alles_open":
             mode = "open"
-        elif upstream_scenario == "inlaten_dicht" or inherits_inlets:
+        elif upstream_scenario == "inlaten_dicht":
+            mode = "dicht"
+        elif upstream_scenario is not None:
+            mode = upstream_scenario
+        elif inherits_inlets:
             mode = "dicht"
         elif not has_inlets:
             mode = "open"
@@ -273,11 +279,16 @@ def _commands(
                 or references
                 or bool(scenarios and own_points),
                 inherit=inherits_inlets,
+                selection=upstream_scenario,
             )
     reference_outputs = {}
     if references:
         if not own_points and not inherits_inlets:
-            reference_outputs.update(upstream_outputs)
+            reference_outputs.update(
+                (state, path)
+                for state, path in upstream_outputs.items()
+                if state in {"open", "dicht"}
+            )
         for state in ("open", "dicht"):
             if not reference_outputs.get(state):
                 reference_outputs[state] = upstream(
@@ -286,14 +297,8 @@ def _commands(
 
     scenario_outputs = []
     reuse = ScenarioReuse(basis, root, source) if reuse_scenarios else None
-    reuse_open = (
-        ScenarioReuse(basis, root, None) if reuse_scenarios and source else reuse
-    )
     for s in scenarios:
-        scenario_reuse = reuse_open if s["code"] == "alles_open" else reuse
-        existing = (
-            scenario_reuse.find(s, discharge) if scenario_reuse is not None else None
-        )
+        existing = reuse.find(s, discharge) if reuse is not None else None
         if existing is not None:
             scenario_outputs.append(existing)
             continue
@@ -307,12 +312,11 @@ def _commands(
             str(basis),
             "--scenario",
             directory.name,
+            "--kies-scenario",
+            s["code"],
         ]
-        has_rules = source is not None and s["code"] != "alles_open"
-        if has_rules:
+        if source is not None:
             words.extend(["--waterverdeling", str(source)])
-            if directory.name != s["code"]:
-                words.extend(["--kies-scenario", s["code"]])
         load = s["load"]
         if load["type"] == "vast":
             number = float(load["mmd"])
@@ -321,10 +325,6 @@ def _commands(
             raster = Path(load["file"]).resolve()
             words.extend(["--afvoerraster", str(raster)])
             words.extend(["--rasterpercentage", str(s["factor"])])
-        if not has_rules and s["code"] in {"winter", "zomer", "zomer_droog"}:
-            words.extend(
-                ["--seizoen", {"zomer_droog": "droge-zomer"}.get(s["code"], s["code"])]
-            )
         for option, flag in (
             ("qgis", "--qgis-project"),
             ("accept", "--accepteer-waarschuwingen"),

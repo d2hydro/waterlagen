@@ -253,7 +253,9 @@ def test_punt_toont_berekende_doorvoer_in_plaats_van_de_vraag(
     assert link["q_kunstwerk_m3s"] == actual
 
 
-def test_doorlaat_vult_vast_debiet_aan_uit_extern_water(tmp_path, completed_run):
+def test_doorlaat_krijgt_geen_externe_aanvulling_bij_nabij_extern_water(
+    tmp_path, completed_run
+):
     watersysteem = completed_run / "watersysteem.gpkg"
     segments = pyogrio.read_dataframe(watersysteem, layer="hydroobject_segment")
     segments["waterbeheercode"] = "38"
@@ -291,10 +293,11 @@ def test_doorlaat_vult_vast_debiet_aan_uit_extern_water(tmp_path, completed_run)
     (link,) = analysis.managed.links
     local = analysis.result.flows[50].known
     assert 0 < local < 0.075
-    assert link["q_kunstwerk_m3s"] == pytest.approx(0.075)
-    assert link["q_aanvoer_extern_m3s"] == pytest.approx(0.075 - local)
-    assert "Extern kanaal" in link["bronaanname"]
-    assert link["q_totaal_m3s"] == pytest.approx(0.075)
+    assert link["q_kunstwerk_m3s"] == pytest.approx(local)
+    assert not link.get("q_aanvoer_extern_m3s")
+    assert not analysis.rules.external_supply
+    assert link["q_tekort_inlaat_m3s"] == pytest.approx(0.075 - local)
+    assert link["q_totaal_m3s"] == pytest.approx(local)
     assert not link["q_totaal_onzeker"]
 
 
@@ -306,7 +309,7 @@ def test_externe_aanvoer_met_onbekende_regionale_doorvoer_is_een_ondergrens():
         "q_aanvoer_extern_m3s": 0.4,
     }
     result = DischargeResult(passages={(1, 2): Flow(0.1, unknown=True)})
-    _record_point_discharge(link, result, set(), {})
+    _record_point_discharge(link, result, set())
     assert link["q_totaal_m3s"] == pytest.approx(0.5)
     assert link["q_totaal_onzeker"]
 

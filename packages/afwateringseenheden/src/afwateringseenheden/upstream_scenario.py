@@ -14,6 +14,7 @@ from waterlagen._geopandas import read_file
 
 from .classificatiebron import BASIS_BESTAND
 from .omwegen import write_omwegen
+from .scenario_routing import ScenarioRouting
 from .upstream_classes import incoming_segments, structures
 from .upstream_network import CompletedRun
 
@@ -52,6 +53,7 @@ def select_weirs(
     objects: gpd.GeoDataFrame | None = None,
     *,
     previous_goals: gpd.GeoDataFrame | None = None,
+    routing: ScenarioRouting | None = None,
 ) -> WeirSelection:
     """Kies stuwen met minstens één aanvoertak en bijdragende rastercellen."""
     if run.model is not None:
@@ -106,7 +108,11 @@ def select_weirs(
         fields = obj[list(OBJECT_FIELDS)].to_dict()
         if not segments:
             reason = "Geen gekoppelde aanvoertak"
-        elif unit_ids.isdisjoint(run.network.select(segments, blocked)):
+        elif unit_ids.isdisjoint(
+            routing.select(run.network, segments)
+            if routing is not None
+            else run.network.select(segments, blocked)
+        ):
             reason = "Geen bijdragende rastercellen"
         else:
             candidates = previous_ids.get(_structure_key(obj))

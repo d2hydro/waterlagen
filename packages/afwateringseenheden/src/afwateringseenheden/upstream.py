@@ -3,6 +3,7 @@
 import json
 import os
 from collections import deque
+from contextlib import ExitStack
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
@@ -22,6 +23,7 @@ from waterlagen._geopandas import read_file
 from waterlagen.logger import get_logger
 
 from .classificatiebron import CLASS_LAYER, MANAGEMENT_POINTS_LAYER, lees_classificaties
+from .scenario_routing import ScenarioRouting, area_scenario, write_scenario_decisions
 from .upstream_classes import (
     assess,
     basisclassificaties,
@@ -187,16 +189,23 @@ def goal_paths(
     network: DrainageNetwork,
     group: gpd.GeoDataFrame,
     blocked: set[tuple[int, int]],
+    routing: ScenarioRouting | None = None,
 ) -> tuple[dict[int, int | None], dict[int, Point]]:
     """Select the union of open routes and keep only effective target-cell limits."""
     targets = group.segment_id.tolist()
-    selected = network.select(targets, blocked)
+
+    def select(segments: list[int]) -> dict[int, int | None]:
+        if routing is not None:
+            return routing.select(network, segments)
+        return network.select(segments, blocked)
+
+    selected = select(targets)
     limits = {}
     for row in group.itertuples():
         if row.heel_segment:
             continue
         others = [target for target in targets if target != row.segment_id]
-        if others and row.segment_id in network.select(others, blocked):
+        if others and row.segment_id in select(others):
             # This segment can also drain entirely towards another target in the group.
             continue
         limits[int(row.segment_id)] = Point(row.cel_x, row.cel_y)
@@ -283,7 +292,7 @@ class _WholeAreaCache:
 
 def _result(
     run: CompletedRun,
-    grid: RunGrid,
+    grid: RunGrid | None,
     group: gpd.GeoDataFrame,
     blocked: set,
     *,
@@ -292,9 +301,10 @@ def _result(
     include_waterways: bool = True,
     include_parts: bool = True,
     include_raster_points: bool = True,
+    routing: ScenarioRouting | None = None,
 ) -> dict:
     goal = group.doel_id.iloc[0]
-    selected, limits = goal_paths(run.network, group, blocked)
+    selected, limits = goal_paths(run.network, group, blocked, routing)
     lines = run.network.lines(selected, limits)
     parts = (
         _units(run, selected)
@@ -302,6 +312,7 @@ def _result(
         else units.loc[units.segment_id.isin(selected)].copy()
     )
     for identifier, cell in limits.items():
+        assert grid is not None
         local = grid.local_area(identifier, cell)
         mask = parts.segment_id.eq(identifier)
         parts.loc[mask, "geometry"] = parts.loc[mask].geometry.intersection(local)
@@ -351,7 +362,7 @@ def _result(
         frames["waterlopen"] = lines
     if include_parts:
         frames["bijdragen"] = parts
-    if include_raster_points:
+    if include_raster_points and "cel_x" in group:
         frames["doelcellen"] = raster_goal_points(group)
     if locations:
         frames["dekkingsgrens"] = gpd.GeoDataFrame(
@@ -370,22 +381,39 @@ def analyze(
     areas_only: bool = False,
     classification_layer: str | None = None,
     classification_field: str | None = None,
+    selected: str | None = None,
+    distribution: Path | None = None,
 ) -> Path:
     """Write all selected goals and reproducible analysis inputs to a new GeoPackage."""
     started = monotonic()
-    run = CompletedRun(run_path)
+    run = CompletedRun(run_path, vector_only=selected is not None)
     output = output or goals_path.with_name(f"bovenstrooms-{uuid4().hex[:12]}.gpkg")
     if output.suffix.lower() != ".gpkg" or output.exists():
         raise ValueError(f"Kies een nieuw uitvoer-GeoPackage: {output}")
-    points, blocked = read_analysis_classifications(
+    points, blocked, routing = area_routing(
         run,
+        selected,
+        distribution,
         classifications,
         inherit=inherit_classifications,
         layer=classification_layer,
         field=classification_field,
     )
     logger.info("Bereid de doelcellen voor.")
-    goals = resolve_goals(run, read_goals(goals_path))
+    goals = read_goals(goals_path)
+    if not run.path.is_file():
+        goals = resolve_goals(run, goals)
+    elif (
+        not {"segment_id", "heel_segment"} <= set(goals)
+        or not goals.heel_segment.eq(True).all()
+    ):
+        raise ValueError(
+            "Gebruik bij een los model doelen die aan volledige segmenten gekoppeld zijn."
+        )
+    if run.path.is_file():
+        for field in GOAL_SOURCE_IDS:
+            if field not in goals:
+                goals[field] = None
     return calculate_areas(
         run,
         goals,
@@ -395,6 +423,7 @@ def analyze(
         include_waterways=not areas_only,
         include_parts=not areas_only,
         started=started,
+        routing=routing,
     )
 
 
@@ -484,6 +513,56 @@ def read_analysis_classifications(
     return points, blocked
 
 
+def area_routing(
+    run: CompletedRun,
+    selection: str | None,
+    distribution: Path | None,
+    classifications: Path | None,
+    *,
+    inherit: bool = True,
+    layer: str | None = None,
+    field: str | None = None,
+    saved_scenario_input: bool = False,
+) -> tuple[gpd.GeoDataFrame | None, set[tuple[int, int]], ScenarioRouting | None]:
+    """Kies één scenarionetwerk of lees een historische classificatieopdracht."""
+    vispassages = run.model.vispassages if run.model is not None else None
+    if selection is not None:
+        if (
+            classifications is not None
+            or not inherit
+            or layer is not None
+            or field is not None
+        ):
+            raise ValueError(
+                "Gebruik de gekozen scenarioregels zonder losse inlaatopties."
+            )
+        routing = area_scenario(
+            run.network, vispassages, selection, distribution, run.tolerance
+        )
+        return None, routing.blocked, routing
+    if distribution is not None:
+        raise ValueError("Kies een scenario bij de waterverdeling.")
+    if (
+        run.model is not None
+        and classifications is None
+        and layer is None
+        and field is None
+    ):
+        routing = area_scenario(
+            run.network, vispassages, "alles_open", None, run.tolerance
+        )
+        return None, routing.blocked, routing
+    points, blocked = read_analysis_classifications(
+        run,
+        classifications,
+        inherit=inherit,
+        layer=layer,
+        field=field,
+        saved_scenario_input=saved_scenario_input,
+    )
+    return points, blocked, None
+
+
 def calculate_areas(
     run: CompletedRun,
     goals: gpd.GeoDataFrame,
@@ -495,6 +574,7 @@ def calculate_areas(
     include_parts: bool = False,
     started: float | None = None,
     scenario_result: bool = False,
+    routing: ScenarioRouting | None = None,
 ) -> Path:
     """Bereken afvoergebieden en gebruik bij scenario-uitvoer de aparte controlekaart."""
     if output.suffix.lower() != ".gpkg" or output.exists():
@@ -511,9 +591,11 @@ def calculate_areas(
         if units.crs != run.network.crs:
             raise ValueError("Afwateringseenheden en netwerk hebben verschillende CRS.")
     output.parent.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory(dir=output.parent) as temp, RunGrid(run) as grid:
+    with TemporaryDirectory(dir=output.parent) as temp, ExitStack() as stack:
+        grid = None if goals.heel_segment.all() else stack.enter_context(RunGrid(run))
         target = Path(temp) / "analyse.gpkg"
         goals.to_file(target, layer="doelen", index=False)
+        write_scenario_decisions(target, routing)
         if points is not None and not scenario_result:
             points.to_file(target, layer=CLASS_LAYER, index=False)
         if points is not None and scenario_result and not points.empty:
@@ -552,6 +634,7 @@ def calculate_areas(
                 include_waterways=include_waterways,
                 include_parts=include_parts,
                 include_raster_points=not scenario_result,
+                routing=routing,
             )
             for name, frame in result.items():
                 pending.setdefault(name, []).append(frame)

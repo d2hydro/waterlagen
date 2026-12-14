@@ -20,6 +20,7 @@ from .lines import (
 )
 from .model import (
     CONNECTIONS_LAYER,
+    DrainageModel,
     MODEL_FILENAME,
     SEGMENTS_LAYER,
     connected_segment_groups,
@@ -118,16 +119,22 @@ class DrainageNetwork:
                         self.divide_ends.add((*xy, segment))
 
     def select(
-        self, targets: list[int], blocked: set[tuple[int, int]]
+        self,
+        targets: list[int],
+        blocked: set[tuple[int, int]],
+        *,
+        parents: dict[int, set[int]] | None = None,
     ) -> dict[int, int | None]:
         """Map every reachable segment to a next step toward a target."""
         if not targets or any(i not in self.segments.index for i in targets):
             raise ValueError("Kies een geldig doelsegment uit deze run.")
         next_step: dict[int, int | None] = dict.fromkeys(targets)
         pending = deque(targets)
+        if parents is None:
+            parents = self.parents
         while pending:
             downstream = pending.popleft()
-            for upstream in sorted(self.parents.get(downstream, ())):
+            for upstream in sorted(parents.get(downstream, ())):
                 if upstream not in next_step and (upstream, downstream) not in blocked:
                     next_step[upstream] = downstream
                     pending.append(upstream)
@@ -163,9 +170,25 @@ def network_selection(metadata: dict) -> str:
 class CompletedRun:
     """Read the vector network and raster catalogue belonging to one production."""
 
-    def __init__(self, path: Path, *, allow_running: bool = False) -> None:
+    def __init__(
+        self, path: Path, *, allow_running: bool = False, vector_only: bool = False
+    ) -> None:
         self.path = path.resolve()
+        self.model: DrainageModel | None
+        self.metadata: dict
         if path.is_file() and path.suffix.lower() == ".gpkg":
+            if vector_only:
+                self.model = read_model(self.path)
+                self.metadata = {"parameters": self.model.parameters}
+                self.identity = self.model.identity
+                self.units_path = self.model.path
+                self.network = DrainageNetwork(
+                    self.model.segments, self.model.connections
+                )
+                self.coverage = self.model.coverage
+                self.resolution = float(self.model.parameters["resolution_m"])
+                self.tolerance = math.sqrt(2) * self.resolution
+                return
             raise ValueError(
                 "Je hebt een GeoPackage gekozen. Kies hier de runmap met run.json. "
                 "Een bestand met inlaten en doorlaten open je bij ‘Inlaten en doorlaten’."

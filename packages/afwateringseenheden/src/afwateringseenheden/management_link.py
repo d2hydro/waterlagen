@@ -57,6 +57,17 @@ class _Connections:
                 self.by_waterloop[value.removeprefix("hydroobject:")].add(segment)
         self.saved: dict[str, list[tuple[Point, set[Passage]]]] = defaultdict(list)
         self.class_reviews: dict[str, list[tuple[Point, str]]] = defaultdict(list)
+        if "kunstwerk_code" in network.connections:
+            for row in network.connections.itertuples():
+                code = text(row.kunstwerk_code).casefold()
+                if code:
+                    node = row.geometry.x, row.geometry.y, row.van_segment
+                    passages = network.passages_at_end[node]
+                    edge = row.van_segment, row.naar_segment
+                    for source, target in (edge, edge[::-1]):
+                        if (source, target) in passages:
+                            feeders = {(a, b) for a, b in passages if b == target}
+                            self.saved[code].append((row.geometry, feeders))
         if {"kunstwerkcode", "koppelstatus"} <= set(classes):
             for row in classes.itertuples():
                 reason = ""
@@ -158,8 +169,11 @@ class _Connections:
             if edge[1] in self.downstream.get(edge[0], ())
         }
 
-    def passages(self, row: pd.Series, rule: PointRule) -> set[Passage]:
-        sources, targets = _selectors(rule.source), _selectors(rule.target)
+    def passages(
+        self, row: pd.Series, source_selector: str, target_selector: str
+    ) -> set[Passage]:
+        sources = _selectors(source_selector)
+        targets = _selectors(target_selector)
         if not (sources or targets):
             if saved := self._saved(row):
                 return saved
@@ -251,6 +265,34 @@ def _technical_rule(
     }
 
 
+def management_point_passages(
+    data: ManagementInput,
+    network: DrainageNetwork,
+    graph: dict[int, set[int]],
+    tolerance: float,
+    scenario: str | None,
+) -> list[tuple[str, str, set[Passage], Point]]:
+    """Koppel expliciete puntlocaties zonder seizoenswaarden aan het netwerk."""
+    lookup = _Connections(network, graph, gpd.GeoDataFrame(), tolerance)
+    rules = {rule.code: rule for rule in data.point_rules if rule.scenario == scenario}
+    result = []
+    for _, point in data.points.to_crs(network.crs).iterrows():
+        kind = text(point.classificatie).casefold()
+        if not kind and text(point.functie).casefold() in {
+            "inlaten",
+            "rijkswaterinlaat",
+        }:
+            kind = "inlaat"
+        passages = set()
+        if text(point.aansluiting).casefold() in {"", "passage", "bron"}:
+            rule = rules.get(point.code)
+            source = rule.source if rule else text(point.van_waterloop)
+            target = rule.target if rule else text(point.naar_waterloop)
+            passages = lookup.passages(point, source, target)
+        result.append((point.code, kind, passages, point.geometry))
+    return result
+
+
 def link_management(
     data: ManagementInput,
     scenario: Scenario,
@@ -258,8 +300,6 @@ def link_management(
     graph: dict[int, set[int]],
     classes: gpd.GeoDataFrame,
     tolerance: float,
-    *,
-    has_rijkswater: bool = False,
 ) -> LinkedManagement:
     """Vertaal de gekozen beheerregels naar bestaande interne rekenobjecten."""
     lookup = _Connections(network, graph, classes, tolerance)
@@ -335,14 +375,14 @@ def link_management(
                 reason += " Een nadere reden is niet vastgelegd."
             notices.append(_notice(point, f"{label} {reason}"))
             continue
-        # Een inlaat met een fysieke aanvoerarm gebruikt de bestaande inlaatverdeling.
-        external = (
-            rule.function == "externe aanvoer"
-            or rule.function == "rijkswaterinlaat"
-            and not has_rijkswater
+        external = rule.function == "externe aanvoer"
+        is_intake = rule.function in {"inlaten", "rijkswaterinlaat"}
+        connected = (
+            set()
+            if state == "begin"
+            else lookup.passages(point, rule.source, rule.target)
         )
-        connected = set() if state == "begin" else lookup.passages(point, rule)
-        if rule.function == "inlaten" and not connected and state in {"", "begin"}:
+        if (is_intake or external) and not connected and state in {"", "begin"}:
             begin_point = point.copy()
             begin_point["van_waterloop"] = rule.source
             begin_point["naar_waterloop"] = rule.target
@@ -354,6 +394,15 @@ def link_management(
                         _notice(
                             point,
                             f"{label} Het gekozen beginsegment {segment} ontvangt al water van een bovenstroomse tak. De inlaat kan hier niet als afzonderlijk begin worden toegepast.",
+                        )
+                    )
+                    continue
+                if not external:
+                    notices.append(
+                        _notice(
+                            point,
+                            f"{label} Dit beginsegment heeft geen voedende tak. Gebruik m³/s extern voor aanvoer van buiten het netwerk.",
+                            segment,
                         )
                     )
                     continue
@@ -559,7 +608,7 @@ def _point(
         else None,
         "bronrol": ROLES.get(function, ""),
         "soortverdeelpunt": text(point.classificatie)
-        or ("inlaat" if function == "inlaten" else ""),
+        or ("inlaat" if function in {"inlaten", "rijkswaterinlaat"} else ""),
         "grensbestemming": boundary,
         "geometry": point.geometry,
     }

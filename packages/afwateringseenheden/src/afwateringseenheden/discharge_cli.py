@@ -26,7 +26,6 @@ from waterlagen_run_script import build_batch_script, format_command
 from afwateringseenheden.classificatiebron import (
     BASIS_BESTAND,
     CLASS_LAYER,
-    MANAGEMENT_POINTS_LAYER,
 )
 from afwateringseenheden.discharge_rules import (
     POINTS_LAYER,
@@ -36,7 +35,6 @@ from afwateringseenheden.discharge_rules import (
     SourceRules,
     prepare_rules,
     read_rule_source,
-    rijkswateren_buiten_netwerk,
 )
 from afwateringseenheden.discharge_supply import (
     LocalSupply,
@@ -54,7 +52,6 @@ from afwateringseenheden.distribution_archive import (
 from afwateringseenheden.distribution_archive import (
     checksum as _checksum,
 )
-from afwateringseenheden.external_intakes import external_intake_targets
 from afwateringseenheden.loop_routing import (
     CONTROL_LAYER as LOOP_CONTROL_LAYER,
 )
@@ -64,10 +61,17 @@ from afwateringseenheden.loop_routing import (
 )
 from afwateringseenheden.management_input import (
     ManagementInput,
+    default_scenario_load,
     managed_input,
 )
-from afwateringseenheden.management_link import link_management
 from afwateringseenheden.omwegen import assess_omwegen, read_omwegen
+from afwateringseenheden.scenario_routing import (
+    DEFAULT_SCENARIOS,
+    ScenarioRouting,
+    model_vispassages,
+    prepare_scenario,
+    write_scenario_decisions,
+)
 from afwateringseenheden.source_version import (
     SourceVersion,
     capture_source_version,
@@ -95,7 +99,6 @@ from afwateringseenheden.water_distribution import (
     ManagedRouting,
     Scenario,
     WaterDistribution,
-    apply_water_distribution,
 )
 
 from .qgis_project import create_discharge_project
@@ -165,6 +168,7 @@ class DischargeAnalysis:
     graph: dict[int, set[int]]
     loop_route_checks: list[dict]
     loop_culvert_codes: dict[str, str]
+    scenario_routing: ScenarioRouting | None
 
 
 def _verify_manifest(
@@ -189,7 +193,7 @@ def _capture_distribution(
         raise ValueError(
             "Gebruik het beheerscenario voor de regels. Laat losse regelopties weg."
         )
-    manifest = basis_manifest(options.basisrun)
+    manifest = basis_manifest(options.basisrun, include_classifications=False)
     if options.expected_manifest is not None:
         _verify_manifest(
             options.expected_manifest, manifest, "basisbestand van de bewaarde basisrun"
@@ -206,9 +210,11 @@ def _capture_distribution(
         folder = Path(temporary.name)
         package = folder / DISTRIBUTION_FILE
         snapshot_package(options.distribution, package)
-        data = managed_input(package)
+        data = managed_input(package, selection=options.selected)
         origin = options.distribution_origin or options.distribution
-        if isinstance(data, ManagementInput):
+        if options.selected in DEFAULT_SCENARIOS:
+            scenario = _unmanaged_scenario(options)
+        elif isinstance(data, ManagementInput):
             if not replay and options.raster_percentage != 100:
                 raise ValueError(
                     "Gebruik afvoerfactor_pct in scenario om de belasting te schalen."
@@ -262,13 +268,32 @@ def _capture_distribution(
         raise
 
 
+def _unmanaged_scenario(options: DischargeOptions) -> Scenario:
+    code = options.selected or "alles_open"
+    constant, factor = default_scenario_load(code)
+    if options.raster is None:
+        return Scenario(
+            code,
+            code,
+            code,
+            options.constant if options.constant is not None else constant,
+            None,
+            100.0,
+        )
+    if options.managed_raster_percentage is not None:
+        factor = options.managed_raster_percentage
+    elif options.raster_percentage != 100:
+        factor = options.raster_percentage
+    return Scenario(code, code, code, None, options.raster, factor)
+
+
 def analyse_discharge(options: DischargeOptions) -> DischargeAnalysis:
     """Bereken de kaart en breng de te beoordelen meldingen bijeen."""
     started = monotonic()
     capture = None
-    if options.distribution is not None or options.selected is not None:
+    if options.distribution is not None:
         capture, options = _capture_distribution(options)
-    run = CompletedRun(options.basisrun)
+    run = CompletedRun(options.basisrun, vector_only=True)
     if options.expected_run is not None and run.identity != options.expected_run:
         raise ValueError(
             "De gekozen basisrun komt niet overeen met het bewaarde scenario."
@@ -276,45 +301,27 @@ def analyse_discharge(options: DischargeOptions) -> DischargeAnalysis:
     if options.season is not None and options.season not in SEASONS:
         raise ValueError("Ongeldig seizoen. Kies zomer, droge-zomer of winter.")
     source_path = options.classifications
-    bypass_source: Path | None
-    if source_path is not None:
-        classes, original_blocked = read_analysis_classifications(
-            run, source_path, saved_scenario_input=True
-        )
-        bypass_source = source_path
-    elif capture is not None and isinstance(capture.input, ManagementInput):
-        classes, original_blocked = read_analysis_classifications(
-            run, capture.package, layer=MANAGEMENT_POINTS_LAYER
-        )
-        # Een bestand met alleen classificaties volgt de historische basisrun.
-        # Zodra er scenarioregels zijn, bepaalt het gekozen scenario de sluitingen.
-        management = capture.input
-        if (management.point_rules or management.group_rules) and not any(
-            rule.scenario == capture.scenario.code for rule in management.point_rules
-        ):
-            original_blocked = set()
-        # Het beheerbestand wordt al als aparte scenario-invoer bewaard.
-        bypass_source = capture.package
-    else:
-        classes, original_blocked = basisclassificaties(run)
-        source_path = run.path / BASIS_BESTAND if classes is not None else None
-        bypass_source = source_path
-    if classes is None:
-        classes = gpd.GeoDataFrame({"punt_id": []}, geometry=[], crs=run.network.crs)
-    blocked = original_blocked
-    bypasses = gpd.GeoDataFrame(geometry=[], crs=run.network.crs)
-    effective_classes = classes
-    if options.apply_bypasses and bypass_source is not None:
-        saved = read_omwegen(bypass_source)
-        effective_classes, blocked, bypasses = assess_omwegen(
-            run, classes, blocked, saved
-        )
-    graph = downstream(run.network)
-    rule_source = (
-        read_rule_source(options.rule_source)
-        if options.rule_source is not None
-        else None
+    explicit_scenario = capture is not None or options.selected is not None
+    legacy_input = (
+        source_path is not None
+        or options.season is not None
+        or options.rule_source is not None
     )
+    if explicit_scenario and legacy_input:
+        raise ValueError(
+            "Gebruik de gekozen scenarioregels zonder losse seizoens- of inlaatopties."
+        )
+    vispassages = run.model.vispassages if run.model is not None else None
+    scenario = None
+    if capture is not None:
+        scenario = capture.scenario
+    elif explicit_scenario or run.model is not None and not legacy_input:
+        scenario = _unmanaged_scenario(options)
+        options = replace(
+            options,
+            constant=scenario.constant,
+            raster_percentage=scenario.raster_percentage,
+        )
 
     # Gebruik de echte kunstwerkkoppeling voor seizoensregels. De volledige
     # effectieve set bepaalt waar water door het netwerk kan blijven stromen.
@@ -324,15 +331,54 @@ def analyse_discharge(options: DischargeOptions) -> DischargeAnalysis:
         options.raster,
         raster_percentage=options.raster_percentage,
     )
-    closed_bypasses = {
-        tuple(edge)
-        for row in bypasses.itertuples()
-        if row.status == "dicht"
-        for edge in json.loads(row.ingangen)
-    }
+    original_blocked: set[Passage] = set()
+    bypasses = gpd.GeoDataFrame(geometry=[], crs=run.network.crs)
+    classes = gpd.GeoDataFrame({"punt_id": []}, geometry=[], crs=run.network.crs)
+    rule_source = None
     managed = None
+    scenario_routing = None
     water_from_unknown_sources: set[int] = set()
-    if capture is None:
+    if scenario is None:
+        if source_path is not None:
+            legacy_classes, original_blocked = read_analysis_classifications(
+                run, source_path, saved_scenario_input=True
+            )
+        else:
+            legacy_classes, original_blocked = basisclassificaties(run)
+            source_path = (
+                run.path / BASIS_BESTAND if legacy_classes is not None else None
+            )
+        if legacy_classes is not None:
+            classes = legacy_classes
+        effective_classes = classes
+        blocked = set(original_blocked)
+        graph = downstream(run.network)
+        if run.model is None and options.apply_bypasses and source_path is not None:
+            saved = read_omwegen(source_path)
+            effective_classes, blocked, bypasses = assess_omwegen(
+                run, classes, blocked, saved
+            )
+        elif vispassages is not None:
+            explicit = {
+                tuple(edge)
+                for raw in classes.get("passages", ())
+                for edge in json.loads(raw)
+            }
+            fish_blocked, fish = model_vispassages(
+                vispassages, explicit, run.network.crs
+            )
+            blocked.update(fish_blocked)
+            scenario_routing = ScenarioRouting(
+                graph, blocked, {}, None, set(), set(), [], fish
+            )
+        closed_bypasses = {
+            tuple(edge)
+            for row in bypasses.itertuples()
+            if row.status == "dicht"
+            for edge in json.loads(row.ingangen)
+        }
+        if options.rule_source is not None:
+            rule_source = read_rule_source(options.rule_source)
         rules = prepare_rules(
             run,
             classes,
@@ -342,44 +388,29 @@ def analyse_discharge(options: DischargeOptions) -> DischargeAnalysis:
             blocked,
             local_flows=local.flows,
             closed_bypasses=closed_bypasses,
-            rijkswateren=rijkswateren_buiten_netwerk(run),
         )
         blocked = (blocked - rules.open_intakes) | rules.closed_distributors
     else:
-        rules = PreparedRules()
-        blocked = set(blocked)
-        distribution = capture.input
-        linked = None
-        rijkswater = bool(run.metadata.get("parameters", {}).get("met_rijkswateren"))
-        if isinstance(distribution, ManagementInput):
-            linked = link_management(
-                distribution,
-                capture.scenario,
-                run.network,
-                graph,
-                classes,
-                run.tolerance,
-                has_rijkswater=rijkswater,
-            )
-            distribution = linked.distribution
-            rules.uncertain.update(linked.uncertain)
-            water_from_unknown_sources = linked.uncertain_supply
-        managed = apply_water_distribution(
-            distribution,
-            capture.scenario,
+        effective_classes = classes
+        scenario_routing = prepare_scenario(
             run.network,
-            graph,
-            blocked,
-            rules.rules,
+            vispassages,
+            scenario,
+            capture.input if capture is not None else None,
+            run.tolerance,
             local_flows=local.flows,
-            has_rijkswater=rijkswater,
-            tolerance=run.tolerance,
         )
-        if linked is not None:
-            managed.links.extend(linked.notices)
-        rules.intake_remainders.update(managed.intake_remainders)
-        rules.intake_without_split.update(managed.intake_without_split)
-        rules.external_supply.update(managed.external_supply)
+        graph = scenario_routing.graph
+        blocked = scenario_routing.blocked
+        rules = PreparedRules(
+            rules=scenario_routing.rules, uncertain=scenario_routing.uncertain
+        )
+        managed = scenario_routing.managed
+        water_from_unknown_sources = scenario_routing.uncertain_supply
+        if managed is not None:
+            rules.intake_remainders.update(managed.intake_remainders)
+            rules.intake_without_split.update(managed.intake_without_split)
+            rules.external_supply.update(managed.external_supply)
     loop_route_checks: list[dict] = []
     if options.prefer_loop_main_route:
         loop_closures, loop_route_checks = prefer_main_routes(
@@ -418,15 +449,6 @@ def analyse_discharge(options: DischargeOptions) -> DischargeAnalysis:
             segment: supply.get(segment, Flow()) + Flow(unknown=True)
             for segment in water_from_unknown_sources
         }
-    external_targets = {}
-    if (
-        capture is not None
-        and isinstance(capture.input, ManagementInput)
-        and managed is not None
-    ):
-        external_targets = external_intake_targets(
-            run, managed.links, graph, blocked, rules.rules
-        )
     result = route_discharge(
         graph,
         supply,
@@ -441,7 +463,6 @@ def analyse_discharge(options: DischargeOptions) -> DischargeAnalysis:
         boundaries=managed.boundaries if managed is not None else None,
         virtual_passages=managed.virtual_passages if managed is not None else None,
         group_intakes=managed.group_intakes if managed is not None else None,
-        external_targets=external_targets,
         loop_lengths=run.network.segments.geometry.length.to_dict()
         if options.prefer_loop_main_route and options.prefer_shortest_loop_route
         else None,
@@ -456,8 +477,13 @@ def analyse_discharge(options: DischargeOptions) -> DischargeAnalysis:
                 koppelstatus="aangenomen",
                 reden="De lusbijdrage volgt de kortste routes naar de afzonderlijke doorgaande takken of uitlaten.",
             )
-    rules.external_supply.update(result.external_topups)
     warnings = list(rules.warnings)
+    if scenario_routing is not None and managed is None:
+        warnings.extend(
+            f"{row['code']}: {row['reden']}"
+            for row in scenario_routing.decisions
+            if row["koppelstatus"] == "te beoordelen"
+        )
     if managed is not None:
         assert capture is not None
         groups_by_segment = {}
@@ -472,7 +498,7 @@ def analyse_discharge(options: DischargeOptions) -> DischargeAnalysis:
                 group,
             )
         for link in managed.links:
-            _record_point_discharge(link, result, blocked, external_targets)
+            _record_point_discharge(link, result, blocked)
             if "reden" in link:
                 warnings.append(
                     f"Verdeelpunt {link.get('code') or link['verdeelpuntid']}: {link['reden']}"
@@ -521,9 +547,10 @@ def analyse_discharge(options: DischargeOptions) -> DischargeAnalysis:
                 warnings.append(
                     f"segment {segment}: afvoer blijft onverdeeld na toepassing van de scenarioafspraken."
                 )
+    if capture is not None:
         _verify_manifest(
             capture.manifest,
-            basis_manifest(run.path),
+            basis_manifest(run.path, include_classifications=False),
             "basisbestand tijdens de berekening",
         )
 
@@ -558,6 +585,7 @@ def analyse_discharge(options: DischargeOptions) -> DischargeAnalysis:
         graph,
         loop_route_checks,
         loop_codes,
+        scenario_routing,
     )
 
 
@@ -565,7 +593,6 @@ def _record_point_discharge(
     link: dict,
     result: DischargeResult,
     blocked: set[Passage],
-    external_targets: dict[Passage, float],
 ) -> None:
     """Leg het totaal en de externe bijdrage per kunstwerk vast."""
     connection = link.get("aansluiting")
@@ -583,13 +610,6 @@ def _record_point_discharge(
             total = passage + Flow(external)
         else:
             total = passage
-            if edge in result.external_topups:
-                link["q_aanvoer_extern_m3s"] = result.external_topups[edge]
-            elif edge in external_targets:
-                link.update(
-                    koppelstatus="te beoordelen",
-                    reden="De regionale bijdrage is onbekend; externe aanvulling kon niet worden bepaald.",
-                )
             link["q_kunstwerk_m3s"] = passage.value
             if passage.value is not None and link.get("vraag_m3s") is not None:
                 link["q_tekort_inlaat_m3s"] = max(
@@ -708,6 +728,7 @@ def _write_layers(target: Path, analysis: DischargeAnalysis, metadata: dict) -> 
     pyogrio.write_dataframe(lines, target / AREA_FILE, layer="debieten", driver="GPKG")
     control = target / CONTROL_FILE
     write_control(control, metadata, omwegen=analysis.bypasses)
+    write_scenario_decisions(control, analysis.scenario_routing)
 
     loops = [
         {
@@ -1465,10 +1486,13 @@ def read_discharge_scenario(directory: Path) -> DischargeOptions:
         expected_run=settings["bronrun"],
         raster_percentage=settings.get("rasterpercentage", 100.0),
         managed_raster_percentage=settings.get("rasterpercentage")
-        if management is not None and "raster" in inputs
+        if (management is not None or settings.get("gekozen_scenario"))
+        and "raster" in inputs
         else None,
         distribution=inputs.get("waterverdeling"),
-        selected=management["scenarioid"] if management is not None else None,
+        selected=management["scenarioid"]
+        if management is not None
+        else settings.get("gekozen_scenario"),
         expected_manifest=manifest if management is not None else None,
         expected_software=software_manifest,
         distribution_origin=Path(settings["waterverdeling_bron"])
@@ -1486,7 +1510,10 @@ def write_discharge_scenario(
             "Bevestig de meldingen en aannames voordat de afvoerkaart wordt opgeslagen."
         )
     options = analysis.options
-    root = options.root or analysis.run.path / "afvoerkaart"
+    basis_directory = (
+        analysis.run.path.parent if analysis.run.path.is_file() else analysis.run.path
+    )
+    root = options.root or basis_directory / "afvoerkaart"
     preview = reserve_scenario(root.resolve(), options.name)
     directory = Path(preview["path"])
     try:
@@ -1615,7 +1642,9 @@ def write_discharge_scenario(
                 if analysis.capture is not None:
                     _verify_manifest(
                         analysis.capture.manifest,
-                        basis_manifest(analysis.run.path),
+                        basis_manifest(
+                            analysis.run.path, include_classifications=False
+                        ),
                         "basisbestand tijdens het schrijven van de kaart",
                     )
                     _verify_manifest(
@@ -1642,6 +1671,7 @@ def write_discharge_scenario(
                 "mm_per_dag": options.constant,
                 "rasterpercentage": options.raster_percentage,
                 "seizoen": options.season,
+                "gekozen_scenario": options.selected,
                 "qgis_project": options.qgis_project,
                 "omwegen": options.apply_bypasses,
                 "doorgaande_lusroute": options.prefer_loop_main_route,
@@ -1769,7 +1799,7 @@ def main() -> None:
             if args.rasterpercentage is not None and args.afvoerraster is None:
                 parser.error("gebruik --rasterpercentage met --afvoerraster")
             if args.waterverdeling is not None or args.kies_scenario is not None:
-                if args.waterverdeling is None or args.kies_scenario is None:
+                if args.kies_scenario is None:
                     parser.error(
                         "gebruik --waterverdeling met --scenario of --kies-scenario"
                     )
@@ -1797,10 +1827,10 @@ def main() -> None:
                 args.scenario,
                 args.qgis_project,
                 raster_percentage=100.0
-                if args.rasterpercentage is None or args.waterverdeling is not None
+                if args.rasterpercentage is None or args.kies_scenario is not None
                 else args.rasterpercentage,
                 managed_raster_percentage=args.rasterpercentage
-                if args.waterverdeling is not None
+                if args.kies_scenario is not None
                 else None,
                 prefer_shortest_loop_route=not args.zonder_kortste_lusroute,
                 distribution=args.waterverdeling,

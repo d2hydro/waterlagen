@@ -126,9 +126,15 @@ def test_scenario_selectie_blijft_bewaard_en_alleen_uitvoerbare_belastingen_draa
     winter = form["run"]["scenarios"][1]
     winter["available"] = True
     winter["load"]["mmd"] = 2.5
+    form["run"]["analyses"]["inlets"] = "allebei"
     resumed = drainage_design._commands(app_stub, form)
-    assert any("bovenstrooms" in command for command in resumed)
-    assert any("--scenario winter --waterverdeling" in command for command in resumed)
+    (area,) = (command for command in resumed if "bovenstrooms" in command)
+    assert "--kies-scenario winter --waterverdeling" in area
+    assert "--zonder-inlaten" not in area
+    assert any(
+        "--scenario winter --kies-scenario winter --waterverdeling" in command
+        for command in resumed
+    )
     assert any("--mm-per-dag 2.5" in command for command in resumed)
 
 
@@ -1497,7 +1503,7 @@ def test_basisrun_menu_en_bestandskeuze(tmp_path, monkeypatch):
     assert reopened.dispatch("drainage-design-listed-bases", {}) == {"runs": []}
 
 
-def test_automatische_inlaat_gebruikt_begin_van_de_waterloop(tmp_path):
+def test_gewoon_begin_vraagt_expliciete_externe_aanvoer(tmp_path):
     import geopandas as gpd
     from afwateringseenheden.management_input import managed_input
     from afwateringseenheden.management_link import link_management
@@ -1546,8 +1552,9 @@ def test_automatische_inlaat_gebruikt_begin_van_de_waterloop(tmp_path):
         gpd.GeoDataFrame(geometry=[], crs=28992),
         2.83,
     )
-    assert result.distribution.points.iloc[0].aansluiting == "begin"
-    assert result.distribution.points.iloc[0].segment_id == 10
+    assert result.distribution.points.empty
+    assert result.notices[0]["segment_id"] == 10
+    assert "m³/s extern" in result.notices[0]["reden"]
 
 
 @pytest.mark.parametrize(
@@ -1642,8 +1649,11 @@ def test_runmaker_gebruikt_geplande_scenarios_en_referenties(
     cards = [row for row in rows if "afvoerkaart" in row]
     names = [value(row, "--scenario") for row in cards]
     assert names == ["winter-2", "zomer", "zomer_droog"]
-    assert value(cards[0], "--kies-scenario") == "winter"
-    assert all("--kies-scenario" not in row for row in cards[1:])
+    assert [value(card, "--kies-scenario") for card in cards] == [
+        "winter",
+        "zomer",
+        "zomer_droog",
+    ]
     assert all("--qgis-project" not in row for row in cards)
     delivery = rows[-1]
     command_index = delivery.index("afvoerkaart-leveren") + 1

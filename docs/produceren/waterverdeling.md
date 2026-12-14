@@ -10,6 +10,16 @@ editorial_status: ai
 
 Een lege cel krijgt geen regel. Een expliciete nul sluit de passage. Met **Te beoordelen** toon je punten die aandacht vragen.
 
+## Scenarioregels voor beide analyses
+
+- **Alles open** laat gewone routes open. Stationaire afvoer wordt bij een ongeregelde splitsing gelijk over de open takken verdeeld.
+- **Inlaten dicht** vereist minstens één inlaat. Alleen gekoppelde inlaten sluiten. Doorlaten en uitlaten blijven open. Beide vaste scenario’s gebruiken alleen puntlocaties en classificaties.
+- **Winter**, **Zomer**, **Zomer droog** en eigen scenario’s gebruiken de punt- en groepsregels van het gekozen scenario. Een lege cel zonder status geeft geen regel. Een positieve regel laat een route bijdragen aan een afwateringsgebied. Een expliciete nul of status **Dicht** sluit die route.
+
+Een eenduidig herkende vispassage is standaard dicht, ook bij **Alles open** en zonder waterverdeling. Voeg de vispassage als punt toe aan Waterverdeling om de gewone scenarioregels toe te passen. De laag `vispassages` bij het resultaat geeft de keuze en de reden.
+
+Kies **m³/s extern** om per scenario water van buiten het model toe te voegen. Het opgegeven debiet telt eenmaal mee in de stationaire afvoer. Een vaste vraag bij een gewone passage krijgt hoogstens het beschikbare water.
+
 ## Water over meerdere bestemmingen verdelen
 
 1. Kies **＋ Verdeelpunt** en klik op de kaart. Open een bestaand verdeelpunt door op de naam te klikken.

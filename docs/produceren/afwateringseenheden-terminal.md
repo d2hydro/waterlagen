@@ -62,6 +62,13 @@ Kies met `--waterdoelen alle-stuwen` de beschikbare stuwen uit de basisrun. Geef
 
 Voer één beheerscenario uit voor een afgeronde basisrun.
 
+Gebruik `--kies-scenario` bij beide analyses om dezelfde [scenarioregels](waterverdeling.md#scenarioregels-voor-beide-analyses) toe te passen. Met een los `afwateringseenheden.gpkg` kun je direct met alle gekoppelde stuwen of met een vaste afvoerbelasting rekenen.
+
+```powershell
+pixi run --locked --environment afwateringseenheden bovenstrooms --bestaande-run afwateringseenheden.gpkg --waterdoelen alle-stuwen --kies-scenario alles_open
+pixi run --locked --environment afwateringseenheden afvoerkaart --bestaande-run afwateringseenheden.gpkg --kies-scenario alles_open --mm-per-dag 6
+```
+
 Meldt een oud analysescript dat de resultatenmap bezet is? Controleer of de berekening is gestopt. Verwijder dan de lege map `.runmaker-afvoerkaart.lock` en start opnieuw. Nieuwe scripts geven het slot na een onderbreking automatisch vrij.
 
 ```powershell

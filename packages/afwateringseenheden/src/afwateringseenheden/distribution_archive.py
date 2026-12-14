@@ -89,8 +89,12 @@ def snapshot_raster(source: Path, target: Path) -> Path:
     return target
 
 
-def basis_manifest(path: Path) -> dict[str, str]:
+def basis_manifest(
+    path: Path, *, include_classifications: bool = True
+) -> dict[str, str]:
     """Leg de inhoud vast van de basisbestanden die de berekening lezen."""
+    if path.is_file():
+        return {path.name: checksum(path)}
     names = [
         "run.json",
         "watersysteem.gpkg",
@@ -98,7 +102,7 @@ def basis_manifest(path: Path) -> dict[str, str]:
         "berekening/tegels/tiles.gpkg",
     ]
     metadata = json.loads((path / "run.json").read_text(encoding="utf-8-sig"))
-    if (
+    if include_classifications and (
         metadata.get("kunstwerkclassificaties") is not None
         or (path / BASIS_BESTAND).is_file()
     ):

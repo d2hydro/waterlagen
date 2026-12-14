@@ -5,15 +5,16 @@ import os
 import sys
 from contextlib import ExitStack
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from time import monotonic
 
 from waterlagen_run_script import format_command
 
 from afwateringseenheden.classificatiebron import BASIS_BESTAND
 from afwateringseenheden.upstream import (
+    area_routing,
     calculate_areas,
     logger,
-    read_analysis_classifications,
     read_goals,
     resolve_goals,
 )
@@ -38,9 +39,21 @@ from waterlagen._run_lock import production_lock
 from waterlagen._run_logging import log_context, production_logging, run_log
 
 from .qgis_project import create_qgis_project
-from .upstream_files import analysis_arguments, save_scenario_files, scenario_script
+from .distribution_archive import snapshot_package
+from .upstream_files import (
+    WATER_DISTRIBUTION_FILE,
+    analysis_arguments,
+    save_scenario_files,
+    scenario_script,
+)
 
-_RESERVED_FILES = (CONTROL_FILE, GOALS_FILE, BASIS_BESTAND, SCRIPT_FILE)
+_RESERVED_FILES = (
+    CONTROL_FILE,
+    GOALS_FILE,
+    BASIS_BESTAND,
+    SCRIPT_FILE,
+    WATER_DISTRIBUTION_FILE,
+)
 _REQUIRED_SUFFIX = ".gpkg"
 
 
@@ -59,6 +72,10 @@ def _parser() -> argparse.ArgumentParser:
         help="GeoPackage met punten, of alle beschikbare HyDAMO-stuwen",
     )
     parser.add_argument("--puntenlaag", help="Naam van de puntenlaag in het GeoPackage")
+    parser.add_argument("--kies-scenario", help="Code of ID van het gekozen scenario")
+    parser.add_argument(
+        "--waterverdeling", type=Path, help="GeoPackage met de gekozen regels"
+    )
     inlets = parser.add_mutually_exclusive_group()
     inlets.add_argument(
         "--inlaten",
@@ -152,7 +169,9 @@ def _run(
     command: tuple[str, ...] = ("bovenstrooms",),
 ) -> Path:
     started = monotonic()
-    run = CompletedRun(args.bestaande_run)
+    selection_code = getattr(args, "kies_scenario", None)
+    distribution = getattr(args, "waterverdeling", None)
+    run = CompletedRun(args.bestaande_run, vector_only=selection_code is not None)
     output = args.uitvoer.resolve() if args.uitvoer is not None else None
     with ExitStack() as contexts:
         info = _check_destination(output, run) if output is not None else None
@@ -169,8 +188,15 @@ def _run(
             == output.with_name(BASIS_BESTAND)
             and scenario_classifications(output.parent, info) is not None
         )
-        points, blocked = read_analysis_classifications(
+        if distribution is not None:
+            folder = Path(contexts.enter_context(TemporaryDirectory()))
+            snapshot = folder / WATER_DISTRIBUTION_FILE
+            snapshot_package(distribution, snapshot)
+            distribution = snapshot
+        points, blocked, routing = area_routing(
             run,
+            selection_code,
+            distribution,
             args.inlaten,
             inherit=not args.zonder_inlaten,
             layer=args.classificatielaag,
@@ -185,7 +211,9 @@ def _run(
                 saved_goals = output.with_name(GOALS_FILE)
                 if saved_goals.is_file():
                     previous = read_file(saved_goals, layer="doelen")
-            selection = select_weirs(run, blocked, previous_goals=previous)
+            selection = select_weirs(
+                run, blocked, previous_goals=previous, routing=routing
+            )
             goals, excluded = selection.goals, selection.excluded
             logger.info(
                 "%d HyDAMO-stuwen als waterdoel. %d overgeslagen.",
@@ -199,12 +227,21 @@ def _run(
             goals = read_goals(goal_file, args.puntenlaag)
             if goals.empty:
                 raise ValueError("Geen bruikbare waterdoelen voor deze analyse.")
-        if not goals.empty:
+        if run.path.is_file() and not all_weirs:
+            if (
+                not {"segment_id", "heel_segment"} <= set(goals)
+                or not goals.heel_segment.eq(True).all()
+            ):
+                raise ValueError(
+                    "Gebruik bij een los model doelen die aan volledige segmenten gekoppeld zijn."
+                )
+        if not goals.empty and not run.path.is_file():
             logger.info("Bereid de doelcellen voor.")
             goals = resolve_goals(run, goals)
 
         if output is None:
-            preview = reserve_scenario(run.path / "bovenstrooms")
+            directory = run.path.parent if run.path.is_file() else run.path
+            preview = reserve_scenario(directory / "bovenstrooms")
             output = Path(preview["path"]) / AREA_FILE
             name = preview["name"]
         else:
@@ -223,6 +260,8 @@ def _run(
             met_deelvlakken=args.met_deelvlakken,
             qgis_project=args.qgis_project,
         )
+        if selection_code is not None:
+            metadata["gekozen_scenario"] = selection_code
         if goals.empty:
             if info is None:
                 write_control(output.with_name(CONTROL_FILE), metadata, excluded)
@@ -241,6 +280,10 @@ def _run(
             include_parts=args.met_deelvlakken,
             qgis_project=args.qgis_project,
             command=command,
+            selection=selection_code,
+            distribution=output.with_name(WATER_DISTRIBUTION_FILE)
+            if distribution is not None
+            else None,
         )
         script_directory = project or Path.cwd()
         script = scenario_script(
@@ -249,7 +292,15 @@ def _run(
             goals,
             excluded,
         )
-        save_scenario_files(output.parent, script, goals, points, metadata, excluded)
+        save_scenario_files(
+            output.parent,
+            script,
+            goals,
+            points,
+            metadata,
+            excluded,
+            distribution=distribution,
+        )
         result = calculate_areas(
             run,
             goals,
@@ -260,6 +311,7 @@ def _run(
             include_parts=args.met_deelvlakken,
             started=started,
             scenario_result=True,
+            routing=routing,
         )
         if args.qgis_project:
             logger.info("Maak QGIS-project.")

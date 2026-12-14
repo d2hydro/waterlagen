@@ -9,7 +9,7 @@ function pointRule(p,scenario){
   const cell=p.vals[scenario];
   if(!cell||(!cell.editing&&cell.v==null&&!cell.status))return "";
   const fn=cell.functie||p.functie;
-  if(fn==="externe aanvoer"||fn==="rijkswaterinlaat")return "extern";
+  if(fn==="externe aanvoer")return "extern";
   if(fn==="begrenzen")return "max";
   return (cell.eenheid||p.eenheid)==="%"?"pct":"debiet";
 }

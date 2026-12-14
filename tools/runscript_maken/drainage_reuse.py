@@ -4,7 +4,6 @@ import json
 from functools import cached_property
 from pathlib import Path
 
-from afwateringseenheden.classificatiebron import BASIS_BESTAND
 from afwateringseenheden.discharge_cli import (
     AREA_FILE,
     SCENARIO_FILE,
@@ -86,10 +85,7 @@ def _scenario_rules(data: ManagementInput, code: str) -> tuple:
     groups = tuple(rule for rule in data.group_rules if rule.scenario == code)
     points = tuple(rule for rule in data.point_rules if rule.scenario == code)
     anchors = {rule.group: data.group_anchors.get(rule.group) for rule in groups}
-    # Het rekenpad gebruikt een andere standaard voor gesloten passages als
-    # andere scenario's regels hebben, terwijl dit scenario geen puntregels heeft.
-    has_other_rules = not points and bool(data.point_rules or data.group_rules)
-    return points, groups, anchors, has_other_rules
+    return points, groups, anchors
 
 
 def _common_points(data: ManagementInput) -> GeoDataFrame:
@@ -116,7 +112,7 @@ class ScenarioReuse:
 
     @cached_property
     def _manifest(self) -> dict[str, str]:
-        return basis_manifest(self.basis)
+        return basis_manifest(self.basis, include_classifications=False)
 
     @cached_property
     def _management(self) -> ManagementInput | None:
@@ -156,9 +152,11 @@ class ScenarioReuse:
         self, directory: Path, metadata: dict, scenario: dict, discharge: dict
     ) -> bool:
         code = scenario["code"]
+        if metadata.get("gekozen_scenario") != code:
+            return False
         managed = metadata.get("beheerscenario")
         if self.source is None:
-            if managed is not None or metadata.get("scenario") != code:
+            if managed is not None:
                 return False
         elif not isinstance(managed, dict) or managed.get("code") != code:
             return False
@@ -177,13 +175,7 @@ class ScenarioReuse:
         raster = None if constant is not None else Path(load["file"]).resolve()
         percentage = float(scenario["factor"]) if raster is not None else 100.0
         saved_percentage = saved.raster_percentage
-        season = None
         if self.source is None:
-            season = {
-                "winter": "winter",
-                "zomer": "zomer",
-                "zomer_droog": "droge-zomer",
-            }.get(code)
             if not self._matches_basis_only(directory, saved):
                 return False
         else:
@@ -195,9 +187,6 @@ class ScenarioReuse:
                 or saved.expected_manifest != self._manifest
             ):
                 return False
-            current = data.select(code, self.source, constant=constant, raster=raster)
-            if current.identifier != saved.selected:
-                return False
             archived = _read_management(saved.distribution)
             if (
                 archived is None
@@ -206,13 +195,22 @@ class ScenarioReuse:
                 or _scenario_rules(data, code) != _scenario_rules(archived, code)
             ):
                 return False
+            if code in {"alles_open", "inlaten_dicht"}:
+                return (
+                    saved.constant == constant
+                    and saved_percentage == percentage
+                    and _same_raster(raster, saved.raster)
+                )
+            current = data.select(code, self.source, constant=constant, raster=raster)
+            if current.identifier != saved.selected:
+                return False
             if saved.raster is not None and saved.managed_raster_percentage is None:
                 saved_percentage = archived.select(
                     current.identifier, saved.distribution, raster=saved.raster
                 ).raster_percentage
         return (
             saved.constant == constant
-            and saved.season == season
+            and saved.season is None
             and saved_percentage == percentage
             and _same_raster(raster, saved.raster)
         )
@@ -221,18 +219,12 @@ class ScenarioReuse:
         # Scenario's zonder beheerbestand bevatten geen basismanifest. De
         # runidentiteit en de volgorde op schijf herkennen een herbouwde basis.
         if (
-            not saved.apply_bypasses
-            or saved.rule_source is not None
+            saved.rule_source is not None
             or (self.basis / "run.json").stat().st_mtime_ns
             > (directory / SCENARIO_FILE).stat().st_mtime_ns
         ):
             return False
-        classes = self.basis / BASIS_BESTAND
-        if saved.classifications is None:
-            return not classes.is_file()
-        return classes.is_file() and checksum(classes) == checksum(
-            saved.classifications
-        )
+        return saved.classifications is None
 
 
 def _same_raster(current: Path | None, saved: Path | None) -> bool:
