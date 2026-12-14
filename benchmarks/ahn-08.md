@@ -32,6 +32,8 @@ De meting voert `bouw_dem_tiles` op vaste invoer uit, inclusief verificatie, int
 
 Een eerdere nameting gaf ook één AHN-lezing per kern en totale tijden van 273,73 s en 185,93 s. De interpolatietijd varieerde tussen beide nametingen. De tabel gebruikt de nameting waarin de SHA-256 van de productiemodules is vastgelegd. De volledige metingen en vergelijkingshashes staan in het meetbestand. [Meetbestand](ahn-08-meting.json)
 
+De twee nametingen in de tabel startten met lege uitvoermappen en gebruikten productiecode uit `17845927fc53713b93f301197dd14b3f5a13e9b5`. Het latere herstel van de broncontrole geldt voor diagnosebestanden bij hergebruik van tegels.
+
 De gecombineerde fase houdt de gebruikelijke tegelbestanden en de pandbatch klaar voor vrijgave. In de stadsmeting nam die batch 729.088 bytes in beslag.
 
 ## Reproductie

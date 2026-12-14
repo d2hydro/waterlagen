@@ -587,8 +587,8 @@ def _build_tile(
                 provenance_version=herkomst.VERSION,
             ):
                 logger.info("Reusing DEM tile %s", paths.terrain.parent.name)
-                _refresh_tile_diagnostics(tile, paths, heights, config)
-                return _TileBuild(paths)
+                _refresh_tile_diagnostics(tile, paths, heights, config, staged)
+                return _TileBuild(paths, staged)
             if _upgrade_tile_provenance(
                 paths, metadata, ahn, reference, config, staged.provenance
             ):
