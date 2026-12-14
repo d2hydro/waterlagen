@@ -549,7 +549,8 @@ def _add_input(project, distribution, scenarios, class_source, known_functions):
         if path := entry.get("raster"):
             identity = entry.get("raster_identity") or path
             raster_inputs.setdefault(identity, []).append((entry["name"], path))
-    if not raster_inputs:
+    optional = not raster_inputs
+    if optional:
         for record, _ in records(load(distribution, "scenario")):
             if path := record.get("rasterpad"):
                 filename = (distribution.parent / path).resolve().as_posix()
@@ -559,13 +560,24 @@ def _add_input(project, distribution, scenarios, class_source, known_functions):
     sources = []
     for entries in raster_inputs.values():
         path = entries[0][1]
-        if Path(path).is_file():
-            title = "Afvoerraster (mm/dag)"
-            if len(raster_inputs) > 1:
-                title += " · " + ", ".join(code for code, _ in entries)
+        title = "Afvoerraster (mm/dag)"
+        if len(raster_inputs) > 1:
+            title += " · " + ", ".join(code for code, _ in entries)
+        try:
             raster = _input_raster(path, title)
-            if raster.isValid():
-                sources.append(raster)
+            if not raster.isValid():
+                raise ValueError("Ongeldige QGIS-rasterlaag.")
+        except (RuntimeError, ValueError) as error:
+            if not optional:
+                raise RuntimeError(
+                    f"Kan het opgeslagen afvoerraster niet openen: {path}."
+                ) from error
+            message = f"Optioneel afvoerraster uit het beheerbestand overgeslagen: {Path(path).name}. Controleer het rasterpad en het bestand."
+            print("Waarschuwing: " + message, file=sys.stderr)
+            group.insertGroup(0, message)
+            group.setExpanded(True)
+            continue
+        sources.append(raster)
     if class_source is not None:
         class_source.setReadOnly(True)
         sources.append(class_source)

@@ -76,9 +76,9 @@ def test_verplaatst_scenario_behoudt_ligging_masker_en_afvoer(
     edition = edition.rename(tmp_path / "archief_verplaatst")
     replay = read_discharge_scenario(edition)
     archived_world = replay.raster.with_suffix(archived_suffix)
-    records = json.loads((edition / "scenario.json").read_text(encoding="utf-8"))[
-        "bestanden"
-    ]
+    manifest = json.loads((edition / "scenario.json").read_text(encoding="utf-8"))
+    assert manifest["rasterzijbestanden_vastgelegd"] is True
+    records = manifest["bestanden"]
     assert records[f"raster{archived_suffix}"] == {
         "naam": archived_world.name,
         "sha256": hashes[world.name],

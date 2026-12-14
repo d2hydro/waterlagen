@@ -2,6 +2,8 @@
 
 import json
 import os
+import sqlite3
+from contextlib import closing
 from shutil import copyfile
 from zipfile import ZipFile
 
@@ -12,6 +14,7 @@ from afwateringseenheden.discharge_project_data import overview_data
 from afwateringseenheden.management_input import create_management_input
 from osgeo import gdal, osr
 from test_qgis_overview_regressions import _digest, _edition, _layer_sources
+from test_qgis_scenario_settings import _check_qgis
 
 _BOUNDS = (150000.0, 400000.0, 150020.0, 400020.0)
 _WORLD_FILE = "10\n0\n0\n-10\n150005\n400015\n"
@@ -107,6 +110,7 @@ def test_qgis_overzicht_houdt_identieke_tiff_met_andere_ligging_apart(tmp_path, 
         ("worldfile ontbreekt", "belasting.tfw"),
         ("worldfile gewijzigd", "belasting.tfw"),
         ("masker ontbreekt", "belasting.tiff.msk"),
+        ("masker gewijzigd", "belasting.tiff.msk"),
         ("extra georeferentie", "belasting.tiff.aux.xml"),
     ],
 )
@@ -143,6 +147,10 @@ def test_overzicht_en_zip_weigeren_afwijkende_rasterinvoer(
     )
     if damage.endswith("ontbreekt"):
         (folder / filename).unlink()
+    elif damage == "masker gewijzigd":
+        with gdal.ExceptionMgr(), gdal.Open(str(mask), gdal.GA_Update) as dataset:
+            dataset.GetRasterBand(1).Fill(0)
+        assert mask.is_file()
     elif damage == "worldfile gewijzigd":
         world.write_text(_WORLD_FILE.replace("150005", "160005"), encoding="ascii")
     else:
@@ -230,6 +238,38 @@ def test_qgis_behoudt_geregistreerde_pam_en_groepeert_alleen_gelijke_belasting(
         overview_data(editions)
 
 
+def test_oude_beheerbron_met_beschadigd_raster_laat_resultaatkaart_toe(
+    tmp_path, pyqgis, caplog
+):
+    distribution = create_management_input(
+        tmp_path / "invoer.gpkg", scenarios=("winter",)
+    )
+    raster = tmp_path / "onleesbaar.tif"
+    raster.write_bytes(b"Geen raster")
+    with closing(sqlite3.connect(distribution)) as database, database:
+        database.execute("ALTER TABLE scenario ADD COLUMN rasterpad TEXT")
+        database.execute("UPDATE scenario SET rasterpad=?", (raster.name,))
+    area = _edition(tmp_path / "constante", "winter", {})
+    project = qgis_project.create_discharge_overview(
+        [area], tmp_path / "Kaart.qgz", distribution=distribution
+    )
+    _check_qgis(tmp_path, _CHECK_OPTIONAL_RASTER, TEST_PROJECT=str(project))
+    assert "Optioneel afvoerraster uit het beheerbestand" in caplog.text
+    assert raster.name in caplog.text
+
+    edition = tmp_path / "gearchiveerd"
+    area = _edition(
+        edition, "winter", {"raster": {"naam": raster.name, "sha256": _digest(raster)}}
+    )
+    copyfile(raster, edition / raster.name)
+    candidate = tmp_path / "Ongeldige kaart.qgz"
+    with pytest.raises(RuntimeError, match="afvoerraster.*onleesbaar.tif"):
+        qgis_project.create_discharge_overview(
+            [area], candidate, distribution=distribution
+        )
+    assert not candidate.exists()
+
+
 def _write_tiff(raster, *, embedded_transform):
     with gdal.ExceptionMgr():
         crs = osr.SpatialReference()
@@ -240,6 +280,24 @@ def _write_tiff(raster, *, embedded_transform):
             dataset.SetGeoTransform((150000, 10, 0, 400020, 0, -10))
         dataset.GetRasterBand(1).Fill(12)
         dataset = None
+
+
+_CHECK_OPTIONAL_RASTER = r"""
+import os
+from qgis.core import QgsApplication, QgsProject
+
+app = QgsApplication([], False)
+app.initQgis()
+project = QgsProject.instance()
+assert project.read(os.environ["TEST_PROJECT"]), "De resultaatkaart opent niet."
+flow, = project.mapLayersByName("Totale afvoer (m³/s)")
+assert flow.isValid() and next(flow.getFeatures())["q_m3s"] == 0.1, flow.source()
+assert all(not layer.name().startswith("Afvoerraster") for layer in project.mapLayers().values())
+inputs = project.layerTreeRoot().findGroup("05 Invoer voor waterverdeling")
+children = [child.name() for child in inputs.children()]
+assert any("onleesbaar.tif" in name for name in children), children
+project.clear()
+"""
 
 
 _CHECK = r"""

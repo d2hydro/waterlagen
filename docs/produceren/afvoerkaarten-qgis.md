@@ -16,4 +16,6 @@ Heb je afstroomgebieden bij eigen punten berekend? Open **Afstroomgebieden bij e
 
 Pak voor overdracht de ZIP in één map uit. Houd de QGZ en de bijbehorende kaartlagen bij elkaar.
 
+Meldt het maken van de kaart of ZIP dat een rasterbestand afwijkt van het manifest? Zet het genoemde bestand terug uit de oorspronkelijke editie. Heb je die kopie niet meer, bereken dan een nieuwe editie.
+
 [Velden en balansposten](../bewerkte-lagen/stationaire-afvoerkaart.md)

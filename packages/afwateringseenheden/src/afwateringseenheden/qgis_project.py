@@ -1,6 +1,7 @@
 """Maak een QGIS-project met de PyQGIS-installatie op de werkplek."""
 
 import json
+import logging
 import os
 import re
 import shutil
@@ -118,6 +119,12 @@ def _run_qgis(
             lines = [line.strip() for line in detail.splitlines() if line.strip()]
             error = lines[-1] if lines else f"foutcode {returncode}"
             raise RuntimeError(f"PyQGIS kon het project niet schrijven ({error}).")
+        stderr.seek(0)
+        for line in stderr:
+            if line.startswith(b"Waarschuwing: "):
+                logging.getLogger(__name__).warning(
+                    line.decode("utf-8", errors="replace").strip()
+                )
 
 
 def _verify_inlet_review_source(project: Path, area: Path) -> None:
