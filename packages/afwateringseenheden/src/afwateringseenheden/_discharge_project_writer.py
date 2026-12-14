@@ -554,9 +554,8 @@ def _add_input(project, distribution, scenarios, class_source, known_functions):
         for record, _ in records(load(distribution, "scenario")):
             if path := record.get("rasterpad"):
                 filename = (distribution.parent / path).resolve().as_posix()
-                raster_inputs.setdefault(filename, []).append(
-                    (record["scenario"], filename)
-                )
+                name = record.get("scenario") or record.get("code") or Path(path).name
+                raster_inputs.setdefault(filename, []).append((name, filename))
     sources = []
     for entries in raster_inputs.values():
         path = entries[0][1]

@@ -12,6 +12,7 @@ from afwateringseenheden import qgis_project
 from afwateringseenheden.discharge_delivery import package_project
 from afwateringseenheden.discharge_project_data import overview_data
 from afwateringseenheden.management_input import create_management_input
+from afwateringseenheden.water_distribution import create_water_distribution
 from osgeo import gdal, osr
 from test_qgis_overview_regressions import _digest, _edition, _layer_sources
 from test_qgis_scenario_settings import _check_qgis
@@ -238,17 +239,45 @@ def test_qgis_behoudt_geregistreerde_pam_en_groepeert_alleen_gelijke_belasting(
         overview_data(editions)
 
 
-def test_oude_beheerbron_met_beschadigd_raster_laat_resultaatkaart_toe(
-    tmp_path, pyqgis, caplog
+@pytest.mark.parametrize(
+    "legacy", [False, True], ids=["drie-tabellen", "vijf-tabellen"]
+)
+def test_beheerbron_met_beschadigd_raster_laat_resultaatkaart_toe(
+    tmp_path, pyqgis, caplog, legacy
 ):
-    distribution = create_management_input(
-        tmp_path / "invoer.gpkg", scenarios=("winter",)
-    )
+    distribution = tmp_path / "invoer.gpkg"
+    codes = ("winter", "droog", "nat", "kapot")
+    paths = (None, "laag.tif", "hoog.tif", "onleesbaar.tif")
+    for filename in paths[1:3]:
+        _write_tiff(tmp_path / filename, embedded_transform=True)
     raster = tmp_path / "onleesbaar.tif"
     raster.write_bytes(b"Geen raster")
-    with closing(sqlite3.connect(distribution)) as database, database:
-        database.execute("ALTER TABLE scenario ADD COLUMN rasterpad TEXT")
-        database.execute("UPDATE scenario SET rasterpad=?", (raster.name,))
+    if legacy:
+        create_water_distribution(distribution)
+        with closing(sqlite3.connect(distribution)) as database, database:
+            database.executemany(
+                "INSERT INTO scenario(scenarioid, code, naam, belastingtype, mm_per_dag, rasterpad) "
+                "VALUES(?, ?, ?, ?, ?, ?)",
+                [
+                    (
+                        f"id-{code}",
+                        code,
+                        code,
+                        "raster" if path else "constant",
+                        None if path else 2,
+                        path,
+                    )
+                    for code, path in zip(codes, paths, strict=True)
+                ],
+            )
+    else:
+        create_management_input(distribution, scenarios=codes)
+        with closing(sqlite3.connect(distribution)) as database, database:
+            database.execute("ALTER TABLE scenario ADD COLUMN rasterpad TEXT")
+            database.executemany(
+                "UPDATE scenario SET rasterpad=? WHERE scenario=?",
+                zip(paths, codes, strict=True),
+            )
     area = _edition(tmp_path / "constante", "winter", {})
     project = qgis_project.create_discharge_overview(
         [area], tmp_path / "Kaart.qgz", distribution=distribution
@@ -292,7 +321,11 @@ project = QgsProject.instance()
 assert project.read(os.environ["TEST_PROJECT"]), "De resultaatkaart opent niet."
 flow, = project.mapLayersByName("Totale afvoer (m³/s)")
 assert flow.isValid() and next(flow.getFeatures())["q_m3s"] == 0.1, flow.source()
-assert all(not layer.name().startswith("Afvoerraster") for layer in project.mapLayers().values())
+rasters = {layer.name(): layer for layer in project.mapLayers().values() if layer.name().startswith("Afvoerraster")}
+assert set(rasters) == {"Afvoerraster (mm/dag) · droog", "Afvoerraster (mm/dag) · nat"}, list(rasters)
+assert all(layer.isValid() for layer in rasters.values())
+assert rasters["Afvoerraster (mm/dag) · droog"].source().endswith("laag.tif")
+assert rasters["Afvoerraster (mm/dag) · nat"].source().endswith("hoog.tif")
 inputs = project.layerTreeRoot().findGroup("05 Invoer voor waterverdeling")
 children = [child.name() for child in inputs.children()]
 assert any("onleesbaar.tif" in name for name in children), children
