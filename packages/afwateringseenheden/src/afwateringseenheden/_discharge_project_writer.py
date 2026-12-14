@@ -11,7 +11,6 @@ from qgis.core import (
     QgsBookmark,
     QgsEditorWidgetSetup,
     QgsExpression,
-    QgsFeatureRequest,
     QgsVariantUtils,
     QgsFieldConstraints,
     QgsFillSymbol,
@@ -20,6 +19,7 @@ from qgis.core import (
     QgsMapThemeCollection,
     QgsProject,
     QgsProperty,
+    QgsProviderRegistry,
     QgsSymbolLayer,
     QgsRasterLayer,
     QgsRectangle,
@@ -92,7 +92,11 @@ def _source_id(identifier):
 def _structure_layer(project, attached, base, waterways, goal_path, excluded):
     apply = load(goal_path, "toegepaste_inlaten")
     if apply is None:
-        apply = load(base / "inlaten-en-doorlaten.gpkg", "kunstwerkclassificaties")
+        apply = load(
+            base / "inlaten-en-doorlaten.gpkg",
+            "kunstwerkclassificaties",
+            read_only=True,
+        )
     inlets = {}
     for row, geometry in records(apply):
         if row.get("classificatie") != "Inlaat" or row.get("kunstwerkcode") in excluded:
@@ -569,7 +573,7 @@ def _secondary_waterways(base, params):
         ("hydroobject_secundair", "Verbonden", "solid"),
         ("hydroobject_secundair_niet_verbonden", "Niet verbonden", "dot"),
     ):
-        source = load(base / "watersysteem.gpkg", table, state)
+        source = load(base / "watersysteem.gpkg", table, state, read_only=True)
         if source is None:
             continue
         geometry = QgsExpression.quotedColumnRef(
@@ -585,8 +589,6 @@ def _secondary_waterways(base, params):
             raise ValueError(
                 f"Kan de secundaire waterlopen uit {table} niet selecteren."
             )
-        if not source.featureCount():
-            continue
         source.setReadOnly(True)
         source.setRenderer(
             QgsSingleSymbolRenderer(
@@ -605,23 +607,27 @@ def _secondary_waterways(base, params):
 
 
 def _waterway_sources(layer):
-    index = layer.fields().indexFromName("bronbestand")
-    if index < 0:
-        return set()
+    from osgeo import gdal
 
-    # Scan only provenance attributes from the filtered layer. The provider's
-    # distinct-value query can miss values even when the features are readable.
-    request = QgsFeatureRequest().setFlags(Qgis.FeatureRequestFlag.NoGeometry)
-    request.setSubsetOfAttributes([index])
-    sources = set()
-    count = 0
-    for feature in layer.getFeatures(request):
-        sources.add(feature[index])
-        count += 1
-    expected = layer.featureCount()
-    if count < expected or (not count and expected < 0):
-        raise RuntimeError(f"Kan niet alle bronbestanden voor {layer.name()} uitlezen.")
-    return sources
+    uri = QgsProviderRegistry.instance().decodeUri("ogr", layer.source())
+    table = QgsExpression.quotedColumnRef(uri["layerName"])
+    column = '"bronbestand"' if "bronbestand" in layer.fields().names() else "NULL"
+    query = f"SELECT DISTINCT {column} FROM {table}"
+    if layer.subsetString():
+        query += f" WHERE {layer.subsetString()}"
+    # Read the actual filtered rows, without relying on QGIS feature counts or
+    # a distinct-value response that can be empty after a provider read error.
+    with gdal.ExceptionMgr():
+        dataset = gdal.OpenEx(uri["path"], gdal.OF_VECTOR | gdal.OF_READONLY)
+        result = dataset.ExecuteSQL(query)
+        if result is None:
+            raise RuntimeError(
+                f"Kan niet alle bronbestanden voor {layer.name()} uitlezen."
+            )
+        try:
+            return {feature.GetField(0) for feature in result}
+        finally:
+            dataset.ReleaseResultSet(result)
 
 
 def _group_waterways(project, system, run, primary, secondary):
@@ -640,7 +646,7 @@ def _group_waterways(project, system, run, primary, secondary):
         if layer is None:
             continue
         sources = _waterway_sources(layer)
-        for source in sorted(sources or [None], key=str):
+        for source in sorted(sources, key=str):
             title = "Bron onbekend"
             if not QgsVariantUtils.isNull(source) and source:
                 path = Path(str(source))
@@ -667,14 +673,19 @@ def _group_waterways(project, system, run, primary, secondary):
                     subgroup = branch.addGroup("Secundaire waterlopen")
                     subgroup.setItemVisibilityChecked(False)
                 add_layer(project, subgroup, item, "secundaire-waterlopen")
-    group.setItemVisibilityChecked(False)
+    if group.children():
+        group.setItemVisibilityChecked(False)
+    else:
+        system.removeChildNode(group)
 
 
 def _base(project, attached, base, closed, excluded):
     root = project.layerTreeRoot()
     system = root.addGroup("02 Watersysteem")
     system.setExpanded(False)
-    ways = load(base / "watersysteem.gpkg", "hydroobject_segment", "Waterlopen")
+    ways = load(
+        base / "watersysteem.gpkg", "hydroobject_segment", "Waterlopen", read_only=True
+    )
     structures = None
     if ways is not None:
         category = ways.fields().indexFromName("brandcategorie")
@@ -705,6 +716,7 @@ def _base(project, attached, base, closed, excluded):
         base / "afwateringseenheden.gpkg",
         "afvoergebiedaanvoergebied",
         "Afwateringseenheden",
+        read_only=True,
     )
     if units is not None:
         units.setReadOnly(True)
@@ -770,6 +782,7 @@ def _classification_source(base: Path, closed: Path | None) -> QgsVectorLayer | 
         base / "inlaten-en-doorlaten.gpkg",
         "kunstwerkclassificaties",
         "Inlaatclassificaties uit de basisrun",
+        read_only=True,
     )
     provenances = {
         (Path(row["bronbestand"]), row.get("bronlaag") or "Wateraanvoersysteem")
@@ -781,7 +794,10 @@ def _classification_source(base: Path, closed: Path | None) -> QgsVectorLayer | 
         for candidate in (closed.parent / path.name if closed else None, path):
             if candidate is not None and candidate.suffix.lower() == ".gpkg":
                 original = load(
-                    candidate, layer, "Oorspronkelijk bestand inlaten en doorlaten"
+                    candidate,
+                    layer,
+                    "Oorspronkelijk bestand inlaten en doorlaten",
+                    read_only=True,
                 )
                 if original is not None:
                     return original
@@ -861,7 +877,7 @@ def main():
     classification = None
     if base is not None:
         candidate = base / "afwateringseenheden.gpkg"
-        references = load(candidate, "afvoergebiedaanvoergebied")
+        references = load(candidate, "afvoergebiedaanvoergebied", read_only=True)
         structures = _base(project, layer_source, base, closed, excluded)
         classification = _classification_source(base, closed)
     native = data["native_selection"]

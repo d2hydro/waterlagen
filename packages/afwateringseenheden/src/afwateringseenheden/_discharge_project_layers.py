@@ -46,7 +46,7 @@ from qgis.PyQt.QtCore import QMetaType, Qt
 from qgis.PyQt.QtGui import QColor
 
 
-def load(path, table, title=None):
+def load(path, table, title=None, *, read_only=False):
     """Read an optional GeoPackage layer, including attribute tables."""
     if path is None or not path.is_file():
         return None
@@ -56,8 +56,10 @@ def load(path, table, title=None):
         ).fetchone()
     if exists is None:
         return None
+    options = QgsVectorLayer.LayerOptions()
+    options.forceReadOnly = read_only
     layer = QgsVectorLayer(
-        f"{path.resolve().as_posix()}|layername={table}", title or table, "ogr"
+        f"{path.resolve().as_posix()}|layername={table}", title or table, "ogr", options
     )
     if not layer.isValid():
         raise ValueError(f"Kan laag {table} niet openen in {path.name}.")

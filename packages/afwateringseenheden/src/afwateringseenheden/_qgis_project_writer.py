@@ -91,8 +91,12 @@ show_area()
 """
 
 
-def _layer(path: Path, layer: str, title: str) -> QgsVectorLayer:
-    result = QgsVectorLayer(f"{path}|layername={layer}", title, "ogr")
+def _layer(
+    path: Path, layer: str, title: str, *, read_only: bool = False
+) -> QgsVectorLayer:
+    options = QgsVectorLayer.LayerOptions()
+    options.forceReadOnly = read_only
+    result = QgsVectorLayer(f"{path}|layername={layer}", title, "ogr", options)
     if not result.isValid():
         raise ValueError(f"Kan laag {layer} niet openen in {path.name}.")
     return result
@@ -158,7 +162,10 @@ def _model_waterways(
     project: QgsProject, base: Path, folder: Path, inlet_ids: set[str]
 ) -> None:
     model = _layer(
-        base / "watersysteem.gpkg", "hydroobject_segment", "Waterlopen in het model"
+        base / "watersysteem.gpkg",
+        "hydroobject_segment",
+        "Waterlopen in het model",
+        read_only=True,
     )
     source_fields = model.fields()
     names = [
@@ -228,7 +235,9 @@ def _model_waterways(
     add_model_structures(project, destination, inlet_ids=inlet_ids)
 
 
-def _optional_layer(path: Path, table: str) -> QgsVectorLayer | None:
+def _optional_layer(
+    path: Path, table: str, *, read_only: bool = False
+) -> QgsVectorLayer | None:
     if not path.is_file():
         return None
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
@@ -237,13 +246,15 @@ def _optional_layer(path: Path, table: str) -> QgsVectorLayer | None:
         ).fetchone()
     if not present:
         return None
-    return _layer(path, table, table)
+    return _layer(path, table, table, read_only=read_only)
 
 
 def _connected_points(
     base: Path,
 ) -> Iterator[tuple[QgsGeometry, str, str | None, str, str | None]]:
-    connections = _optional_layer(base / "watersysteem.gpkg", "hydroobject_verbinding")
+    connections = _optional_layer(
+        base / "watersysteem.gpkg", "hydroobject_verbinding", read_only=True
+    )
     if connections is None:
         return
     names = connections.fields().names()
@@ -284,7 +295,7 @@ def _connected_culverts(
     if not identifiers:
         return
 
-    hydamo = _optional_layer(base / "brandlagen.gpkg", "hydamo_duikers")
+    hydamo = _optional_layer(base / "brandlagen.gpkg", "hydamo_duikers", read_only=True)
     codes = {}
     if hydamo is not None and {"bron_id", "code"}.issubset(hydamo.fields().names()):
         request = QgsFeatureRequest().setFlags(Qgis.FeatureRequestFlag.NoGeometry)
@@ -296,7 +307,9 @@ def _connected_culverts(
             and not QgsVariantUtils.isNull(row["code"])
         }
 
-    culverts = _optional_layer(base / "controle.gpkg", "duikers_waternet")
+    culverts = _optional_layer(
+        base / "controle.gpkg", "duikers_waternet", read_only=True
+    )
     if culverts is None:
         culverts = hydamo
     if culverts is None or "bron_id" not in culverts.fields().names():

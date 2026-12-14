@@ -56,6 +56,7 @@ app.initQgis()
 project = QgsProject.instance()
 assert project.read(os.environ["TEST_PROJECT"])
 layer, = project.mapLayersByName("Verdeelgroepen")
+assert layer.supportsEditing()
 index = layer.fields().indexFromName("regel")
 config = layer.editorWidgetSetup(index).config()
 options = {value for choice in config["map"] for value in choice.values()}

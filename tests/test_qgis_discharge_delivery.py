@@ -152,6 +152,7 @@ def incomplete_waterway_sources(layer, index, limit=-1):
         return {str(source_folder / "hydamo.gpkg")}
     return unique_values(layer, index, limit)
 QgsVectorLayer.uniqueValues = incomplete_waterway_sources
+QgsVectorLayer.featureCount = lambda layer: -1
 
 run = {"inputs": {"hydamo": {"path": str(source_folder / "hydamo.gpkg")}}}
 layers = _secondary_waterways(source_folder, {"waterbeheercode": 38})
@@ -164,5 +165,12 @@ disconnected, = project.mapLayersByName("Niet verbonden")
 assert {f["bron_id"] for f in disconnected.getFeatures()} == {"west"}
 connected = project.mapLayersByName("Verbonden")
 assert {f["bron_id"] for layer in connected for f in layer.getFeatures()} == {"west", "oost", "onbekend"}
+
+project.clear()
+system = project.layerTreeRoot().addGroup("Watersysteem")
+outside = _secondary_waterways(source_folder, {"waterbeheercode": 99})
+assert len(outside) == 2  # Both source tables exist, but their filtered subsets are empty.
+_group_waterways(project, system, run, None, outside)
+assert not system.children()
 os._exit(0)
 """
