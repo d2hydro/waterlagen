@@ -98,6 +98,7 @@ class FunctioneelLandgebruikSources:
     drinking_water_gpkg: Path | None = None
     gemalen_gpkg: Path | None = None
     bag_index_cache: Path | None = None
+    bag_link_index: Path | None = None
 
     @classmethod
     def from_datastore(cls, data_store: DataStore) -> "FunctioneelLandgebruikSources":
@@ -277,6 +278,7 @@ def _prepare_buildings_and_pumps(
         include_details=True,
         diagnostics=diagnostics,
         index_cache=sources.bag_index_cache,
+        bag_link_index=sources.bag_link_index,
     )
     gemalen = []
     if sources.gemalen_gpkg is not None:

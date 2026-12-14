@@ -637,9 +637,12 @@ def prepare_ahn(
     target = gti_path(target_vrt)
     recorded = run.metadata.get("source_provenance", {}).get("ahn") if run else None
     selection = AHNSelection.model_validate(recorded) if recorded is not None else None
+    selected_files = {}
     older_selection = selection is not None and selection.has_unrecorded_sidecars()
     if selection is not None:
         selection.check_source_files()
+        if run is not None:
+            selected_files = selection.register(run, store)
     legacy_vrt = target_vrt != target and target_vrt.is_file()
     legacy_pdok_run = (
         older_selection
@@ -708,6 +711,8 @@ def prepare_ahn(
             fixed_coverage=fixed_coverage,
             required_coverage=required_coverage,
         )
+        if run is not None:
+            selected_files = selection.register(run, store)
     selected = {
         sheet.path: (group.generation, sheet)
         for group in selection.publications
@@ -722,6 +727,41 @@ def prepare_ahn(
         run.record_source("ahn", selection.model_dump(mode="json"))
     check_snapshot_sources(originals)
     raster_sources = sources if pdok else _normalize_sources(store, sources, originals)
+    if run is not None and selected_files:
+        # Verbind de genormaliseerde rasters en bijlagen aan hun eigen AHN-kaartblad.
+        normalized = {}
+        parents = {}
+        for normalized_path, (original, (generation, original_sheet)) in zip(
+            raster_sources, selected.items(), strict=True
+        ):
+            if normalized_path == original:
+                continue
+            prefix = f"ahn{generation}_{original_sheet.name}_"
+            original_files = {
+                name: source
+                for name, source in selected_files.items()
+                if name.startswith(prefix)
+            }
+            for file, part in zip(
+                raster_files(normalized_path), ("tif", "msk", "pam", "ovr"), strict=True
+            ):
+                name = prefix + part
+                normalized[name] = file
+                parents[name] = original_files
+        if normalized:
+            run.record_source_files(
+                store,
+                "ahn_normalization",
+                normalized,
+                parents=parents,
+                operation="conversion",
+                details={
+                    name: {
+                        "conversion": "AHN-hoogtecodering en geldigheid normaliseren"
+                    }
+                    for name in normalized
+                },
+            )
     identities = (
         snapshot_files(
             [],

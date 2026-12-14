@@ -3,6 +3,7 @@
 import hashlib
 import json
 import shutil
+from dataclasses import replace
 from datetime import datetime
 from math import isfinite
 from pathlib import Path
@@ -28,6 +29,8 @@ from wswo_lagen.functioneel_landgebruik import (
     bouw_functioneel_landgebruik_tiles,
 )
 from wswo_lagen.functioneel_landgebruik.aanvullen import DONOR_ALLOWED, SOURCE_LAYERS
+from wswo_lagen.functioneel_landgebruik.bag_zoekindex import prepare_bag_link_index
+from wswo_lagen.functioneel_landgebruik.gebouwen import ensure_building_index
 from wswo_lagen.functioneel_landgebruik.landgebruikstabel import (
     DEFAULT_MAPPING_CSV,
     LanduseTable,
@@ -38,7 +41,10 @@ from wswo_lagen.functioneel_landgebruik.legenda import (
     write_qgis_style,
 )
 from wswo_lagen.functioneel_landgebruik.paths import building_paths, source_path
-from wswo_lagen.functioneel_landgebruik.sources import prepare_sources
+from wswo_lagen.functioneel_landgebruik.sources import (
+    prepare_sources,
+    register_landuse_inputs,
+)
 from waterlagen.logger import get_logger
 from waterlagen.raster.tiles import build_tiles, read_tiles
 from waterlagen.raster.vrt import create_cog_file, create_vrt_file
@@ -116,6 +122,7 @@ def main(
         offline=offline,
         resume=resume,
         overwrite=overwrite,
+        store=store,
     )
     area = resolve_area(area, store, preparation)
     mapping_csv = Path(mapping_csv or LANDGEBRUIK_CSV)
@@ -142,6 +149,7 @@ def main(
             "csv_sha256": hashlib.sha256(mapping_csv.read_bytes()).hexdigest(),
         },
         producer="wswo-lagen",
+        track_source_files=True,
     ) as run:
         return _produce(
             store,
@@ -254,9 +262,27 @@ def _produce(
             local_sources.add("brp_gpkg")
         if store.top10nl_file is not None:
             local_sources.add("top10nl_gpkg")
-        run.record_inputs(vars(sources), local_sources=local_sources)
+        run.record_inputs(
+            {
+                name: path
+                for name, path in vars(sources).items()
+                if name != "bag_link_index"
+            },
+            local_sources=local_sources,
+        )
         stage("Landelijk tegelrooster maken")
         landgebied_path = ensure_land_boundary(store, preparation)
+        recorded = register_landuse_inputs(
+            run,
+            store,
+            sources,
+            local_sources=local_sources,
+            area_path=area.boundary_path,
+            area_layer=area.boundary_layer,
+            boundary=landgebied_path,
+            csv_path=csv_path,
+            mapping_csv=mapping_csv,
+        )
         tiles = build_tiles(
             target_path=output / "grid.gpkg",
             boundary_path=landgebied_path,
@@ -273,6 +299,28 @@ def _produce(
         run._save()
         status["tile_count"] = int(pyogrio.read_info(tiles, layer="tiles")["features"])
         stage(f"Rastertegels berekenen voor {area.value}")
+        if (bag := recorded.get("bag_gpkg")) is not None and bag.reference is not None:
+            # Alle tegelworkers lezen dezelfde, op BAG-inhoud gecontroleerde zoekindex.
+            bag_index = prepare_bag_link_index(
+                sources.bag_gpkg,
+                store.source_data_dir / "bag_zoekindex",
+                bag.reference.sha256,
+            )
+            buildings = ensure_building_index(
+                sources.bag_gpkg, output / "gebouw_index.sqlite"
+            )
+            run.record_source_files(
+                store,
+                "bag_indexes",
+                {"pand_vbo": bag_index, "building_ids": buildings},
+                operation="conversion",
+                parents={name: {"bag": bag} for name in ("pand_vbo", "building_ids")},
+                details={
+                    "pand_vbo": {"conversion": "Pand-VBO-koppelingen indexeren"},
+                    "building_ids": {"conversion": "Gebouwidentificaties indexeren"},
+                },
+            )
+            sources = replace(sources, bag_link_index=bag_index)
         result = bouw_functioneel_landgebruik_tiles(
             write_building_ids=True,
             building_context_m=building_context_m,
@@ -324,6 +372,12 @@ def _produce(
             files=[building_paths(path)[0] for path in result],
         )
         status["result"] = str(tif)
+        if "source_files" in run.metadata:
+            # DEM leest deze tussenproducten rechtstreeks uit de landgebruikrun.
+            files = [tiles, csv_path]
+            for path in result:
+                files.extend((path, source_path(path), *building_paths(path)))
+            run.record_output_hashes(files)
         stage("Voltooid")
         return tif
     except Exception as error:

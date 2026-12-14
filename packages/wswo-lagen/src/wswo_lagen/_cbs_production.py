@@ -7,7 +7,12 @@ from waterlagen._geopackage import write_geopackage_layer_atomically
 from waterlagen._geopandas import read_file
 from waterlagen._production import production_run, validate_run_target
 from waterlagen._run_logging import console_progress
-from waterlagen._sources import SourcePreparation, prepare_cached, source_options
+from waterlagen._sources import (
+    SourcePreparation,
+    prepare_cached,
+    source_options,
+    verify_cached_derivation,
+)
 from waterlagen.administratieve_gebieden import download_wijk_buurtkaart_2025
 from waterlagen.administratieve_gebieden.download import wijk_buurtkaart_2025_path
 from waterlagen.areas import Area, ProductionArea, area_name, resolve_area
@@ -15,6 +20,7 @@ from waterlagen.bag import download_bag_light
 from waterlagen.cbs import buurtgegevens_2025_path, download_buurtgegevens_2025
 from waterlagen.datastore import DataStore
 from waterlagen.settings import settings
+from wswo_lagen import _source_origins as origins
 from wswo_lagen.vbo_buurt import bouw_vbo_buurt
 from wswo_lagen.vbo_buurt.build import BAG_VBO_LAYER, CBS_BUURT_OUTPUT_LAYER
 
@@ -83,6 +89,7 @@ def produce(
         offline=offline,
         resume=resume,
         overwrite=overwrite,
+        store=store,
     )
     selected_area = resolve_area(area, store, preparation)
     with (
@@ -94,6 +101,7 @@ def produce(
             resume=resume,
             overwrite=overwrite,
             producer="wswo-lagen",
+            track_source_files=True,
             parameters={
                 "area": selected_area.identity,
                 "cbs_year": 2025,
@@ -116,6 +124,7 @@ def produce(
                 lambda: download_bag_light(
                     download_dir=store.bag_dir, overwrite=preparation.refresh
                 ),
+                origin=origins.BAG,
             )
         preparation.ensure(
             buurt,
@@ -124,23 +133,35 @@ def produce(
                 overwrite=preparation.refresh,
                 progress=False,
             ),
+            origin=origins.WIJK_BUURTKAART,
         )
         preparation.ensure(
             cbs,
             lambda: download_buurtgegevens_2025(
                 download_dir=store.cbs_dir, overwrite=preparation.refresh
             ),
+            origin=origins.KERNCIJFERS,
         )
         inputs = {"bag": bag, "buurtkaart": buurt, "cbs": cbs}
         run.record_inputs(inputs, local_sources=("bag",) if store.bag_file else ())
+        upstream = run.record_source_files(
+            store,
+            "cbs_inputs",
+            inputs,
+            local_sources=("bag",) if store.bag_file else (),
+        )
+        area_inputs = run.record_source_files(
+            store,
+            "area_selection",
+            {"boundary": selected_area.boundary_path},
+            local_sources={"boundary"} if selected_area.boundary_layer else (),
+            details={"boundary": {"layer": selected_area.boundary_layer}}
+            if selected_area.boundary_layer
+            else None,
+            operation="selection",
+        )
         progress.update()
         progress.set_description_str("Buurtgegevens voorbereiden")
-        # A missing companion invalidates the complete shared preparation.
-        if not store.cbs_buurt_path.exists():
-            manifest = store.bag_vbo_path.with_name(
-                store.bag_vbo_path.name + ".inputs.json"
-            )
-            manifest.unlink(missing_ok=True)
         prepare_cached(
             store.bag_vbo_path,
             inputs,
@@ -152,11 +173,36 @@ def produce(
                 cbs_buurt_path=store.cbs_buurt_path,
                 overwrite=True,
             ),
+            companions=(store.cbs_buurt_path,),
+            refresh=preparation.refresh,
         )
         bag_vbo, cbs_buurt = store.bag_vbo_path, store.cbs_buurt_path
+        derived_paths = {"bag_vbo": bag_vbo, "cbs_buurt": cbs_buurt}
+        proven = upstream and verify_cached_derivation(
+            bag_vbo, upstream, companions=(cbs_buurt,)
+        )
+        products = run.record_source_files(
+            store,
+            "vbo_buurt",
+            derived_paths,
+            operation="conversion",
+            parents={name: upstream for name in derived_paths} if proven else None,
+            unknown_conversions=() if proven else derived_paths.keys(),
+            details={
+                name: {"conversion": "Woon-VBO's aan CBS-buurten koppelen"}
+                for name in derived_paths
+            },
+        )
         if selected_area.value != "nederland":
             bag_vbo, cbs_buurt = select_buurt_context(
                 bag_vbo, cbs_buurt, selected_area, run.path / "input"
+            )
+            run.record_source_files(
+                store,
+                "selected_vbo_buurt",
+                {"bag_vbo": bag_vbo, "cbs_buurt": cbs_buurt},
+                operation="selection",
+                parents={name: {**products, **area_inputs} for name in derived_paths},
             )
         progress.update()
         progress.set_description_str("Uitvoer schrijven")

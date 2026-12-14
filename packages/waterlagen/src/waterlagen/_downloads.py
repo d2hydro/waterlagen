@@ -14,6 +14,7 @@ import geopandas as gpd
 import requests
 
 from waterlagen._crs import ensure_dataset_crs
+from waterlagen._download_evidence import finish_download, record_download_input
 from waterlagen._http import DownloadCertificateError, explain_certificate_error
 from waterlagen._http import get as http_get
 from waterlagen.settings import settings
@@ -307,10 +308,18 @@ def download_geopackage_with_metadata(
 
         validate_geopackage(tmp_path)
         if expected_crs is not None:
+            record_download_input(tmp_path, url=url)
             ensure_dataset_crs(tmp_path, expected_crs=expected_crs, logger=logger)
             validate_geopackage(tmp_path)
         tmp_path.replace(target_path)
         tmp_path = None
+        finish_download(
+            target_path,
+            url=url,
+            conversion="CRS controleren en zo nodig transformeren"
+            if expected_crs is not None
+            else None,
+        )
         return GeoPackageDownload(
             source_url=url,
             target_path=target_path,
@@ -518,6 +527,17 @@ def download_geopackage_from_zip_with_metadata(
 
         temporary_gpkg.replace(target_path)
         temporary_gpkg = None
+        record_download_input(archive_path, url=url)
+        finish_download(
+            target_path,
+            url=url,
+            filename=Path(member.filename).name,
+            conversion=(
+                "GeoPackage uit ZIP extraheren en CRS controleren"
+                if expected_crs is not None
+                else "GeoPackage uit ZIP extraheren"
+            ),
+        )
         if logger is not None:
             logger.info(
                 "Completed %s download to %s",

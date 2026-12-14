@@ -1,0 +1,175 @@
+import json
+import os
+import shutil
+
+import pytest
+
+from waterlagen._production import production_run
+from waterlagen._sources import prepare_cached
+from waterlagen.datastore import DataStore
+from waterlagen.source_provenance import (
+    FileReference,
+    SourceOrigin,
+    archive_directory,
+    archive_local_source,
+    capture_source_file,
+    prepare_public_source_files,
+    resolve_source_file,
+)
+
+
+def test_logical_locations_survive_move_and_replacement(tmp_path):
+    share = tmp_path / "share"
+    share.mkdir()
+    tile = share / "AHN6_2026_M_0_0.tif"
+    tile.write_bytes(b"first tile")
+    store = DataStore(
+        _env_file=(),
+        data_dir=tmp_path / "data",
+        ahn6_data_dir=share,
+        source_archive_dir=tmp_path / "arc",
+    )
+    origin = SourceOrigin(source="AHN6", archive_allowed=True)
+    record = capture_source_file(store, tile, origin=origin)
+    assert record.reference is not None
+    logical = record.reference
+    assert logical.datastore_key == "ahn6_data_dir"
+    assert logical.relative_path == tile.name
+
+    # Gelijke bytes op verschillende plaatsen krijgen dezelfde archiefkopie.
+    copy = share / "kopie.tif"
+    shutil.copyfile(tile, copy)
+    capture_source_file(store, copy, origin=origin)
+    assert [
+        path.name
+        for path in archive_directory(store).rglob("*")
+        if path.is_file() and not path.name.endswith(".guard")
+    ] == [logical.sha256]
+
+    new_share = share.rename(tmp_path / "verhuisd")
+    new_archive = archive_directory(store).rename(tmp_path / "ander-archief")
+    moved = store.model_copy(
+        update={"ahn6_data_dir": new_share, "source_archive_dir": new_archive}
+    )
+    assert resolve_source_file(moved, logical) == new_share / tile.name
+    (new_share / tile.name).write_bytes(b"other tile")
+    archived = resolve_source_file(moved, logical)
+    assert archived.is_relative_to(new_archive)
+    assert archived.read_bytes() == b"first tile"
+    archived.write_bytes(b"corrupt")
+    with pytest.raises(ValueError, match="afwijkende SHA-256"):
+        resolve_source_file(moved, logical)
+
+
+def test_late_supplement_resolves_local_file_without_public_paths(tmp_path):
+    own = tmp_path / "persoonlijk"
+    own.mkdir()
+    source = own / "lokale.gpkg"
+    source.write_bytes(b"districts")
+    register = tmp_path / "register.json"
+    store = DataStore(
+        _env_file=(),
+        data_dir=tmp_path / "data",
+        source_metadata_file=register,
+    )
+    record = capture_source_file(store, source)
+    assert record.reference is not None and record.origin.source is None
+    with pytest.raises(ValueError, match="onvolledig"):
+        prepare_public_source_files(store, {"local": {"area": record}})
+    digest = record.reference.sha256
+    register.write_text(
+        json.dumps(
+            {
+                digest: {
+                    "source": "Gebiedsgrenzen",
+                    "supplier": "Voorbeeldleverancier",
+                    "reference_date": "2025-01-01",
+                    "original_filename": str(source),
+                    "download_url": "https://gebruiker:wachtwoord@example.org/levering?token=prive",
+                    "license": "Voorbeeldlicentie",
+                    "rights": "Interne archivering toegestaan",
+                    "archive_allowed": True,
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    archive_local_source(store, source, sha256=digest)
+    source.unlink()
+    public = prepare_public_source_files(store, {"local": {"area": record}})
+    text = json.dumps(public)
+    for private in (
+        str(tmp_path),
+        "persoonlijk",
+        "gebruiker",
+        "wachtwoord",
+        "token",
+        "prive",
+    ):
+        assert private not in text
+    evidence = public["local"]["area"]
+    assert evidence["origin"]["download_url"] == "https://example.org/levering"
+    assert evidence["origin"]["original_filename"] == "lokale.gpkg"
+    assert (
+        resolve_source_file(
+            store, FileReference.model_validate(evidence["reference"])
+        ).read_bytes()
+        == b"districts"
+    )
+
+
+@pytest.mark.parametrize("change", ["bytes", "missing_attachment", "new_attachment"])
+def test_run_checks_actual_bytes_and_optional_attachments(tmp_path, change):
+    source = tmp_path / "terrain.tif"
+    source.write_bytes(b"first")
+    attachment = tmp_path / "terrain.tif.msk"
+    if change != "new_attachment":
+        attachment.write_bytes(b"mask")
+    store = DataStore(_env_file=(), data_dir=tmp_path)
+    parameters = dict(run_id="r", parameters={}, track_source_files=True)
+    with production_run(
+        store.processed_data_dir, "dem", "nederland", **parameters
+    ) as run:
+        run.record_source_files(
+            store, "terrain", {"terrain": source, "mask": attachment}
+        )
+    if change == "bytes":
+        stat = source.stat()
+        source.write_bytes(b"other")
+        os.utime(source, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    elif change == "missing_attachment":
+        attachment.unlink()
+    else:
+        attachment.write_bytes(b"new")
+    with pytest.raises(ValueError, match="ontbreekt of is gewijzigd"):
+        with production_run(
+            store.processed_data_dir, "dem", "nederland", resume=True, **parameters
+        ):
+            pytest.fail("De run heeft invoer geaccepteerd die is gewijzigd.")
+
+
+def test_cache_checks_input_and_both_output_hashes(tmp_path):
+    source, target, companion = [tmp_path / name for name in ("in", "out", "pair")]
+    source.write_bytes(b"first")
+    calls = []
+
+    def build():
+        calls.append(True)
+        target.write_bytes(source.read_bytes())
+        companion.write_bytes(source.read_bytes().upper())
+
+    def prepare():
+        prepare_cached(target, {"input": source}, build, companions=(companion,))
+
+    prepare()
+    prepare()
+    assert len(calls) == 1
+    before = source.stat()
+    source.write_bytes(b"other")
+    os.utime(source, ns=(before.st_atime_ns, before.st_mtime_ns))
+    prepare()
+    assert companion.read_bytes() == b"OTHER"
+    companion.write_bytes(b"wrong")
+    prepare()
+    assert companion.read_bytes() == b"OTHER"
+    assert len(calls) == 3

@@ -8,6 +8,7 @@ import pandas as pd
 import pytest
 from shapely.geometry import Point
 
+from waterlagen._download_evidence import collect_download
 from waterlagen.administratieve_gebieden import (
     CBS_BUURTCODE_COLUMN,
     CBS_BUURTEN_LAYER,
@@ -23,12 +24,19 @@ from waterlagen.cbs import (
     read_buurtgegevens,
     validate_buurtcode_systematiek,
 )
+from waterlagen.datastore import DataStore
+from waterlagen.source_provenance import (
+    SourceOrigin,
+    read_evidence,
+    resolve_source_file,
+)
 
 
 class JsonResponse:
     def __init__(self, payload: dict[str, object], url: str):
         self._payload = payload
         self.url = url
+        self.content = json.dumps(payload, indent=2).encode()
 
     def raise_for_status(self):
         return None
@@ -151,7 +159,27 @@ def test_download_buurtgegevens_selects_only_buurten_and_requested_measures(
 
     monkeypatch.setattr("waterlagen._http.requests.get", fake_get)
 
-    result = download_buurtgegevens_2025(download_dir=tmp_path)
+    store = DataStore(
+        _env_file=(), data_dir=tmp_path, source_archive_dir=tmp_path / "arc"
+    )
+    with collect_download(store, SourceOrigin(source="CBS", archive_allowed=True)):
+        result = download_buurtgegevens_2025(download_dir=tmp_path)
+
+    record = read_evidence(result.target_path)
+    assert record is not None
+    inputs = list(record.parents.values())
+    assert [entry.origin.download_url for entry in inputs] == [
+        CBS_STATLINE_CODES_URL,
+        CBS_STATLINE_OBSERVATIONS_URL,
+    ]
+    for entry in inputs:
+        assert entry.operation == "download"
+        assert (
+            resolve_source_file(store, entry.reference).read_bytes()
+            == JsonResponse(
+                responses[entry.origin.download_url], entry.origin.download_url
+            ).content
+        )
 
     assert result.buurt_count == 2
     assert result.table_identifier == CBS_KERNCIJFERS_2025_TABLE

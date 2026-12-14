@@ -26,6 +26,7 @@ from wswo_lagen.functioneel_landgebruik.paths import source_path
 from waterlagen.logger import get_logger
 from waterlagen.raster.tiles import read_tiles, tile_filename, tile_from_row
 from waterlagen.settings import settings
+from waterlagen.source_provenance import SourceFile, derived_origin, sha256_file
 
 logger = get_logger(__name__)
 
@@ -38,6 +39,56 @@ class LanduseInput:
     tiles: gpd.GeoDataFrame
     paths: list[Path]
     resolution_m: float
+
+
+def register_landuse_dependency(
+    run: ProductionRun,
+    store: DataStore,
+    dependency: LanduseInput,
+    paths: dict[str, Path],
+) -> None:
+    """Pin de gelezen tussenproducten en hun oorspronkelijke landgebruikherkomst."""
+    if "source_files" not in run.metadata:
+        return
+    metadata = json.loads((dependency.path / "run.json").read_text(encoding="utf-8"))
+    if metadata.get("status") != "complete":
+        raise ValueError(
+            f"Landgebruikrun is gewijzigd tijdens de DEM-productie: {dependency.path}"
+        )
+    expected = metadata.get("output_hashes")
+    if expected is not None:
+        for path in paths.values():
+            relative = path.resolve().relative_to(dependency.path.resolve()).as_posix()
+            if expected.get(relative) != sha256_file(path):
+                raise ValueError(
+                    f"Landgebruiktussenproduct wijkt af van de afgeronde run: {path}"
+                )
+    sources = metadata.get("source_files")
+    # Het eerder vastgelegde bronbewijs blijft intact na een bronverversing.
+    dependency_evidence = {
+        "dataset": "functioneel_landgebruik",
+        "scope": metadata["scope"],
+        "run_id": metadata.get("run_id", dependency.path.name),
+        "source_files": sources,
+    }
+    run.record_source("landuse_upstream", dependency_evidence)
+    inherited = {
+        f"{group}/{name}": SourceFile.model_validate(file)
+        for group, files in (sources or {}).items()
+        for name, file in files.items()
+    }
+    run.metadata["source_files"]["landuse_upstream"] = {
+        name: source.model_dump(mode="json") for name, source in inherited.items()
+    }
+    run.record_source_files(
+        store,
+        "landuse_dependency",
+        paths,
+        operation="selection",
+        origins={name: derived_origin(inherited.values()) for name in paths},
+        details={name: {"upstream_group": "landuse_upstream"} for name in paths},
+        unknown_conversions=paths.keys() if expected is None or sources is None else (),
+    )
 
 
 def _creation_time(metadata: dict) -> datetime:

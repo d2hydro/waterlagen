@@ -17,6 +17,7 @@ from shapely.ops import transform, unary_union
 
 from waterlagen._crs import same_crs
 from waterlagen._downloads import validate_geopackage
+from waterlagen._download_evidence import finish_download, record_download_input
 from waterlagen._geopackage import write_geopackage_layer
 from waterlagen._overpass import OVERPASS_ENDPOINT, _read_overpass
 from waterlagen.datastore import DataStore
@@ -435,7 +436,9 @@ def download_osm_drinkwater(
         raise ValueError("Offline gebruik vereist cache_dir.")
     if timeout <= 0:
         raise ValueError("timeout moet positief zijn.")
-    reviews = _read_reviews(Path(reviews_path or REVIEWS_PATH))
+    review_file = Path(reviews_path or REVIEWS_PATH)
+    reviews = _read_reviews(review_file)
+    record_download_input(review_file)
     logger.info("%s beoordeelde drinkwaterzuiveringen geselecteerd", len(reviews))
     detail = _read_overpass(
         _detail_query(reviews),
@@ -458,6 +461,11 @@ def download_osm_drinkwater(
     if sites.empty and not include_buildings:
         raise ValueError("Geen OSM-terreinvakken voor BAG-koppeling gevonden.")
     _write_layers(target, sites, buildings, include_buildings=include_buildings)
+    finish_download(
+        target,
+        url=endpoint,
+        conversion="Beoordeelde OSM-objecten selecteren en geometrie opbouwen",
+    )
     logger.info(
         "OSM-drinkwaterlocaties opgeslagen: %s (%s terreinen, %s gebouwcontouren)",
         target,

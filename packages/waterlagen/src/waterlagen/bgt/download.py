@@ -23,6 +23,7 @@ from waterlagen._crs import (
     read_layer_crs_info,
     same_crs,
 )
+from waterlagen._download_evidence import finish_download
 from waterlagen._downloads import (
     DownloadPayloadError,
     FileDownload,
@@ -706,6 +707,7 @@ def _download_validated_zip_archive(
         _validate_zip(downloaded_file.target_path)
         logger.info("Replacing BGT archive %s", archive_path)
         downloaded_file.target_path.replace(archive_path)
+        finish_download(archive_path, url=url)
         return FileDownload(
             source_url=downloaded_file.source_url,
             target_path=archive_path,

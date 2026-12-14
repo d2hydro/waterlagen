@@ -13,6 +13,7 @@ from hashlib import sha256
 from pathlib import Path
 
 from waterlagen._run_lock import cache_lock
+from waterlagen._sources import prepare_cached
 from waterlagen.logger import get_logger
 
 logger = get_logger(__name__)
@@ -143,6 +144,17 @@ def _build_index(path: Path, layer: str, target: Path, fingerprint: str) -> None
         # 3. Alleen een complete index van een ongewijzigde bron overnemen.
         temporary.replace(target)
     logger.info("BAG pand-VBO-index gereed: %s verblijfsobjecten", count)
+
+
+def prepare_bag_link_index(path: Path, cache: Path, source_hash: str) -> Path:
+    """Maak de productie-index aan voor de vastgelegde BAG-inhoud."""
+    layer = "verblijfsobject"
+    target = cache / f"{source_hash}.sqlite"
+    return prepare_cached(
+        target,
+        {"bag": path},
+        lambda: _build_index(path, layer, target, _fingerprint(path, layer)),
+    )
 
 
 def find_vbo_fids(index_path: Path, pand_ids: list[str]) -> list[int]:

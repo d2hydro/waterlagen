@@ -10,13 +10,22 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from importlib.metadata import version
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from xml.etree import ElementTree
 
 from waterlagen._filesystem import replace_file
 from waterlagen._run_lock import production_lock, run_is_locked
 from waterlagen._run_logging import run_log
+from waterlagen.datastore import DataStore
 from waterlagen.logger import get_logger
+from waterlagen.source_provenance import (
+    SourceFile,
+    SourceOrigin,
+    capture_source_file,
+    derived_origin,
+    read_evidence,
+    sha256_file,
+)
 
 logger = get_logger(__name__)
 
@@ -156,6 +165,108 @@ class ProductionRun:
         """Record a local override whose source is unspecified."""
         self.record_source(name, _local_source(path))
 
+    def record_output_hashes(self, paths: Collection[Path]) -> None:
+        """Leg de bytes vast van tussenproducten die een vervolgrun kan lezen."""
+        self.metadata["output_hashes"] = {
+            path.resolve().relative_to(self.path).as_posix(): sha256_file(path)
+            for path in paths
+        }
+        self._save()
+
+    def check_source_files(self) -> None:
+        """Weiger gewijzigde vastgelegde invoer vóór hergebruik en na berekening."""
+        hashes: dict[Path, str | None] = {}
+        for group, paths in self.metadata.get("source_file_paths", {}).items():
+            records = self.metadata["source_files"][group]
+            for name, path in paths.items():
+                reference = records[name]["reference"]
+                expected = reference["sha256"] if reference else None
+                current = Path(path)
+                if current not in hashes:
+                    hashes[current] = (
+                        sha256_file(current) if current.is_file() else None
+                    )
+                if expected != hashes[current]:
+                    raise ValueError(
+                        f"Vastgelegd bronbestand ontbreekt of is gewijzigd: {current}. Kies een nieuwe --run-id."
+                    )
+
+    def record_source_files(
+        self,
+        store: DataStore,
+        group: str,
+        paths: Mapping[str, Path | None],
+        *,
+        local_sources: Collection[str] = (),
+        origins: Mapping[str, SourceOrigin] | None = None,
+        parents: Mapping[str, dict[str, SourceFile]] | None = None,
+        details: Mapping[str, dict[str, str | int]] | None = None,
+        operation: Literal["conversion", "selection", "use"] = "use",
+        unknown_conversions: Collection[str] = (),
+    ) -> dict[str, SourceFile]:
+        """Leg de werkelijke invoer vast en weiger gewijzigde bytes bij hergebruik."""
+        groups = self.metadata.get("source_files")
+        if groups is None:
+            # Oude runs kunnen doorwerken, met uitsluitend het oorspronkelijke bewijs.
+            return {}
+        previous = groups.get(group)
+        if previous is not None:
+            files = {
+                name: SourceFile.model_validate(entry)
+                for name, entry in previous.items()
+            }
+            if files.keys() != paths.keys() or any(
+                (record.reference.sha256 if record.reference else None)
+                != (sha256_file(path) if path is not None and path.is_file() else None)
+                for name, record in files.items()
+                if (path := paths.get(name)) is not None or record.reference is not None
+            ):
+                raise ValueError(
+                    f"Vastgelegde bronbestanden wijken af voor {group}. Kies een nieuwe --run-id."
+                )
+            return files
+
+        files = {}
+        for name, path in paths.items():
+            if path is None or not path.is_file():
+                files[name] = SourceFile(
+                    operation=operation, details=(details or {}).get(name, {})
+                )
+                continue
+            chain = dict((parents or {}).get(name, {}))
+            if name not in local_sources and (evidence := read_evidence(path)):
+                chain["acquisition"] = evidence
+            origin = (origins or {}).get(name, SourceOrigin())
+            if "acquisition" in chain:
+                origin = chain["acquisition"].origin
+            elif chain and origin.archive_allowed is None:
+                origin = origin.model_copy(
+                    update={
+                        "archive_allowed": derived_origin(
+                            chain.values()
+                        ).archive_allowed
+                    }
+                )
+            files[name] = capture_source_file(
+                store,
+                path,
+                origin=origin,
+                operation=operation,
+                parents=chain,
+                details=(details or {}).get(name),
+                unknown_conversion=name in unknown_conversions,
+            )
+        groups[group] = {
+            name: entry.model_dump(mode="json") for name, entry in files.items()
+        }
+        self.metadata.setdefault("source_file_paths", {})[group] = {
+            name: str(path.resolve())
+            for name, path in paths.items()
+            if path is not None
+        }
+        self._save()
+        return files
+
 
 def validate_run_target(
     processed_data_dir: Path,
@@ -197,6 +308,7 @@ def production_run(
     overwrite: bool = False,
     parameters: dict[str, object],
     producer: str = "waterlagen",
+    track_source_files: bool = False,
 ) -> Iterator[ProductionRun]:
     """Create or explicitly reuse ``dataset/scope/run_id`` under processed data.
 
@@ -251,7 +363,10 @@ def production_run(
                 "packages": packages,
                 "created": datetime.now(UTC).isoformat(),
             }
+            if track_source_files:
+                metadata["source_files"] = {}
         run = ProductionRun(path, metadata)
+        run.check_source_files()
         run.metadata.update(
             status="running",
             mode="overwrite" if overwrite else "resume" if resume else "new",
@@ -266,6 +381,7 @@ def production_run(
         try:
             with run_log(path):
                 yield run
+                run.check_source_files()
         except BaseException as error:
             run.metadata.update(status="failed", error=str(error))
             run._save()

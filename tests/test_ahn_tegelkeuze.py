@@ -19,6 +19,7 @@ from waterlagen.ahn.gti import LAYER
 from waterlagen.ahn.provenance import AHNSelection
 from waterlagen.areas import area_from_bounds
 from waterlagen.datastore import DataStore
+from waterlagen.source_provenance import sha256_file
 from wswo_lagen.dem import workflow
 
 FIELDS = {4: "url", 5: "AHN5_05M_M", 6: "dtm_05"}
@@ -142,6 +143,53 @@ def version_strip(index, path):
     with rasterio.open(path, "w", **profile):
         pass
     return productie.export_ahn_versions(index, [path], path.parent / "export")
+
+
+def test_selected_generations_pin_sha256_before_mosaic_reuse(tmp_path, monkeypatch):
+    share = tmp_path / "extern"
+    store = DataStore(_env_file=(), data_dir=tmp_path, ahn6_data_dir=share)
+    newer, other = "AHN6_2026_M_0_0", "AHN5_M_1000_0"
+    publish_kilometers(
+        monkeypatch,
+        locations=("0_0", "1000_0"),
+        names={
+            dekking.Product.AHN6_KM: (newer,),
+            dekking.Product.AHN5_KM: (other,),
+        },
+    )
+    first = write_kilometer(store, 6, newer, 600)
+    second = write_kilometer(store, 5, other, 500)
+    params = dict(run_id="r", parameters={}, track_source_files=True)
+    with production_run(store.processed_data_dir, "dem", "nederland", **params) as run:
+        productie.prepare_ahn(
+            store,
+            box(0, 0, 2000, 1000),
+            run.path / "ahn.vrt",
+            SourcePreparation(offline=True),
+            versions=(6, 5),
+            include_version_raster=True,
+            run=run,
+        )
+        selected = run.metadata["source_files"]["ahn_selection"]
+        assert selected[f"ahn6_{newer}_tif"]["details"]["survey_year"] == "2026"
+        assert selected[f"ahn6_{newer}_msk"]["reference"] is None
+        assert selected[f"ahn6_{newer}_tif"]["reference"]["sha256"] == sha256_file(
+            first
+        )
+        assert selected[f"ahn5_{other}_tif"]["reference"]["sha256"] == sha256_file(
+            second
+        )
+    stat = first.stat()
+    with first.open("r+b") as output:
+        output.write(b"changed")
+    import os
+
+    os.utime(first, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    with pytest.raises(ValueError, match="gewijzigd"):
+        with production_run(
+            store.processed_data_dir, "dem", "nederland", resume=True, **params
+        ):
+            pytest.fail("Gewijzigd AHN-bestand bij hervatten geaccepteerd")
 
 
 @pytest.mark.parametrize("m_to_cm", [True, False])

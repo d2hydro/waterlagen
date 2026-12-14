@@ -90,6 +90,9 @@ class DataStore(BaseSettings):
     brp_file: Path | None = None
     top10nl_file: Path | None = None
     ahn_download_dir: Path | None = None
+    source_archive_dir: Path | None = None
+    local_sources_dir: Path | None = None
+    source_metadata_file: Path | None = None
     model_config = SettingsConfigDict(
         env_file=None, env_file_encoding="utf-8-sig", extra="ignore"
     )

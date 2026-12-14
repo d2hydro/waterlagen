@@ -1,0 +1,410 @@
+"""Vastgelegde bronbestanden voor productie en offline verificatie."""
+
+import hashlib
+import json
+import shutil
+from collections.abc import Collection, Iterator, Mapping
+from datetime import datetime
+from ipaddress import ip_address
+from pathlib import Path, PurePosixPath
+from tempfile import NamedTemporaryFile
+from typing import Annotated, Literal
+from urllib.parse import urlsplit, urlunsplit
+
+from pydantic import BaseModel, ConfigDict, StringConstraints, ValidationError
+
+from waterlagen._filesystem import replace_file
+from waterlagen._run_lock import cache_lock
+from waterlagen.datastore import DataStore
+
+Sha256 = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
+
+
+class SourceOrigin(BaseModel):
+    """Herkomst voor de bytes van één bestand."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    source: str | None = None
+    supplier: str | None = None
+    version: str | None = None
+    reference_date: str | None = None
+    original_filename: str | None = None
+    download_url: str | None = None
+    downloaded_at: datetime | None = None
+    license: str | None = None
+    rights: str | None = None
+    archive_allowed: bool | None = None
+
+
+class FileReference(BaseModel):
+    """Logische vindplaats en de verwachte inhoud."""
+
+    datastore_key: str
+    relative_path: str
+    sha256: Sha256
+
+
+class SourceFile(BaseModel):
+    """Bewijs van één bestand of een expliciet ontbrekende invoer."""
+
+    operation: Literal["download", "conversion", "selection", "use"]
+    reference: FileReference | None = None
+    origin: SourceOrigin = SourceOrigin()
+    parents: dict[str, "SourceFile"] = {}
+    details: dict[str, str | int] = {}
+    problem: (
+        Literal["legacy", "unknown_conversion", "archive_denied", "archive_failed"]
+        | None
+    ) = None
+
+    def files(self) -> Iterator["SourceFile"]:
+        """Geef deze invoer en alle voorgangers in de keten."""
+        yield self
+        for parent in self.parents.values():
+            yield from parent.files()
+
+
+def sha256_file(path: Path) -> str:
+    """Bereken de SHA-256 van het hele bestand."""
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def write_json(path: Path, payload: object) -> None:
+    """Schrijf een manifest atomair naast het doelbestand."""
+    with NamedTemporaryFile(dir=path.parent, delete=False) as stream:
+        temporary = Path(stream.name)
+    try:
+        temporary.write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        replace_file(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def archive_directory(store: DataStore) -> Path:
+    """Geef de interne archiefmap van de geselecteerde datastore."""
+    return store.source_archive_dir or store.source_data_dir / "_source_archive"
+
+
+def _archive_path(store: DataStore, sha256: str) -> Path:
+    return archive_directory(store) / sha256[:2] / sha256
+
+
+def _archive_file(store: DataStore, path: Path, digest: str) -> None:
+    target = _archive_path(store, digest)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with cache_lock(target):
+        if target.is_file() and sha256_file(target) == digest:
+            return
+        with NamedTemporaryFile(dir=target.parent, delete=False) as stream:
+            temporary = Path(stream.name)
+        try:
+            shutil.copyfile(path, temporary)
+            if sha256_file(temporary) != digest:
+                raise ValueError(f"Bronbestand veranderde tijdens archiveren: {path}")
+            replace_file(temporary, target)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+def archive_local_source(store: DataStore, path: Path, *, sha256: Sha256) -> Path:
+    """Neem een lokaal origineel met aantoonbare archieftoestemming op."""
+    origin = complete_origin(store, sha256, SourceOrigin())
+    if origin.archive_allowed is not True:
+        raise ValueError(f"Toestemming voor intern archiveren ontbreekt voor {sha256}.")
+    if sha256_file(path) != sha256:
+        raise ValueError(f"Lokaal bronbestand heeft afwijkende SHA-256: {path}")
+    _archive_file(store, path, sha256)
+    return _archive_path(store, sha256)
+
+
+def _roots(store: DataStore) -> dict[str, Path]:
+    roots = {
+        **{
+            key: value
+            for key, value in store.model_dump().items()
+            if key.endswith("_dir") and isinstance(value, Path)
+        },
+        "ahn_download_dir": store.ahn_download_directory,
+        **{f"ahn{v}_tiles": store.ahn_tiles(v) for v in (4, 5, 6)},
+        **{f"ahn{v}_generation": store.ahn_generation(v) for v in (4, 5, 6)},
+    }
+    return dict(sorted(roots.items(), key=lambda item: -len(item[1].resolve().parts)))
+
+
+def _reference(store: DataStore, path: Path, digest: str) -> FileReference:
+    for key, root in _roots(store).items():
+        if path.is_relative_to(root.resolve()) and path != root.resolve():
+            return FileReference(
+                datastore_key=key,
+                relative_path=path.relative_to(root.resolve()).as_posix(),
+                sha256=digest,
+            )
+    for key in ("bag_file", "bgt_file", "brp_file", "top10nl_file"):
+        configured = getattr(store, key)
+        if configured and path == configured.resolve():
+            return FileReference(
+                datastore_key=key, relative_path=path.name, sha256=digest
+            )
+    return FileReference(
+        datastore_key="source_archive", relative_path=digest, sha256=digest
+    )
+
+
+def resolve_source_file(store: DataStore, reference: FileReference) -> Path:
+    """Vind het bestand via de datastore of het archief en controleer SHA-256."""
+    relative = PurePosixPath(reference.relative_path)
+    if (
+        relative.is_absolute()
+        or ".." in relative.parts
+        or any("\\" in part or ":" in part for part in relative.parts)
+    ):
+        raise ValueError("Ongeldig relatief pad voor bronbestand")
+    key = reference.datastore_key
+    root = _roots(store).get(key)
+    candidates = []
+    if root is not None:
+        candidate = root.joinpath(*relative.parts).resolve()
+        if candidate.is_relative_to(root.resolve()):
+            candidates.append(candidate)
+    elif key in ("bag_file", "bgt_file", "brp_file", "top10nl_file"):
+        if (path := getattr(store, key)) is not None:
+            candidates.append(path)
+    candidates.append(_archive_path(store, reference.sha256))
+    for path in candidates:
+        if path.is_file() and sha256_file(path) == reference.sha256:
+            return path
+    if any(path.is_file() for path in candidates):
+        raise ValueError(f"Bronbestand heeft afwijkende SHA-256: {reference.sha256}")
+    raise FileNotFoundError(f"Bronbestand ontbreekt: {reference.sha256}")
+
+
+def _supplement(store: DataStore, digest: str, source: str | None) -> SourceOrigin:
+    path = store.source_metadata_file or store.source_data_dir / "source_metadata.json"
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return SourceOrigin()
+    if not isinstance(payload, dict):
+        raise ValueError(f"Verwacht een bronregister met SHA-256-sleutels: {path}")
+    policy = payload.get(f"source:{source}", {}) if source else {}
+    return SourceOrigin.model_validate({**policy, **payload.get(digest, {})})
+
+
+def complete_origin(
+    store: DataStore, digest: str, origin: SourceOrigin
+) -> SourceOrigin:
+    """Vul onbekende bronvelden aan met gegevens voor precies deze SHA-256."""
+    supplement = _supplement(store, digest, origin.source)
+    return SourceOrigin.model_validate(
+        {
+            **supplement.model_dump(exclude_none=True),
+            **origin.model_dump(exclude_none=True),
+            # Een expliciet archiefverbod heeft voorrang.
+            **(
+                {"archive_allowed": False}
+                if supplement.archive_allowed is False
+                else {}
+            ),
+        }
+    )
+
+
+def derived_origin(sources: Collection[SourceFile]) -> SourceOrigin:
+    """Neem de toestemming voor intern kopiëren over van alle gebruikte ouders."""
+    permissions = [
+        file.origin.archive_allowed
+        for source in sources
+        for file in source.files()
+        if file.reference is not None
+    ]
+    return SourceOrigin(
+        archive_allowed=all(permissions)
+        if permissions and None not in permissions
+        else (False if False in permissions else None)
+    )
+
+
+def capture_source_file(
+    store: DataStore,
+    path: Path,
+    *,
+    origin: SourceOrigin = SourceOrigin(),
+    operation: Literal["download", "conversion", "selection", "use"] = "use",
+    parents: dict[str, SourceFile] | None = None,
+    details: dict[str, str | int] | None = None,
+    unknown_conversion: bool = False,
+    archive: bool = True,
+) -> SourceFile:
+    """Leg bestandsinhoud vast en archiveer alleen met toestemming."""
+    path = path.resolve()
+    digest = sha256_file(path)
+    origin = complete_origin(store, digest, origin)
+    problem: (
+        Literal["unknown_conversion", "archive_denied", "archive_failed"] | None
+    ) = "unknown_conversion" if unknown_conversion else None
+    if archive and origin.archive_allowed is True:
+        try:
+            _archive_file(store, path, digest)
+        except OSError:
+            problem = problem or "archive_failed"
+    elif archive and origin.archive_allowed is False:
+        problem = problem or "archive_denied"
+    return SourceFile(
+        operation=operation,
+        reference=_reference(store, path, digest),
+        origin=origin,
+        parents=parents or {},
+        details=details or {},
+        problem=problem,
+    )
+
+
+def public_download_url(url: str) -> str | None:
+    """Verwijder authenticatie, queryparameters en fragmenten uit een bron-URL."""
+    try:
+        parsed = urlsplit(url)
+        if parsed.scheme not in ("https", "http") or not parsed.hostname:
+            return None
+        if "." not in parsed.hostname or parsed.hostname.endswith(
+            (".local", ".internal")
+        ):
+            return None
+        try:
+            address = ip_address(parsed.hostname)
+        except ValueError:
+            pass
+        else:
+            if not address.is_global:
+                return None
+        return urlunsplit((parsed.scheme, parsed.hostname, parsed.path, "", ""))
+    except ValueError:
+        return None
+
+
+def public_source_file(source: SourceFile) -> dict[str, object]:
+    """Maak openbaar bewijs met hashverwijzingen en toegestane bronvelden."""
+    origin = source.origin.model_dump(mode="json", exclude={"archive_allowed"})
+    if url := source.origin.download_url:
+        origin["download_url"] = public_download_url(url)
+    if filename := source.origin.original_filename:
+        origin["original_filename"] = filename.replace("\\", "/").rsplit("/", 1)[-1]
+    return {
+        "operation": source.operation,
+        "reference": (
+            FileReference(
+                datastore_key="source_archive",
+                relative_path=source.reference.sha256,
+                sha256=source.reference.sha256,
+            ).model_dump()
+            if source.reference
+            else None
+        ),
+        "origin": origin,
+        "details": source.details,
+        "parents": {
+            name: public_source_file(parent) for name, parent in source.parents.items()
+        },
+    }
+
+
+def read_evidence(path: Path) -> SourceFile | None:
+    """Lees een gekoppeld manifest als het bij de huidige bytes hoort."""
+    try:
+        record = SourceFile.model_validate_json(
+            path.with_name(path.name + ".source.json").read_text(encoding="utf-8")
+        )
+    except (FileNotFoundError, ValidationError):
+        return None
+    if record.reference and record.reference.sha256 == sha256_file(path):
+        return record
+    return None
+
+
+def prepare_public_source_files(
+    store: DataStore,
+    groups: Mapping[str, Mapping[str, SourceFile]],
+) -> dict[str, dict[str, dict[str, object]]]:
+    """Controleer bronbewijs offline en geef de openbare gegevens bij volledig bewijs.
+
+    Ontbrekende verklaringen mogen worden aangevuld voor de geregistreerde SHA-256.
+    Herstel archiefkopieën alleen uit een lokale, inhoudelijk geverifieerde vindplaats.
+    """
+    if not groups:
+        raise ValueError("In deze run ontbreekt bronbewijs. Maak een nieuwe productie.")
+    verified_archive: set[str] = set()
+    verified_groups: dict[str, dict[str, SourceFile]] = {}
+    checking: set[str] = set()
+
+    def prepare_group(group: str) -> dict[str, SourceFile]:
+        if group in checking or group not in groups:
+            raise ValueError(f"Ongeldige verwijzing naar brongroep {group}.")
+        if group not in verified_groups:
+            checking.add(group)
+            verified_groups[group] = {
+                name: prepare(source, f"{group}/{name}")
+                for name, source in groups[group].items()
+            }
+            checking.remove(group)
+        return verified_groups[group]
+
+    def prepare(source: SourceFile, context: str) -> SourceFile:
+        if source.problem in {"legacy", "unknown_conversion"}:
+            raise ValueError(f"{context}: bewijs van eerdere verwerking ontbreekt.")
+        parents = {
+            name: prepare(parent, f"{context}/{name}")
+            for name, parent in source.parents.items()
+        }
+        reference = source.reference
+        if reference is None:
+            return source.model_copy(update={"parents": parents})
+        origin = complete_origin(store, reference.sha256, source.origin)
+        upstream = source.details.get("upstream_group")
+        if isinstance(upstream, str):
+            upstream_files = list(prepare_group(upstream).values())
+        else:
+            upstream_files = []
+        ancestors = [*parents.values(), *upstream_files]
+        traced = any(
+            file.reference for ancestor in ancestors for file in ancestor.files()
+        )
+        if not traced and not (
+            origin.source
+            and origin.supplier
+            and (origin.version or origin.reference_date)
+            and origin.original_filename
+            and origin.license
+            and origin.rights
+        ):
+            raise ValueError(
+                f"{context}: bronherkomst is onvolledig voor {reference.sha256}."
+            )
+        if source.operation == "download" and not (
+            origin.download_url and origin.downloaded_at
+        ):
+            raise ValueError(f"{context}: downloadherkomst ontbreekt.")
+        if origin.archive_allowed is None and ancestors:
+            origin = origin.model_copy(
+                update={"archive_allowed": derived_origin(ancestors).archive_allowed}
+            )
+        if origin.archive_allowed is not True:
+            raise ValueError(
+                f"{context}: toestemming voor intern archiveren ontbreekt."
+            )
+        if reference.sha256 not in verified_archive:
+            archived = _archive_path(store, reference.sha256)
+            if not archived.is_file() or sha256_file(archived) != reference.sha256:
+                path = resolve_source_file(store, reference)
+                _archive_file(store, path, reference.sha256)
+            verified_archive.add(reference.sha256)
+        return source.model_copy(update={"origin": origin, "parents": parents})
+
+    return {
+        group: {
+            name: public_source_file(source)
+            for name, source in prepare_group(group).items()
+        }
+        for group in groups
+    }

@@ -9,6 +9,7 @@ import rasterio
 from osgeo import gdal, ogr, osr
 
 from waterlagen._crs import same_crs
+from waterlagen._download_evidence import finish_download
 from waterlagen._downloads import stream_download_to_temp, validate_geopackage
 from waterlagen.logger import get_logger
 
@@ -113,6 +114,7 @@ def download_raster(
         logger.info("Validating LIWO raster %s", temporary_path)
         _validate_raster(temporary_path, national=True)
         temporary_path.replace(target_path)
+        finish_download(target_path, url=url, filename=FILENAME)
     finally:
         temporary_path.unlink(missing_ok=True)
     logger.info("LIWO raster available at %s", target_path)

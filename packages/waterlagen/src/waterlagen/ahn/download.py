@@ -5,7 +5,7 @@ import shutil
 import tempfile
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 from dataclasses import dataclass
 from functools import partial
 from hashlib import file_digest, sha256
@@ -27,6 +27,12 @@ from shapely.geometry.base import BaseGeometry
 
 from waterlagen import datastore, settings
 from waterlagen._crs import same_crs
+from waterlagen._download_evidence import (
+    collect_download,
+    collecting_download,
+    finish_download,
+    record_http_input,
+)
 from waterlagen._filesystem import replace_file
 from waterlagen._http import get as http_get
 from waterlagen._run_lock import cache_lock
@@ -35,8 +41,10 @@ from waterlagen.ahn import bronindex, dekking, storage as ahn_storage
 from waterlagen.ahn._download_limits import MAX_DOWNLOAD_WORKERS, DownloadBatch
 from waterlagen.ahn.api_config import DEFAULT_HTTP_TIMEOUT, AHNService
 from waterlagen.ahn.storage import TileStorage
+from waterlagen.datastore import DataStore
 from waterlagen.logger import get_logger
 from waterlagen.raster import vrt as raster_vrt
+from waterlagen.source_provenance import SourceOrigin
 
 logger = get_logger(__name__)
 gdal.UseExceptions()
@@ -413,6 +421,14 @@ def _download_with_retries(
                 "Validated temporary AHN tile %s at %s", tile_index, temporary_path
             )
             temporary_path.replace(file_path)
+            if collecting_download():
+                record_http_input(response.content, url=url)
+                finish_download(
+                    file_path,
+                    url=url,
+                    filename=file_path.name,
+                    conversion="TIFF voorbereiden en overviews opbouwen",
+                )
             logger.info(
                 "Successfully validated AHN tile %s at %s", tile_index, file_path
             )
@@ -543,6 +559,8 @@ def _download_index_tiles(
     missing_only: bool,
     retries: int = DEFAULT_ATTEMPTS,
     timeout: float = DEFAULT_HTTP_TIMEOUT,
+    store: DataStore | None = None,
+    origin: SourceOrigin = SourceOrigin(),
 ) -> None:
     """Fetch selected tiles and report all tiles that could not be completed."""
     if index.empty:
@@ -563,13 +581,19 @@ def _download_index_tiles(
         else 1
     )
     batch = DownloadBatch(workers)
-    download = partial(
+    download_tile = partial(
         _download_tile,
         missing_only=missing_only,
         retries=retries,
         timeout=timeout,
         batch=batch,
     )
+
+    def download(tile: _TileDownload) -> _TileResult:
+        lock = cache_lock(tile.path) if store is not None else nullcontext()
+        with lock, collect_download(store, origin):
+            return download_tile(tile)
+
     if workers == 1:
         results = [download(tile) for tile in downloads]
     else:
@@ -731,6 +755,12 @@ def _prepare_cached_tiles(
                 missing_only=managed or not preparation.refresh,
                 retries=retries,
                 timeout=timeout,
+                store=preparation.store,
+                origin=SourceOrigin(
+                    source=f"AHN{storage.version}",
+                    supplier="Rijkswaterstaat",
+                    version=f"AHN{storage.version}",
+                ),
             )
         for position, directory in revisions.items():
             path = paths[position]
@@ -747,6 +777,11 @@ def _prepare_cached_tiles(
                             raise ValueError(
                                 f"AHN-revisie heeft afwijkende inhoud: {target}"
                             )
+                stage_evidence = path.with_name(path.name + ".source.json")
+                if stage_evidence.is_file():
+                    replace_file(
+                        stage_evidence, target.with_name(target.name + ".source.json")
+                    )
             paths[position] = target
     if managed:
         bronindex.record_batch(

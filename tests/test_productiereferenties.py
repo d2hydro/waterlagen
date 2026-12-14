@@ -1,5 +1,6 @@
 import json
 import shutil
+import zipfile
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import replace
 from functools import partial
@@ -24,15 +25,22 @@ from productiereferenties import (
 )
 
 from waterlagen import datastore as default_datastore
+from waterlagen._downloads import FileDownload
 from waterlagen._geopandas import read_file
 from waterlagen._production import _file_identity
 from waterlagen._sources import prepare_cached
+from waterlagen.administratieve_gebieden.download import (
+    CBS_WIJK_BUURTKAART_2025_MEMBER,
+    CBS_WIJK_BUURTKAART_2025_URL,
+    wijk_buurtkaart_2025_path,
+)
 from waterlagen.ahn import dekking
 from waterlagen.ahn import productie as ahn_productie
 from waterlagen.ahn.gti import LAYER, gti_path, verify_snapshot
 from waterlagen.areas import area_from_bounds
 from waterlagen.datastore import DataStore
 from waterlagen.raster.vrt import create_vrt_file
+from waterlagen.source_provenance import SourceFile, resolve_source_file, sha256_file
 from wswo_lagen.autos.productie import main as produce_autos
 from wswo_lagen.dem.workflow import main as produce_dem
 from wswo_lagen.functioneel_landgebruik import parallel as landuse_parallel
@@ -94,6 +102,22 @@ def test_landgebruik_en_hydrodem(reference_dirs, tmp_path, monkeypatch):
         products.append((landuse_raster.parent, dem_raster.parent))
 
     (landuse_run, dem_run), (wider_landuse, wider_dem) = products
+    landuse_sources = json.loads(
+        (landuse_run / "run.json").read_text(encoding="utf-8")
+    )["source_files"]
+    dem_sources = json.loads((dem_run / "run.json").read_text(encoding="utf-8"))[
+        "source_files"
+    ]
+    assert landuse_sources["landuse_selection"]["classification"]["reference"][
+        "sha256"
+    ] == sha256_file(landuse_run / "landgebruik_met_code.csv")
+    assert (
+        dem_sources["landuse_upstream"]["landuse_inputs/bag_gpkg"]
+        == landuse_sources["landuse_inputs"]["bag_gpkg"]
+    )
+    assert dem_sources["ahn_mosaic"]["mosaic"]["reference"]["sha256"] == sha256_file(
+        terrain
+    )
     for filename in (
         "functioneel_landgebruik.tif",
         "functioneel_landgebruik_bronnen.tif",
@@ -126,14 +150,70 @@ def test_landgebruik_en_hydrodem(reference_dirs, tmp_path, monkeypatch):
     assert_layer(heights, expected / "dem" / heights.name, "gebouwen", ["gebouw_id"])
 
 
-def test_inwoners_en_autos(reference_dirs, tmp_path):
+def test_inwoners_en_autos(reference_dirs, tmp_path, monkeypatch):
     source, expected = reference_dirs
     # Gebruik voor beide CBS-producten alle VBO's in dezelfde volledige buurt.
     store = _store(source, tmp_path / "cbs")
     store.bag_file = source / "bag" / "bag-oud-rochdale.gpkg"
     area = area_from_bounds(WSWO_AREA)
-    inwoners = produce_inwoners(store, area=area, run_id="referentie", offline=True)
+    wijkkaart = wijk_buurtkaart_2025_path(store.administratieve_gebieden_dir)
+    zip_path = tmp_path / "cbs.zip"
+    with zipfile.ZipFile(zip_path, "w") as archive:
+        archive.write(wijkkaart, CBS_WIJK_BUURTKAART_2025_MEMBER)
+    zip_hash = sha256_file(zip_path)
+    original_hash = sha256_file(wijkkaart)
+    wijkkaart.unlink()
+    store.source_metadata_file = tmp_path / "source_metadata.json"
+    store.source_metadata_file.write_text(
+        json.dumps(
+            {
+                "source:Wijk- en Buurtkaart": {
+                    "license": "Fixturelicentie",
+                    "rights": "Interne archivering toegestaan",
+                    "archive_allowed": True,
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    store.source_archive_dir = tmp_path / "arc"
+    calls = []
+
+    def download(*, url, target_path, **_):
+        assert url == CBS_WIJK_BUURTKAART_2025_URL
+        temporary = target_path.with_suffix(".zip.tmp")
+        shutil.copyfile(zip_path, temporary)
+        calls.append(url)
+        return FileDownload(url, temporary, temporary.stat().st_size, True)
+
+    monkeypatch.setattr("waterlagen._downloads.stream_download_to_temp", download)
+    inwoners = produce_inwoners(store, area=area, run_id="referentie")
     autos = produce_autos(store, area=area, run_id="referentie", offline=True)
+    assert calls == [CBS_WIJK_BUURTKAART_2025_URL]
+    relevant = []
+    for product in (inwoners, autos):
+        records = json.loads((product.parent / "run.json").read_text(encoding="utf-8"))[
+            "source_files"
+        ]
+        record = SourceFile.model_validate(records["cbs_inputs"]["buurtkaart"])
+        relevant.append(record)
+        assert record.reference.sha256 == original_hash
+        conversion = record.parents["acquisition"]
+        assert conversion.operation == "conversion"
+        download_proof = conversion.parents["input_1"]
+        assert download_proof.operation == "download"
+        assert download_proof.origin.download_url == CBS_WIJK_BUURTKAART_2025_URL
+        assert download_proof.origin.downloaded_at is not None
+        assert download_proof.reference.sha256 == zip_hash
+        assert (
+            resolve_source_file(store, download_proof.reference).read_bytes()
+            == zip_path.read_bytes()
+        )
+        assert (
+            records["vbo_buurt"]["bag_vbo"]["parents"]["buurtkaart"]
+            == records["cbs_inputs"]["buurtkaart"]
+        )
+    assert relevant[0] == relevant[1]
     for actual, layer, key in (
         (store.bag_vbo_path, "bag_vbo", "identificatie"),
         (store.cbs_buurt_path, "cbs_buurt", "buurtcode"),

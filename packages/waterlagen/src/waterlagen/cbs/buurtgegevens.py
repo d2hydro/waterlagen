@@ -11,6 +11,11 @@ import pandas as pd
 
 from waterlagen import datastore
 from waterlagen._geopandas import read_file
+from waterlagen._download_evidence import (
+    collecting_download,
+    finish_download,
+    record_http_input,
+)
 from waterlagen._http import get as http_get
 from waterlagen.administratieve_gebieden.download import (
     CBS_BUURTCODE_COLUMN,
@@ -94,6 +99,12 @@ def _request_json(
     if not isinstance(payload, dict):
         raise ValueError(
             f"CBS StatLine returned an unexpected JSON document from {response.url}"
+        )
+    if collecting_download():
+        record_http_input(
+            response.content,
+            url=response.url,
+            filename=url.split("?", 1)[0].rsplit("/", 1)[-1] + ".json",
         )
     return payload
 
@@ -436,6 +447,11 @@ def download_buurtgegevens_2025(
         "missing_value_representation": "null",
     }
     _write_json_atomically(target_path, {"metadata": metadata, "rows": rows})
+    finish_download(
+        target_path,
+        url=CBS_STATLINE_ODATA_URL,
+        conversion="Buurtcodes en geselecteerde kerncijfers samenvoegen",
+    )
     logger.info("Downloaded %s CBS buurtgegevens for 2025", len(rows))
     return StatLineDownload(
         target_path=target_path,

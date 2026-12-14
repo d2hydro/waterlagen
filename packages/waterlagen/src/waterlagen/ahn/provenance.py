@@ -2,13 +2,23 @@
 
 from datetime import UTC, datetime
 from pathlib import Path
+import re
 from typing import Literal
+from xml.etree import ElementTree
 
+import pyogrio
 from pydantic import BaseModel
 
-from waterlagen._production import _file_identity
+from waterlagen._production import ProductionRun, _file_identity
 from waterlagen.ahn import dekking
-from waterlagen.ahn.gti import check_snapshot_sources, raster_files
+from waterlagen.ahn.gti import (
+    LAYER,
+    check_snapshot_sources,
+    raster_files,
+    read_snapshot,
+)
+from waterlagen.datastore import DataStore
+from waterlagen.source_provenance import SourceFile, derived_origin
 
 
 class AHNSheet(BaseModel):
@@ -130,3 +140,118 @@ class AHNSelection(BaseModel):
         for publication in self.publications:
             for sheet in publication.sheets:
                 sheet.check_file()
+
+    def register(self, run: ProductionRun, store: DataStore) -> dict[str, SourceFile]:
+        """Leg de gerealiseerde selectie en de aan- of afwezige rasterbijlagen vast."""
+        paths: dict[str, Path | None] = {}
+        details: dict[str, dict[str, str | int]] = {}
+        for publication in self.publications:
+            for sheet in publication.sheets:
+                # De publicatienaam omvat bij AHN5 TOP en AHN6 KM het opnamejaar.
+                year = re.match(r"(?:AHN6_)?(\d{4})_M_", sheet.name)
+                for path, part in zip(
+                    raster_files(sheet.path), ("tif", "msk", "pam", "ovr"), strict=True
+                ):
+                    name = f"ahn{publication.generation}_{sheet.name}_{part}"
+                    paths[name] = path
+                    details[name] = {
+                        "generation": publication.generation,
+                        "sheet": sheet.location,
+                        "published_name": sheet.name,
+                        "catalog_revision": publication.catalog_etag or "",
+                        "product": publication.product.value,
+                        **({"survey_year": year.group(1)} if year else {}),
+                    }
+        return run.record_source_files(
+            store, "ahn_selection", paths, details=details, operation="selection"
+        )
+
+
+def register_ahn_mosaic(
+    run: ProductionRun,
+    store: DataStore,
+    mosaic: Path,
+    *,
+    local: Path | None = None,
+) -> None:
+    """Leg de gebruikte GTI, VRT, rasters en rasterbijlagen vóór de berekening vast."""
+    if "source_files" not in run.metadata:
+        return
+    mosaic = mosaic.resolve()
+    tracked = run.metadata["source_files"]
+    reviewed = "ahn_selection" in tracked
+    if reviewed:
+        # De GTI en eventuele lokale omzettingen zijn onder hun eigen stap vastgelegd.
+        groups = [
+            tracked[name]
+            for name in ("ahn_selection", "ahn_normalization")
+            if name in tracked
+        ]
+        origins = [
+            SourceFile.model_validate(file)
+            for group in groups
+            for file in group.values()
+        ]
+        run.record_source_files(
+            store,
+            "ahn_mosaic",
+            {"mosaic": mosaic},
+            operation="selection",
+            origins={"mosaic": derived_origin(origins)},
+            details={"mosaic": {"upstream_group": "ahn_selection"}},
+        )
+        return
+    files = _raster_dependencies(local or mosaic)
+    if snapshot := read_snapshot(mosaic):
+        files.update(Path(name) for name in snapshot["sources"])
+    paths = {
+        f"raster_{index}": path for index, path in enumerate(sorted(files - {mosaic}))
+    }
+    if local is not None and mosaic != local.resolve():
+        sources = run.record_source_files(
+            store, "local_ahn", paths, local_sources=paths.keys()
+        )
+        run.record_source_files(
+            store,
+            "ahn_mosaic",
+            {"mosaic": mosaic},
+            operation="conversion",
+            origins={"mosaic": derived_origin(sources.values())},
+            details={
+                "mosaic": {
+                    "upstream_group": "local_ahn",
+                    "conversion": "Eigen VRT naar AHN-GTI omzetten",
+                }
+            },
+        )
+        return
+    paths["mosaic"] = mosaic
+    run.record_source_files(
+        store,
+        "ahn_mosaic",
+        paths,
+        local_sources=paths.keys() if local else (),
+        operation="use",
+        unknown_conversions={"mosaic"} if local is None else (),
+    )
+
+
+def _raster_dependencies(path: Path, visited: set[Path] | None = None) -> set[Path]:
+    visited = visited if visited is not None else set()
+    path = path.resolve()
+    if path in visited or not path.is_file():
+        return visited
+    visited.update(raster_files(path))
+    if path.suffix.lower() == ".vrt":
+        for element in ElementTree.parse(path).iter("SourceFilename"):
+            child = Path(element.text or "")
+            if element.get("relativeToVRT") == "1":
+                child = path.parent / child
+            _raster_dependencies(child, visited)
+    elif path.name.endswith(".gti.gpkg") and read_snapshot(path) is None:
+        sheets = pyogrio.read_dataframe(
+            path, layer=LAYER, columns=["source_path"], read_geometry=False
+        )
+        for location in sheets["source_path"]:
+            _raster_dependencies(path.parent / location, visited)
+    return visited
