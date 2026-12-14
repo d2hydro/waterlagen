@@ -152,7 +152,7 @@ async function openRun(item){
       }else{
         const path=old.upstreamTargets==="alle-stuwen"?null:old.upstreamTargets;
         const set={scenario:old.scenario||null,source:path?"puntenbestand":"alle-stuwen",
-          path,layer:old.goalLayer||null,withLines:!!old.withLines,withSub:!!old.withSub};
+          path,layer:old.goalLayer||null,withLines:!!old.withLines,withSub:!!old.withSub,id:newRunId()};
         set.name=suggestSetName(set,[]);
         r.analyses.sets.push(set);
       }
@@ -161,10 +161,11 @@ async function openRun(item){
   if(d.legacy_location&&stored.area?.mode&&!r.area.confirmed&&!r.basis){
     r.reopenWarning=[r.reopenWarning,"Controleer en bevestig het gebied opnieuw met Gereed."].filter(Boolean).join(" ");
   }
+  for(const set of r.analyses.sets)set.id??=newRunId();
   let network;
   if(r.basis){
     try{
-      network=readCompletedBasis(r,await command("network",{path:r.basis,standalone:true}));
+      network=readCompletedBasis(r,await command("network",{path:r.basis,standalone:true,sha256:r.basis_sha256}));
     }catch(error){
       r.basisError="Het afwateringsmodel kon niet worden geladen. "+error.message;
     }
@@ -172,6 +173,7 @@ async function openRun(item){
   clearRun();
   S.createdAt=null;S.run=r;S.ifExists=r.basis?"analyse":d.when||"hervatten";
   S.basisChoice=r.basis?"existing":"new";
+  S.analysisProgress=d.analysis_progress;
   if(removedPointHistory.length)removedPoints.set(r,removedPointHistory);
   if(network)applyNetwork(network);
   else if(!r.basis)areaLabel();
@@ -180,6 +182,7 @@ async function openRun(item){
 }
 function clearRun() {
   S.step="1";S.basisChoice="new";S.modelChecks=null;
+  S.analysisProgress=null;S.analysisWatch=null;
   M.fitted=false;AREA="";areaPreview=null;regionKey="";
   applyNetwork({lines:[],works:[],codes:[]});
   Object.assign(S,{selected:null,scen:null,mapScen:null,group:null,areaSet:null,listSelection:null,
@@ -188,7 +191,7 @@ function clearRun() {
 const newRun=ACT.new;
 ACT.new=()=>changeRun(()=>{clearRun();newRun();rememberRunSetup();refreshArea();});
 function forkBasis(run){
-  const {basis,basisSettings,basisCoverage,basisError,hasBasisInlets,run_file,run_directory,saved_at,reopenWarning,error,...input}=run;
+  const {basis,basisSettings,basisCoverage,basisError,basis_local,basis_scope,basis_sha256,hasBasisInlets,run_file,run_directory,saved_at,reopenWarning,error,...input}=run;
   const draft=JSON.parse(JSON.stringify(input));
   draft.name=newRunId();
   draft.status="gewijzigd";
@@ -229,20 +232,31 @@ ACT.pickbasis=attempt(async()=>{
   const review=inputData();
   const data=await command("basis",{standalone:true,review});
   if(data.cancelled||run!==S.run)return;
-  const different=run.basis!==data.path;
-  const draft=different&&(run.basis||run.run_file)?forkBasis(run):run;
-  const network=readCompletedBasis(draft,data);
-  clearRun();
-  Object.assign(S,{run:draft,basisChoice:"existing",ifExists:"analyse"});
-  rememberModelChecks(data.model_checks,checkedInput);
-  applyNetwork(network);
-  await refreshArea();
-  go("home");
+  const same=run.basis_sha256?run.basis_sha256===data.sha256:run.basis===data.path;
+  const useModel=async draft=>{
+    const progress=draft===run?S.analysisProgress:null;
+    draft.basis_local=Boolean(draft.basis_local&&draft.run_directory===data.model_directory);
+    const network=readCompletedBasis(draft,data);
+    clearRun();
+    Object.assign(S,{run:draft,basisChoice:"existing",ifExists:"analyse",analysisProgress:progress});
+    rememberModelChecks(data.model_checks,checkedInput);
+    applyNetwork(network);
+    await refreshArea();
+    go("home");
+  };
+  if(!same&&(run.basis||run.run_file)){
+    dialog("<h2>Nieuw afwateringsmodel</h2><p>De inhoud van dit model wijkt af. Gebruik het model in een nieuwe run. De eerdere run blijft beschikbaar.</p>",[
+      ["Annuleren",""],
+      ["Doorgaan met een nieuwe run","primary",attempt(()=>useModel(forkBasis(run)))],
+    ]);
+  }else await useModel(run);
 });
 function readCompletedBasis(run,data){
   run.status="voltooid";
   delete run.basisError;
   run.basis=data.path||run.basis;
+  run.basis_sha256=data.sha256||run.basis_sha256;
+  run.basis_scope=data.scope||run.basis_scope;
   run.basisCoverage=data.coverage;
   run.basisSettings=data.basis_settings||{};
   run.area.label=data.area_name||data.scope||"Gebied van het model";
@@ -302,6 +316,7 @@ function watchBasis(run){
         if(!active())return;
         const clean=!hasUnsavedRunChanges();
         if(setup()===started){
+          run.basis_local=true;
           const network=readCompletedBasis(run,data);
           Object.assign(S,{ifExists:"analyse",basisChoice:"existing"});
           rememberModelChecks(data.model_checks,checkedInput);
@@ -319,6 +334,27 @@ function watchBasis(run){
     if(active())setTimeout(check,2500);
   }
   setTimeout(check,1500);
+}
+function watchAnalyses(run,revision){
+  const path=run.run_file, watch={};
+  S.analysisWatch=watch;
+  S.analysisProgress={...S.analysisProgress,status:"bezig"};
+  const active=()=>S.analysisWatch===watch&&S.run===run&&run.run_file===path;
+  async function check(){
+    if(!active())return;
+    try{
+      const progress=await command("analysis-progress",{path});
+      if(!active())return;
+      if(progress.revisie===revision){
+        S.analysisProgress=progress;
+        if(progress.status!=="bezig"){render();return;}
+      }
+    }catch{
+      // Het statusbestand kan tijdens het opstarten nog ontbreken.
+    }
+    if(active())setTimeout(check,1500);
+  }
+  setTimeout(check,1000);
 }
 ACT.pickhydamo=attempt(async()=>{const v=await call("browse",{layer:"afwateringseenheden",flag:"eigen-hydamo"});if(v.error)throw Error(v.error);if(v.path){S.run.network.hydamo=v.path;render();}});
 ACT["pick-extra-goals"]=attempt(async()=>{
@@ -720,7 +756,7 @@ function runReviewErrors(run){
       issues.push({target:"area",messages:["Bevestig het gebied eerst met Gereed."]});
     if(run.network.source==="eigen"&&!run.network.hydamo)
       issues.push({target:"network",messages:["Kies de eigen HyDAMO-levering."]});
-  }else if(!hasAnalysis(run)){
+  }else if(!hasAnalysis(run)&&!S.analysisProgress?.format){
     issues.push({target:"home",messages:["Kies een set bij Afwateringsgebieden of een scenario bij Stationaire afvoer."]});
   }
   const setIssues=[];
@@ -852,6 +888,9 @@ function applyRunSave(result){
     }
   }
   if(result.area)r.area=result.area;
+  for(const key of ["basis_sha256","basis_scope","basis_local"]){
+    if(Object.hasOwn(result,key))r[key]=result[key];
+  }
   rememberRunSetup();
 }
 async function saveDraft(label){
@@ -919,8 +958,9 @@ async function runReviewed(start){
     if(start&&d.run_file){
       applyRunSave(d);
       if(d.started&&!S.run.basis)watchBasis(S.run);
+      if(d.started&&S.run.basis)watchAnalyses(S.run,d.config_sha256);
       const buttons=[["Sluiten","primary"]];
-      if(S.run.run_directory||S.run.basis)buttons.unshift(["Runmap openen","",ACT.openfolder]);
+      if(S.run.run_directory)buttons.unshift(["Runmap openen","",ACT.openfolder]);
       dialog("<h2>Run gestart</h2><p>"+esc(runDescription(S.run))+"</p>",buttons);
     }else if(!start&&d.path){
       if(d.run_file)applyRunSave(d);
@@ -962,7 +1002,7 @@ async function showStoredRuns(list){
 }
 ACT.openrun=()=>changeRun(openRun);
 ACT.openfolder=attempt(async()=>{
-  const {folder_path}=await command("open-run-folder",{path:S.run.run_directory||S.run.basis});
+  const {folder_path}=await command("open-run-folder",{path:S.run.run_directory});
   if(folder_path){
     dialog(`<h2>Runmap</h2><p>Windows kon de map niet automatisch openen. Kopieer het pad met Ctrl+C en plak het in de adresbalk van Verkenner.</p>
       <label class="destination-field">Pad naar de runmap

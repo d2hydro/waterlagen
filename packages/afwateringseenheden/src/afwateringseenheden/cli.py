@@ -45,6 +45,7 @@ def cli(
     *,
     brandlagen: BrandlagenConfig | None = None,
     runmaker: bool = False,
+    runmaker_revision: str | None = None,
 ) -> None:
     """Run the area production with the shared CLI contract."""
     argv = sys.argv[1:] if argv is None else argv
@@ -235,6 +236,8 @@ def cli(
             arguments["brandlagen"] = brandlagen
         if runmaker:
             arguments["_runmaker"] = True
+        if runmaker_revision is not None:
+            arguments["_runmaker_revision"] = runmaker_revision
         return _config(arguments)
 
     run_cli(

@@ -35,15 +35,17 @@ Kies **Extra waterlopen en duikers** om bijvoorbeeld BGT-duikers in te branden. 
 
 Open `afwateringseenheden.gpkg` in QGIS. Deel dit bestand om de afwateringseenheden en het netwerk op een andere machine te bekijken. [Bekijk de controlebestanden](afwateringseenheden-qgis.md).
 
-Bevestig het gebied met **Gereed** en kies bovenaan **Opslaan**. De instellingen en alle scenario’s staan in `processed_data/afwateringseenheden/<gebied>/<run-id>/run.toml`. In dezelfde map staan bij aanwezige invoer `waterverdeling.gpkg` en na de basisberekening de uitvoer en het productielog. Een gekozen resultatenmap vervangt `processed_data`. Open zo’n run via **Runbestand openen…**.
+Bevestig het gebied met **Gereed** en kies bovenaan **Opslaan**. De instellingen en alle scenario’s staan in `processed_data/afwateringseenheden/<gebied>/<run-id>/run.toml`, samen met een eventuele tekening en eigen `waterverdeling.gpkg`. Een gekozen resultatenmap vervangt `processed_data`. Kies **Runmap openen** voor de bestanden. Bij een basisberekening komen hier ook `run.json`, `productie.log` en de basisbestanden.
 
-Kies je voor een ander gebied, dan worden de instellingen bij het opslaan in een nieuwe runmap bewaard. Een afzonderlijk opgeslagen analyse heeft een eigen runmap met een verwijzing naar de bestaande basis. Met **Runmap openen** bekijk je de bestanden.
+Kies **Bestaande run** om verder te werken aan een opgeslagen configuratie. Via **Runbestand openen…** kies je zelf een `run.toml`. Met **Opslaan als…** maak je een onafhankelijke kopie van de instellingen en invoer. Een ander gebied of afwateringsmodel krijgt een nieuwe runmap. De eerdere resultaten blijven beschikbaar.
 
-Kies **Bestaande run** om verder te werken aan een opgeslagen configuratie. De lijst toont de meest recente eerst. Via **Runbestand openen…** kies je zelf een `run.toml`. Met **Opslaan als…** maak je onder een nieuwe naam een eigen versie van de instellingen. Beide versies kunnen hetzelfde voltooide model gebruiken.
+Bij een herhaling worden ongewijzigde resultaten hergebruikt. Een gewijzigde zomerbelasting raakt alleen de zomerafvoer. Een wijziging van 50% naar 60% verandert bij gelijke doorgangen alleen de afvoer. Een wijziging naar 0% kan ook de afwateringsgebieden wijzigen. Uitvinken of verwijderen werkt bij de volgende uitvoering de kaartselectie bij. De bestanden blijven in de runmap.
+
+Bekijk `analyse.log` bij een afgebroken of mislukte analyse. Sluit een vergrendeld GeoPackage of herstel de invoer en start opnieuw. Een eerder resultaat blijft beschikbaar totdat de vervangende berekening is geslaagd. Per run kan tegelijk één productie schrijven.
 
 ## Uitvoeren buiten de Runmaker
 
-Kies **Runnen** en daarna **Runscript exporteren…**. Kies een vrije naam en locatie. Bewaar bijvoorbeeld `zomer.ps1` en `zomer.toml` samen. Start het script vanuit PowerShell met `.\zomer.ps1`. De berekening gebruikt de instellingen van het exportmoment. Bij wijziging van de bijbehorende TOML stopt het script. Exporteer opnieuw onder een andere naam voor een gewijzigde berekening.
+Kies **Runnen** en daarna **Runscript exporteren…**. Kies een vrije naam en locatie. Bewaar bijvoorbeeld `zomer.ps1` en `zomer.toml` samen. Start het script vanuit PowerShell met `.\zomer.ps1`. Het script gebruikt de instellingen van het exportmoment en schrijft naar de eigen runmap. Bij wijziging van de bijbehorende TOML stopt het script. Exporteer opnieuw onder een andere naam voor een gewijzigde berekening.
 
 Het script heeft Pixi, de oorspronkelijke projectmap, de datastore en de gekoppelde invoerbestanden nodig. Als de waterverdeling is gewijzigd of nog niet in de runmap staat, schrijft de export bijvoorbeeld `zomer-waterverdeling.gpkg`. Houd dat bestand bij het script en de TOML.
 
@@ -58,7 +60,7 @@ Het script heeft Pixi, de oorspronkelijke projectmap, de datastore en de gekoppe
 
 Kies onder **Afwateringseenheden** voor **Bestaande afwateringseenheden gebruiken** en open via **Model kiezen…** het zelfstandige GeoPackage. De modeldekking en het netwerk verschijnen op de kaart. Open een van de onderdelen rechts om de invoer te bewerken. **Terug naar overzicht** bewaart je keuzes in het concept.
 
-Kies **Ander model kiezen…** om de invoer in een nieuwe run aan een andere basis te koppelen. Controleer de meldingen bij **Waterverdeling** en **Runnen** voor je opnieuw berekent. Een oud model zonder de vereiste modellagen vraagt om een nieuwe berekening.
+De analyse-run bewaart het pad en een inhoudscontrole van het model. Als het model is verplaatst of hernoemd, wijs hetzelfde bestand opnieuw aan. Bij ontbrekende invoer kun je de runinstellingen nog openen. Kies **Ander model kiezen…** om verder te gaan met gewijzigde modelinhoud in een nieuwe run. Controleer de meldingen bij **Waterverdeling** en **Runnen**. Een oud model zonder de vereiste modellagen vraagt om een nieuwe basisberekening.
 
 - [Waterverdeling invoeren](waterverdeling.md)
 - [Afwateringsgebieden berekenen](afstroomgebieden.md)

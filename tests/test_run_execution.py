@@ -354,3 +354,39 @@ def test_start_gebruikt_eigen_kopie(tmp_path, monkeypatch):
         assert "finally" in command
     finally:
         path.unlink()
+
+
+def test_exportpaar_van_eigen_concept_blokkeert_eerste_start_niet(
+    tmp_path, monkeypatch
+):
+    from afwateringseenheden.runmaker_draft import is_runmaker_draft
+    from tools.runscript_maken import drainage_design
+    from tools.runscript_maken.browser_app import RunApplication
+
+    values = _basis(tmp_path) | {"area_confirmed": True}
+    app = RunApplication(Path.cwd(), Mock())
+    saved = drainage_design.dispatch(app, "save-run", values)
+    config = Path(saved["run_file"])
+    values["run"]["run_file"] = str(config)
+    original = config.read_bytes()
+    app.dialogs.save.return_value = config.with_name("Opdracht voorbeeld.ps1")
+    export = drainage_design.dispatch(app, "export-run", values)
+    snapshot = Path(export["snapshot"])
+    content = snapshot.read_bytes()
+    assert config.read_bytes() == original
+    assert is_runmaker_draft(config.parent)
+    cli = Mock()
+    monkeypatch.setattr(drainage_cli, "cli", cli)
+    run_execution.execute(
+        content,
+        hashlib.sha256(content).hexdigest(),
+        run_execution._input_digest(read_form(snapshot)),
+        Path.cwd(),
+        snapshot_directory=config.parent,
+    )
+    assert cli.call_args.kwargs["runmaker"] is True
+    assert (
+        cli.call_args.kwargs["runmaker_revision"]
+        == hashlib.sha256(original).hexdigest()
+    )
+    assert config.read_bytes() == original

@@ -1028,6 +1028,10 @@ V.home=()=>{
     :stepStatus(areaConfirmed(run)?"complete":"available",areaConfirmed(run)?"Invoer compleet":"Beschikbaar");
   const basisCalculation=done?"Berekend":run.status==="mislukt"?"Mislukt":
     run.status==="gewijzigd"?"Gewijzigd":"Nog te berekenen";
+  const analysis=S.analysisProgress;
+  const analysisNote=analysis?.status==="mislukt"
+    ? `<p class="box bad" role="status">Analyse mislukt. ${esc(analysis.fout)} Bekijk ${esc(analysis.log||"analyse.log")} in de runmap en start opnieuw.</p>`
+    : analysis?.status==="bezig"?'<p role="status">Analyses worden uitgevoerd.</p>':"";
   const scenarioStatus=scenarios.length?stepStatus("complete","Invoer compleet"):stepStatus("available","Beschikbaar");
   const modelChecks=currentModelChecks();
   const connectionErrors=done?[...waterwayLinks(run),...(modelChecks.water||[])]:[];
@@ -1044,6 +1048,7 @@ V.home=()=>{
     :stepStatus(enabledDischarge.length?"complete":"available",enabledDischarge.length?"Invoer compleet":"Beschikbaar");
   $("body").innerHTML=`<div class="run-summary">
     ${run.reopenWarning?`<p class="box warn" role="status">${esc(run.reopenWarning)}</p>`:""}
+    ${analysisNote}
     ${run.basisError?`<p class="box warn" role="status">${esc(run.basisError)}</p>`:""}
     ${run.status==="mislukt"?`<p class="box bad" role="status"><b>Run gestopt.</b> ${esc(run.error||"Bekijk het productielog in de runmap.")}</p>`:""}
     ${runStep("1","Afwateringseenheden",basisStatus,run.area.label,basisRows(run),basisCalculation)}
@@ -2231,7 +2236,7 @@ V.upstream=()=>{
     <button type="button" class="btn small" id="add-area-set">Set toevoegen</button>`;
   $("add-area-set").onclick=()=>{
     const scenario=availableScenarios(run).some(s=>s.code==="alles_open")?"alles_open":null;
-    const set={scenario,source:"alle-stuwen",withLines:false,withSub:false};
+    const set={scenario,source:"alle-stuwen",withLines:false,withSub:false,id:newRunId()};
     set.name=suggestSetName(set,sets);
     sets.push(set);
     S.areaSet=set;
@@ -2252,7 +2257,7 @@ V.upstream=()=>{
     section.querySelector("[data-set-lines]").onchange=e=>{set.withLines=e.target.checked;};
     section.querySelector("[data-set-parts]").onchange=e=>{set.withSub=e.target.checked;};
     section.querySelector("[data-set-copy]").onclick=()=>{
-      sets.splice(index+1,0,{...set,name:suggestSetName(null,sets,set.name||"set")});
+      sets.splice(index+1,0,{...set,id:newRunId(),name:suggestSetName(null,sets,set.name||"set")});
       render();
     };
     section.querySelector("[data-set-remove]").onclick=()=>{sets.splice(index,1);render();};

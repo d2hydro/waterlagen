@@ -19,7 +19,12 @@ from waterlagen.logger import get_logger
 from .extra_goals import EXTRA_GOAL_DISTANCE_M, read_extra_goals
 from .lines import POSITION_TOLERANCE
 from .model import MODEL_FILENAME, UNITS_LAYER
-from .scenario_routing import ScenarioRouting, area_scenario, write_scenario_decisions
+from .scenario_routing import (
+    ScenarioRouting,
+    area_scenario,
+    scenario_decisions,
+    write_scenario_decisions,
+)
 from .upstream import _WholeAreaCache
 from .upstream_network import CompletedRun, DrainageNetwork, DrainageNode
 from .upstream_scenario import ALL_WEIRS
@@ -136,8 +141,10 @@ def calculate_area_set(
     with TemporaryDirectory(dir=output.parent) as temp:
         target = Path(temp) / output.name
         _write_areas(run, routing, goals, target, include_waterways, include_parts)
-        write_scenario_decisions(target, routing)
-        _write_passages(target, routing)
+        write_scenario_decisions(target, routing, include_discharge=False)
+        passages = _passage_records(routing)
+        if passages:
+            pyogrio.write_dataframe(pd.DataFrame(passages), target, layer="passages")
         pyogrio.write_dataframe(pd.DataFrame([metadata]), target, layer="scenario")
         # Publish only a closed GeoPackage and protect an existing result.
         if os.name == "nt":
@@ -352,8 +359,23 @@ def _write_area_batch(path: Path, areas: list[dict], crs: CRS, *, append: bool) 
     )
 
 
-def _write_passages(path: Path, routing: ScenarioRouting) -> None:
-    """Leg toegepaste doorgangsregels vast, ook wanneer een regel de route sluit."""
+def area_routing_identity(routing: ScenarioRouting) -> dict[str, object]:
+    """Beschrijf bereikbaarheid en gebiedscontroles voor controle op hergebruik."""
+    return {
+        "doorgangen": [
+            [int(target), sorted(map(int, sources))]
+            for target, sources in sorted(routing.area_parents.items())
+        ],
+        "passages": _passage_records(routing),
+        "scenarioregels": scenario_decisions(routing, include_discharge=False).to_json(
+            drop_id=True
+        ),
+        "vispassages": routing.fish.to_json(drop_id=True),
+    }
+
+
+def _passage_records(routing: ScenarioRouting) -> list[dict]:
+    """Geef de doorgangen met een regel en hun effect op bereikbaarheid."""
     external = routing.managed.external_supply if routing.managed is not None else {}
     affected = routing.blocked | routing.rules.keys() | external.keys()
     records = []
@@ -362,16 +384,12 @@ def _write_passages(path: Path, routing: ScenarioRouting) -> None:
         rule = routing.rules.get(edge)
         records.append(
             {
-                "van_segment": source,
-                "naar_segment": target,
+                "van_segment": int(source),
+                "naar_segment": int(target),
                 "toestand": "open"
                 if source in routing.area_parents.get(target, ())
                 else "dicht",
                 "regel": rule.kind if rule is not None else None,
-                "waarde": rule.value if rule is not None else None,
-                "maximum": rule.maximum if rule is not None else None,
-                "aanvoer_extern_m3s": external.get(edge),
             }
         )
-    if records:
-        pyogrio.write_dataframe(pd.DataFrame(records), path, layer="passages")
+    return records

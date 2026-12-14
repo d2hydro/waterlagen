@@ -15,7 +15,7 @@ editorial_status: ai
    GeoPackage** kun je de bijdragende waterlopen en afwateringseenheden toevoegen.
 4. Bewaar de keuzes met **Opslaan**. Kies **Runnen** en daarna **Starten**.
    Sets met een uitgeschakeld scenario worden overgeslagen.
-5. Open `afwateringsgebieden/<setnaam>.gpkg` in QGIS en bekijk de lagen
+5. Kies **Runmap openen**. Open `afwateringsgebieden/<setnaam>.gpkg` in QGIS en bekijk de lagen
    `doelen`, `afvoergebied` en `controle`. Met `doel_id` vind je het gebied
    en de eventuele extra kaartlagen bij een doel.
 

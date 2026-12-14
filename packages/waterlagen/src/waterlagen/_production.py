@@ -204,6 +204,7 @@ def production_run(
     parameters: dict[str, object],
     producer: str = "waterlagen",
     prepared: Callable[[Path], bool] | None = None,
+    validate_owned_input: Callable[[Path], None] | None = None,
 ) -> Iterator[ProductionRun]:
     """Create or explicitly reuse ``dataset/scope/run_id`` under processed data.
 
@@ -213,7 +214,16 @@ def production_run(
     """
     validate_run_options(run_id, resume=resume, overwrite=overwrite)
     run_id = run_id or default_run_id()
-    path = (processed_data_dir / dataset / scope / run_id).resolve()
+    target = processed_data_dir / dataset / scope / run_id
+    path = target.resolve()
+    if validate_owned_input is not None and (
+        target.absolute() != path
+        or any(
+            (path / name).resolve() != path / name
+            for name in (".run.guard", ".run.lock", "run.json")
+        )
+    ):
+        raise ValueError(f"Runfolder '{target}' verwijst naar een andere locatie.")
     source_package = "waterlagen"
     source_version = version(source_package)
     producer_version = (
@@ -246,6 +256,8 @@ def production_run(
                 ) from error
             adopting = True
     with production_lock(path):
+        if validate_owned_input is not None:
+            validate_owned_input(path)
         if adopting and not (prepared and prepared(path)):
             raise ValueError(f"Runfolder '{path}' is intussen in gebruik genomen.")
         if resume or overwrite:

@@ -26,7 +26,8 @@ onvolledig is. De optionele lagen `waterlopen` en `bijdragen` tonen de afzonderl
 segmenten en vlakken per doel.
 
 De scenariotabel vermeldt de gebruikte invoer. Indien van toepassing tonen
-`scenarioregels`, `passages` en `vispassages` de koppelingen, toegepaste regels
-en doorgangen. Zie [Scenarioregels voor beide analyses](../produceren/waterverdeling.md#scenarioregels-voor-beide-analyses).
+`scenarioregels`, `passages` en `vispassages` de koppelingen, regelsoorten en
+open of gesloten doorgangen. Hoeveelheden zoals verdeelpercentages en extern
+debiet staan bij de [stationaire afvoerkaart](stationaire-afvoerkaart.md).
 
 [Bereken afwateringsgebieden](../produceren/afstroomgebieden.md).

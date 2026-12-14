@@ -7,14 +7,16 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from shutil import copyfileobj
 from tempfile import NamedTemporaryFile
 from typing import TYPE_CHECKING, cast
-from uuid import uuid4
+from uuid import NAMESPACE_URL, uuid4, uuid5
 
 from .script import format_command, quote, read_commands, start_commands
 from .waterlagen import _drainage_environment, _existing_layers
 
 if TYPE_CHECKING:
+    from .browser_app import RunApplication
     from .native_dialogs import NativeDialogs
 
 
@@ -37,10 +39,15 @@ def _input_digest(values: dict) -> str:
     from afwateringseenheden.extra_goals import read_extra_goals
 
     from .drainage_design import analysis_distribution, area_sets
+    from .drainage_results import model_checksum, uses_standalone_model
     from .drainage_reuse import extra_goal_identity
 
     source = analysis_distribution(values["run"])
     digest = hashlib.sha256()
+    if basis := values["run"].get("basis"):
+        model = Path(basis)
+        if uses_standalone_model(model, values["run"].get("basis_sha256")):
+            digest.update(bytes.fromhex(model_checksum(model)))
     if source:
         with source.open("rb") as stream:
             source_digest = hashlib.file_digest(stream, "sha256")
@@ -143,7 +150,8 @@ def execute(
 
     from .brandlagen import brand_config
     from .browser_app import RunApplication, run_settings
-    from .drainage_design import AnalysisOutputs, _commands
+    from .drainage_design import AnalysisOutputs, _commands, _run_path
+    from .drainage_results import uses_standalone_model
     from .drainage_runfile import read_form_bytes
 
     values = read_form_bytes(content, snapshot_directory=snapshot_directory)
@@ -154,25 +162,51 @@ def execute(
     if values.get("datastore"):
         os.environ["WATERLAGEN_DATASTORE"] = values["datastore"]
     production = values["production"]
+    run = values["run"]
+    metadata = values.get("metadata", {})
+    app = RunApplication(project, cast("NativeDialogs", None))
+    basis = Path(run["basis"]).resolve() if run.get("basis") else None
+    if basis is not None and uses_standalone_model(basis, run.get("basis_sha256")):
+        _execute_analyses(app, values, basis, checksum)
+        return
+    if metadata.get("run_directory") and basis is None:
+        from waterlagen._run_lock import production_lock
+
+        folder = _run_path(values).parent
+        owner = metadata["run_owner"]
+        create = _claim_run_folder(values, folder, owner)
+        with production_lock(folder):
+            _prepare_run_folder(values, folder, owner, create=create)
+            revision = metadata.get("config_sha256") or _config_checksum(folder)
+        if values["kind"] == "snapshot" and (folder / "run.json").is_file():
+            values["production"]["run_mode"] = "resume"
+        outputs = AnalysisOutputs()
+        steps = _planned_steps(project, _commands(app, values, outputs=outputs))
+        if outputs.basis_directory != folder:
+            raise ValueError(
+                "De geplande basisberekening wijkt af van de eigen runmap."
+            )
+        brand = brand_config(run.get("brand", {}))
+        from afwateringseenheden.cli import cli
+
+        print(
+            f"Stap 1 van 1: afwateringseenheden. Log: {folder / 'productie.log'}",
+            flush=True,
+        )
+        cli(steps[0][1:], brandlagen=brand, runmaker=True, runmaker_revision=revision)
+        return
     if (
         inputs
-        and not values["run"].get("basis")
+        and not run.get("basis")
         and _existing_layers(run_settings(production), runmaker=True)
     ):
         # Herhaling buiten de Runmaker mag een gedeelde basis nooit overschrijven.
         production.update(run_id=f"run-{uuid4().hex[:16]}", run_mode="new")
-    app = RunApplication(project, cast("NativeDialogs", None))
     outputs = AnalysisOutputs()
     commands = _commands(app, values, outputs=outputs)
     for code, reason in outputs.skipped_scenarios.items():
         print(f"{code} wordt overgeslagen. {reason}", file=sys.stderr, flush=True)
-    prefix = ["pixi", "run", "--locked", *_drainage_environment(project)]
-    steps = []
-    for command in commands:
-        words = read_commands(command)[0]
-        if words[: len(prefix)] != prefix:
-            raise ValueError("Onverwachte Pixi-opdracht.")
-        steps.append(words[len(prefix) :])
+    steps = _planned_steps(project, commands)
     if len(steps) == 1 and steps[0][0] == "afwateringseenheden":
         brand = brand_config(values["run"].get("brand", {}))
         folder = outputs.basis_directory
@@ -184,6 +218,163 @@ def execute(
             cli(steps[0][1:], brandlagen=brand, runmaker=draft)
             return
     execute_plan(steps, None, [])
+
+
+def _planned_steps(project: Path, commands: list[str]) -> list[list[str]]:
+    prefix = ["pixi", "run", "--locked", *_drainage_environment(project)]
+    steps = []
+    for command in commands:
+        words = read_commands(command)[0]
+        if words[: len(prefix)] != prefix:
+            raise ValueError("Onverwachte Pixi-opdracht.")
+        steps.append(words[len(prefix) :])
+    return steps
+
+
+def _config_checksum(folder: Path) -> str:
+    from afwateringseenheden.distribution_archive import checksum
+
+    return checksum(folder / "run.toml")
+
+
+def _claim_run_folder(values: dict, folder: Path, owner: str) -> bool:
+    """Weiger vreemde locaties voordat het productieslot bestanden aanmaakt."""
+    from .drainage_results import check_local_path
+
+    check_local_path(folder)
+    if values.get("metadata", {}).get("run_directory") not in (None, str(folder)):
+        raise ValueError("De uitvoermap wijkt af van de bewaarde runmap.")
+    if folder.exists():
+        _verify_run_folder(values, folder, owner)
+        return False
+    try:
+        folder.mkdir(parents=True)
+    except FileExistsError as error:
+        raise ValueError(
+            f"De runmap is intussen in gebruik genomen: {folder}"
+        ) from error
+    return True
+
+
+def _verify_run_folder(values: dict, folder: Path, owner: str) -> dict:
+    from .drainage_design import _owned_run_form
+    from .drainage_results import check_local_path
+
+    for name in (".run.guard", ".run.lock"):
+        check_local_path(folder / name)
+    config = folder / "run.toml"
+    if not config.is_file():
+        raise ValueError(f"De map bevat geen instellingen van deze run: {folder}")
+    form = _owned_run_form(config)
+    metadata = values.get("metadata", {})
+    if form.get("metadata", {}).get("run_owner") != owner:
+        raise ValueError(f"De uitvoermap hoort bij een andere run: {folder}")
+    expected_model = form["run"].get("basis_sha256")
+    if expected_model and values["run"].get("basis_sha256") != expected_model:
+        raise ValueError(
+            "De inhoud van het afwateringsmodel is gewijzigd. Maak een nieuwe run."
+        )
+    if expected := metadata.get("config_sha256"):
+        if _config_checksum(folder) != expected:
+            raise ValueError(
+                "De opgeslagen run is gewijzigd. Open de run of exporteer opnieuw."
+            )
+    return form
+
+
+def _prepare_run_folder(
+    values: dict, folder: Path, owner: str, *, create: bool
+) -> None:
+    from afwateringseenheden.distribution_archive import checksum
+    from afwateringseenheden.runmaker_draft import RUN_DISTRIBUTION
+
+    from .drainage_design import _publish_drawing, analysis_distribution
+    from .drainage_results import check_local_path
+    from .drainage_runfile import encode_form, write_form
+
+    check_local_path(folder)
+    if not create:
+        _verify_run_folder(values, folder, owner)
+        return
+    if any(item.name not in {".run.guard", ".run.lock"} for item in folder.iterdir()):
+        raise ValueError(f"De runmap is intussen in gebruik genomen: {folder}")
+    prepared = _publish_drawing(values, folder)
+    values["production"] = prepared["production"]
+    values["run"] = prepared["run"]
+    form = values | {"run": dict(values["run"])}
+    metadata = {"run_owner": owner}
+    if not form["run"].get("basis"):
+        metadata.update(
+            basis_result=str(folder),
+            basis_production=form["production"],
+            basis_brand=form["run"].get("brand", {}),
+        )
+    if source := analysis_distribution(form["run"]):
+        destination = folder / RUN_DISTRIBUTION
+        with destination.open("xb") as stream, source.open("rb") as original:
+            copyfileobj(original, stream)
+        metadata["waterverdeling"] = {
+            "bestand": destination.name,
+            "sha256": checksum(destination),
+        }
+        form["run"]["source"] = destination.name
+    write_form(
+        folder / "run.toml", encode_form(form, metadata=metadata), overwrite=False
+    )
+
+
+def _execute_analyses(
+    app: "RunApplication", values: dict, basis: Path, revision: str
+) -> None:
+    from waterlagen._run_lock import production_lock
+
+    from .drainage_design import (
+        AnalysisOutputs,
+        _commands,
+        _run_path,
+        area_sets,
+    )
+    from .drainage_results import (
+        calculate_results,
+        model_checksum,
+        model_file,
+        record_planning_failure,
+    )
+
+    run = values["run"]
+    digest = run.get("basis_sha256") or model_checksum(basis)
+    run["basis_sha256"] = digest
+    folder = _run_path(values).parent
+    run["basis_scope"] = folder.parent.name
+    if folder == model_file(basis).parent and not run.get("basis_local"):
+        raise ValueError(
+            "Kies een zelfstandige runmap buiten de map van het gekozen model."
+        )
+    owner = (
+        values.get("metadata", {}).get("run_owner")
+        or uuid5(NAMESPACE_URL, revision).hex
+    )
+    revision = values.get("metadata", {}).get("config_sha256") or revision
+    create = _claim_run_folder(values, folder, owner)
+    with production_lock(folder):
+        _prepare_run_folder(values, folder, owner, create=create)
+        try:
+            outputs = AnalysisOutputs()
+            steps = _planned_steps(app.project, _commands(app, values, outputs=outputs))
+            set_ids = {item["name"]: item["id"] for item in area_sets(run)}
+        except (OSError, ValueError, KeyError) as error:
+            record_planning_failure(folder, owner, revision, digest, error)
+            raise
+        calculate_results(
+            folder,
+            model_file(basis),
+            steps,
+            owner,
+            set_ids,
+            outputs.skipped_scenarios,
+            expected_model=digest,
+            revision=revision,
+        )
 
 
 def main() -> None:

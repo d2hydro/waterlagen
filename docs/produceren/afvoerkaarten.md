@@ -17,7 +17,7 @@ editorial_status: ai
 
 Bij **Zomer droog** wordt een rastercel van 6 mm/dag met de standaardfactor 0,3 mm/dag. Bij de vaste standaardwaarde wordt 0,1 mm/dag gebruikt.
 
-Open `stationaire_afvoer/<scenario>.gpkg` naast het model. Elk gekozen scenario heeft een GeoPackage met debieten en controles. Voor een scenario zonder punten en verdeelgroepen volstaat de belasting. [Afvoerkaarten bekijken in QGIS](afvoerkaarten-qgis.md)
+Open via **Runmap openen** het bestand `stationaire_afvoer/<scenario>.gpkg`. Elk gekozen scenario heeft een GeoPackage met debieten en controles. Voor een scenario zonder punten en verdeelgroepen volstaat de belasting. [Afvoerkaarten bekijken in QGIS](afvoerkaarten-qgis.md)
 
 Kies via **Meer opties** of bij een onbesliste lus de kortste route wordt gebruikt en of je waarschuwingen vooraf accepteert.
 

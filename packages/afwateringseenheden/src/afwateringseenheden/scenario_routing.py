@@ -288,27 +288,38 @@ def prepare_scenario(
     )
 
 
-def write_scenario_decisions(path: Path, routing: ScenarioRouting | None) -> None:
+def scenario_decisions(
+    routing: ScenarioRouting, *, include_discharge: bool
+) -> gpd.GeoDataFrame:
+    """Geef de controles die voor de gekozen analyse worden gepubliceerd."""
+    fields = [
+        "code",
+        "aansluiting",
+        "segment_id",
+        "naar_segment",
+        "passages",
+        "koppelstatus",
+        "reden",
+        "geometry",
+    ]
+    if include_discharge:
+        fields.insert(-1, "q_aanvoer_extern_m3s")
+    return gpd.GeoDataFrame(
+        [{field: row.get(field) for field in fields} for row in routing.decisions],
+        columns=fields,
+        geometry="geometry",
+        crs=routing.fish.crs,
+    )
+
+
+def write_scenario_decisions(
+    path: Path, routing: ScenarioRouting | None, *, include_discharge: bool = True
+) -> None:
     """Bewaar de toegepaste vispassagekeuzes en gekoppelde scenarioregels."""
     if routing is None:
         return
     if not routing.fish.empty:
         pyogrio.write_dataframe(routing.fish, path, layer=VISPASSAGE_DECISIONS)
     if routing.decisions:
-        fields = (
-            "code",
-            "aansluiting",
-            "segment_id",
-            "naar_segment",
-            "passages",
-            "koppelstatus",
-            "reden",
-            "q_aanvoer_extern_m3s",
-            "geometry",
-        )
-        decisions = gpd.GeoDataFrame(
-            [{field: row.get(field) for field in fields} for row in routing.decisions],
-            geometry="geometry",
-            crs=routing.fish.crs,
-        )
+        decisions = scenario_decisions(routing, include_discharge=include_discharge)
         pyogrio.write_dataframe(decisions, path, layer="scenarioregels")

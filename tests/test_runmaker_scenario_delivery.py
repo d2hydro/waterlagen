@@ -70,7 +70,8 @@ def test_export_maakt_alleen_gekozen_scenarios_en_set(tmp_path, request):
             {"code": "zomer", "calc": False},
         ],
     }
-    form = {"run": state, "production": {}, "when": "analyse"}
+    root = tmp_path / "resultaten"
+    form = {"run": state, "production": {"output_root": str(root)}, "when": "analyse"}
     content = encode_form(form, snapshot=True)
     script = tmp_path / "rekenen.ps1"
     export_run(script, tmp_path, content)
@@ -92,11 +93,12 @@ def test_export_maakt_alleen_gekozen_scenarios_en_set(tmp_path, request):
 
     before = basis.read_bytes()
     execute(content, sha256(content).hexdigest(), _input_digest(reopened), Path.cwd())
-    directory = basis.parent / "stationaire_afvoer"
+    run_directory = root / "afwateringseenheden/testgebied/proef"
+    directory = run_directory / "stationaire_afvoer"
     assert {path.name for path in directory.iterdir()} == {"winter.gpkg", "eigen.gpkg"}
-    assert {path.name for path in (basis.parent / "afwateringsgebieden").iterdir()} == {
-        "alle_stuwen-winter.gpkg"
-    }
+    assert {
+        path.name for path in (run_directory / "afwateringsgebieden").iterdir()
+    } == {"alle_stuwen-winter.gpkg"}
     winter_info = pyogrio.read_dataframe(
         directory / "winter.gpkg", layer="scenario"
     ).iloc[0]
@@ -107,8 +109,10 @@ def test_export_maakt_alleen_gekozen_scenarios_en_set(tmp_path, request):
     assert own_info.rasterpercentage == 50
     assert not own_info.kortste_lusroute
     assert own_info.meldingen_bevestigd
-    required = {basis.name, "afwateringsgebieden", "stationaire_afvoer"}
-    assert {path.name for path in basis.parent.iterdir()} == required
+    assert list(basis.parent.iterdir()) == [basis]
+    assert (run_directory / "run.toml").is_file()
+    assert (run_directory / "analyse.log").is_file()
+    assert not (run_directory / "controle.gpkg").exists()
     assert not (tmp_path / "historische-resultatenmap").exists()
     assert basis.read_bytes() == before
 

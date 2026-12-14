@@ -1206,7 +1206,10 @@ def test_opgeslagen_run_zonder_berekening_is_te_heropenen(tmp_path, monkeypatch)
     assert run_file.is_file()
     assert run_file.name == "run.toml"
     assert run_file.parent == Path(draft["run_directory"])
-    assert list(run_file.parent.iterdir()) == [run_file]
+    assert {path.name for path in run_file.parent.iterdir()} == {
+        ".run.guard",
+        "run.toml",
+    }
     assert (
         len(tomllib.loads(run_file.read_text(encoding="utf-8"))["run"]["scenarios"])
         == 2
@@ -1916,7 +1919,7 @@ def test_twee_sets_uit_run_toml_en_export_zonder_bronmap(tmp_path, request):
             ],
             "analyses": {"sets": [reference, own, inactive]},
         },
-        "production": {},
+        "production": {"output_root": str(tmp_path / "resultaten")},
         "when": "analyse",
     }
     script = tmp_path / "Gebied opnieuw.ps1"
@@ -1936,7 +1939,9 @@ def test_twee_sets_uit_run_toml_en_export_zonder_bronmap(tmp_path, request):
     model_before = model.read_bytes()
     execute(content, sha256(content).hexdigest(), digest, Path.cwd())
 
-    root = model.parent / "afwateringsgebieden"
+    root = (
+        tmp_path / "resultaten/afwateringseenheden/testgebied/sets/afwateringsgebieden"
+    )
     assert {path.name for path in root.iterdir()} == {
         "alle_stuwen-alles_open.gpkg",
         "eigen-punten-winter.gpkg",
@@ -1949,6 +1954,7 @@ def test_twee_sets_uit_run_toml_en_export_zonder_bronmap(tmp_path, request):
     controls = gpd.read_file(own_areas, layer="controle").set_index("doel_id")
     assert controls.at["punt-2", "reden"] == "Meerdere even nabije waterlopen."
     assert model.read_bytes() == model_before
+    assert list(model.parent.iterdir()) == [model]
     assert not (model.parent / "run.json").exists()
     assert not (model.parent / "berekening").exists()
 
