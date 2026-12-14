@@ -2206,3 +2206,82 @@ def test_dem_checks_ahn_sources_for_completed_groups(
     ).exists()
     assert sum(completed_batches) == 3
     assert checks == [(0, 0), (1, 2), (1, 4), (1, 4), (1, 4)]
+
+
+def test_f6_preserves_diagnostics_of_reused_tile(tmp_path, landuse_inputs, monkeypatch):
+    sheet = write_ahn(
+        tmp_path / "M_01AA1.tif", np.full((64, 64), 1000, dtype="int16"), scale=0.01
+    )
+    vrt = create_vrt_file(tmp_path / "terrain.vrt", files=[sheet])
+    index = migrate_vrt(
+        vrt,
+        tmp_path / "ahn.gti.gpkg",
+        selection=None,
+        generation=4,
+        version_lut=ahn._version_lut,
+    )
+    tile = landuse_inputs[0]
+    output = tmp_path / "output"
+    options = dict(
+        ahn_vrt_path=index,
+        landuse_tiles=[tile],
+        config=DemConfig(interpolation_max_distance_m=2),
+        workers=1,
+        building_workers=1,
+    )
+    clean = dem.bouw_dem_tiles(output, **options)
+    core = dem._tile_paths(output, tile)
+    diagnostics = core.diagnostics
+    marker = diagnostics.with_name("diagnostics.json")
+    height_table = output / "gebouwhoogten.gpkg"
+
+    # The supported recovery state has verified tile products and a legacy
+    # partial height table. The diagnostics marker also needs repair.
+    heights = wgpd.read_file(height_table, layer="gebouwen")
+    assert len(heights) >= 2 and heights.hoogte_m.eq(10.05).all()
+    assert wgpd.read_file(diagnostics, layer="nodata").empty
+    heights.iloc[:1].to_file(height_table.with_suffix(".resume.gpkg"), layer="gebouwen")
+    height_table.unlink()
+    for batch in (output / "gebouwhoogten_batches").glob("*.gpkg"):
+        batch.unlink()
+    marker.unlink()
+    expected = diagnostics.read_bytes(), diagnostics.stat().st_mtime_ns
+
+    original = tmp_path / "original.tif"
+    prepare = dem._prepare_heights
+
+    def replace_before_calculation(*args, **kwargs):
+        sheet.replace(original)
+        copy2(original, sheet)
+        with rasterio.open(sheet, "r+") as changed:
+            changed.write(np.full((64, 64), -9999, dtype="int16"), 1)
+        return prepare(*args, **kwargs)
+
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(dem, "_prepare_heights", replace_before_calculation)
+            with pytest.raises(ValueError, match=r"AHN-bronbestand gewijzigd: .*\.tif"):
+                dem.bouw_dem_tiles(output, **options)
+        rejected_snapshot = diagnostics.read_bytes(), diagnostics.stat().st_mtime_ns
+        rejected_marker = marker.exists()
+        rejected_records = len(wgpd.read_file(diagnostics, layer="nodata"))
+    finally:
+        if original.exists():
+            original.replace(sheet)
+
+    assert verify_snapshot(index) == vrt
+    assert dem.bouw_dem_tiles(output, **options) == clean
+    assert wgpd.read_file(height_table, layer="gebouwen").hoogte_m.eq(10.05).all()
+    with rasterio.open(clean) as result:
+        assert result.read(1)[0, 0] * result.scales[0] == 10
+    resumed_records = len(wgpd.read_file(diagnostics, layer="nodata"))
+    print(
+        f"diagnostiek gewijzigd bij afwijzing: {rejected_snapshot != expected}; "
+        f"marker gepubliceerd: {rejected_marker}; "
+        f"diagnoserijen voor/afgewezen/hervat: 0/{rejected_records}/{resumed_records}"
+    )
+    assert (rejected_snapshot == expected, rejected_marker, resumed_records) == (
+        True,
+        False,
+        0,
+    )
