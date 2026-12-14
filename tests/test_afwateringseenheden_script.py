@@ -1,5 +1,5 @@
 import json
-from shutil import copy2
+from shutil import copy2, copytree, ignore_patterns
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -12,6 +12,7 @@ from afwateringseenheden import productie as production
 from afwateringseenheden.model import (
     CONNECTIONS_LAYER,
     SEGMENTS_LAYER,
+    UNITS_LAYER,
     append_model_data,
     read_model,
 )
@@ -775,16 +776,40 @@ def test_pcraster_classificaties_horen_bij_de_analyse(
             == blocked
         )
 
+        # Een historische run bewaart alleen de eenheden in het modelbestand.
+        archive = copytree(
+            run,
+            tmp_path / "archief",
+            ignore=ignore_patterns(output.name, "watersysteem.gpkg"),
+        )
+        gpd.read_file(output, layer=UNITS_LAYER).to_file(
+            archive / output.name, layer=UNITS_LAYER, index=False
+        )
+        copy2(run / CALCULATION_NETWORK, archive / "watersysteem.gpkg")
         management_run = analyse_discharge(
             DischargeOptions(
-                other.parent, constant=2, distribution=management, selected="zomer"
+                archive, constant=2, classifications=management, season="zomer"
             )
         )
-        legacy_run = analyse_discharge(DischargeOptions(run, constant=2))
+        legacy_run = analyse_discharge(DischargeOptions(archive, constant=2))
         assert management_run.original_blocked == legacy_run.original_blocked == blocked
+        assert management_run.blocked == legacy_run.blocked == blocked
         assert management_run.result.flows == legacy_run.result.flows
         assert management_run.result.passages == legacy_run.result.passages
         assert management_run.result.balance_rows == legacy_run.result.balance_rows
+
+        summer_run = analyse_discharge(
+            DischargeOptions(run, constant=2, distribution=management, selected="zomer")
+        )
+        default_run = analyse_discharge(DischargeOptions(run, constant=2))
+        assert summer_run.original_blocked == default_run.original_blocked == set()
+        assert summer_run.blocked == default_run.blocked == set()
+        assert summer_run.result.flows == default_run.result.flows
+        assert summer_run.result.passages == default_run.result.passages
+        assert summer_run.result.balance_rows == default_run.result.balance_rows
+        assert summer_run.result.passages[upstream, downstream].value == pytest.approx(
+            2 * 180 / 86_400_000
+        )
 
 
 def _check_extra_goal_production(store, options, area):

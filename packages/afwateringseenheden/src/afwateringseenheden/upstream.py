@@ -4,7 +4,7 @@ import json
 import os
 from collections import deque
 from contextlib import ExitStack
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -384,7 +384,12 @@ def analyze(
     selected: str | None = None,
     distribution: Path | None = None,
 ) -> Path:
-    """Write all selected goals and reproducible analysis inputs to a new GeoPackage."""
+    """Write the selected goals, drainage areas and inputs to a new GeoPackage.
+
+    Without an explicit scenario or classification source, use the historical
+    classifications stored in the run folder when ``inherit_classifications``
+    is true.
+    """
     started = monotonic()
     run = CompletedRun(run_path, vector_only=selected is not None)
     output = output or goals_path.with_name(f"bovenstrooms-{uuid4().hex[:12]}.gpkg")
@@ -542,25 +547,21 @@ def area_routing(
         return None, routing.blocked, routing
     if distribution is not None:
         raise ValueError("Kies een scenario bij de waterverdeling.")
-    if (
-        run.model is not None
-        and classifications is None
-        and layer is None
-        and field is None
-    ):
-        routing = area_scenario(
-            run.network, vispassages, "alles_open", None, run.tolerance
-        )
-        return None, routing.blocked, routing
     points, blocked = read_analysis_classifications(
         run,
         classifications,
-        inherit=inherit,
+        inherit=inherit and run.path.is_dir(),
         layer=layer,
         field=field,
         saved_scenario_input=saved_scenario_input,
     )
-    return points, blocked, None
+    if run.model is None:
+        return points, blocked, None
+
+    # Gebruik beide sluitingen bij de selectie van bijdragende segmenten.
+    routing = area_scenario(run.network, vispassages, "alles_open", None, run.tolerance)
+    routing = replace(routing, blocked=routing.blocked | blocked)
+    return points, routing.blocked, routing
 
 
 def calculate_areas(

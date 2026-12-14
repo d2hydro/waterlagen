@@ -78,6 +78,11 @@ afvoergebied = calculate_area_set(
 
 ::: afwateringseenheden.area_sets.calculate_area_set
 
+Gebruik voor een historische rasteranalyse `upstream.analyze` met de volledige
+runmap. Zonder gekozen scenario of eigen classificatiebestand worden de in de
+run opgeslagen inlaten en doorlaten toegepast. Zet `inherit_classifications=False`
+om de opgeslagen classificaties over te slaan.
+
 ## Stationaire afvoer
 
 Bereken debieten met `analyse_discharge` en publiceer het resultaat met

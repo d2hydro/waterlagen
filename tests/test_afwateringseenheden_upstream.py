@@ -1340,6 +1340,126 @@ def _register_classifications(run, *, old_policy=None):
     manifest.write_text(json.dumps(metadata), encoding="utf-8")
 
 
+def test_model_in_runmap_combineert_historische_inlaat_en_vispassage(
+    completed_run, tmp_path
+):
+    from afwateringseenheden.area_sets import calculate_area_set
+    from afwateringseenheden.model import (
+        CONNECTIONS_LAYER,
+        MODEL_FILENAME,
+        SEGMENTS_LAYER,
+        append_model_data,
+    )
+
+    model = completed_run / MODEL_FILENAME
+    network = completed_run / "watersysteem.gpkg"
+    segments = gpd.read_file(network, layer=SEGMENTS_LAYER)
+    segments.assign(
+        fid=segments.segment_id, segment_key=segments.segment_id.astype(str)
+    ).to_file(network, layer=SEGMENTS_LAYER, index=False)
+    connections = gpd.read_file(network, layer=CONNECTIONS_LAYER)
+    connections.assign(
+        objecttype=None,
+        kunstwerk_code=None,
+        kunstwerk_naam=None,
+        kunstwerk_waterbeheercode=None,
+    ).to_file(network, layer=CONNECTIONS_LAYER, index=False)
+    run = CompletedRun(completed_run)
+    fish = gpd.GeoDataFrame(
+        {
+            "ingangen": ["[[10, 30]]"],
+            "verbindingen": ["[[10, 30], [30, 50]]"],
+            "bron": ["BGT"],
+            "reden": ["BGT-vispassage op de omweg."],
+        },
+        geometry=[segments.loc[segments.segment_id.eq(30), "geometry"].iloc[0]],
+        crs=CRS,
+    )
+    append_model_data(
+        model,
+        network,
+        run.coverage,
+        run.metadata
+        | {
+            "area_name": "Test",
+            "software_version": "1.0.0",
+            "source_versions": {},
+            "parameters": run.metadata["parameters"]
+            | {"crs": CRS, "max_segment_length_m": 500},
+        },
+        vispassages=fish,
+    )
+    # In het zelfstandige model komen de laag-FID's overeen met de segment-ID's.
+    for tile in run.tiles.index:
+        for name in ("hydroobject_segment.tif", "subcatchments.tif"):
+            with rasterio.open(run.tile_dir / tile / name, "r+") as raster:
+                values = raster.read(1)
+                raster.write(np.where(values > 0, values * 10, values), 1)
+    snapshot = completed_run / "inlaten-en-doorlaten.gpkg"
+    _write(
+        snapshot,
+        "kunstwerkclassificaties",
+        {
+            "classificatie": ["Inlaat"],
+            "bronrun": [run.identity],
+            "koppelstatus": ["gekoppeld"],
+            "passages": ["[[20, 50]]"],
+        },
+        [Point(6.5, 2.5)],
+    )
+    goals = tmp_path / "doelen.gpkg"
+    _write(
+        goals,
+        "doelen",
+        {"doel_id": ["beneden"], "segment_id": [50], "heel_segment": [True]},
+        [Point(9, 2.5)],
+    )
+
+    for registered in (False, True):
+        if registered:
+            _register_classifications(completed_run)
+        result = analyze(completed_run, goals)
+        assert set(gpd.read_file(result, layer="waterlopen").segment_id) == {30, 50}
+        points = gpd.read_file(result, layer="kunstwerkclassificaties")
+        assert points.passages.tolist() == ["[[20, 50]]"]
+        fish_result = gpd.read_file(result, layer="vispassages")
+        assert fish_result.status.tolist() == ["dicht"]
+        assert fish_result.herkenning.tolist() == fish.reden.tolist()
+        assert fish_result.reden.str.contains("Ingang standaard gesloten").all()
+
+    manifest = completed_run / "run.json"
+    metadata = json.loads(manifest.read_text(encoding="utf-8"))
+    metadata["kunstwerkclassificaties"]["sha256"] = "0" * 64
+    manifest.write_text(json.dumps(metadata), encoding="utf-8")
+    with pytest.raises(
+        ValueError, match="inlaten en doorlaten van de basisrun zijn gewijzigd"
+    ):
+        analyze(completed_run, goals)
+
+    alternative = tmp_path / "doorlaat.gpkg"
+    _write(
+        alternative,
+        "kunstwerkclassificaties",
+        {"classificatie": ["Doorlaat"]},
+        [Point(6.5, 2.5)],
+    )
+    for result in (
+        analyze(completed_run, goals, inherit_classifications=False),
+        analyze(completed_run, goals, alternative),
+        analyze(completed_run, goals, selected="alles_open"),
+        calculate_area_set(
+            completed_run, goals, "alles_open", "model", include_waterways=True
+        ),
+    ):
+        assert set(gpd.read_file(result, layer="waterlopen").segment_id) == {
+            10,
+            20,
+            30,
+            50,
+        }
+        assert gpd.read_file(result, layer="vispassages").status.tolist() == ["dicht"]
+
+
 @pytest.mark.parametrize(
     ("present", "registered", "skip_flag"),
     [
