@@ -180,6 +180,8 @@ def test_selected_generations_pin_sha256_before_mosaic_reuse(tmp_path, monkeypat
         assert selected[f"ahn5_{other}_tif"]["reference"]["sha256"] == sha256_file(
             second
         )
+        assert selected[f"ahn6_{newer}_tif"]["problem"] == "unknown_conversion"
+        assert selected[f"ahn5_{other}_tif"]["problem"] == "unknown_conversion"
     stat = first.stat()
     with first.open("r+b") as output:
         output.write(b"changed")

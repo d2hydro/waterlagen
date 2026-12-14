@@ -149,12 +149,14 @@ def produce(
             "cbs_inputs",
             inputs,
             local_sources=("bag",) if store.bag_file else (),
+            download_conversions=("bag", "buurtkaart", "cbs"),
         )
         area_inputs = run.record_source_files(
             store,
             "area_selection",
             {"boundary": selected_area.boundary_path},
             local_sources={"boundary"} if selected_area.boundary_layer else (),
+            download_conversions=("boundary",),
             details={"boundary": {"layer": selected_area.boundary_layer}}
             if selected_area.boundary_layer
             else None,

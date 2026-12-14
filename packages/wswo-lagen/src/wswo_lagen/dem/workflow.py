@@ -265,6 +265,7 @@ def main(
                 "accepted_coverage": ahn_coverage_report,
             },
             local_sources={"area"} if area.boundary_layer else (),
+            download_conversions=("area", "land"),
             details={"area": {"layer": area.boundary_layer}}
             if area.boundary_layer
             else None,

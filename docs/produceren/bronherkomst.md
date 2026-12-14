@@ -64,3 +64,6 @@ aan het archief worden toegevoegd. Een bestaande run zonder bronbewijs kan
 bruikbaar blijven voor berekeningen. Voor publicatie is aantoonbaar bewijs
 nodig, ook van eerdere verwerking en toegestane archivering. Ontbreken de
 originele bytes van een conversie, gebruik dan een nieuwe productie met bronbewijs.
+Voor zelf aangeleverde AHN-rasters kun je een eigen mozaïek kiezen met
+`--ahn-vrt`. Bij automatisch geselecteerde AHN-tegels uit de downloadcache
+wordt ook het ontvangstbewijs van de TIFF of ZIP gecontroleerd.

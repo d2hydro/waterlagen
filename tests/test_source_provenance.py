@@ -4,7 +4,12 @@ import shutil
 
 import pytest
 
-from waterlagen._production import _file_identity, production_run
+from waterlagen._download_evidence import (
+    collect_download,
+    finish_download,
+    record_download_input,
+)
+from waterlagen._production import ProductionRun, _file_identity, production_run
 from waterlagen._sources import prepare_cached
 from waterlagen.datastore import DataStore
 from waterlagen.source_provenance import (
@@ -196,3 +201,69 @@ def test_legacy_cache_rejects_changed_input_with_same_stat(tmp_path):
     assert target.read_bytes() == source.read_bytes(), (
         "cache reused after same-stat input content change"
     )
+
+
+@pytest.mark.parametrize(
+    "receipt",
+    [
+        "missing",
+        "malformed",
+        "wrong_hash",
+        "no_conversion",
+        "no_original",
+        "valid",
+        "local",
+    ],
+)
+def test_known_download_conversion_requires_receipt_with_original(tmp_path, receipt):
+    store = DataStore(
+        _env_file=(), data_dir=tmp_path, source_archive_dir=tmp_path / "arc"
+    )
+    run = ProductionRun(tmp_path, {"source_files": {}})
+    converted = tmp_path / "converted.bin"
+    original = tmp_path / "original.zip"
+    converted.write_bytes(b"selected inputs")
+    original.write_bytes(b"original delivery")
+    origin = SourceOrigin(
+        source="Levering",
+        supplier="Leverancier",
+        version="2025",
+        original_filename=converted.name,
+        license="Voorbeeldlicentie",
+        rights="Interne archivering toegestaan",
+        archive_allowed=True,
+    )
+    if receipt == "malformed":
+        converted.with_name(converted.name + ".source.json").write_bytes(b"\xff")
+    elif receipt not in ("missing", "local"):
+        url = "https://example.org/original.zip"
+        with collect_download(store, origin):
+            if receipt in ("valid", "wrong_hash"):
+                record_download_input(original, url=url)
+            finish_download(
+                converted,
+                url=url,
+                conversion=None if receipt == "no_conversion" else "Extractie",
+            )
+        if receipt == "wrong_hash":
+            converted.write_bytes(b"changed input")
+
+    sources = run.record_source_files(
+        store,
+        "test",
+        {"converted": converted},
+        origins={"converted": origin},
+        local_sources={"converted"} if receipt == "local" else (),
+        download_conversions={"converted"},
+    )
+
+    if receipt in ("valid", "local"):
+        assert sources["converted"].problem is None
+        prepared = prepare_public_source_files(store, {"test": sources})
+        expected = {"acquisition"} if receipt == "valid" else set()
+        assert set(prepared["test"]["converted"]["parents"]) == expected
+    else:
+        assert sources["converted"].operation == "conversion"
+        assert sources["converted"].problem == "unknown_conversion"
+        with pytest.raises(ValueError, match="bewijs van eerdere verwerking"):
+            prepare_public_source_files(store, {"test": sources})

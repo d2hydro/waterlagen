@@ -163,7 +163,12 @@ class AHNSelection(BaseModel):
                         **({"survey_year": year.group(1)} if year else {}),
                     }
         return run.record_source_files(
-            store, "ahn_selection", paths, details=details, operation="selection"
+            store,
+            "ahn_selection",
+            paths,
+            details=details,
+            operation="selection",
+            download_conversions={name for name in paths if name.endswith("_tif")},
         )
 
 

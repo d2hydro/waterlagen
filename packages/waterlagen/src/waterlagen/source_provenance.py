@@ -11,7 +11,7 @@ from tempfile import NamedTemporaryFile
 from typing import Annotated, Literal
 from urllib.parse import urlsplit, urlunsplit
 
-from pydantic import BaseModel, ConfigDict, StringConstraints, ValidationError
+from pydantic import BaseModel, ConfigDict, StringConstraints
 
 from waterlagen._filesystem import replace_file
 from waterlagen._run_lock import cache_lock
@@ -316,7 +316,7 @@ def read_evidence(path: Path) -> SourceFile | None:
         record = SourceFile.model_validate_json(
             path.with_name(path.name + ".source.json").read_text(encoding="utf-8")
         )
-    except (FileNotFoundError, ValidationError):
+    except (OSError, ValueError):
         return None
     if record.reference and record.reference.sha256 == sha256_file(path):
         return record
@@ -370,6 +370,8 @@ def prepare_public_source_files(
         traced = any(
             file.reference for ancestor in ancestors for file in ancestor.files()
         )
+        if source.operation == "conversion" and not traced:
+            raise ValueError(f"{context}: bewijs van eerdere verwerking ontbreekt.")
         if not traced and not (
             origin.source
             and origin.supplier

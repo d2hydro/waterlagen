@@ -208,6 +208,7 @@ class ProductionRun:
         details: Mapping[str, dict[str, str | int]] | None = None,
         operation: Literal["conversion", "selection", "use"] = "use",
         unknown_conversions: Collection[str] = (),
+        download_conversions: Collection[str] = (),
     ) -> dict[str, SourceFile]:
         """Leg de werkelijke invoer vast en weiger gewijzigde bytes bij hergebruik."""
         groups = self.metadata.get("source_files")
@@ -239,7 +240,18 @@ class ProductionRun:
                 )
                 continue
             chain = dict((parents or {}).get(name, {}))
-            if name not in local_sources and (evidence := read_evidence(path)):
+            local = name in local_sources
+            evidence = None if local else read_evidence(path)
+            needs_receipt = name in download_conversions and not local
+            missing_conversion = needs_receipt and (
+                evidence is None
+                or evidence.operation != "conversion"
+                or not any(
+                    parent.operation == "download" and parent.reference is not None
+                    for parent in evidence.parents.values()
+                )
+            )
+            if evidence is not None and not missing_conversion:
                 chain["acquisition"] = evidence
             origin = (origins or {}).get(name, SourceOrigin())
             if "acquisition" in chain:
@@ -252,14 +264,15 @@ class ProductionRun:
                         ).archive_allowed
                     }
                 )
+            unknown_conversion = name in unknown_conversions or missing_conversion
             files[name] = capture_source_file(
                 store,
                 path,
                 origin=origin,
-                operation=operation,
+                operation="conversion" if unknown_conversion else operation,
                 parents=chain,
                 details=(details or {}).get(name),
-                unknown_conversion=name in unknown_conversions,
+                unknown_conversion=unknown_conversion,
             )
         groups[group] = {
             name: entry.model_dump(mode="json") for name, entry in files.items()

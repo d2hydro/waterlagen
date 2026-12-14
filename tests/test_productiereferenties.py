@@ -121,9 +121,25 @@ def test_landgebruik_en_hydrodem(reference_dirs, tmp_path, monkeypatch):
         dem_sources["landuse_upstream"]["landuse_inputs/bag_gpkg"]
         == landuse_sources["landuse_inputs"]["bag_gpkg"]
     )
+    landuse_inputs = landuse_sources["landuse_inputs"]
+    for role in (
+        "bag_gpkg",
+        "bgt_gpkg",
+        "brp_gpkg",
+        "drinking_water_gpkg",
+        "gemalen_gpkg",
+        "rwzi_gpkg",
+    ):
+        assert landuse_inputs[role]["problem"] == "unknown_conversion"
+    assert landuse_inputs["top10nl_gpkg"]["problem"] is None
+    assert (
+        landuse_inputs["buitendijks_gpkg"]["parents"]["conversion"]["operation"]
+        == "conversion"
+    )
     assert dem_sources["ahn_mosaic"]["mosaic"]["reference"]["sha256"] == sha256_file(
         terrain
     )
+    assert dem_sources["ahn_mosaic"]["mosaic"]["problem"] is None
     for filename in (
         "functioneel_landgebruik.tif",
         "functioneel_landgebruik_bronnen.tif",

@@ -166,6 +166,7 @@ def register_landuse_inputs(
             "classification": csv_path,
         },
         local_sources={"area_boundary"} if area_layer else (),
+        download_conversions=("area_boundary", "land_boundary"),
         details={"area_boundary": {"layer": area_layer}} if area_layer else None,
         origins={"classification": SourceOrigin(original_filename=mapping_csv.name)},
     )
@@ -219,4 +220,11 @@ def register_landuse_inputs(
         local_sources=local_sources,
         parents=parents,
         unknown_conversions=unknown,
+        download_conversions=(
+            "bag_gpkg",
+            "brp_gpkg",
+            "rwzi_gpkg",
+            "drinking_water_gpkg",
+            "gemalen_gpkg",
+        ),
     )
