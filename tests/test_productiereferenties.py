@@ -5,7 +5,9 @@ from dataclasses import replace
 from functools import partial
 from multiprocessing import get_context
 from pathlib import Path
+from xml.etree import ElementTree
 
+import numpy as np
 import pytest
 import rasterio
 import requests
@@ -24,9 +26,10 @@ from productiereferenties import (
 from waterlagen import datastore as default_datastore
 from waterlagen._geopandas import read_file
 from waterlagen._production import _file_identity
+from waterlagen._sources import prepare_cached
 from waterlagen.ahn import dekking
 from waterlagen.ahn import productie as ahn_productie
-from waterlagen.ahn.gti import gti_path, verify_snapshot
+from waterlagen.ahn.gti import LAYER, gti_path, verify_snapshot
 from waterlagen.areas import area_from_bounds
 from waterlagen.datastore import DataStore
 from waterlagen.raster.vrt import create_vrt_file
@@ -199,6 +202,88 @@ def test_afwateringseenheden(reference_dirs, tmp_path, monkeypatch):
 
     run, wider_run = products
     assert_drainage_run(run, expected, wider_run)
+
+
+def test_afwateringseenheden_resumes_legacy_pdok_with_source_provenance(
+    reference_dirs, tmp_path, monkeypatch
+):
+    pytest.importorskip("pcraster")
+    source, expected = reference_dirs
+    area = area_from_bounds(DRAINAGE_AREA)
+    store = _store(source, tmp_path / "out")
+    archive = store.bgt_dir / area.value / "bgt_kunstwerkdeel.zip"
+    archive.parent.mkdir(parents=True)
+    shutil.copyfile(source / "bgt" / "regio-kunstwerkdeel.zip", archive)
+    _save_manifest(archive, "bgt_kunstwerkdeel_archive", DRAINAGE_COVERAGE)
+    monkeypatch.setattr(drainage, "DEFAULT_TILE_SIZE_M", 200)
+    monkeypatch.setattr(drainage, "_DEFAULT_TILE_BUFFER_M", 40)
+    options = dict(area=area, workers=1, run_id="legacy", offline=True)
+    result = drainage.main(store, **options, ahn_version=4)
+
+    run = result.parent
+    metadata_file = run / "run.json"
+    payload = json.loads(metadata_file.read_text(encoding="utf-8"))
+    provenance = payload["source_provenance"]["ahn"]
+    [publication] = provenance["publications"]
+    [sheet] = publication["sheets"]
+    assert (publication["generation"], sheet["name"]) == (4, "M_19BZ1")
+    source_raster = store.ahn_tiles(4) / "M_19BZ1.tif"
+    assert sheet["file_identity"] == _file_identity(source_raster)
+    assert sheet["mask_identity"] == _file_identity(
+        source_raster.with_suffix(".tif.msk")
+    )
+    del sheet["pam_identity"], sheet["overview_identity"]
+
+    # Recreate the historical VRT/cache and retain the original source selection.
+    vrt = run / "berekening" / "ahn" / "ahn.vrt"
+    prepare_cached(
+        vrt,
+        {source_raster.name: source_raster},
+        lambda: create_vrt_file(vrt, files=[source_raster]),
+    )
+    vrt_bytes = vrt.read_bytes()
+    [source_definition] = ElementTree.fromstring(vrt_bytes).iter("SourceFilename")
+    assert source_definition.text is not None
+    vrt_source = Path(source_definition.text)
+    if source_definition.get("relativeToVRT") == "1":
+        vrt_source = vrt.parent / vrt_source
+    assert vrt_source.resolve() == source_raster.resolve()
+    index = gti_path(vrt)
+    index.unlink()
+    index.with_name(index.name + ".inputs.json").unlink()
+    payload["inputs"]["ahn"] = _file_identity(vrt)
+    assert payload["inputs"]["ahn"]["sources"] == [sheet["file_identity"]]
+    del payload["parameters"]["ahn_version"]
+    metadata_file.write_text(json.dumps(payload), encoding="utf-8")
+
+    assert drainage.main(store, **options, resume=True) == result
+    assert verify_snapshot(index) == vrt
+    assert vrt_bytes == vrt.read_bytes()
+    assert _file_identity(source_raster) == sheet["file_identity"]
+    assert (
+        _file_identity(source_raster.with_suffix(".tif.msk")) == sheet["mask_identity"]
+    )
+    with rasterio.open(index) as terrain, rasterio.open(vrt) as legacy:
+        assert terrain.driver == "GTI"
+        assert terrain.shape == legacy.shape and terrain.transform == legacy.transform
+        assert terrain.crs == legacy.crs and terrain.dtypes == legacy.dtypes
+        assert terrain.scales == legacy.scales and terrain.offsets == legacy.offsets
+        assert terrain.nodata == legacy.nodata
+        np.testing.assert_array_equal(terrain.read(1), legacy.read(1))
+        np.testing.assert_array_equal(terrain.read_masks(1), legacy.read_masks(1))
+    sheets = read_file(index, layer=LAYER)
+    assert list(sheets.source_path) == [str(source_raster)]
+    assert list(sheets.generation) == [4]
+    assert (
+        json.loads(metadata_file.read_text(encoding="utf-8"))["source_provenance"][
+            "ahn"
+        ]
+        == provenance
+    )
+    index_identity = _file_identity(index)
+    assert drainage.main(store, **options, resume=True) == result
+    assert _file_identity(index) == index_identity
+    assert_drainage_run(run, expected)
 
 
 def test_standaardmaten_productie():
