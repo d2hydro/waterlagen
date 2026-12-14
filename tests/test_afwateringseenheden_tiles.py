@@ -20,6 +20,8 @@ from shapely.geometry import box
 from waterlagen.raster.tiles import Tile
 from waterlagen.settings import settings
 
+pytestmark = pytest.mark.usefixtures("offline_drainage_datastore")
+
 
 def _write_raster(path: Path, data: np.ndarray, *, nodata: float | None) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)

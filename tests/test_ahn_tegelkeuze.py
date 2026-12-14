@@ -15,6 +15,7 @@ from waterlagen._production import production_run
 from waterlagen._sources import SourcePreparation
 from waterlagen.ahn import dekking, productie
 from waterlagen.ahn import download as ahn_download
+from waterlagen.ahn.gti import LAYER
 from waterlagen.ahn.provenance import AHNSelection
 from waterlagen.areas import area_from_bounds
 from waterlagen.datastore import DataStore
@@ -108,6 +109,9 @@ def write_kilometer(store, version, name, height, *, masked=False, scale=0.01, s
             nodata=nodata,
             transform=from_origin(left + shift, top, 0.5, 0.5),
             compress="deflate",
+            tiled=True,
+            blockxsize=256,
+            blockysize=256,
         ) as raster:
             raster.write(values, 1)
             raster.scales = (scale,)
@@ -124,12 +128,26 @@ def read_metres(path):
         return data.filled(np.nan)[0]
 
 
+def version_strip(index, path):
+    with rasterio.open(index) as source:
+        profile = dict(
+            driver="GTiff",
+            width=source.width,
+            height=2,
+            count=1,
+            dtype="uint8",
+            transform=source.transform,
+            crs=source.crs,
+        )
+    with rasterio.open(path, "w", **profile):
+        pass
+    return productie.export_ahn_versions(index, [path], path.parent / "export")
+
+
 @pytest.mark.parametrize("m_to_cm", [True, False])
 def test_latest_uses_disjoint_tiles_and_keeps_masked_cells(
     tmp_path, monkeypatch, m_to_cm
 ):
-    from xml.etree import ElementTree
-
     monkeypatch.setattr(productie.settings, "m_to_cm", m_to_cm)
     share = tmp_path / "gedeeld"
     store = DataStore(_env_file=(), data_dir=tmp_path, ahn6_data_dir=share)
@@ -158,20 +176,16 @@ def test_latest_uses_disjoint_tiles_and_keeps_masked_cells(
         versions=productie.LATEST_AHN,
         include_version_raster=True,
     )
-    version_path = target.with_name("ahn_versie.vrt")
-    for vrt in (target, version_path):
-        sources = ElementTree.parse(vrt).findall("./VRTRasterBand/*[SourceFilename]")
-        assert {Path(source.findtext("SourceFilename")).name for source in sources} == {
-            name + ".tif" for name in (newer, ahn5, ahn4)
-        }
-        windows = sorted(
-            (
-                int(source.find("DstRect").get("xOff")),
-                int(source.find("DstRect").get("xSize")),
-            )
-            for source in sources
-        )
-        assert windows == [(0, 2000), (2000, 2000), (4000, 2000)]
+    version_path = version_strip(target, tmp_path / "strip.tif")
+    sources = gpd.read_file(target, layer=LAYER)
+    assert {Path(path).name for path in sources.source_path} == {
+        name + ".tif" for name in (newer, ahn5, ahn4)
+    }
+    assert sorted(tuple(geometry.bounds) for geometry in sources.geometry) == [
+        (0, 0, 1000, 1000),
+        (1000, 0, 2000, 1000),
+        (2000, 0, 3000, 1000),
+    ]
 
     cells = [0, 1, 1999, 2000, 3999, 4000]
     np.testing.assert_allclose(read_metres(target)[cells], [6, np.nan, 6, 5, 5, 4])
@@ -195,11 +209,11 @@ def test_latest_offline_uses_last_publication_and_requires_chosen_local_file(
     write_kilometer(store, 5, ahn5, 500)
     target = tmp_path / "run" / "ahn.vrt"
     args = (store, box(0, 0, 1000, 1000), target, SourcePreparation(offline=True))
-    productie.prepare_ahn(
+    index = productie.prepare_ahn(
         *args, versions=productie.LATEST_AHN, include_version_raster=True
     )
-    assert read_metres(target)[0] == 5
-    with rasterio.open(target.with_name("ahn_versie.vrt")) as versions:
+    assert read_metres(index)[0] == 5
+    with rasterio.open(version_strip(index, tmp_path / "strip.tif")) as versions:
         assert versions.read(1)[0, 0] == 5
 
     ahn6 = "AHN6_2026_M_0_0"
@@ -210,7 +224,84 @@ def test_latest_offline_uses_last_publication_and_requires_chosen_local_file(
         )
 
 
+def test_fixed_ahn5_and_latest_use_different_sheets_and_only_fetch_the_missing_km(
+    tmp_path, monkeypatch
+):
+    from requests import Response
+
+    store = DataStore(_env_file=(), data_dir=tmp_path)
+    area = box(0, 0, 2000, 1000)
+    first, missing = "AHN5_M_0_0", "AHN5_M_1000_0"
+    names = {dekking.Product.AHN5_KM: (first, missing)}
+    publish_kilometers(monkeypatch, locations=("0_0", "1000_0"), names=names)
+    # Keep one KM file in canonical storage and the other only in a mock HTTP response.
+    km = store.ahn_cache() / "ahn5/dtm_05/km"
+    km.mkdir(parents=True)
+    cached = write_kilometer(store, 5, first, 500).rename(km / f"{first}.tif")
+    original = cached.read_bytes()
+    old_mtime = cached.stat().st_mtime_ns
+    fixture_store = DataStore(_env_file=(), data_dir=tmp_path / "http-fixture")
+    payload = write_kilometer(fixture_store, 5, missing, 400).read_bytes()
+    calls = []
+
+    def http_get(url, **kwargs):
+        calls.append(url)
+        assert url == f"https://example.invalid/{missing}.TIF"
+        response = Response()
+        response.status_code = 200
+        response._content = payload
+        return response
+
+    monkeypatch.setattr(ahn_download, "http_get", http_get)
+    monkeypatch.setattr(
+        dekking,
+        "refresh",
+        lambda cache, _, *, product, **kw: dekking.publication(cache, product),
+    )
+    top = write_tile(store.ahn_cache() / "ahn5/dtm_05/top/M_01AA1.tif", 0, [123])
+    top_name, top_location = "2025_M_01AA1", "0_0_2000_1000"
+    publication = dekking.Publication(
+        dekking.time.time(),
+        "",
+        dekking.Product.AHN5_TOP,
+        {top_name: f"https://example.invalid/{top_name}.TIF"},
+        {top_name: top_location},
+    )
+    fixed_coverage = dekking.SheetCoverage({top_location: "M_01AA1"}, publication)
+
+    fixed = productie.prepare_ahn_selection(
+        store,
+        area,
+        SourcePreparation(offline=True),
+        versions=(5,),
+        fixed_coverage=fixed_coverage,
+    )
+    assert [(sheet.name, sheet.path) for sheet in fixed.publications[0].sheets] == [
+        (top_name, top)
+    ]
+    assert calls == []
+
+    latest = productie.prepare_ahn_selection(
+        store, area, SourcePreparation(), versions=productie.LATEST_AHN
+    )
+    assert [group.product for group in latest.publications] == [dekking.Product.AHN5_KM]
+    assert [sheet.path for sheet in latest.publications[0].sheets] == [
+        cached,
+        km / f"{missing}.tif",
+    ]
+    assert calls == [f"https://example.invalid/{missing}.TIF"]
+    assert cached.read_bytes() == original
+    assert cached.stat().st_mtime_ns == old_mtime
+    offline = productie.prepare_ahn_selection(
+        store, area, SourcePreparation(offline=True), versions=productie.LATEST_AHN
+    )
+    assert offline.publications[0].sheets == latest.publications[0].sheets
+    assert len(calls) == 1
+
+
 def test_run_keeps_realized_selection_after_publication_changes(tmp_path, monkeypatch):
+    from requests import Response
+
     store = DataStore(_env_file=(), data_dir=tmp_path)
     ahn6, ahn5 = "AHN6_2025_M_0_0", "AHN5_M_1000_0"
     names = {
@@ -221,12 +312,12 @@ def test_run_keeps_realized_selection_after_publication_changes(tmp_path, monkey
     first = write_kilometer(store, 6, ahn6, 600)
     second = write_kilometer(store, 5, ahn5, 500)
 
-    def prepare(run):
+    def prepare(run, *, offline=True):
         return productie.prepare_ahn(
             store,
             box(0, 0, 2000, 1000),
             run.path / "ahn.vrt",
-            SourcePreparation(offline=True),
+            SourcePreparation(offline=offline),
             versions=productie.LATEST_AHN,
             include_version_raster=True,
             run=run,
@@ -240,11 +331,33 @@ def test_run_keeps_realized_selection_after_publication_changes(tmp_path, monkey
     with production("original") as run:
         original = prepare(run)
     metadata_path = original.parent / "run.json"
-    original.unlink()
-    original.with_name("ahn_versie.vrt").unlink()
+    original_timestamp = original.stat().st_mtime_ns
+    latest = store.ahn_cache() / "ahn_latest_dtm_05.gti.gpkg"
+    initial = gpd.read_file(latest, layer=LAYER)
+    assert initial.set_index("rd_location").generation.to_dict() == {
+        "0_0": 6,
+        "1000_0": 5,
+    }
     new_ahn6 = "AHN6_2026_M_1000_0"
     names[dekking.Product.AHN6_KM] = (ahn6, new_ahn6)
-    write_kilometer(store, 6, new_ahn6, 700)
+    remote = DataStore(_env_file=(), data_dir=tmp_path / "remote")
+    response_tiff = write_kilometer(remote, 6, new_ahn6, 700).read_bytes()
+    requested = []
+
+    def download(url, **options):
+        requested.append(url)
+        response = Response()
+        response.status_code = 200
+        response._content = response_tiff
+        response.headers["Content-Type"] = "image/tiff"
+        return response
+
+    monkeypatch.setattr(ahn_download, "http_get", download)
+    monkeypatch.setattr(
+        dekking,
+        "refresh",
+        lambda cache, _, *, product, **kw: dekking.publication(cache, product),
+    )
 
     stored = json.loads(metadata_path.read_text(encoding="utf-8"))
     selection = AHNSelection.model_validate(stored["source_provenance"]["ahn"])
@@ -263,19 +376,92 @@ def test_run_keeps_realized_selection_after_publication_changes(tmp_path, monkey
             )
 
     with production("current") as run:
-        current = prepare(run)
+        current = prepare(run, offline=False)
+    assert requested == [f"https://example.invalid/{new_ahn6}.TIF"]
+    local = gpd.read_file(latest, layer=LAYER)
+    assert local.set_index("rd_location").generation.to_dict() == {
+        "0_0": 6,
+        "1000_0": 6,
+    }
     with production("original", resume=True) as run:
         prepare(run)
+    assert original.stat().st_mtime_ns == original_timestamp
     assert read_metres(original)[2000] == 5
     assert read_metres(current)[2000] == 7
     assert (
         json.loads(metadata_path.read_text(encoding="utf-8"))["source_provenance"]
         == stored["source_provenance"]
     )
+    original.unlink()
+    with production("original", resume=True) as run:
+        assert prepare(run) == original
+    assert read_metres(original)[2000] == 5
+    assert len(requested) == 1
     second.with_suffix(".tif.msk").touch()
     with pytest.raises(ValueError, match="AHN-bronbestand gewijzigd"):
         with production("original", overwrite=True) as run:
             prepare(run)
+
+
+def test_refresh_same_sheet_name_keeps_previous_runs_on_original_bytes(
+    tmp_path, monkeypatch
+):
+    from requests import Response
+
+    store = DataStore(_env_file=(), data_dir=tmp_path)
+    name = "AHN6_2026_M_0_0"
+    publish_kilometers(
+        monkeypatch, locations=("0_0",), names={dekking.Product.AHN6_KM: (name,)}
+    )
+    original = write_kilometer(store, 6, name, 500)
+    original_bytes = original.read_bytes()
+    remote = DataStore(_env_file=(), data_dir=tmp_path / "remote")
+    new_bytes = write_kilometer(remote, 6, name, 800).read_bytes()
+    requests = []
+
+    def download(url, **options):
+        requests.append(url)
+        response = Response()
+        response.status_code = 200
+        response._content = new_bytes
+        response.headers["Content-Type"] = "image/tiff"
+        return response
+
+    monkeypatch.setattr(ahn_download, "http_get", download)
+    monkeypatch.setattr(
+        dekking,
+        "refresh",
+        lambda cache, _, *, product, **kw: dekking.publication(cache, product),
+    )
+
+    def prepare(run_id, preparation, *, resume=False):
+        with production_run(
+            tmp_path, "dem", "gebied", run_id=run_id, resume=resume, parameters={}
+        ) as run:
+            return productie.prepare_ahn(
+                store,
+                box(0, 0, 1000, 1000),
+                run.path / "ahn.vrt",
+                preparation,
+                versions=(6,),
+                include_version_raster=True,
+                run=run,
+            )
+
+    previous = prepare("previous", SourcePreparation(offline=True))
+    with rasterio.open(previous) as live:
+        refreshed = prepare("refresh", SourcePreparation(refresh=True))
+        assert live.read(1, window=rasterio.windows.Window(0, 0, 1, 1)).item() == 500
+    assert read_metres(refreshed)[0] == 8
+    assert (
+        read_metres(prepare("previous", SourcePreparation(offline=True), resume=True))[
+            0
+        ]
+        == 5
+    )
+    assert read_metres(prepare("new", SourcePreparation(offline=True)))[0] == 8
+    assert original.read_bytes() == original_bytes
+    assert requests == [f"https://example.invalid/{name}.TIF"]
 
 
 def test_latest_requires_all_sheets_before_tile_download(tmp_path, monkeypatch):

@@ -10,7 +10,12 @@ from pydantic import Field, ValidationInfo, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from waterlagen.logger import get_logger
-from waterlagen_paths import ahn_tile_directory, profile_path, resolve_profile_values
+from waterlagen_paths import (
+    ahn_generation_directory,
+    ahn_tile_directory,
+    profile_path,
+    resolve_profile_values,
+)
 
 logger = get_logger(__name__)
 
@@ -128,24 +133,40 @@ class DataStore(BaseSettings):
         )
 
     def ahn_tiles(self, version: int) -> Path:
-        """Return the directory containing the GeoTIFFs for one generation."""
+        """Return the configured or legacy directory for one AHN generation."""
         override = getattr(self, f"ahn{version}_data_dir", None)
         if override is not None:
             return override
         return ahn_tile_directory(self.source_data_dir, version, self.ahn_data_dir)
 
+    def ahn_generation(self, version: int) -> Path:
+        """Return the AHN generation root for new products without creating it."""
+        return getattr(
+            self, f"ahn{version}_data_dir", None
+        ) or ahn_generation_directory(self.source_data_dir, version, self.ahn_data_dir)
+
     def ahn_vrt(self, version: int = 4) -> Path:
         """Return the default VRT path for a generation's standard DTM product."""
-        directory = self.ahn_tiles(version)
-        return directory / f"{directory.name}.vrt"
+        kind = "km" if version == 6 else "top"
+        folder = self.ahn_generation(version) / "dtm_05" / kind
+        relative = Path(f"ahn{version}") / "dtm_05" / kind / "dtm_05.vrt"
+        legacy = self.ahn_tiles(version)
+        candidates = (
+            folder / "dtm_05.vrt",
+            self.ahn_download_directory / relative,
+            self.source_data_dir / "ahn_downloads" / relative,
+            self.ahn_cache() / relative,
+            legacy / f"{legacy.name}.vrt",
+        )
+        return next((path for path in candidates if path.is_file()), candidates[0])
 
     @property
     def ahn_download_directory(self) -> Path:
         """Geef de map voor lokale kopieën van ontbrekende AHN-tegels."""
-        return self.ahn_download_dir or self.source_data_dir / "ahn_downloads"
+        return self.ahn_download_dir or self.ahn_cache()
 
     def ahn_cache(self) -> Path:
-        """Return the local folder for AHN indexes, publication lists and copies.
+        """Return the local folder for AHN tiles, indexes and publication lists.
 
         It stays in ``source_data_dir``, also with shared tile folders, so a
         different results folder does not need a new cache.

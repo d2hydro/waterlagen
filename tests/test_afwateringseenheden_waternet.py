@@ -540,6 +540,8 @@ def test_production_always_prepares_waternet(tmp_path, monkeypatch, additional_s
         (store.hydamo_dir / name).write_text("source identity")
     placeholder = tmp_path / "source-placeholder"
     placeholder.write_text("local input identity")
+    boundary = tmp_path / "landsgrens.gpkg"
+    frame([box(0, 0, 40, 40)]).to_file(boundary, layer="landgebied")
     data = sources(
         primary=[line((1, 21), (39, 21))],
         secondary=[line((5, 21), (5, 31)), line((31, 3), (39, 3))],
@@ -552,7 +554,7 @@ def test_production_always_prepares_waternet(tmp_path, monkeypatch, additional_s
     ):
         features["bron_id"] = [f"{prefix}-{i}" for i in range(len(features))]
     monkeypatch.setattr(productie, "read_watersysteem_sources", lambda *a, **kw: data)
-    monkeypatch.setattr(productie, "ensure_land_boundary", lambda *a: placeholder)
+    monkeypatch.setattr(productie, "ensure_land_boundary", lambda *a: boundary)
     monkeypatch.setattr(productie, "prepare_ahn", lambda *_, **_options: placeholder)
     monkeypatch.setattr(productie, "_grid_for_square", lambda *a, **kw: grid())
     bgt_source = tmp_path / "bgt_signalen.gpkg"

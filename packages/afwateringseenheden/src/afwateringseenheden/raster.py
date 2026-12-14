@@ -21,6 +21,8 @@ from waterlagen import _geopandas as wgpd
 from waterlagen import datastore as default_datastore
 from waterlagen._crs import same_crs
 from waterlagen.datastore import DataStore
+from waterlagen.ahn.gti import verify_snapshot
+from waterlagen.ahn.productie import default_ahn_mosaic, local_ahn_mosaic
 from waterlagen.logger import get_logger
 from waterlagen.raster.config import RasterOutputConfig
 from waterlagen.raster.grid import RasterGrid
@@ -282,7 +284,7 @@ def _validate_source_coverage(
     source: rasterio.io.DatasetReader,
     grid: RasterGrid,
 ) -> None:
-    """Raise a clear error when a project-CRS square is outside the AHN VRT."""
+    """Raise a clear error when a project-CRS square is outside the AHN raster."""
     if not same_crs(source.crs, grid.crs):
         return
     if box(*source.bounds).intersects(box(*grid.bounds)):
@@ -539,7 +541,7 @@ def prepare_watersysteem_rasters(
 ) -> WatersysteemRasters:
     """Create aligned DEM, segment and winning-source rasters for one square.
 
-    The AHN ``dtm_05`` VRT is resampled to a 2 by 2 metre grid by default.
+    The AHN ``dtm_05`` terrain raster is resampled to a 2 by 2 metre grid by default.
     Missing elevation cells inside cached full source raster extents are filled
     with ``rasterio.fill.fillnodata`` using the original full-grid search
     distance. NoData outside all source extents is not offered for interpolation.
@@ -562,7 +564,7 @@ def prepare_watersysteem_rasters(
         Physical burn depth in metres. Primary hydroobjects are lowered by two
         times this value and secondary hydroobjects by one times this value.
     ahn_vrt_path : Path, optional
-        AHN source VRT. Defaults to the configured AHN4 DTM VRT.
+        Terrain raster. Defaults to the configured AHN4 source mosaic.
     watersysteem_path : Path, optional
         GeoPackage containing ``hydroobject_primair``,
         ``hydroobject_secundair``, and ``hydroobject_segment``. Defaults to
@@ -612,7 +614,12 @@ def prepare_watersysteem_rasters(
     _validate_dem_resampling(dem_resampling)
     data_store = data_store or default_datastore
     grid = _grid_for_square(ruimtelijk_vierkant, resolution_m=resolution_m)
-    ahn_vrt_path = Path(ahn_vrt_path or data_store.ahn_vrt())
+    ahn_vrt_path = (
+        local_ahn_mosaic(data_store, Path(ahn_vrt_path))
+        if ahn_vrt_path is not None
+        else default_ahn_mosaic(data_store)
+    )
+    verify_snapshot(ahn_vrt_path)
     watersysteem_path = Path(
         watersysteem_path or data_store.afwateringseenheden_path / "watersysteem.gpkg"
     )
@@ -681,6 +688,7 @@ def _prepare_rasters(
                 coverage = _coverage_mask(source, grid, landsgrens_path)
             _validate_rasters(dem_path, segment_path, grid=grid, coverage_mask=coverage)
             _validate_brandbron(source_path, grid, burn_signature)
+            verify_snapshot(ahn_vrt_path)
             logger.info("Reusing validated watersysteem rasters in %s", output_dir)
             return result
         logger.info(
@@ -689,7 +697,7 @@ def _prepare_rasters(
         )
 
     if not ahn_vrt_path.exists():
-        raise FileNotFoundError(f"AHN VRT not found: {ahn_vrt_path}")
+        raise FileNotFoundError(f"AHN raster not found: {ahn_vrt_path}")
     if not watersysteem_path.exists():
         raise FileNotFoundError(
             f"Watersysteem GeoPackage not found: {watersysteem_path}"
@@ -700,10 +708,10 @@ def _prepare_rasters(
     temporary_segment_path = _temporary_raster_path(segment_path)
     temporary_source_path = _temporary_raster_path(source_path)
     try:
-        logger.info("Reading AHN VRT %s for square %s", ahn_vrt_path, grid.bounds)
+        logger.info("Reading AHN raster %s for square %s", ahn_vrt_path, grid.bounds)
         with rasterio.open(ahn_vrt_path) as source:
             if source.crs is None:
-                raise ValueError(f"AHN VRT has no CRS: {ahn_vrt_path}")
+                raise ValueError(f"AHN raster has no CRS: {ahn_vrt_path}")
             _validate_source_coverage(source, grid)
             coverage = _coverage_mask(source, grid, landsgrens_path)
             logger.info("Resampling DEM with %s", dem_resampling)
@@ -812,6 +820,7 @@ def _prepare_rasters(
             coverage_mask=coverage,
         )
         _validate_brandbron(temporary_source_path, grid, burn_signature)
+        verify_snapshot(ahn_vrt_path)
         temporary_source_path.replace(source_path)
         temporary_dem_path.replace(dem_path)
         temporary_segment_path.replace(segment_path)

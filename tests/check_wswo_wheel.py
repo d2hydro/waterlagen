@@ -82,13 +82,14 @@ def check_run(run: Path) -> None:
 
 
 def check_rasters(run: Path, expected: Path, dataset: str) -> None:
-    names = (
-        ("functioneel_landgebruik.tif", "functioneel_landgebruik_bronnen.tif")
-        if dataset == "landgebruik"
-        else ("ahn_bron.tif", "dem_bron.tif", "dem.tif", "dem_float.tif")
-    )
-    for name in names:
-        REFERENCES["assert_raster"](run / name, expected / dataset / name)
+    if dataset == "dem":
+        REFERENCES["assert_dem_run_rasters"](run, expected / dataset)
+    else:
+        for name in (
+            "functioneel_landgebruik.tif",
+            "functioneel_landgebruik_bronnen.tif",
+        ):
+            REFERENCES["assert_raster"](run / name, expected / dataset / name)
     check_run(run)
 
 

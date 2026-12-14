@@ -134,7 +134,7 @@ def read_runfile(path: Path, project: Path) -> RunSettings:
             if flag not in values:
                 continue
             value = True if option.kind == "boolean" else values[flag][0]
-            if flag == "ahn-version" and value == "latest":
+            if layer == "dem" and flag == "ahn-version" and value == "latest":
                 continue
             if option.kind in {"file", "directory", "toml"}:
                 value = str((project / value).resolve())

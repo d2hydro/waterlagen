@@ -4,7 +4,7 @@ editorial_status: ai
 
 # DEM produceren
 
-Installeer voor zelfstandig gebruik `waterlagen` en `wswo-lagen` in een GIS-omgeving. Afwateringseenheden en PCRaster zijn niet nodig. Start bijvoorbeeld:
+Installeer voor zelfstandig gebruik `waterlagen` en `wswo-lagen` in een GIS-omgeving met GDAL 3.12 of hoger. Afwateringseenheden en PCRaster zijn niet nodig. Start bijvoorbeeld:
 
 ```bash
 dem --datastore team.datastore --area alkmaar_centrum --run-id proef
@@ -33,19 +33,34 @@ Kies onder **DEM → Laagopties → Hoogtebron**:
 
 **Controleer dekking** vraagt online de actuele publicatielijst op. Een gewone productie ververst de lijst na 24 uur. Met **Offline werken** of bij een storing gebruikt de productie de laatst geldige lijst.
 
-De AHN-tegels staan standaard onder `source_data/ahn/` in `dtm_05/` voor AHN4, `ahn5/dtm_05/` voor AHN5 en `ahn6/dtm_05/` voor AHN6. [Gedeelde tegelmappen instellen](configuratie.md)
+De productie hergebruikt de beschikbare tegels uit de AHN-broncache. Een vaste AHN4- of AHN5-keuze gebruikt TOP-bladen. AHN6 en `latest` gebruiken kilometerbladen. Ontbreekt het nieuwste gepubliceerde kilometerblad, dan wordt het opgehaald. Offline stopt de productie met de naam van het ontbrekende bronbestand. [Indeling en instellingen van de broncache](configuratie.md#gegevens-ergens-anders-bewaren)
 
 ## Integer- en floatuitvoer
 
-Open `dem_float.tif` voor hoogtes direct in meters. `dem.tif` bevat dezelfde hoogtes als gehele getallen met een schaalfactor. Beide staan in `data/processed_data/dem/<gebied>/<run-id>/`. [Eenheden en hoogte ten opzichte van NAP](../bewerkte-lagen/dem.md#uitvoer)
+Open `dem_float.tif` voor hoogtes direct in meters. `dem.tif` behoudt de oorspronkelijke hoogtecodering, bijvoorbeeld gehele centimeters met schaalfactor 0,01 m. Beide staan in `data/processed_data/dem/<gebied>/<run-id>/`. [Eenheden en hoogte ten opzichte van NAP](../bewerkte-lagen/dem.md#uitvoer)
+
+## Hoogtelegenda in QGIS
+
+Bewaar `dem.qml` naast `dem.tif`, `dem_float.qml` naast `dem_float.tif` en bijvoorbeeld `ahn_latest_dtm_05.gti.qml` naast `ahn_latest_dtm_05.gti.gpkg`. QGIS laadt de bijbehorende stijl met de ingestelde onder- en bovengrens. [Hoogtegrenzen instellen](configuratie.md#hoogtelegenda)
+
+Publiceer `dem.tif` en `dem.tif.aux.xml` in dezelfde Nextcloud-map. Open de rechtstreekse WebDAV-bestands-URL als rasterbron, bijvoorbeeld `/vsicurl/https://<server>/<WebDAV-pad>/dem.tif`. QGIS LTR 3.44.15 met GDAL 3.13.3 paste in de proef de schaal, kleuren en labels in meters NAP toe, ook met alleen de ingebouwde rasterattribuuttabel (RAT). De continue balk kan zonder QML tot de buitenste RAT-waarden doorlopen. Bij de geteste Int16-COG was dat −327,68 tot 327,67 m. De kleuren houden de ingestelde grenzen.
 
 ## Controleren en hervatten
 
-- Klik na een AHN-run in de **Laagopties** van DEM op **AHN-resultaat bekijken** of open `ahn_overzicht.html` in de runmap. Het overzicht toont voor het gekozen gebied het percentage cellen per AHN-versie en zonder bronhoogte. Open `ahn_versie.tif` voor de [bronversie per cel](../bewerkte-lagen/dem.md#bronnen).
-- Bekijk `dem_bron.tif` om te zien of een hoogte uit het terreinmodel, interpolatie of een gebouwschatting komt.
+- Open `dem_bron.tif` voor de herkomst van de uiteindelijke hoogte per cel. Kopieer `dem_bron.tif.aux.xml` mee voor GIS-software die de ingebouwde rasterattribuuttabel niet leest. Bij een mislukte vloerpeilschatting blijft de code van het gebruikte terrein staan.
+- Klik na een AHN-run in de **Laagopties** van DEM op **AHN-resultaat bekijken** of open `ahn_overzicht.html` in de runmap. Het overzicht toont de verdeling van herkomstcodes binnen het gekozen gebied. De gebruikte AHN-bladen staan in `run.json` onder `source_provenance`.
 - Bekijk `nodata.gpkg` voor ontbrekende terrein- en gebouwhoogtes. In `dem_coverage.json` staat hoeveel cellen in het **eindraster** leeg zijn. Een afgeronde productie kan gaten bevatten.
-- Hervat met dezelfde runnaam, invoer en rekeninstellingen. Het aantal workers mag wijzigen. Gebruik een nieuwe runnaam voor een oude run met een andere AHN-selectiemethode.
+- Hervat met dezelfde runnaam, invoer en rekeninstellingen. De productie gebruikt de eerder vastgelegde AHN-bladen. Het aantal workers mag wijzigen. Gebruik een nieuwe runnaam bij ontbrekende of gewijzigde bronbestanden of bij een andere AHN-selectiemethode.
 - Bij hervatten of overschrijven blijft de eerder gekoppelde landgebruikrun in gebruik. Kies een nieuwe DEM-runnaam om van landgebruikrun te wisselen.
+
+| Code | Herkomst |
+| --- | --- |
+| 0 | NoData |
+| 4, 5, 6 | Rechtstreeks uit AHN4, AHN5 of AHN6 DTM |
+| 20 | Interpolatie |
+| 30 | Geschat vloerpeil |
+| 40 | Gereserveerd voor bathymetrie |
+| 50 | Extern DTM |
 
 <span id="tijdelijk-vergrendelde-uitvoerbestanden"></span>
 
@@ -59,7 +74,7 @@ Open `dem_float.tif` voor hoogtes direct in meters. `dem.tif` bevat dezelfde hoo
     | --- | --- | --- |
     | `--area` | `nederland` | Nederland, Alkmaar, Alkmaar-centrum of waterschapscode |
     | `--workers` | `DEM_WORKERS`, anders 1 | Gelijktijdige DEM-tegels |
-    | `--building-workers` | `DEM_BUILDING_WORKERS`, anders 4 | Gelijktijdige batches voor gebouwhoogten |
+    | `--building-workers` | `DEM_BUILDING_WORKERS`, anders 4 | Gelijktijdige tegels die nieuwe vloerpeilen bepalen, tot het maximum van `--workers` |
     | `--building-initial-buffer-m` | 1 | Eerste gebouwzoekafstand |
     | `--building-buffer-step-m` | 1 | Toename zonder geldige donor |
     | `--building-percentile` | 75 | Percentiel bij eerste geslaagde zoekactie |

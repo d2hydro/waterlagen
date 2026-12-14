@@ -31,7 +31,11 @@ def unpack_reference(work: Path) -> tuple[Path, Path]:
 
 
 def assert_raster(
-    actual: Path, expected: Path, bounds: tuple[int, int, int, int] | None = None
+    actual: Path,
+    expected: Path,
+    bounds: tuple[int, int, int, int] | None = None,
+    *,
+    expected_codes: tuple[int, ...] | None = None,
 ) -> None:
     with rasterio.open(actual) as result, rasterio.open(expected) as reference:
         assert result.crs == reference.crs
@@ -58,10 +62,30 @@ def assert_raster(
         )
         values = result.read(1, window=actual_window)[masks != 0]
         expected_values = reference.read(1, window=expected_window)[masks != 0]
+        if expected_codes is not None:
+            expected_values = np.take(expected_codes, expected_values)
         if np.issubdtype(values.dtype, np.floating):
             np.testing.assert_allclose(values, expected_values, rtol=0, atol=1e-5)
         else:
             np.testing.assert_array_equal(values, expected_values)
+
+
+def assert_dem_run_rasters(
+    run: Path,
+    expected: Path,
+    wider_run: Path | None = None,
+    interior: tuple[int, int, int, int] | None = None,
+) -> None:
+    """Compare heights and final provenance with the historic external-DTM fixture."""
+    for name in ("dem.tif", "dem_float.tif", "dem_bron.tif"):
+        # The fixed reference predates AHN-05 and uses a custom terrain raster.
+        old_codes = (0, 50, 30, 20) if name == "dem_bron.tif" else None
+        assert_raster(run / name, expected / name, expected_codes=old_codes)
+        if wider_run is not None:
+            assert_raster(run / name, wider_run / name, interior)
+    assert (run / "dem_bron.tif.aux.xml").is_file()
+    assert not list(run.glob("ahn_bron.*"))
+    assert not list(run.glob("ahn_versie.*"))
 
 
 def assert_layer(

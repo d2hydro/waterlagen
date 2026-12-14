@@ -8,6 +8,7 @@ from pydantic import BaseModel
 
 from waterlagen._production import _file_identity
 from waterlagen.ahn import dekking
+from waterlagen.ahn.gti import check_snapshot_sources, raster_files
 
 
 class AHNSheet(BaseModel):
@@ -19,6 +20,8 @@ class AHNSheet(BaseModel):
     path: Path
     file_identity: dict[str, object]
     mask_identity: dict[str, object]
+    pam_identity: dict[str, object] | None = None
+    overview_identity: dict[str, object] | None = None
 
     @classmethod
     def from_file(
@@ -26,25 +29,39 @@ class AHNSheet(BaseModel):
     ) -> "AHNSheet":
         """Capture the actual local file before any normalization."""
         path = path.resolve()
+        _, mask, pam, overview = raster_files(path)
         return cls(
             location=location,
             name=name,
             catalog_download_url=download_url,
             path=path,
             file_identity=_file_identity(path),
-            mask_identity=_file_identity(path.with_suffix(path.suffix + ".msk")),
+            mask_identity=_file_identity(mask),
+            pam_identity=_file_identity(pam),
+            overview_identity=_file_identity(overview),
         )
 
+    def source_identities(self) -> dict[str, dict[str, object]]:
+        """Return the TIFF and sidecars whose presence or absence was recorded."""
+        identities = (
+            self.file_identity,
+            self.mask_identity,
+            self.pam_identity,
+            self.overview_identity,
+        )
+        return {
+            str(path): identity
+            for path, identity in zip(raster_files(self.path), identities, strict=True)
+            if identity is not None
+        }
+
     def check_file(self) -> None:
-        """Check the original local TIFF and its external mask."""
-        if self.file_identity != _file_identity(
-            self.path
-        ) or self.mask_identity != _file_identity(
-            self.path.with_suffix(self.path.suffix + ".msk")
-        ):
+        """Verify the original TIFF and recorded raster sidecars."""
+        if self.file_identity.get("exists") is False:
             raise ValueError(
-                f"AHN-bronbestand gewijzigd: {self.path}. Kies een nieuwe --run-id."
+                f"AHN-bronbestand ontbreekt: {self.path}. Kies een nieuwe --run-id."
             )
+        check_snapshot_sources(self.source_identities())
 
 
 class AHNPublicationSelection(BaseModel):
@@ -90,6 +107,23 @@ class AHNSelection(BaseModel):
     kind: Literal["ahn_selection"] = "ahn_selection"
     source_owner: str = "Stuurgroep AHN"
     publications: list[AHNPublicationSelection]
+
+    def source_identities(self) -> dict[str, dict[str, object]]:
+        """Return the source identities recorded for the entire selection."""
+        return {
+            path: identity
+            for publication in self.publications
+            for sheet in publication.sheets
+            for path, identity in sheet.source_identities().items()
+        }
+
+    def has_unrecorded_sidecars(self) -> bool:
+        """Detect older metadata that captured only the TIFF and mask."""
+        return any(
+            sheet.pam_identity is None or sheet.overview_identity is None
+            for publication in self.publications
+            for sheet in publication.sheets
+        )
 
     def check_source_files(self) -> None:
         """Require the same original sources when reusing the selection."""
