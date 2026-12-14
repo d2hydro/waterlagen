@@ -1,5 +1,6 @@
 """Toets het beheerbestand via het normale afvoerkaartpad."""
 
+import json
 from contextlib import closing
 from sqlite3 import connect
 
@@ -8,16 +9,52 @@ import pyogrio
 import pytest
 import test_afwateringseenheden_upstream
 from afwateringseenheden.discharge_cli import _record_point_discharge
+from afwateringseenheden.discharge_supply import measure_supply
 from afwateringseenheden.management_input import (
     POINTS,
+    RUN_SCENARIOS,
     create_management_input,
+    default_scenario_load,
     managed_input,
 )
 from afwateringseenheden.specific_discharge import DischargeResult, Flow
-from shapely.geometry import LineString, Point
+from shapely.geometry import LineString, Point, box
+from test_discharge import _raster
 from test_water_distribution import CRS, DischargeOptions, analyse_discharge
 
 completed_run = test_afwateringseenheden_upstream.completed_run
+
+
+def test_standaardbelasting_per_scenario_en_twee_droge_zomerbelastingen(tmp_path):
+    expected = [
+        ("alles_open", "Alles open", 6, 100),
+        ("inlaten_dicht", "Inlaten dicht", 6, 100),
+        ("winter", "Winter", 6, 100),
+        ("zomer", "Zomer", 1, 16.67),
+        ("zomer_droog", "Zomer droog", 0.1, 5),
+    ]
+    assert [(code, *defaults) for code, defaults in RUN_SCENARIOS.items()] == expected
+    assert default_scenario_load("eigen") == (6, 100)
+    codes = tuple(item[0] for item in expected)
+    path = create_management_input(
+        tmp_path / "waterverdeling.gpkg", scenarios=(*codes, "eigen")
+    )
+    data = managed_input(path)
+    assert list(data.scenarios.afvoerfactor_pct) == [100, 100, 100, 16.67, 5, 100]
+    units = gpd.GeoDataFrame(
+        {"segment_id": [1]}, geometry=[box(0, 0, 1000, 1000)], crs=CRS
+    )
+    raster = _raster(tmp_path / "belasting.tif", [[6, 6], [6, 6]])
+    constant = data.select("zomer_droog", path, constant=0.1)
+    variable = data.select("zomer_droog", path, raster=raster)
+    for selected, depth in ((constant, 0.1), (variable, 0.3)):
+        supply = measure_supply(
+            units,
+            selected.constant,
+            selected.raster,
+            raster_percentage=selected.raster_percentage,
+        )
+        assert supply.flows[1].value == pytest.approx(depth * 1_000_000 / 86_400_000)
 
 
 def _write_points(path, points):
@@ -70,7 +107,7 @@ def test_beheerlagen_nul_leeg_en_onbekend_en_eenheidswissel(tmp_path, completed_
     }
     data = managed_input(path)
     assert len(data.point_rules) == 3
-    assert data.select("zomer_droog", path, constant=8640000).constant == 432000
+    assert data.select("zomer_droog", path, constant=8640000).constant == 8640000
     dry, summer, winter = [
         analyse_discharge(
             DischargeOptions(
@@ -378,9 +415,7 @@ def test_verdeelgroep_zonder_aansluiting_noemt_de_ontbrekende_richting(
         managed_input(path)
 
 
-def test_herhaling_gebruikt_bevroren_belasting_en_schaalt_constante_eenmaal(
-    tmp_path, completed_run
-):
+def test_herhaling_gebruikt_ongewijzigde_vaste_belasting(tmp_path, completed_run):
     from afwateringseenheden.discharge_cli import (
         read_discharge_scenario,
         write_discharge_scenario,
@@ -397,9 +432,72 @@ def test_herhaling_gebruikt_bevroren_belasting_en_schaalt_constante_eenmaal(
             "UPDATE scenario SET afvoerfactor_pct = 100 WHERE scenario = 'zomer_droog'"
         )
     repeated = analyse_discharge(read_discharge_scenario(edition))
-    assert repeated.options.constant == pytest.approx(0.432)
+    assert repeated.options.constant == pytest.approx(8.64)
     assert repeated.result.flows == result.result.flows
     assert repeated.result.balance_rows == result.result.balance_rows
+
+
+@pytest.mark.parametrize("override, percentage", [(None, 5), (0, 0), (100, 100)])
+def test_beheerraster_bewaart_de_uitgevoerde_factor(
+    tmp_path, completed_run, monkeypatch, override, percentage
+):
+    from afwateringseenheden import discharge_cli
+    from tools.runscript_maken.drainage_reuse import ScenarioReuse
+
+    package = create_management_input(tmp_path / "waterverdeling.gpkg")
+    raster = _raster(tmp_path / "belasting.tif", [[6, 6], [6, 6]])
+    argv = [
+        "afvoerkaart",
+        "--bestaande-run",
+        str(completed_run),
+        "--waterverdeling",
+        str(package),
+        "--afvoerraster",
+        str(raster),
+        "--scenario",
+        "zomer_droog",
+        "--accepteer-waarschuwingen",
+    ]
+    if override is not None:
+        argv.extend(["--rasterpercentage", str(override)])
+    monkeypatch.setattr("sys.argv", argv)
+    discharge_cli.main()
+
+    root = completed_run / "afvoerkaart"
+    edition = root / "zomer_droog"
+    manifest_path = edition / "scenario.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert manifest["rasterpercentage"] == percentage
+    assert manifest["beheerscenario"]["rasterpercentage"] == percentage
+    copied = managed_input(edition / "waterverdeling.gpkg")
+    assert copied.scenarios.at["zomer_droog", "afvoerfactor_pct"] == 5
+
+    volume = 6 * percentage / 100 / 86_400_000
+    result = pyogrio.read_dataframe(edition / "afvoerkaart.gpkg", layer="debieten")
+    repeated = analyse_discharge(discharge_cli.read_discharge_scenario(edition))
+    assert repeated.options.raster_percentage == percentage
+    assert repeated.local.flows[10].value == pytest.approx(
+        repeated.local.area[10] * volume
+    )
+    assert result.set_index("segment_id").at[10, "q_lokaal_m3s"] == pytest.approx(
+        repeated.local.flows[10].value
+    )
+
+    maps = ScenarioReuse(completed_run, root, package)
+    scenario = {
+        "code": "zomer_droog",
+        "load": {"type": "kaart", "file": str(raster)},
+        "factor": percentage,
+    }
+    assert maps.find(scenario, {}) == edition / "afvoerkaart.gpkg"
+    assert maps.find(scenario | {"factor": percentage + 1}, {}) is None
+
+    del manifest["rasterpercentage"]
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    legacy = analyse_discharge(discharge_cli.read_discharge_scenario(edition))
+    assert legacy.options.raster_percentage == 5
+    assert maps.find(scenario | {"factor": 5}, {}) == edition / "afvoerkaart.gpkg"
+    assert maps.find(scenario | {"factor": 100}, {}) is None
 
 
 def test_koppelmeldingen_onderscheiden_status_bronreden_en_netwerk(
@@ -810,7 +908,7 @@ def test_prioriteit_per_groepsuitgang(
     analysis = analyse_discharge(
         DischargeOptions(
             completed_run,
-            constant=available * 86400000 / (9 * 0.05),
+            constant=available * 86400000 / 9,
             distribution=package,
             selected="zomer_droog",
         )
@@ -852,7 +950,7 @@ def test_groep_met_bewust_alle_takken_dicht_boekt_onverdeelde_afvoer(
     analysis = analyse_discharge(
         DischargeOptions(
             completed_run,
-            constant=2 * 86400000 / (9 * 0.05),
+            constant=2 * 86400000 / 9,
             distribution=package,
             selected="zomer_droog",
         )
@@ -876,7 +974,7 @@ def test_droog_kanaalaflaat_201k_en_hernoemen_behouden_regel_id(
     package = _dry_group(tmp_path, closed=False)
     options = DischargeOptions(
         completed_run,
-        constant=inflow * 86400000 / (9 * 0.05),
+        constant=inflow * 86400000 / 9,
         distribution=package,
         selected="zomer_droog",
     )
@@ -981,7 +1079,7 @@ def test_wv05_groep_zonder_restant_herverdeelt_overschot_niet(
     analysis = analyse_discharge(
         DischargeOptions(
             completed_run,
-            constant=inflow * 86400000 / (9 * 0.05),
+            constant=inflow * 86400000 / 9,
             distribution=package,
             selected="zomer_droog",
         )
@@ -1021,7 +1119,7 @@ def test_gesloten_kanaalaflaat_onderbreekt_alleen_de_groepsroute(
     analysis = analyse_discharge(
         DischargeOptions(
             completed_run,
-            constant=2 * 86400000 / (9 * 0.05),
+            constant=2 * 86400000 / 9,
             distribution=package,
             selected="zomer_droog",
         )

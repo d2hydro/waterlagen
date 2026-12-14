@@ -159,8 +159,8 @@ class ScenarioReuse:
         load = scenario["load"]
         constant = float(load["mmd"]) if load["type"] == "vast" else None
         raster = None if constant is not None else Path(load["file"]).resolve()
-        factor = float(scenario["factor"])
-        percentage = factor if raster is not None else 100.0
+        percentage = float(scenario["factor"]) if raster is not None else 100.0
+        saved_percentage = saved.raster_percentage
         season = None
         if self.source is None:
             season = {
@@ -168,8 +168,6 @@ class ScenarioReuse:
                 "zomer": "zomer",
                 "zomer_droog": "droge-zomer",
             }.get(code)
-            if constant is not None:
-                constant = constant * factor / 100
             if not self._matches_basis_only(directory, saved):
                 return False
         else:
@@ -192,11 +190,14 @@ class ScenarioReuse:
                 or _scenario_rules(data, code) != _scenario_rules(archived, code)
             ):
                 return False
-            constant, percentage = current.constant, current.raster_percentage
+            if saved.raster is not None and saved.managed_raster_percentage is None:
+                saved_percentage = archived.select(
+                    current.identifier, saved.distribution, raster=saved.raster
+                ).raster_percentage
         return (
             saved.constant == constant
             and saved.season == season
-            and saved.raster_percentage == percentage
+            and saved_percentage == percentage
             and _same_raster(raster, saved.raster)
         )
 

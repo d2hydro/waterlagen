@@ -122,6 +122,7 @@ async function openRun(item){
   if(d.cancelled)return;
   const {removedPointHistory=[],...r}=d.run;
   r.basis??=d.completed_basis;
+  r.scenarios=allScenarios(r.scenarios);
   r.analyses.goals??=[];
   if(d.legacy_location&&r.area.mode&&!r.area.confirmed)r.area.confirmed=areaSelection(r.area);
   let network;
@@ -206,7 +207,15 @@ function applyInput(r,d,lines) {
   const points=d.points.map(p=>{const [x,y]=ll2sch(...p.xy);const isAnchor=/^ANK-\d+-(BEGIN|EINDE)(-\d+)?$/.test(p.code) && ["begin","einde"].includes(p.aansl);
     return {...p,x,y,anker:isAnchor,naam:isAnchor?waterwayName(p.van||p.naar,lines):undefined};});
   const groups=d.groups.map(g=>{const [x,y]=g.xy?ll2sch(...g.xy):[0,0];return {...g,x,y,spot:!!g.xy,pos:Object.fromEntries(Object.entries(g.pos).map(([k,p])=>[k,ll2sch(...p)]))};});
-  Object.assign(r,{source:d.path,wvFile:d.path,wvSaved:true,wvOwned:Boolean(d.owned),points,groups,scenarios:d.scenarios});
+  const previous=new Map(r.scenarios.map(s=>[s.code,s]));
+  const imported=new Set(d.scenarios.map(s=>s.code));
+  const scenarios=d.scenarios.map(s=>({
+    ...s, available:s.available??previous.get(s.code)?.available??true,
+  }));
+  for(const s of r.scenarios){
+    if(!imported.has(s.code))scenarios.push({...s,original:null});
+  }
+  Object.assign(r,{source:d.path,wvFile:d.path,wvSaved:true,wvOwned:Boolean(d.owned),points,groups,scenarios:allScenarios(scenarios)});
   removedPoints.delete(r);
 }
 function loadInput(d) {
@@ -464,7 +473,7 @@ const saveWaterverdeling=attempt(async(saveAs=false)=>{
 ACT.savewv=()=>saveWaterverdeling(false);
 ACT.savewvas=()=>saveWaterverdeling(true);
 ACT.droot=attempt(async()=>{const d=await call("choose_output_root");if(d.path){S.run.discharge.root=d.path;render();}});
-const pickRaster=attempt(async s=>{const d=await choose("raster");if(d.path){Object.assign(s.load,{type:"kaart",raster:"eigen",file:d.path});S.run.wvSaved=false;} render();});
+const pickRaster=attempt(async s=>{const d=await choose("raster");if(d.path)Object.assign(s.load,{type:"kaart",raster:"eigen",file:d.path});render();});
 ACT["open-goals"]=attempt(async()=>{
   const result=await choose("goals");
   if(!result.path)return;
@@ -593,7 +602,7 @@ window.addEventListener("beforeunload",event=>{
 });
 
 function missingGroupWaterways(run){
-  const scenarios=run.scenarios.filter(s=>s.calc);
+  const scenarios=selectedDischarge(run);
   if(!run.basis||!LINES.length||!scenarios.length)return [];
   const sources=new Set();
   for(const line of LINES){
@@ -618,10 +627,8 @@ function missingGroupWaterways(run){
 
 function runReviewErrors(run){
   const issues=[];
-  const scenarioErrors=run.scenarios.flatMap(s=>scenErrors(s).map(message=>`Scenario ${s.code}: ${message}`));
-  const distributionErrors=allErrors().filter(message=>!scenarioErrors.includes(message));
+  const distributionErrors=allErrors();
   distributionErrors.push(...missingGroupWaterways(run));
-  if(scenarioErrors.length)issues.push({target:"scenarios",messages:scenarioErrors});
   if(distributionErrors.length)issues.push({target:"points",messages:distributionErrors});
   if(willRunBasis(run)){
     if(!areaConfirmed(run))
@@ -629,7 +636,7 @@ function runReviewErrors(run){
     if(run.network.source==="eigen"&&!run.network.hydamo)
       issues.push({target:"network",messages:["Kies de eigen HyDAMO-levering."]});
   }
-  if(run.analyses.upstream&&run.analyses.upstreamTargets==="punten"&&!run.analyses.goals.length)
+  if(selectedUpstream(run)&&run.analyses.upstreamTargets==="punten"&&!run.analyses.goals.length)
     issues.push({target:"upstream",messages:["Kies minstens één punt voor Afwateringsgebieden."]});
   return issues;
 }
@@ -641,7 +648,7 @@ function reviewFooter(disabled,note){
 }
 
 V.script=()=>{
-  const r=S.run, selected=r.scenarios.filter(s=>s.calc), items=[];
+  const r=S.run, selected=selectedDischarge(r), items=[];
   if(willRunBasis(r)){
     items.push(["Basisrun",r.area.label+" · "+(r.network.source==="eigen"?"Eigen HyDAMO":"GKW + rijkswateren")]);
   }
@@ -649,7 +656,7 @@ V.script=()=>{
     items.push(["Afvoerkaarten",selected.map(s=>s.code).join(", ")+" + één QGIS-kaart"]);
   }
   if(r.discharge.replay.length)items.push(["Afvoerkaarten opnieuw",r.discharge.replay.join(", ")]);
-  if(r.analyses.upstream)items.push(["Afwateringsgebieden",upstreamSummary(r)]);
+  if(selectedUpstream(r))items.push(["Afwateringsgebieden",upstreamSummary(r)]);
   const summaries=items.map(([label,value])=>`<div class="run-check-item"><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join("");
   $("body").innerHTML=`<section class="run-check">${screenHeader("script","Runnen",{back:"home"})}
     <h3>Dit gaat er draaien</h3><dl class="run-check-items">${summaries}</dl>
@@ -668,6 +675,11 @@ V.script=()=>{
   async function checkScript(){
     const issues=runReviewErrors(r);
     const warnings=[];
+    for(const s of availableScenarios(r).filter(s=>s.calc&&scenErrors(s).length)){
+      warnings.push(`${esc(scenarioLabel(s.code))} wordt overgeslagen. ${esc(scenErrors(s).join(" "))}`);
+    }
+    if(r.analyses.upstream&&!selectedUpstream(r))
+      warnings.push("Afwateringsgebieden worden overgeslagen. Kies een beschikbaar scenario.");
     const files=pendingRunFiles(r);
     if(files.water)warnings.push(r.wvOwned
       ?`De wijzigingen in waterverdeling worden eerst bewaard in <code>${esc(rasterName(r.wvFile))}</code>.`
@@ -689,6 +701,12 @@ V.script=()=>{
         previewDrawing:files.drawing?r.area.draw.map(p=>sch2ll(...p)):null,
       });
       if(!pre.isConnected)return;
+      for(const [code,message] of Object.entries(data.skipped_scenarios||{})){
+        if(availableScenarios(r).some(s=>s.code===code&&scenErrors(s).length))continue;
+        const note=`${esc(scenarioLabel(code))} wordt overgeslagen. ${esc(message)}`;
+        warnings.push(note);
+        checks.insertAdjacentHTML("beforeend",`<li class="warn">${note}</li>`);
+      }
       if(existing)existing.hidden=!(r.status==="mislukt"||data.existing);
       pre.textContent=data.steps;
       if(!warnings.length)checks.innerHTML='<li class="ok">Geen fouten gevonden.</li>';

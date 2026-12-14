@@ -135,6 +135,8 @@ def execute(content: bytes, checksum: str, inputs: str | None, project: Path) ->
     app = RunApplication(project, cast("NativeDialogs", None))
     outputs = AnalysisOutputs()
     commands = _commands(app, values, outputs=outputs, reuse_scenarios=inputs is None)
+    for code, reason in outputs.skipped_scenarios.items():
+        print(f"{code} wordt overgeslagen. {reason}", file=sys.stderr, flush=True)
     prefix = ["pixi", "run", "--locked", *_drainage_environment(project)]
     steps = []
     for command in commands:

@@ -22,6 +22,14 @@ POINTS = "inlaten_doorlaten"
 GROUPS = "verdeelgroepen"
 SCENARIOS = "scenario"
 SEASONS = ("zomer_droog", "zomer", "winter")
+RUN_SCENARIOS = {
+    "alles_open": ("Alles open", 6.0, 100.0),
+    "inlaten_dicht": ("Inlaten dicht", 6.0, 100.0),
+    "winter": ("Winter", 6.0, 100.0),
+    "zomer": ("Zomer", 1.0, 16.67),
+    "zomer_droog": ("Zomer droog", 0.1, 5.0),
+}
+CUSTOM_SCENARIO_LOAD = (6.0, 100.0)
 METADATA_URI = "https://waterlagen.nl/geopackage/beheer-metadata"
 POINT_FIELDS = (
     "code",
@@ -53,6 +61,12 @@ ROLES = {
     "rijkswaterinlaat": "rijkswaterinlaat",
     "begrenzen": "verdeling",
 }
+
+
+def default_scenario_load(code: str) -> tuple[float, float]:
+    """Geef de vaste waarde in mm/dag en de rasterfactor in procent."""
+    _, constant, factor = RUN_SCENARIOS.get(code, ("", *CUSTOM_SCENARIO_LOAD))
+    return constant, factor
 
 
 def identifier(*parts: str) -> str:
@@ -136,7 +150,7 @@ class ManagementInput:
         raster: Path | None = None,
         replay: bool = False,
     ) -> Scenario:
-        """Kies een scenario en pas zijn factor toe op de belasting van de run."""
+        """Kies een scenario en pas zijn factor uitsluitend toe op het raster."""
         rows = self.scenarios.loc[
             self.scenarios.code.eq(selection) | self.scenarios.scenarioid.eq(selection)
         ]
@@ -145,8 +159,6 @@ class ManagementInput:
             raise ValueError(f"Onbekend scenario {selection!r}. Kies uit {choices}.")
         row = rows.iloc[0]
         label = f"Scenario {row.code}"
-        factor = _numeric(row.afvoerfactor_pct, f"{label}, afvoerfactor_pct")
-        factor = 100.0 if factor is None else factor
         if constant is None and raster is None:
             # De eerdere proefversie met belasting per scenariorij blijft leesbaar.
             constant = _numeric(row.get("mm_per_dag"), f"{label}, mm_per_dag")
@@ -158,9 +170,10 @@ class ManagementInput:
                 f"{label}: kies voor de run precies één --afvoerraster of --mm-per-dag."
             )
         if constant is not None:
-            if not replay:
-                constant *= factor / 100
             return Scenario(row.scenarioid, row.code, row.code, constant, None, 100.0)
+        factor = _numeric(row.afvoerfactor_pct, f"{label}, afvoerfactor_pct")
+        if factor is None:
+            _, factor = default_scenario_load(row.code)
         return Scenario(row.scenarioid, row.code, row.code, None, raster, factor)
 
 
@@ -200,7 +213,7 @@ def create_management_input(
                 )
             db.executemany(
                 "INSERT INTO scenario (scenario, afvoerfactor_pct) VALUES (?, ?)",
-                ((code, 5 if code == "zomer_droog" else 100) for code in scenarios),
+                ((code, default_scenario_load(code)[1]) for code in scenarios),
             )
         path.hardlink_to(staging)
     return path

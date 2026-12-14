@@ -4,6 +4,7 @@ import json
 import sqlite3
 from collections import Counter
 from contextlib import closing
+from math import isfinite
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -20,6 +21,7 @@ from afwateringseenheden.management_input import (
     _read_metadata,
     _scenario_code,
     create_management_input,
+    default_scenario_load,
     managed_input,
     text,
     write_management_metadata,
@@ -39,7 +41,7 @@ def read_input(path: Path) -> dict:
         {
             "code": row.code,
             "original": row.code,
-            "factor": 100
+            "factor": default_scenario_load(row.code)[1]
             if pd.isna(row.afvoerfactor_pct)
             else float(row.afvoerfactor_pct),
             "calc": False,
@@ -47,7 +49,7 @@ def read_input(path: Path) -> dict:
                 "type": "vast",
                 "mmd": float(row.get("mm_per_dag") or 0)
                 if pd.notna(row.get("mm_per_dag"))
-                else 2,
+                else default_scenario_load(row.code)[0],
                 "raster": "eigen",
             },
         }
@@ -466,15 +468,19 @@ def save_input(
             )
             for s in scenarios:
                 old = previous_by_code[s["code"]]
+                factor = s.get("factor", default_scenario_load(s["code"])[1])
+                if factor is not None and (not isfinite(factor) or factor < 0):
+                    # Een ongeldige conceptwaarde hoort alleen in run.toml.
+                    factor = None
                 if old in original_scenarios:
                     db.execute(
                         "UPDATE scenario SET scenario=?, afvoerfactor_pct=? WHERE fid=?",
-                        (s["code"], s["factor"], original_scenarios[old]),
+                        (s["code"], factor, original_scenarios[old]),
                     )
                 else:
                     db.execute(
                         "INSERT INTO scenario(scenario,afvoerfactor_pct) VALUES(?,?)",
-                        (s["code"], s["factor"]),
+                        (s["code"], factor),
                     )
             columns = {
                 row[1] for row in db.execute("PRAGMA table_info(verdeelgroepen)")

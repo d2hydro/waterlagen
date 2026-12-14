@@ -2,6 +2,9 @@
 
 import importlib
 import json
+import os
+import shutil
+import subprocess
 import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
@@ -69,6 +72,40 @@ def test_startup_status_follows_bootstrap(application, monkeypatch):
     monkeypatch.setattr(app, "map_boundaries", read_boundaries)
     assert "datastore" in application.dispatch("startup_status", {})["message"]
     application.bootstrap()
+
+
+def test_scenario_lifecycle_in_edge(application, tmp_path, monkeypatch):
+    pytest.importorskip("afwateringseenheden")
+    if sys.platform != "win32" or (node := shutil.which("node")) is None:
+        pytest.skip("Voor deze proef zijn Node.js en Edge op Windows nodig")
+    folder = REPOSITORY / "tests/browser"
+    available = subprocess.run(
+        [node, "-e", "require(process.env.RUNMAKER_PLAYWRIGHT || 'playwright-core')"],
+        cwd=folder,
+        capture_output=True,
+    )
+    if available.returncode:
+        pytest.skip("Installeer playwright-core in tests/browser")
+
+    monkeypatch.setenv("PIXI_ENVIRONMENT_NAME", "afwateringseenheden")
+    monkeypatch.setattr(
+        app, "available_layers", lambda: {"afwateringseenheden": "Afwateringseenheden"}
+    )
+    application.boundaries = {
+        "authorities": {"type": "FeatureCollection", "features": []},
+        "country": None,
+    }
+    fixture = tmp_path / "scenarios.json"
+    fixture.write_text(json.dumps(application.bootstrap()), encoding="utf-8")
+    result = subprocess.run(
+        [node, str(folder / "run_maken_scenarios.cjs"), str(fixture)],
+        cwd=folder,
+        env=os.environ.copy(),
+        capture_output=True,
+        encoding="utf-8",
+        timeout=50,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
 
 
 def test_output_root_is_saved_loaded_and_used_for_resume(application, values, tmp_path):

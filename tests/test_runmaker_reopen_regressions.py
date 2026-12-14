@@ -91,6 +91,28 @@ def test_heropend_afvoerscript_leest_actuele_punten_en_behoudt_belastingkeuze(
         drainage_design.dispatch(application, "open-script", {})
 
 
+def test_heropend_afvoerscript_behoudt_eigen_rasterfactor(tmp_path):
+    source = create_management_input(
+        tmp_path / "beheer.gpkg", scenarios=("zomer_droog",)
+    )
+    application, _ = _open_batch(tmp_path, [])
+    load = {"type": "kaart", "mmd": 0.1, "file": "belasting.tif"}
+    saved = {
+        "code": "zomer_droog",
+        "available": False,
+        "calc": True,
+        "factor": 100,
+        "load": load,
+    }
+    run = {"source": str(source), "scenarios": [saved]}
+
+    result = drainage_design._reopened_distribution(application, run)
+
+    assert result["waterverdeling"]["scenarios"] == [
+        saved | {"original": "zomer_droog"}
+    ]
+
+
 def test_open_legacy_productiescript_geeft_rijkswateren(tmp_path):
     application, _ = _open_batch(
         tmp_path,

@@ -6,12 +6,14 @@ import json
 import os
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from math import isfinite
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import pandas as pd
 import pyogrio
 from afwateringseenheden.discharge_supply import validate_discharge_raster
+from afwateringseenheden.management_input import OVERRIDES, _scenario_code
 from afwateringseenheden.model import (
     CONNECTIONS_LAYER,
     MODEL_FILENAME,
@@ -101,6 +103,7 @@ class AnalysisOutputs:
     paths: dict[str, Path] = field(default_factory=dict)
     existing: bool = False
     basis_directory: Path | None = None
+    skipped_scenarios: dict[str, str] = field(default_factory=dict)
 
 
 def _commands(
@@ -146,13 +149,37 @@ def _commands(
             raise ValueError("Bewaar de waterverdeling voordat je het script maakt.")
     a = r["analyses"]
     discharge = r["discharge"]
-    scenarios = [item for item in r["scenarios"] if item["calc"]]
+    codes = [item["code"] for item in r["scenarios"]]
+    code_set = set(codes)
+    if (
+        len(code_set) != len(codes)
+        or any(not _scenario_code(code) for code in codes)
+        or any(f"{code}_{suffix}" in code_set for code in codes for suffix in OVERRIDES)
+    ):
+        raise ValueError(
+            "Kies unieke scenarionamen met kleine letters, cijfers en underscores."
+        )
+    available = _available_scenarios(r)
+    selected = [
+        item for item in r["scenarios"] if item["calc"] and item["code"] in available
+    ]
+    invalid_loads = {
+        item["code"]: error
+        for item in selected
+        if (error := _scenario_load_error(item))
+    }
+    scenarios = [item for item in selected if item["code"] not in invalid_loads]
+    upstream_scenario = a.get("scenario")
+    run_upstream = a["upstream"] and (
+        "scenario" not in a or upstream_scenario in available
+    )
     root = (
         Path(discharge["root"]).resolve()
         if discharge["root"]
         else basis / "afvoerkaart"
     )
     if outputs is not None:
+        outputs.skipped_scenarios.update(invalid_loads)
         if source is not None:
             outputs.paths["WATERVERDELING"] = source
         if scenarios and not root.is_relative_to(basis):
@@ -165,7 +192,7 @@ def _commands(
     guarded: list[Path] = []
     output_root = basis / "bovenstrooms"
     name = Path(r["name"]).name
-    if a["upstream"]:
+    if run_upstream:
         if selected_goals == "punten":
             if not proposed:
                 raise ValueError("Kies minstens één punt voor Afstroomgebieden.")
@@ -176,7 +203,7 @@ def _commands(
             goals = Path(selected_goals).resolve()
             validate_goal_file(CompletedRun(basis), goals, a.get("goalLayer") or None)
 
-    own_points = a["upstream"] and selected_goals != ALL_WEIRS
+    own_points = run_upstream and selected_goals != ALL_WEIRS
 
     def upstream(mode, purpose, targets, *, explicit, inherit=False):
         directory = (
@@ -215,10 +242,15 @@ def _commands(
         p.get("klass") == "inlaat" for p in r["points"]
     )
     upstream_outputs = {}
-    inherits_inlets = a.get("inlets") == "inherit"
-    if a["upstream"]:
+    inherits_inlets = a.get("inlets") == "inherit" and upstream_scenario not in {
+        "alles_open",
+        "inlaten_dicht",
+    }
+    if run_upstream:
         mode = a.get("inlets") or ("open" if a.get("noInlets") else "dicht")
-        if inherits_inlets:
+        if upstream_scenario == "alles_open":
+            mode = "open"
+        elif upstream_scenario == "inlaten_dicht" or inherits_inlets:
             mode = "dicht"
         elif not has_inlets:
             mode = "open"
@@ -243,10 +275,15 @@ def _commands(
                 )
 
     scenario_outputs = []
-    checked_rasters = set()
     reuse = ScenarioReuse(basis, root, source) if reuse_scenarios else None
+    reuse_open = (
+        ScenarioReuse(basis, root, None) if reuse_scenarios and source else reuse
+    )
     for s in scenarios:
-        existing = reuse.find(s, discharge) if reuse is not None else None
+        scenario_reuse = reuse_open if s["code"] == "alles_open" else reuse
+        existing = (
+            scenario_reuse.find(s, discharge) if scenario_reuse is not None else None
+        )
         if existing is not None:
             scenario_outputs.append(existing)
             continue
@@ -261,7 +298,7 @@ def _commands(
             "--scenario",
             directory.name,
         ]
-        has_rules = source is not None
+        has_rules = source is not None and s["code"] != "alles_open"
         if has_rules:
             words.extend(["--waterverdeling", str(source)])
             if directory.name != s["code"]:
@@ -269,22 +306,11 @@ def _commands(
         load = s["load"]
         if load["type"] == "vast":
             number = float(load["mmd"])
-            if number < 0:
-                raise ValueError("Vul een positieve afvoer of nul in.")
-            words.extend(
-                [
-                    "--mm-per-dag",
-                    str(number if has_rules else number * float(s["factor"]) / 100),
-                ]
-            )
+            words.extend(["--mm-per-dag", str(number)])
         else:
-            raster = Path(load.get("file") or "").resolve()
-            if raster not in checked_rasters:
-                validate_discharge_raster(raster)
-                checked_rasters.add(raster)
+            raster = Path(load["file"]).resolve()
             words.extend(["--afvoerraster", str(raster)])
-            if not has_rules:
-                words.extend(["--rasterpercentage", str(s["factor"])])
+            words.extend(["--rasterpercentage", str(s["factor"])])
         if not has_rules and s["code"] in {"winter", "zomer", "zomer_droog"}:
             words.extend(
                 ["--seizoen", {"zomer_droog": "droge-zomer"}.get(s["code"], s["code"])]
@@ -325,8 +351,54 @@ def _commands(
             outputs.discharge_root = root
             outputs.guarded = guarded
     if not commands:
+        if invalid_loads:
+            raise ValueError(
+                " ".join(f"{code}: {error}" for code, error in invalid_loads.items())
+            )
+        if a["upstream"] and not run_upstream:
+            raise ValueError("Kies een beschikbaar scenario voor Afwateringsgebieden.")
         raise ValueError("Kies een afvoerkaart of bovenstroomse berekening.")
     return commands
+
+
+def _available_scenarios(run: dict) -> set[str]:
+    """Respect availability without removing the stored analysis choices."""
+    has_inlet = any(point.get("klass") == "inlaat" for point in run.get("points", ()))
+    return {
+        item["code"]
+        for item in run.get("scenarios", ())
+        if item.get("available", True)
+        and (item["code"] != "inlaten_dicht" or has_inlet)
+    }
+
+
+def _scenario_load_error(scenario: dict) -> str | None:
+    load = scenario["load"]
+    raster = None
+    if load["type"] == "vast":
+        value = load.get("mmd")
+        problem = "Vul een vaste afvoer van nul of hoger in."
+    else:
+        raster_file = load.get("file")
+        if not raster_file:
+            return "Kies een afvoerraster."
+        raster = Path(raster_file).resolve()
+        if not raster.is_file():
+            return f"Het afvoerraster ontbreekt: {raster}."
+        value = scenario.get("factor")
+        problem = "Vul een rasterfactor van nul of hoger in."
+    try:
+        number = float(value)
+    except (ValueError, TypeError):
+        return problem
+    if not isfinite(number) or number < 0:
+        return problem
+    if raster is not None:
+        try:
+            validate_discharge_raster(raster)
+        except ValueError as error:
+            return str(error)
+    return None
 
 
 def _network(path: Path) -> dict:
@@ -627,6 +699,14 @@ def _reopened_distribution(app, run: dict) -> dict:
         saved = previous.pop(scenario["code"], None)
         if saved is not None:
             scenario.update(calc=saved["calc"], load=saved["load"])
+            if "available" in saved:
+                scenario["available"] = saved["available"]
+                if "factor" in saved:
+                    scenario["factor"] = saved["factor"]
+    if any("available" in scenario for scenario in run["scenarios"]):
+        # A run can have scenarios of its own without columns in the imported file.
+        data["scenarios"].extend(dict(scenario) for scenario in previous.values())
+        previous.clear()
     return {
         "waterverdeling": data,
         "verwijderde_scenarios": [
@@ -849,9 +929,13 @@ def _execution_values(values: dict) -> dict:
     same = _matches_started_basis(values, previous)
     if same:
         complete = is_completed_basis(basis)
+        available = _available_scenarios(run)
         if complete and (
             run.get("analyses", {}).get("upstream")
-            or any(scenario.get("calc") for scenario in run.get("scenarios", []))
+            or any(
+                scenario.get("calc") and scenario["code"] in available
+                for scenario in run.get("scenarios", [])
+            )
             or run.get("discharge", {}).get("replay")
         ):
             return values | {"run": run | {"basis": str(basis)}, "when": "analyse"}
@@ -1187,6 +1271,7 @@ def dispatch(app, action: str, values: dict) -> dict:
                 "commands": "\n".join(visible),
                 "steps": details,
                 "existing": outputs.existing,
+                "skipped_scenarios": outputs.skipped_scenarios,
             }
         encoded = base64.b64encode(json.dumps(state, allow_nan=False).encode()).decode()
         digest = hashlib.sha256(script.encode()).hexdigest()

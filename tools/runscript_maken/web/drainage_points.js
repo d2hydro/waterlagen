@@ -6,7 +6,7 @@ function placementLabel() {
 
 V.points = () => {
   const r = S.run;
-  const canSaveAs = Boolean(r.source || r.points.length || r.groups.length || r.scenarios.length);
+  const canSaveAs = Boolean(r.source || r.points.length || r.groups.length || ruleScenarios(r).length);
   const file = r.source?.split(/[\\/]/).pop() || "Nog niet opgeslagen";
   $("body").innerHTML = `<section class="point-screen distribution-screen">
     ${screenHeader("points","Waterverdeling",{back:"home",badge:wvChip(r)})}
@@ -31,7 +31,7 @@ V.points = () => {
       <label class="review-filter"><input type="checkbox" id="distribution-review" ${S.listReview ? "checked" : ""}> Te beoordelen</label>
       <output id="distribution-count" aria-live="polite"></output>
     </div>
-    <div id="distribution-list" class="distribution-table" style="--distribution-scenarios:${r.scenarios.length}" tabindex="0" role="region" aria-label="Inlaten, doorlaten en uitlaten"></div>
+    <div id="distribution-list" class="distribution-table" style="--distribution-scenarios:${ruleScenarios(r).length}" tabindex="0" role="region" aria-label="Inlaten, doorlaten en uitlaten"></div>
     ${r.points.find(point => point.id === S.selected) ?
       listPointSettings(r.points.find(point => point.id === S.selected)) : ""}
     <section class="distribution-groups" aria-labelledby="distribution-groups-title">
@@ -76,11 +76,12 @@ const pointTableColumns = { name: "Naam of code", type: "Type" };
 const pointSort = new Intl.Collator("nl", {numeric: true, sensitivity: "base"});
 
 function pointNeedsReview(point) {
-  return point.aansl === "te beoordelen" || S.run.scenarios.some(({code}) => point.vals[code]?.status === "te beoordelen");
+  return point.aansl === "te beoordelen" || ruleScenarios(S.run).some(({code}) => point.vals[code]?.status === "te beoordelen");
 }
 
 function drawDistributionList(host) {
-  const {points, scenarios} = S.run;
+  const {points} = S.run;
+  const scenarios = ruleScenarios(S.run);
   const query = (S.listQuery || "").trim().toLowerCase();
   const sort = S.listSort || { column: "name", direction: 1 };
   const rows = points.filter(point =>
@@ -168,7 +169,7 @@ function pointListRow(point) {
       ${issueMarker(point.aansl === "te beoordelen" ? ["Dit punt telt niet mee. Controleer Ligging en code."] : [])}</div></td>
     <td>${point.anker ? "Ankerpunt" : `<select data-list-kind="${esc(point.id)}" aria-label="Type van ${esc(point.code)}">
       ${Object.entries(KLASS).map(([kind, label]) => `<option value="${kind}" ${point.klass === kind ? "selected" : ""}>${label}</option>`).join("")}</select>`}</td>
-    ${S.run.scenarios.map(s => {
+    ${ruleScenarios(S.run).map(s => {
       const code = s.code;
       if (linkOf(point, code)) return `<td class="point-cell">${linkCell(point, code)}
         ${pointActive(point, code) ? `<button type="button" class="rule-link" data-clear-point-value="${esc(code)}" title="Wis de eigen waarde bij dit verdeelpunt">Wis eigen waarde</button>` : ""}</td>`;
@@ -180,7 +181,7 @@ function pointListRow(point) {
 function groupListRow(group) {
   const selected = S.listSelection?.id === group.id;
   const count = group.outs.length;
-  const issues = [...groupSteps(group), ...S.run.scenarios.flatMap(s => groupErrors(group, s.code))];
+  const issues = [...groupSteps(group), ...ruleScenarios(S.run).flatMap(s => groupErrors(group, s.code))];
   return `<button type="button" class="distribution-group${selected?" group-selected":""}" data-grpsel="${esc(group.id)}">
     <span class="distribution-group-name">${esc(group.name)}</span>${issueMarker(issues)}
     <span class="point-section-count">${count} bestemming${count===1?"":"en"}</span>

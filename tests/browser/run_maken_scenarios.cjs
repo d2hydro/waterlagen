@@ -1,0 +1,164 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs/promises");
+const path = require("node:path");
+const { chromium } = require(process.env.RUNMAKER_PLAYWRIGHT || "playwright-core");
+
+const web = path.resolve(__dirname, "../../tools/runscript_maken/web");
+const origin = "http://runmaker.test";
+const runfile = "D:/data/afwateringseenheden/test/run.toml";
+const basis = "D:/data/afwateringseenheden/test";
+
+async function checkScenarios() {
+  const fixture = JSON.parse(await fs.readFile(process.argv[2], "utf8"));
+  const browser = await chromium.launch({ channel: "msedge", headless: true });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    page.setDefaultTimeout(5000);
+    const errors = [];
+    let saved;
+    page.on("pageerror", error => errors.push(error.message));
+    await page.route(origin + "/**", async route => {
+      const file = new URL(route.request().url()).pathname.slice(1);
+      if (file.startsWith("api/")) {
+        const action = file.slice(4);
+        if (action === "drainage-design-save-run") saved = route.request().postDataJSON().run;
+        const responses = {
+          bootstrap: fixture,
+          "drainage-design-settings": { datastore: "D:/data" },
+          "drainage-design-listed-runs": { runs: [] },
+          "drainage-design-save-run": { run_file: runfile },
+          "drainage-design-open-run": { run: saved, completed_basis: basis },
+          "drainage-design-network": {
+            lines: { features: [] }, works: [], previous: [], scope: "waterschap_38",
+          },
+          "drainage-design-choose": { path: "D:/data/afvoer.tif" },
+        };
+        return route.fulfill({ json: responses[action] || {} });
+      }
+      if (file.startsWith("tiles/")) return route.fulfill({ status: 204 });
+      return route.fulfill({ path: path.join(web, file) });
+    });
+
+    await page.goto(origin + "/drainage_design.html");
+    await page.waitForFunction(() => S.run);
+    await page.evaluate(() => {
+      S.run.status = "voltooid";
+      S.run.basis = "D:/data/afwateringseenheden/test";
+      S.step = "2";
+      render();
+    });
+    const panel = page.locator("#body");
+    const settings = () => panel.locator('[data-go="scenarios"]').click();
+    const done = () => page.getByRole("button", { name: "Gereed", exact: true }).click();
+    const available = label => page.getByRole("checkbox", { name: label + " beschikbaar", exact: true });
+    await settings();
+    const expected = ["Alles open", "Inlaten dicht", "Winter", "Zomer", "Zomer droog"];
+    assert.deepEqual(await page.locator("[data-available]").evaluateAll(nodes =>
+      nodes.map(node => node.getAttribute("aria-label"))), expected.map(label => label + " beschikbaar"));
+    assert.deepEqual(await page.evaluate(() => S.run.scenarios.map(s =>
+      [s.load.mmd, s.factor, s.available, s.calc])),
+    [[6, 100, true, false], [6, 100, false, false], [6, 100, false, false],
+      [1, 16.67, false, false], [0.1, 5, false, false]]);
+    assert.ok(await available("Inlaten dicht").isDisabled());
+    assert.ok(await page.getByText("Voeg een inlaat toe in Waterverdeling.").isVisible());
+    await available("Alles open").uncheck();
+    assert.deepEqual(await page.evaluate(() => availableScenarios(S.run)), []);
+    await available("Alles open").check();
+    await available("Zomer droog").check();
+
+    await page.getByRole("button", {name: "Scenario toevoegen"}).click();
+    const name = page.locator("[data-sc]");
+    await name.fill("proef");
+    await name.press("Tab");
+    await page.evaluate(() => {
+      S.run.points = [pt("I", "I1", "inlaat", "inlaten", "m3/s", "", "", "", 1, 2, {proef:{v:1}})];
+      S.run.groups = [{
+        id:"groep",name:"Pand",x:1,y:2,ins:["I1"],outs:[],pos:{},
+        rules:{proef:{active:false,r:{}}},skip:{proef:["I1"]},
+      }];
+      S.run.analyses.scenario = "proef";
+      S.run.analyses.sets = [{name:"set",scenario:"proef"}];
+      render();
+    });
+    assert.ok(await available("Inlaten dicht").isEnabled());
+    await name.fill("winter");
+    await name.press("Tab");
+    assert.equal(await name.inputValue(), "proef");
+    await name.fill("peil");
+    await name.press("Tab");
+    assert.deepEqual(await page.evaluate(() => [
+      S.run.points[0].vals.peil.v, S.run.groups[0].rules.peil.active,
+      S.run.groups[0].skip.peil, S.run.analyses.scenario, S.run.analyses.sets[0].scenario,
+    ]), [1, false, ["I1"], "peil", "peil"]);
+    await available("peil").uncheck();
+    await done();
+    await panel.locator('[data-step="3B"]').click();
+    assert.equal(await page.getByRole("checkbox", {name: "Bereken peil"}).count(), 0);
+    assert.ok(!(await page.getByRole("checkbox", {name: "Bereken Alles open"}).isChecked()));
+    assert.ok(!(await page.getByRole("checkbox", {name: "Bereken Zomer droog"}).isChecked()));
+    await page.getByRole("checkbox", {name: "Bereken Alles open"}).check();
+    await page.getByRole("checkbox", {name: "Bereken Zomer droog"}).check();
+    const load = page.getByLabel("Belasting voor Zomer droog");
+    assert.equal(await page.getByLabel("mm/dag voor Zomer droog").inputValue(), "0.1");
+    assert.equal(await page.getByLabel("Rasterfactor voor Zomer droog").count(), 0);
+    await load.selectOption("kaart");
+    assert.equal(await page.getByLabel("Rasterfactor voor Zomer droog").inputValue(), "5");
+    assert.ok(await page.getByText("Kies een GeoTIFF.", {exact:true}).isVisible());
+    assert.deepEqual(await page.evaluate(() => selectedDischarge(S.run).map(s=>s.code)), ["alles_open"]);
+    await page.getByRole("button", {name: "GeoTIFF kiezen…"}).click();
+    await page.getByRole("button", {name: "afvoer.tif"}).waitFor();
+    await page.getByLabel("Rasterfactor voor Zomer droog").fill("9");
+    await page.getByLabel("Rasterfactor voor Zomer droog").press("Tab");
+    await load.selectOption("vast");
+    assert.equal(await page.getByLabel("mm/dag voor Zomer droog").inputValue(), "0.1");
+    await load.selectOption("kaart");
+    assert.equal(await page.getByLabel("Rasterfactor voor Zomer droog").inputValue(), "9");
+    assert.ok(await page.getByRole("button", {name:"afvoer.tif"}).isVisible());
+
+    await panel.locator('[data-step="3A"]').click();
+    await panel.locator('[data-go="upstream"]').click();
+    await page.getByRole("radio", {name: "Alle stuwen", exact: true}).check();
+    const upstream = page.getByLabel("Scenario", {exact: true});
+    assert.equal(await upstream.inputValue(), "");
+    assert.equal(await upstream.locator('option[value="peil"]').count(), 0);
+    assert.ok(await upstream.getByText("peil is niet beschikbaar").count());
+    await page.evaluate(() => go("home"));
+
+    await page.evaluate(async () => {
+      await saveDraft();
+      await openRun({path:"D:/data/afwateringseenheden/test/run.toml"});
+    });
+    assert.deepEqual(await page.evaluate(() => [
+      S.run.scenarios.find(s=>s.code==="peil").available,
+      S.run.scenarios.find(s=>s.code==="zomer_droog").load.mmd,
+      S.run.scenarios.find(s=>s.code==="zomer_droog").factor,
+      S.run.analyses.scenario,
+      S.run.analyses.sets[0].scenario,
+    ]), [false, 0.1, 9, "peil", "peil"]);
+    await settings();
+    assert.ok(!(await available("peil").isChecked()));
+    await available("peil").check();
+    assert.deepEqual(await page.evaluate(() => [
+      S.run.points[0].vals.peil.v, S.run.groups[0].rules.peil.active,
+      S.run.groups[0].skip.peil, selectedUpstream(S.run),
+    ]), [1, false, ["I1"], true]);
+    await page.getByRole("button", {name:"Scenario peil verwijderen"}).click();
+    await page.getByRole("button", {name:"Annuleren", exact:true}).click();
+    assert.equal(await available("peil").count(), 1);
+    await page.getByRole("button", {name:"Scenario peil verwijderen"}).click();
+    await page.getByRole("button", {name:"Verwijderen", exact:true}).click();
+    assert.equal(await available("peil").count(), 0);
+    assert.deepEqual(await page.evaluate(() => [
+      Object.hasOwn(S.run.points[0].vals,"peil"), Object.hasOwn(S.run.groups[0].rules,"peil"),
+      S.run.analyses.scenario, S.run.analyses.sets[0].scenario,
+    ]), [false, false, null, null]);
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+  }
+}
+
+checkScenarios().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});

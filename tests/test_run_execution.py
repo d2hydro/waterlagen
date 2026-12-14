@@ -221,7 +221,8 @@ def test_export_herplant_scenario_en_weigert_gewijzigde_invoer(tmp_path, monkeyp
     run_execution.execute(*args)
     steps, _, outputs = plan.call_args.args
     assert first != outputs[0]
-    assert steps[0][steps[0].index("--mm-per-dag") + 1] == "1.0"
+    assert steps[0][steps[0].index("--mm-per-dag") + 1] == "2.0"
+    assert "--rasterpercentage" not in steps[0]
     source = tmp_path / "waterverdeling.gpkg"
     source.write_bytes(b"origineel")
     run["source"] = str(source)
@@ -232,6 +233,25 @@ def test_export_herplant_scenario_en_weigert_gewijzigde_invoer(tmp_path, monkeyp
         run_execution.execute(
             content, hashlib.sha256(content).hexdigest(), digest, tmp_path
         )
+
+    from test_discharge import _raster
+
+    raster = _raster(tmp_path / "belasting.tif", [[6, 6], [6, 6]])
+    run["scenarios"][0].update(
+        factor=100, load={"type": "kaart", "mmd": 2, "file": str(raster)}
+    )
+    content = encode_form(values, snapshot=True)
+    run_execution.execute(
+        content,
+        hashlib.sha256(content).hexdigest(),
+        run_execution._input_digest(values),
+        tmp_path,
+    )
+    card = plan.call_args.args[0][0]
+    assert card[card.index("--afvoerraster") + 1] == str(raster)
+    assert card[card.index("--rasterpercentage") + 1] == "100"
+    assert card[card.index("--waterverdeling") + 1] == str(source)
+    assert "--mm-per-dag" not in card
 
 
 def test_start_gebruikt_eigen_kopie(tmp_path, monkeypatch):

@@ -132,6 +132,7 @@ class DischargeOptions:
     prefer_loop_main_route: bool = True
     prefer_shortest_loop_route: bool = True
     loop_culvert_codes: dict[str, str] | None = None
+    managed_raster_percentage: float | None = None
 
 
 @dataclass(frozen=True)
@@ -219,11 +220,18 @@ def _capture_distribution(
                 raster=options.raster,
                 replay=replay,
             )
+            if options.managed_raster_percentage is not None:
+                if options.raster is None:
+                    raise ValueError("Gebruik een rasterpercentage met --afvoerraster.")
+                scenario = replace(
+                    scenario, raster_percentage=options.managed_raster_percentage
+                )
         else:
             if not replay and (
                 options.constant is not None
                 or options.raster is not None
                 or options.raster_percentage != 100
+                or options.managed_raster_percentage is not None
             ):
                 raise ValueError(
                     "Het historische beheerscenario bevat zijn eigen belasting. Laat de losse belasting weg."
@@ -1456,6 +1464,9 @@ def read_discharge_scenario(directory: Path) -> DischargeOptions:
         loop_culvert_codes=settings.get("lus_kunstwerkcodes"),
         expected_run=settings["bronrun"],
         raster_percentage=settings.get("rasterpercentage", 100.0),
+        managed_raster_percentage=settings.get("rasterpercentage")
+        if management is not None and "raster" in inputs
+        else None,
         distribution=inputs.get("waterverdeling"),
         selected=management["scenarioid"] if management is not None else None,
         expected_manifest=manifest if management is not None else None,
@@ -1693,7 +1704,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--rasterpercentage",
         type=float,
-        help="Percentage van de rasterafvoer (standaard 100).",
+        help="Percentage van de rasterafvoer (standaard de beheerwaarde of 100 zonder beheerbestand).",
     )
     parser.add_argument("--seizoen", choices=SEASONS)
     parser.add_argument(
@@ -1755,6 +1766,8 @@ def main() -> None:
                 parser.error("--opnieuw gebruikt de opgeslagen scenario-invoer.")
             options = read_discharge_scenario(args.opnieuw.resolve())
         else:
+            if args.rasterpercentage is not None and args.afvoerraster is None:
+                parser.error("gebruik --rasterpercentage met --afvoerraster")
             if args.waterverdeling is not None or args.kies_scenario is not None:
                 if args.waterverdeling is None or args.kies_scenario is None:
                     parser.error(
@@ -1763,14 +1776,13 @@ def main() -> None:
                 if any(
                     value is not None
                     for value in (
-                        args.rasterpercentage,
                         args.seizoen,
                         args.verdeelpunten,
                         args.inlaten,
                     )
                 ):
                     parser.error(
-                        "gebruik de beheerlagen voor afvoerfactor en regels bij --waterverdeling"
+                        "gebruik de beheerlagen voor de regels bij --waterverdeling"
                     )
             elif args.mm_per_dag is None and args.afvoerraster is None:
                 parser.error("kies --mm-per-dag, --afvoerraster of --waterverdeling")
@@ -1785,8 +1797,11 @@ def main() -> None:
                 args.scenario,
                 args.qgis_project,
                 raster_percentage=100.0
-                if args.rasterpercentage is None
+                if args.rasterpercentage is None or args.waterverdeling is not None
                 else args.rasterpercentage,
+                managed_raster_percentage=args.rasterpercentage
+                if args.waterverdeling is not None
+                else None,
                 prefer_shortest_loop_route=not args.zonder_kortste_lusroute,
                 distribution=args.waterverdeling,
                 selected=args.kies_scenario,

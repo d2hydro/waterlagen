@@ -29,6 +29,106 @@ def test_runmap_geeft_pad_als_windows_openen_weigert(tmp_path, monkeypatch):
     assert result == {"folder_path": str(folder)}
 
 
+def test_scenario_selectie_blijft_bewaard_en_alleen_uitvoerbare_belastingen_draaien(
+    tmp_path, monkeypatch
+):
+    from tools.runscript_maken.drainage_runfile import encode_form, read_form_bytes
+
+    bases = tmp_path / "basis"
+    bases.mkdir()
+    (bases / "run.json").write_text(
+        '{"dataset":"afwateringseenheden","status":"complete"}', encoding="utf-8"
+    )
+    monkeypatch.setattr(drainage_design, "_drainage_environment", lambda _: ())
+    app_stub = Mock(project=tmp_path)
+    run = {
+        "basis": str(bases),
+        "name": "scenario-test",
+        "groups": [{"rules": {"winter": {"active": False, "r": {}}}}],
+        "points": [{"klass": "doorlaat", "vals": {"winter": {"v": 20}}}],
+        "wvSaved": True,
+        "analyses": {
+            "upstream": True,
+            "upstreamTargets": "alle-stuwen",
+            "scenario": "winter",
+            "withLines": False,
+            "withSub": False,
+        },
+        "scenarios": [
+            {
+                "code": "zomer_droog",
+                "available": True,
+                "calc": True,
+                "factor": 5,
+                "load": {"type": "vast", "mmd": 0.1, "file": "bewaard.tif"},
+            },
+            {
+                "code": "winter",
+                "available": False,
+                "calc": True,
+                "factor": 100,
+                "load": {"type": "vast", "mmd": 6},
+            },
+            {
+                "code": "zomer",
+                "available": True,
+                "calc": True,
+                "factor": 16.67,
+                "load": {"type": "kaart", "mmd": 1, "file": str(tmp_path / "weg.tif")},
+            },
+            {
+                "code": "inlaten_dicht",
+                "available": True,
+                "calc": True,
+                "factor": 100,
+                "load": {"type": "vast", "mmd": 6},
+            },
+        ],
+        "discharge": {"replay": [], "qgis": False, "references": False, "root": ""},
+    }
+    form = read_form_bytes(encode_form({"run": run, "when": "analyse"}))
+    assert form["run"] == run
+    source = tmp_path / "waterverdeling.gpkg"
+    source.touch()
+    form["run"]["source"] = str(source)
+    outputs = drainage_design.AnalysisOutputs()
+    commands = drainage_design._commands(app_stub, form, outputs=outputs)
+    assert not any("bovenstrooms" in command for command in commands)
+    cards = [command for command in commands if "afvoerkaart --" in command]
+    assert len(cards) == 1
+    assert "--scenario zomer_droog" in cards[0]
+    assert "--mm-per-dag 0.1" in cards[0]
+    assert "--rasterpercentage" not in cards[0]
+    assert "--waterverdeling" in cards[0]
+    assert outputs.skipped_scenarios == {
+        "zomer": f"Het afvoerraster ontbreekt: {tmp_path / 'weg.tif'}."
+    }
+    for item in form["run"]["scenarios"]:
+        item["available"] = False
+    with pytest.raises(
+        ValueError, match="beschikbaar scenario voor Afwateringsgebieden"
+    ):
+        drainage_design._commands(app_stub, form)
+    assert form["run"]["analyses"]["scenario"] == "winter"
+
+    # Een archief wordt alleen op verzoek met zijn eigen opgeslagen invoer herhaald.
+    form["run"]["discharge"]["replay"] = ["afvoerkaart/winter", "afvoerkaart/oud"]
+    replays = drainage_design._commands(app_stub, form)
+    assert len(replays) == 2
+    assert all("afvoerkaart --opnieuw" in command for command in replays)
+    for command, path in zip(replays, form["run"]["discharge"]["replay"], strict=True):
+        assert str(bases / path) in command
+
+    form["run"]["discharge"]["replay"] = []
+    winter = form["run"]["scenarios"][1]
+    winter["available"] = True
+    winter["load"]["mmd"] = 2.5
+    resumed = drainage_design._commands(app_stub, form)
+    assert any("bovenstrooms" in command for command in resumed)
+    assert any("--scenario winter --waterverdeling" in command for command in resumed)
+    assert any("--mm-per-dag 2.5" in command for command in resumed)
+
+
 @pytest.mark.parametrize("kind", ["inlaat", "doorlaat", "uitlaat"])
 def test_punt_en_scenario_opnieuw_openen(tmp_path, kind):
     target = tmp_path / "verdeling.gpkg"
@@ -120,7 +220,7 @@ def test_bestaande_basis_genereert_analyse_en_heropent_script(tmp_path, monkeypa
             "steps"
         ]
     )
-    assert "--mm-per-dag 0.1" in preview
+    assert "--mm-per-dag 2.0" in preview
     management = tmp_path / "management"
     monkeypatch.setattr(
         drainage_design,
@@ -160,8 +260,15 @@ def test_bestaande_basis_genereert_analyse_en_heropent_script(tmp_path, monkeypa
         with pytest.raises(ValueError, match="GeoTIFF"):
             drainage_design.dispatch(application, "choose", {"kind": "raster"})
         scenario["load"]["file"] = str(dependency)
+        checked = drainage_design.dispatch(application, "preview", raster_form)
+        assert "GeoTIFF" in checked["skipped_scenarios"]["nieuwe_zomer"]
+        assert "bovenstrooms" in checked["steps"]
+        assert "--afvoerraster" not in checked["steps"]
+        only_raster = raster_form | {
+            "run": raster_form["run"] | {"analyses": {"upstream": False}}
+        }
         with pytest.raises(ValueError, match="GeoTIFF"):
-            drainage_design.dispatch(application, "preview", raster_form)
+            drainage_design.dispatch(application, "preview", only_raster)
     dialogs.open.return_value = dialogs.save.return_value
     scenario["load"]["file"] = str(raster)
     script = drainage_design.dispatch(application, "preview", raster_form)["steps"]

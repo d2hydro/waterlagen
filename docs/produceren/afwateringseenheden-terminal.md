@@ -68,6 +68,10 @@ Meldt een oud analysescript dat de resultatenmap bezet is? Controleer of de bere
 pixi run --locked --environment afwateringseenheden afvoerkaart --bestaande-run .\basisrun --waterverdeling waterverdeling.gpkg --kies-scenario zomer_droog --afvoerraster afvoer.tif --scenario controle-droog
 ```
 
+Gebruik `--rasterpercentage 100` bij `--afvoerraster` als je het volledige raster wilt gebruiken. Laat het percentage weg om `afvoerfactor_pct` uit het beheerbestand te gebruiken. Bij `--mm-per-dag` geldt de opgegeven vaste waarde.
+
+Gebruik `--opnieuw <scenariomap>` om een eerdere afvoerkaart met de toen opgeslagen invoer te herhalen. In de Runmaker maak je die keuze apart onder **Eerdere afvoerkaart opnieuw maken**.
+
 ??? info "Afvoerkaarten vergelijken en overdragen"
 
     Gebruik voor de Aa en Maas-klanteditie hetzelfde afvoerraster voor beide runs. Kies voor **maatgevend** de basis zonder inlaatblokkades, 100% rasterafvoer en alleen de groepsregels. Kies voor **zomer** de basis met inlaten, 5% rasterafvoer en de zomeropgaven. Stel bij Grote Pand in beide scenario’s kanaalaflaat 201K in op maximaal 0,5 m³/s met prioriteit 1. Schabbert heeft prioriteit 2 en krijgt maximaal 16 m³/s bij maatgevend en 12 m³/s in de zomer. Kies RWS als restbestemming. Laat **Bij een onbesliste lus de kortste route gebruiken** aan. Dit is de standaard.

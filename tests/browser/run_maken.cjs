@@ -1179,10 +1179,17 @@ async function runWaterverdeling(){
   expand('2');
   $('[data-go=scenarios]').click();
   assert.equal($('[data-calc]'),null);
-  assert.equal($('[data-qfac]').value,'70');
+  assert.equal($('[data-qfac]'),null);
   $('#foot [data-go=home]').click();
   expand('3B');
   assert.ok($('#step-3B [data-calc]').checked);
+  assert.equal($('[data-qmmd]').value,'8');
+  assert.equal($('[data-qfac]'),null);
+  $('[data-load]').value='kaart';
+  $('[data-load]').dispatchEvent(new win.Event('change',{bubbles:true}));
+  assert.equal($('[data-qfac]').value,'70');
+  $('[data-load]').value='vast';
+  $('[data-load]').dispatchEvent(new win.Event('change',{bubbles:true}));
   $('[data-calc]').click();
   assert.equal(run('S.run.scenarios[0].calc'),false);
   expand('2');expand('3B');

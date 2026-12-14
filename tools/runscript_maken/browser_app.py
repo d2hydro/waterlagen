@@ -185,12 +185,28 @@ class RunApplication:
         ):
             layers = {"afwateringseenheden": layers["afwateringseenheden"]}
         seasons = ()
+        scenario_defaults = {}
         if "afwateringseenheden" in layers:
-            from afwateringseenheden.management_input import SEASONS
+            from afwateringseenheden.management_input import (
+                CUSTOM_SCENARIO_LOAD,
+                RUN_SCENARIOS,
+                SEASONS,
+            )
 
             seasons = SEASONS
+            scenario_defaults = {
+                "standard": [
+                    {"code": code, "label": label, "mmd": mmd, "factor": factor}
+                    for code, (label, mmd, factor) in RUN_SCENARIOS.items()
+                ],
+                "custom": {
+                    "mmd": CUSTOM_SCENARIO_LOAD[0],
+                    "factor": CUSTOM_SCENARIO_LOAD[1],
+                },
+            }
         return {
             "distribution_scenarios": seasons,
+            "scenario_defaults": scenario_defaults,
             "default_output_root": str(DataStore().processed_data_dir),
             **self.boundaries,
             "layers": list(layers.items()),
