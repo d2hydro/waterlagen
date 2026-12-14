@@ -21,6 +21,7 @@ from waterlagen import _geopandas as wgpd
 from waterlagen import datastore as default_datastore
 from waterlagen._crs import same_crs
 from waterlagen.datastore import DataStore
+from waterlagen.ahn.gti import verify_snapshot
 from waterlagen.ahn.productie import default_ahn_mosaic, local_ahn_mosaic
 from waterlagen.logger import get_logger
 from waterlagen.raster.config import RasterOutputConfig
@@ -618,6 +619,7 @@ def prepare_watersysteem_rasters(
         if ahn_vrt_path is not None
         else default_ahn_mosaic(data_store)
     )
+    verify_snapshot(ahn_vrt_path)
     watersysteem_path = Path(
         watersysteem_path or data_store.afwateringseenheden_path / "watersysteem.gpkg"
     )
@@ -625,7 +627,7 @@ def prepare_watersysteem_rasters(
     prepared = _prepare_brandlagen(
         brandlagen, [grid], output_dir / "brandlagen_voorbereid.gpkg"
     )
-    return _prepare_rasters(
+    result = _prepare_rasters(
         grid=grid,
         burn_depth_m=burn_depth_m,
         ahn_vrt_path=ahn_vrt_path,
@@ -636,6 +638,8 @@ def prepare_watersysteem_rasters(
         prepared=prepared,
         dem_resampling=dem_resampling,
     )
+    verify_snapshot(ahn_vrt_path)
+    return result
 
 
 def _prepare_rasters(

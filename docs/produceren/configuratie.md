@@ -40,7 +40,9 @@ Onder **Opslag ? Landgebruikarchief** kun je bestaande landgebruikruns aanwijzen
 
 Elke productie heeft een eigen map `processed_data/<product>/<gebied>/<run-id>/`. Bekijk `run.json` voor de status, instellingen en geïnstalleerde versies van de producent en de brondata-package. Bekijk `productie.log` voor het verloop. Gebruik een nieuwe runnaam bij gewijzigde invoer, softwareversie of rekeninstellingen. Bewaar de tussenbestanden om te kunnen hervatten.
 
-Bij automatisch geselecteerde [AHN-invoer](../bronlagen/ahn.md) staan onder `source_provenance.ahn` de gebruikte kaartbladen met generatie, publicatiegegevens en lokale bronbestanden. Het GTI-bronmozaïek in de productie gebruikt die vastgelegde bladen. Bij eerste gebruik wordt een bestaande herkenbare AHN-VRT automatisch omgezet naar een GTI die dezelfde bronbestanden leest. De VRT blijft bewaard. Als de bladselectie of rasterweergave niet betrouwbaar kan worden gereconstrueerd, stopt de productie met een melding. Bij een DEM-run verwijst `landuse_dependency.path` naar de gebruikte landgebruikrun, ook als deze automatisch is aangemaakt.
+Bij automatisch geselecteerde [AHN-invoer](../bronlagen/ahn.md) staan onder `source_provenance.ahn` de gebruikte kaartbladen met generatie, publicatiegegevens en lokale bronbestanden. Laat de TIFF's, begeleidende rasterbestanden en de GTI op hun vastgelegde paden staan om te kunnen hervatten. Bij eerste gebruik wordt een herkenbare AHN-VRT automatisch omgezet naar GTI als de oorspronkelijke bladselectie en rasterweergave aantoonbaar behouden blijven. De VRT blijft bewaard.
+
+Voor een oudere run met onvolledige bronregistratie is een controleerbaar AHN-bronmozaïek nodig om te kunnen hervatten. Kies een nieuwe runnaam als dat mozaïek ontbreekt of als vastgelegde bronbestanden zijn gewijzigd. Bij een DEM-run verwijst `landuse_dependency.path` naar de gebruikte landgebruikrun, ook als deze automatisch is aangemaakt.
 
 ## Openbare brandbronnen
 

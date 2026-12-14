@@ -19,6 +19,7 @@ from waterlagen.ahn import dekking
 from waterlagen.ahn.gti import (
     HeightBand,
     IndexSheet,
+    check_snapshot_sources,
     raster_files,
     read_snapshot,
     same_nodata,
@@ -192,8 +193,15 @@ def _provenance_by_path(
     }
 
 
-def _original_path(path: Path, provenance: dict[Path, tuple[int, str, str]]) -> Path:
+def _original_path(
+    path: Path,
+    provenance: dict[Path, tuple[int, str, str]],
+    *,
+    require_normalized: bool,
+) -> Path:
     if path in provenance or not provenance:
+        if require_normalized:
+            raise ValueError(f"Geen historisch genormaliseerd AHN-blad voor {path}.")
         return path
     manifest = path.with_name(path.name + ".inputs.json")
     if "genormaliseerd" in path.parts and manifest.is_file():
@@ -295,22 +303,43 @@ def migrate_vrt(
     selection: AHNSelection | None,
     generation: int | None,
     version_lut: Callable[[float, str, int], str],
+    legacy_identity: dict[str, object] | None = None,
 ) -> Path:
     """Preserve the exact aligned source selection of an existing terrain VRT."""
     index.parent.mkdir(parents=True, exist_ok=True)
     with cache_lock(index):
-        if read_snapshot(index) is not None:
+        previous = read_snapshot(index)
+        if previous is not None and index.is_file():
             verify_snapshot(index)
             return index
+        if previous is not None:
+            check_snapshot_sources(previous["sources"])
         try:
             version_path = vrt.with_name("ahn_versie.vrt")
             definitions = snapshot_files(
                 [], [*raster_files(vrt), *raster_files(version_path)]
             )
+            require_normalized = (
+                selection is not None and selection.has_unrecorded_sidecars()
+            )
+            if require_normalized and (
+                definitions[str(vrt.absolute())] != legacy_identity
+                or any(
+                    definitions[str(sidecar.absolute())].get("exists") is not False
+                    for definition in (vrt, version_path)
+                    for sidecar in raster_files(definition)[1:]
+                )
+            ):
+                raise ValueError(
+                    "De historische AHN-VRT en rastermetadata zijn niet verifieerbaar."
+                )
             sources = _sources(vrt)
             known = _provenance_by_path(selection)
             paths = [_source_path(vrt, source) for source in sources]
-            originals = [_original_path(path, known) for path in paths]
+            originals = [
+                _original_path(path, known, require_normalized=require_normalized)
+                for path in paths
+            ]
             identity = (
                 snapshot_files(
                     [],
@@ -322,8 +351,20 @@ def migrate_vrt(
                 )
                 | definitions
             )
+            if require_normalized:
+                for path in paths:
+                    if any(
+                        identity[str(sidecar)].get("exists") is not False
+                        for sidecar in raster_files(path)[1:]
+                    ):
+                        raise ValueError(
+                            f"Historisch genormaliseerd AHN-blad oncontroleerbaar: {path}."
+                        )
             if selection is not None:
                 selection.check_source_files()
+                identity.update(selection.source_identities())
+            if previous is not None:
+                identity.update(previous["sources"])
             with rasterio.open(vrt) as mosaic:
                 if (
                     mosaic.driver != "VRT"

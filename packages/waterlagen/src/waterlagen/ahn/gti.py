@@ -294,7 +294,7 @@ def snapshot_files(
     """Capture raster identities for the indexed and original source files."""
     paths = dict.fromkeys(path for tile in sheets for path in raster_files(tile.path))
     paths.update(dict.fromkeys(extra))
-    return {str(path.resolve()): _file_identity(path) for path in paths}
+    return {str(path.absolute()): _file_identity(path) for path in paths}
 
 
 def check_snapshot_sources(sources: dict[str, dict[str, object]]) -> None:

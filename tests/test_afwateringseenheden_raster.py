@@ -17,10 +17,42 @@ from osgeo import gdal
 from rasterio.transform import from_origin
 from shapely.geometry import LineString, box
 
+from waterlagen.ahn import productie as ahn
+from waterlagen.ahn.gti import verify_snapshot
+from waterlagen.ahn.migratie import migrate_vrt
 from waterlagen.settings import settings
 
 CRS = settings.crs
 NODATA = -32768
+
+
+def test_prepare_rasters_verifies_pinned_gti(source_paths, tmp_path, monkeypatch):
+    vrt, watersysteem = source_paths
+    index = migrate_vrt(
+        vrt,
+        tmp_path / "ahn.gti.gpkg",
+        selection=None,
+        generation=4,
+        version_lut=ahn._version_lut,
+    )
+    assert verify_snapshot(index) == vrt
+    resample = raster_module._resample_dem
+
+    def resample_gti(source, *args):
+        assert source.driver == "GTI"
+        return resample(source, *args)
+
+    monkeypatch.setattr(raster_module, "_resample_dem", resample_gti)
+    options = dict(
+        ahn_vrt_path=index, watersysteem_path=watersysteem, output_dir=tmp_path / "out"
+    )
+    assert prepare_watersysteem_rasters(
+        box(0, 0, 8, 8), burn_depth_m=0, **options
+    ).dem_path.is_file()
+    overview = vrt.with_suffix(".tif.ovr")
+    overview.write_bytes(b"new overview")
+    with pytest.raises(ValueError, match=r"AHN-bronbestand gewijzigd: .*\.ovr"):
+        prepare_watersysteem_rasters(box(0, 0, 8, 8), burn_depth_m=0, **options)
 
 
 @pytest.mark.parametrize("boundary_crs", [CRS, "EPSG:3857"])

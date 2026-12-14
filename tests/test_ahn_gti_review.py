@@ -9,12 +9,14 @@ import pytest
 import rasterio
 from rasterio.transform import from_origin
 from shapely import box
+from test_ahn_tegelkeuze import write_tile
 
 from waterlagen._production import ProductionRun
 from waterlagen._sources import SourcePreparation
-from waterlagen.ahn import download
-from waterlagen.ahn.gti import verify_snapshot
+from waterlagen.ahn import download, productie
+from waterlagen.ahn.gti import LAYER, read_snapshot, verify_snapshot
 from waterlagen.ahn.productie import prepare_ahn
+from waterlagen.ahn.provenance import AHNPublicationSelection, AHNSelection, AHNSheet
 from waterlagen.datastore import DataStore
 from waterlagen.raster.vrt import create_vrt_file
 from wswo_lagen.dem import productie as dem
@@ -184,7 +186,9 @@ def test_retry_rejects_aux_metadata_changed_after_pinning(tmp_path, monkeypatch)
         assert raster.offsets == (0.0,)
     with monkeypatch.context() as patch:
         patch.setattr(ProductionRun, "record_source", record_then_change_offset)
-        with pytest.raises(ValueError, match=r"AHN-bronbestand gewijzigd: .*\.aux\.xml"):
+        with pytest.raises(
+            ValueError, match=r"AHN-bronbestand gewijzigd: .*\.aux\.xml"
+        ):
             prepare_ahn(store, geometry, path, SourcePreparation(offline=True), run=run)
     assert metadata.is_file()
     assert not list(run_path.glob("*.gti.gpkg*"))
@@ -203,3 +207,108 @@ def test_retry_rejects_aux_metadata_changed_after_pinning(tmp_path, monkeypatch)
             raw = terrain.read(1)[0, 0]
             actual_m = raw * terrain.scales[0] + terrain.offsets[0]
             print(f"Hervatting accepteert {actual_m:g} m i.p.v. 5 m.")
+
+
+def test_new_run_renormalizes_after_pam_offset_changes(tmp_path, monkeypatch):
+    store = DataStore(_env_file=(), data_dir=tmp_path)
+    first = write_tile(tmp_path / "M_01AA1.tif", 0, [250, 250], scale=0.02)
+    second = write_tile(tmp_path / "M_01AA2.tif", 1, [500, 500])
+    auxiliary = first.with_suffix(".tif.aux.xml")
+    overview = first.with_suffix(".tif.ovr")
+
+    def select_current_sources(*args, **kwargs):
+        sheets = [
+            AHNSheet.from_file(
+                path, location=path.stem, name=path.stem, download_url=None
+            )
+            for path in (first, second)
+        ]
+        return AHNSelection(
+            publications=[AHNPublicationSelection.from_index(4, sheets)]
+        )
+
+    monkeypatch.setattr(productie, "prepare_ahn_selection", select_current_sources)
+
+    def prepare_run(name):
+        path = tmp_path / name
+        path.mkdir()
+        run = ProductionRun(path, {})
+        index = prepare_ahn(
+            store,
+            box(0, 0, 2, 1),
+            path / "ahn.vrt",
+            SourcePreparation(offline=True),
+            include_version_raster=True,
+            run=run,
+        )
+        assert verify_snapshot(index) == index
+        with rasterio.open(index) as terrain:
+            metres = terrain.read(1)[0] * terrain.scales[0] + terrain.offsets[0]
+        rendered = (
+            gpd.read_file(index, layer=LAYER)
+            .set_index("name")
+            .at[first.stem, "source_path"]
+        )
+        return index, type(first)(rendered), metres
+
+    old_index, old_rendered, old_metres = prepare_run("original")
+    np.testing.assert_array_equal(old_metres, [5, 5, 5, 5])
+    before = first.stat()
+    auxiliary.write_text(
+        '<PAMDataset><PAMRasterBand band="1"><Scale>0.02</Scale>'
+        "<Offset>1</Offset></PAMRasterBand></PAMDataset>",
+        encoding="utf-8",
+    )
+    assert first.stat().st_mtime_ns == before.st_mtime_ns
+    with rasterio.open(first) as raster:
+        assert raster.scales == (0.02,) and raster.offsets == (1.0,)
+    with pytest.raises(ValueError, match=r"AHN-bronbestand gewijzigd: .*\.aux\.xml"):
+        verify_snapshot(old_index)
+
+    _, new_rendered, new_metres = prepare_run("new")
+    np.testing.assert_array_equal(new_metres, [6, 6, 5, 5])
+    assert new_rendered != old_rendered
+    manifest = json.loads(
+        new_rendered.with_suffix(".tif.inputs.json").read_text(encoding="utf-8")
+    )
+    assert manifest["pam"]["path"] == str(auxiliary)
+    assert manifest["overzicht"] == {"path": str(overview), "exists": False}
+
+
+@pytest.mark.parametrize("snapshot_available", [True, False])
+def test_legacy_run_requires_proof_for_unrecorded_sidecars(
+    tmp_path, monkeypatch, snapshot_available
+):
+    store = DataStore(_env_file=(), data_dir=tmp_path)
+    sheet = _pdok_sheet(store.ahn_tiles(4) / "M_01AA1.tif")
+    geometry = _pdok_catalogue(store, sheet)
+    monkeypatch.setattr(
+        download, "http_get", lambda *a, **k: pytest.fail("netwerkverzoek")
+    )
+    path = tmp_path / "run"
+    path.mkdir()
+    args = (store, geometry, path / "ahn.vrt", SourcePreparation(offline=True))
+    run = ProductionRun(path, {})
+    index = prepare_ahn(*args, run=run)
+    metadata = json.loads((path / "run.json").read_text(encoding="utf-8"))
+    old_sheet = metadata["source_provenance"]["ahn"]["publications"][0]["sheets"][0]
+    assert old_sheet.pop("pam_identity")["exists"] is False
+    assert old_sheet.pop("overview_identity")["exists"] is False
+    resumed = ProductionRun(path, metadata)
+    overview = sheet.with_suffix(".tif.ovr")
+
+    if snapshot_available:
+        assert prepare_ahn(*args, run=resumed) == index
+        assert read_snapshot(index)["sources"][str(overview)]["exists"] is False
+        overview.write_bytes(b"new overview")
+        with pytest.raises(ValueError, match=r"AHN-bronbestand gewijzigd: .*\.ovr"):
+            prepare_ahn(*args, run=resumed)
+    else:
+        index.unlink()
+        index.with_suffix(".gpkg.inputs.json").unlink()
+        overview.write_bytes(b"new overview")
+        with pytest.raises(
+            ValueError, match="Onvolledige AHN-bronregistratie.*nieuwe --run-id"
+        ):
+            prepare_ahn(*args, run=resumed)
+        assert not index.exists()

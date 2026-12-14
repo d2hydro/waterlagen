@@ -6,11 +6,11 @@ chosen tile, older generations are never used, also not beneath NoData.
 """
 
 import json
+from collections.abc import Callable
 from dataclasses import replace
 from functools import partial
 from hashlib import sha256
 from math import isclose, isnan
-from os.path import normcase
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
@@ -230,12 +230,18 @@ def _encoding(raster: rasterio.io.DatasetReader) -> Encoding:
     )
 
 
-def _write_normalized(source: Path, target: Path, encoding: Encoding) -> None:
+def _write_normalized(
+    source: Path,
+    target: Path,
+    encoding: Encoding,
+    identities: dict[str, dict[str, object]],
+) -> None:
     """Re-encode the heights of ``source``; the shared original stays intact."""
     dtype, scale, offset, nodata = encoding
     target.parent.mkdir(parents=True, exist_ok=True)
     temporary = _temporary_tile_path(target)
     try:
+        check_snapshot_sources(identities)
         with rasterio.open(source) as src:
             profile = src.profile.copy()
             profile.update(
@@ -267,6 +273,7 @@ def _write_normalized(source: Path, target: Path, encoding: Encoding) -> None:
                         values = ((metres - offset) / scale).astype(dtype)
                         values[~np.isfinite(metres)] = nodata
                     dst.write(values, 1, window=window)
+        check_snapshot_sources(identities)
         temporary.replace(target)
     finally:
         temporary.unlink(missing_ok=True)
@@ -286,15 +293,22 @@ def _requires_validity_cleanup(raster: rasterio.io.DatasetReader) -> bool:
 
 
 def _normalize_sources(
-    store: DataStore, sources: dict[Path, AHNVersion]
+    store: DataStore,
+    sources: dict[Path, AHNVersion],
+    originals: dict[str, dict[str, object]] | None = None,
 ) -> dict[Path, AHNVersion]:
     """Give all tiles one height encoding, writing local copies where needed.
 
-    Reuse shared originals whose encoding and NoData are suitable for the VRT.
+    Reuse shared originals whose encoding and NoData are suitable for the mosaic.
     Normalize mixed encodings to Int16 centimetres (scale 0.01), or Float32
     metres when ``M_TO_CM`` is switched off. Local copies retain the source mask
     by storing NoData for invalid cells.
     """
+    if originals is None:
+        originals = snapshot_files(
+            [], [file for path in sources for file in raster_files(path.resolve())]
+        )
+    check_snapshot_sources(originals)
     encodings = {}
     invalid_values = set()
     for path in sources:
@@ -319,25 +333,16 @@ def _normalize_sources(
         if encodings[path] == target and path not in invalid_values:
             normalized[path] = version
             continue
-        stat = path.stat()
-        mask = path.with_suffix(path.suffix + ".msk")
-        inputs = {"bron": path}
-        if mask.is_file():
-            inputs["masker"] = mask
-        mask_identity = (
-            (mask.stat().st_mtime_ns, mask.stat().st_size)
-            if "masker" in inputs
-            else None
-        )
-        source = (
-            2,
-            normcase(str(path.resolve())),
-            stat.st_mtime_ns,
-            stat.st_size,
-            mask_identity,
-            target,
-        )
-        cache_key = sha256(repr(source).encode()).hexdigest()[:16]
+        _, mask, pam, overview = raster_files(path.resolve())
+        inputs = {
+            "bron": path.resolve(),
+            "masker": mask,
+            "pam": pam,
+            "overzicht": overview,
+        }
+        identities = {str(file): originals[str(file)] for file in inputs.values()}
+        key_inputs = json.dumps([3, target, identities], sort_keys=True)
+        cache_key = sha256(key_inputs.encode()).hexdigest()[:16]
         copy = (
             store.ahn_cache()
             / "genormaliseerd"
@@ -345,8 +350,11 @@ def _normalize_sources(
             / cache_key
             / path.name
         )
-        prepare_cached(copy, inputs, partial(_write_normalized, path, copy, target))
+        prepare_cached(
+            copy, inputs, partial(_write_normalized, path, copy, target, identities)
+        )
         normalized[copy.resolve()] = version
+    check_snapshot_sources(originals)
     return normalized
 
 
@@ -525,6 +533,21 @@ def prepare_ahn_selection(
     return selection
 
 
+def _legacy_vrt_identity(
+    vrt: Path, run_path: Path, metadata: dict
+) -> dict[str, object] | None:
+    """Find the VRT identity checked by the previous production workflow."""
+    if vrt == run_path / "input" / "ahn.vrt":
+        checkpoint = run_path / "dem_inputs.json"
+        if checkpoint.is_file():
+            inputs = json.loads(checkpoint.read_text(encoding="utf-8")).get(
+                "inputs", []
+            )
+            if inputs:
+                return inputs[0]
+    return metadata.get("inputs", {}).get("ahn")
+
+
 def prepare_ahn(
     store: DataStore,
     geometry: BaseGeometry,
@@ -545,8 +568,27 @@ def prepare_ahn(
     target = gti_path(target_vrt)
     recorded = run.metadata.get("source_provenance", {}).get("ahn") if run else None
     selection = AHNSelection.model_validate(recorded) if recorded is not None else None
+    older_selection = selection is not None and selection.has_unrecorded_sidecars()
     if selection is not None:
         selection.check_source_files()
+    previous = read_snapshot(target) if run is not None else None
+    if previous is not None and target.is_file():
+        verify_snapshot(target)
+        if selection is not None:
+            captured = previous["sources"]
+            for path, identity in selection.source_identities().items():
+                if captured.get(path) != identity:
+                    raise ValueError(f"Vastgelegde AHN-bron wijkt af: {path}.")
+            if older_selection and not all(
+                str(path) in captured
+                for publication in selection.publications
+                for sheet in publication.sheets
+                for path in raster_files(sheet.path)
+            ):
+                raise ValueError(
+                    f"Onvolledige AHN-bronregistratie voor {target}. Kies een nieuwe --run-id."
+                )
+        return target
     if target_vrt != target and target_vrt.is_file():
         return migrate_vrt(
             target_vrt,
@@ -554,14 +596,19 @@ def prepare_ahn(
             selection=selection,
             generation=versions[0] if len(versions) == 1 else None,
             version_lut=_version_lut,
+            legacy_identity=(
+                _legacy_vrt_identity(target_vrt, run.path, run.metadata)
+                if run is not None and older_selection
+                else None
+            ),
         )
-    if run is not None:
-        previous = read_snapshot(target)
-        if previous is not None:
-            if target.is_file():
-                verify_snapshot(target)
-                return target
-            check_snapshot_sources(previous["sources"])
+    if previous is not None:
+        check_snapshot_sources(previous["sources"])
+    if older_selection:
+        raise ValueError(
+            f"Onvolledige AHN-bronregistratie zonder verifieerbaar mozaïek: {target}. "
+            "Kies een nieuwe --run-id."
+        )
 
     if selection is None:
         selection = prepare_ahn_selection(
@@ -580,15 +627,24 @@ def prepare_ahn(
     if not selected:
         raise ValueError("Geen gepubliceerde AHN-tegels in het benodigde rekengebied")
     sources = {path: generation for path, (generation, _) in selected.items()}
-    # Keep the original identities fixed even when a normalized copy is needed.
-    originals = snapshot_files(
-        [], [file for path in sources for file in raster_files(path)]
-    )
-    selection.check_source_files()
+    originals = selection.source_identities()
     if run is not None and recorded is None:
+        check_snapshot_sources(originals)
         run.record_source("ahn", selection.model_dump(mode="json"))
     check_snapshot_sources(originals)
-    raster_sources = sources if pdok else _normalize_sources(store, sources)
+    raster_sources = sources if pdok else _normalize_sources(store, sources, originals)
+    identities = (
+        snapshot_files(
+            [],
+            [
+                file
+                for path in raster_sources
+                if path not in sources
+                for file in raster_files(path)
+            ],
+        )
+        | originals
+    )
     sheets = [
         IndexSheet.from_file(
             path,
@@ -618,7 +674,6 @@ def prepare_ahn(
         band = replace(band, unit="m")
     target.parent.mkdir(parents=True, exist_ok=True)
     with cache_lock(target):
-        identities = snapshot_files(sheets, []) | originals
         previous = read_snapshot(target)
         if (
             target.is_file()
@@ -653,14 +708,15 @@ def default_ahn_mosaic(store: DataStore) -> Path:
 
 def local_ahn_mosaic(store: DataStore, path: Path) -> Path:
     """Resolve an explicit terrain raster using the datastore's migration cache."""
-    return prepare_explicit_ahn(path, store.ahn_cache() / "gemigreerd")
+    return prepare_explicit_ahn(path, lambda: store.ahn_cache() / "gemigreerd")
 
 
-def prepare_explicit_ahn(path: Path, migration_dir: Path) -> Path:
+def prepare_explicit_ahn(path: Path, migration_dir: Path | Callable[[], Path]) -> Path:
     """Migrate a recognized AHN VRT or retain the caller's own terrain raster."""
     if path.suffix.lower() != ".vrt" or not path.is_file():
         return path
     selection = None
+    legacy_identity = None
     expected_run_path = {
         ("input", "ahn.vrt"): path.parent.parent,
         ("berekening", "ahn", "ahn.vrt"): path.parent.parent.parent,
@@ -672,9 +728,14 @@ def prepare_explicit_ahn(path: Path, migration_dir: Path) -> Path:
             if provenance.get("kind") == "ahn_selection":
                 selection = AHNSelection.model_validate(provenance)
                 selection.check_source_files()
+                if selection.has_unrecorded_sidecars():
+                    legacy_identity = _legacy_vrt_identity(path, run_path, saved)
     if selection is None and not has_ahn_sheets(path):
         return path
-    return _migrate_local_ahn(path, migration_dir, selection=selection)
+    directory = migration_dir() if callable(migration_dir) else migration_dir
+    return _migrate_local_ahn(
+        path, directory, selection=selection, legacy_identity=legacy_identity
+    )
 
 
 def _migrate_local_ahn(
@@ -683,6 +744,7 @@ def _migrate_local_ahn(
     *,
     selection: AHNSelection | None = None,
     generation: int | None = None,
+    legacy_identity: dict[str, object] | None = None,
 ) -> Path:
     # A datastore can point to a shared read-only source tree.
     key = sha256(str(path.resolve()).encode()).hexdigest()[:16]
@@ -693,6 +755,7 @@ def _migrate_local_ahn(
         selection=selection,
         generation=generation,
         version_lut=_version_lut,
+        legacy_identity=legacy_identity,
     )
 
 

@@ -796,18 +796,42 @@ def test_dem_rejects_changed_original_ahn_with_existing_mosaics(
         ahn._mosaic(original_vrt, {type(input_gti)(rendered): 6})
         legacy_vrts = (original_vrt, original_vrt.with_name("ahn_versie.vrt"))
         vrt_bytes = tuple(path.read_bytes() for path in legacy_vrts)
+        run_json = result.parent / "run.json"
+        old_metadata = json.loads(run_json.read_text(encoding="utf-8"))
+        for publication in old_metadata["source_provenance"]["ahn"]["publications"]:
+            for sheet in publication["sheets"]:
+                del sheet["pam_identity"], sheet["overview_identity"]
+        run_json.write_text(json.dumps(old_metadata), encoding="utf-8")
+        rendered_manifest = type(input_gti)(rendered).with_suffix(".tif.inputs.json")
+        rendered_inputs = json.loads(rendered_manifest.read_text(encoding="utf-8"))
+        del rendered_inputs["pam"], rendered_inputs["overzicht"]
+        rendered_manifest.write_text(json.dumps(rendered_inputs), encoding="utf-8")
         manifest = result.parent / "dem_inputs.json"
         previous = json.loads(manifest.read_text(encoding="utf-8"))
         previous["inputs"][0] = _file_identity(original_vrt)
         manifest.write_text(json.dumps(previous), encoding="utf-8")
         input_gti.unlink()
         input_gti.with_name(input_gti.name + ".inputs.json").unlink()
+        original.with_suffix(".tif.aux.xml").write_text(
+            '<PAMDataset><PAMRasterBand band="1"><Scale>0.01</Scale>'
+            "<Offset>1</Offset></PAMRasterBand></PAMDataset>",
+            encoding="utf-8",
+        )
+        with rasterio.open(original) as raw:
+            assert raw.offsets == (1.0,)
+        original_vrt.write_bytes(vrt_bytes[0] + b"\n")
+        with pytest.raises(ValueError, match="historische AHN-VRT.*niet verifieerbaar"):
+            workflow.main(**options, resume=True)
+        assert not input_gti.exists()
+        original_vrt.write_bytes(vrt_bytes[0])
         observed = []
         produce = workflow.bouw_dem_tiles
 
         def verify_terrain(*args, **kwargs):
             with rasterio.open(kwargs["ahn_vrt_path"]) as raster:
                 assert raster.driver == "GTI"
+                assert raster.offsets == (0.0,)
+                assert raster.read(1, window=((0, 1), (0, 1)))[0, 0] == 600
             observed.append(kwargs["ahn_vrt_path"])
             return produce(*args, **kwargs)
 
@@ -819,6 +843,9 @@ def test_dem_rejects_changed_original_ahn_with_existing_mosaics(
         assert _file_identity(input_gti) == first_gti
         assert tuple(path.read_bytes() for path in legacy_vrts) == vrt_bytes
         assert json.loads(manifest.read_text(encoding="utf-8")) == previous
+        input_gti.unlink()
+        assert workflow.main(**options, resume=True) == result
+        assert input_gti.is_file()
         changed = dict(
             options, config=replace(DemConfig(), interpolation_max_distance_m=10)
         )
