@@ -1,0 +1,134 @@
+"""Reproduce AHN-04 review findings using local terrain sheets only."""
+
+import os
+
+import geopandas as gpd
+import numpy as np
+import pytest
+import rasterio
+from rasterio.transform import from_origin
+from shapely import box
+
+from waterlagen._production import ProductionRun
+from waterlagen._sources import SourcePreparation
+from waterlagen.ahn import download
+from waterlagen.ahn.gti import verify_snapshot
+from waterlagen.ahn.productie import prepare_ahn
+from waterlagen.datastore import DataStore
+from waterlagen.raster.vrt import create_vrt_file
+from wswo_lagen.dem import productie as dem
+
+
+def _pdok_sheet(path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with rasterio.open(
+        path,
+        "w",
+        driver="GTiff",
+        width=2,
+        height=2,
+        count=1,
+        dtype="int16",
+        nodata=-32768,
+        crs=28992,
+        transform=from_origin(100000, 430000, 0.5, 0.5),
+    ) as target:
+        target.scales = (0.01,)
+        target.write(np.full((2, 2), 500, dtype=np.int16), 1)
+    return path
+
+
+def _pdok_catalogue(store, sheet):
+    geometry = box(100000, 429999, 100001, 430000)
+    cache = store.ahn_cache()
+    cache.mkdir(parents=True, exist_ok=True)
+    catalogue = gpd.GeoDataFrame(
+        {"tile_id": [sheet.stem], "url": ["https://example.invalid/tile"]},
+        geometry=[geometry],
+        crs=28992,
+    )
+    catalogue.to_file(cache / "ahn_dtm_05_index.gpkg", layer="tiles")
+    return geometry
+
+
+def test_hydrodem_python_api_uses_gti_for_existing_ahn_vrt(tmp_path, monkeypatch):
+    monkeypatch.setattr(DataStore, "ahn_cache", lambda self: tmp_path / "cache")
+    sheet = _pdok_sheet(tmp_path / "M_01AA1.tif")
+    legacy = create_vrt_file(tmp_path / "dtm_05.vrt", files=[sheet])
+
+    class GridCheckReached(Exception):
+        pass
+
+    def check_grid(terrain, tile):
+        assert terrain.driver == "GTI"
+        np.testing.assert_array_equal(terrain.read(1), np.full((2, 2), 500))
+        raise GridCheckReached
+
+    monkeypatch.setattr(dem, "_validate_grid", check_grid)
+    monkeypatch.setattr(
+        download, "http_get", lambda *a, **k: pytest.fail("netwerkverzoek")
+    )
+    with pytest.raises(GridCheckReached):
+        dem.bouw_dem_tiles(
+            tmp_path / "uitvoer",
+            ahn_vrt_path=legacy,
+            landuse_tiles=[sheet],
+            workers=1,
+            building_workers=1,
+        )
+
+
+def test_prepare_ahn_rejects_sheet_changed_after_pinning(tmp_path, monkeypatch):
+    store = DataStore(_env_file=(), data_dir=tmp_path)
+    sheet = _pdok_sheet(store.ahn_tiles(4) / "M_01AA1.tif")
+    geometry = _pdok_catalogue(store, sheet)
+    monkeypatch.setattr(
+        download, "http_get", lambda *a, **k: pytest.fail("netwerkverzoek")
+    )
+    run_path = tmp_path / "run"
+    run_path.mkdir()
+    run = ProductionRun(run_path, {})
+    original_record_source = ProductionRun.record_source
+
+    def record_and_replace(self, name, provenance):
+        original_record_source(self, name, provenance)
+        before = sheet.stat()
+        with rasterio.open(sheet, "r+") as target:
+            target.write(np.full((2, 2), 600, dtype=np.int16), 1)
+        os.utime(sheet, ns=(before.st_atime_ns, before.st_mtime_ns + 2_000_000_000))
+
+    monkeypatch.setattr(ProductionRun, "record_source", record_and_replace)
+    with pytest.raises(ValueError, match="AHN-bronbestand.*gewijzigd"):
+        index = prepare_ahn(
+            store,
+            geometry,
+            run_path / "ahn.vrt",
+            SourcePreparation(offline=True),
+            run=run,
+        )
+        assert verify_snapshot(index) == index
+        with rasterio.open(index) as terrain:
+            print(f"Geaccepteerde hoogte na pinning is {terrain.read(1)[0, 0]} cm")
+
+
+def test_fixed_pdok_reuses_previously_valid_masked_sheet(tmp_path, monkeypatch):
+    store = DataStore(_env_file=(), data_dir=tmp_path)
+    sheet = _pdok_sheet(store.ahn_tiles(4) / "M_01AA1.tif")
+    mask = np.array([[255, 0], [255, 255]], dtype=np.uint8)
+    with rasterio.open(sheet, "r+") as target:
+        target.write_mask(mask)
+    geometry = _pdok_catalogue(store, sheet)
+    monkeypatch.setattr(
+        download, "http_get", lambda *a, **k: pytest.fail("netwerkverzoek")
+    )
+
+    legacy = create_vrt_file(tmp_path / "pdok-referentie.vrt", files=[sheet])
+    with rasterio.open(legacy) as terrain:
+        np.testing.assert_array_equal(terrain.read_masks(1), mask)
+        previous = terrain.read(1, masked=True).tolist()
+    production = prepare_ahn(
+        store, geometry, tmp_path / "ahn.vrt", SourcePreparation(offline=True)
+    )
+    with rasterio.open(production) as terrain:
+        assert terrain.driver == "GTI"
+        assert terrain.read(1, masked=True).tolist() == previous
