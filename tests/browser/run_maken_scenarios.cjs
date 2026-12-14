@@ -59,8 +59,12 @@ async function checkScenarios() {
       render();
     });
     const panel = page.locator("#body");
-    const settings = () => panel.locator('[data-go="scenarios"]').click();
-    const done = () => page.getByRole("button", { name: "Gereed", exact: true }).click();
+    const settings = async () => {
+      const section = panel.locator('[data-step="2"]');
+      if (await section.getAttribute("aria-expanded") !== "true") await section.click();
+      await panel.locator('[data-go="scenarios"]').click();
+    };
+    const done = () => page.getByRole("button", { name: "Terug naar overzicht", exact: true }).click();
     const available = label => page.getByRole("checkbox", { name: label + " beschikbaar", exact: true });
     await settings();
     const expected = ["Alles open", "Inlaten dicht", "Winter", "Zomer", "Zomer droog"];

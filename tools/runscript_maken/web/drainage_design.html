@@ -64,7 +64,29 @@
     </div>
     <div class="maphint" id="maphint"></div>
   </section>
-  <section id="panel">
+  <section id="panel" aria-label="Run instellen">
+    <div id="run-toolbar" hidden>
+      <div class="run-chooser">
+        <button class="btn small" type="button" data-act="new">Nieuwe run</button>
+        <button class="btn small" type="button" id="existing-runs" aria-controls="stored-runs" aria-expanded="false">Bestaande run</button>
+        <span id="runs-help"></span>
+      </div>
+      <div class="chosen-run">
+        <label for="run-label">Naam</label>
+        <input id="run-label" type="text" autocomplete="off" placeholder="Optioneel">
+        <button class="btn small" type="button" data-act="saverun" aria-describedby="run-note">Opslaan</button>
+        <button class="btn small" type="button" data-act="saverunas" aria-describedby="run-note">Opslaan als…</button>
+        <button class="btn small primary" type="button" data-act="script" aria-describedby="run-note">Runnen</button>
+      </div>
+      <p class="run-description" id="run-note" aria-live="polite"></p>
+      <section id="stored-runs" aria-label="Bestaande runs" hidden>
+        <div id="run-list" aria-live="polite"></div>
+        <div class="run-files">
+          <button class="btn small" type="button" data-act="openrun">Runbestand openen…</button>
+        </div>
+      </section>
+    </div>
+    <div id="top-actions"></div>
     <div id="body"></div>
     <div id="foot"></div>
   </section>

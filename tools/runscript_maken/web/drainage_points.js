@@ -65,7 +65,7 @@ V.points = () => {
     row?.classList.add("point-row-flash");
     if (row?.scrollIntoView) requestAnimationFrame(() => row.scrollIntoView({block: "nearest"}));
   }
-  waterverdelingFooter("home", "Gereed");
+  waterverdelingFooter();
 };
 
 const pointTableColumns = { name: "Naam of code", type: "Type" };

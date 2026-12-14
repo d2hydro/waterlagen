@@ -9,7 +9,7 @@ editorial_status: ai
 1. Open **Extra waterlopen en duikers**.
 2. Vink bijvoorbeeld **BGT – duikers** aan. Selecteer een eigen GeoPackage en laag via **Eigen laag uit GeoPackage…**.
 3. Controleer de brandwaarde en prioriteit. Een negatieve waarde verlaagt het terrein. De hoogste prioriteit wint bij overlap.
-4. Klik op **Gereed**. Gebruik **Opslaan** op het runoverzicht om de instellingen in `run.toml` te bewaren.
+4. Kies **Opslaan** om de instellingen in `run.toml` te bewaren. Met **Terug naar overzicht** ga je terug naar de onderdelen van de run.
 
 [Werking van brandlagen](../bewerkte-lagen/afwateringseenheden.md#optionele-brandlagen)
 

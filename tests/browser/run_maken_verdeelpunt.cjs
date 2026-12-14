@@ -29,6 +29,7 @@ async function run() {
           bootstrap: fixture,
           "drainage-design-settings": {datastore: "D:/data"},
           "drainage-design-listed-runs": {runs: []},
+          "drainage-design-confirm-area": {confirmed: true},
           "drainage-design-save-run": {
             run_file:"D:/data/Peelkanaal/run.toml",run_directory:"D:/data/Peelkanaal",
             waterverdeling:"D:/data/Peelkanaal/waterverdeling.gpkg",
@@ -69,14 +70,17 @@ async function run() {
       assert.equal(await runButton.count(),1);
       assert.ok(await runButton.isEnabled());
       const saveCopy=page.getByRole("button",{name:"Opslaan als…",exact:true});
+      assert.ok(await saveDraft.isDisabled() && await saveCopy.isDisabled());
+      await page.locator('[data-go="area"]').click();
+      await page.getByRole("button",{name:"Gereed",exact:true}).click();
+      await page.waitForFunction(()=>!document.querySelector('[data-act="saverun"]').disabled);
       assert.ok(await saveDraft.isEnabled() && await saveCopy.isEnabled());
       await saveCopy.click();
       assert.ok(await page.getByLabel("Nieuwe runnaam").isVisible());
       await page.getByRole("button",{name:"Annuleren",exact:true}).click();
-      const lastStep=await page.locator(".run-step").last().boundingBox();
+      const firstStep=await page.locator(".run-step").first().boundingBox();
       const runBounds=await runButton.boundingBox();
-      const gap=runBounds.y-lastStep.y-lastStep.height;
-      assert.ok(gap>=0 && gap<=20);
+      assert.ok(runBounds.y+runBounds.height<firstStep.y);
       assert.ok(await page.locator("#foot").isHidden());
       await page.evaluate(()=>{
         Object.assign(S.run.area,{mode:"eigen",how:"teken",draw:[]});
@@ -88,29 +92,30 @@ async function run() {
         const mapBox=await page.locator("#map").boundingBox();
         const x=mapBox.x+mapBox.width/2,y=mapBox.y+mapBox.height/2;
         assert.ok(await drawingTools.isHidden());
-        await page.touchscreen.tap(x-50,y+60);
+        await page.touchscreen.tap(x-50,y+90);
         assert.ok(await drawingTools.isVisible());
-        assert.equal(await drawingTools.getByRole("button").count(),4);
+        assert.equal(await drawingTools.getByRole("button").count(),3);
         const closePolygon=drawingTools.getByRole("button",{name:"Polygoon sluiten"});
-        const savePolygon=drawingTools.getByRole("button",{name:"Opslaan"});
-        assert.ok(await closePolygon.isDisabled() && await savePolygon.isDisabled());
-        await page.mouse.click(x+50,y+60);
+        const confirmArea=page.getByRole("button",{name:"Gereed",exact:true});
+        assert.ok(await closePolygon.isDisabled() && await confirmArea.isDisabled());
+        await page.mouse.click(x+50,y+90);
         await page.mouse.click(x,y);
         const tools=await drawingTools.boundingBox();
         assert.ok(tools.x>=mapBox.x && tools.x+tools.width<=mapBox.x+mapBox.width);
         assert.ok(tools.y>=mapBox.y && tools.y+tools.height<=mapBox.y+mapBox.height);
-        assert.ok(Math.abs(tools.x+tools.width/2-x)<2 && tools.y+tools.height<y);
+        assert.ok(Math.abs(tools.x+tools.width/2-x)<2 && tools.y+tools.height<y,
+          JSON.stringify({ width, mapBox, tools, lastPoint: [x,y] }));
         await page.mouse.move(x+50,y+120);
         assert.deepEqual(await drawingTools.boundingBox(),tools);
         for(const button of await drawingTools.getByRole("button").all()){
           const bounds=await button.boundingBox();
           assert.ok(bounds.width>=36 && bounds.width<=40 && bounds.height>=36 && bounds.height<=40);
         }
-        assert.ok(await closePolygon.isEnabled() && await savePolygon.isDisabled());
+        assert.ok(await closePolygon.isEnabled() && await confirmArea.isDisabled());
         await closePolygon.tap();
         assert.equal(await page.evaluate(()=>S.run.area.draw.length),3);
         assert.deepEqual(await drawingTools.boundingBox(),tools);
-        assert.ok(await closePolygon.isDisabled() && await savePolygon.isEnabled());
+        assert.ok(await closePolygon.isDisabled() && await confirmArea.isEnabled());
         assert.ok(await page.locator("#drawbar").isHidden());
         await drawingTools.getByRole("button",{name:"Sluiting ongedaan maken"}).press("Enter");
         assert.equal(await page.evaluate(()=>S.run.area.closed),false);
@@ -636,7 +641,7 @@ async function run() {
       const firstPanelX = (await panel.boundingBox()).x;
       for (const [view,topic] of Object.entries(screens)) {
         await page.evaluate(view=>go(view), view);
-        const title = panel.locator(".screen-heading").first();
+        const title = view==="home"?page.locator(".run-chooser"):panel.locator(".screen-heading").first();
         const help = title.getByRole("link",{name:/^Handleiding/});
         assert.equal(await help.getAttribute("target"),"_blank");
         assert.ok((await help.getAttribute("href")).endsWith("/produceren/"+topic),view);
@@ -648,7 +653,7 @@ async function run() {
             y:r.y+r.height/2-(l.y+l.height/2), spread:l.right-element.getBoundingClientRect().right};
         });
         assert.match(geometry.font,/Segoe UI/);
-        assert.equal(geometry.size,view==="home"?"15px":"24px");
+        assert.equal(geometry.size,view==="home"?"13px":"24px");
         assert.ok(Math.abs(geometry.y)<=1 && Math.abs(geometry.spread)<=1,view);
         assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth),view);
       }
@@ -669,33 +674,38 @@ async function run() {
     const sourceChange=await page.evaluate(()=>{
       const run=freshRun("new");
       run.basis="D:/testbasis";
+      run.status="voltooid";
       run.scenarios=[{code:"zomer",calc:true}];
-      run.points=[{code:"EX121",van:"hydroobject:38.Hydroobject.889"}];
+      run.points=[{code:"EX121",van:"hydroobject:38.Hydroobject.889",vals:{}}];
       const group={name:"Grote Pand",ins:["EX121"],outs:[],bindings:{EX121:{label:"Vossenbeemd"}},
         rules:{zomer:{active:true}}};
       run.groups=[group];
       LINES=[{source:" hydroobject:38.Hydroobject.2010450 "}];
-      const missing=missingGroupWaterways(run);
+      const checked=()=>waterwayLinks(run,run.scenarios.filter(s=>s.calc));
+      const missing=checked();
       run.points[0].van="38.Hydroobject.889; 38.Hydroobject.2010450";
-      const matched=missingGroupWaterways(run);
+      const partial=checked();
+      run.points[0].van="38.Hydroobject.2010450";
+      const matched=checked();
       group.ins=[];
       group.outs=["EX121"];
       group.rules.zomer.r={EX121:{regel:"m3/s",v:0}};
       run.points[0].naar="hydroobject:38.Hydroobject.889";
-      const closed=missingGroupWaterways(run);
+      const closed=checked();
       group.skip={zomer:["EX121"]};
-      const skipped=missingGroupWaterways(run);
+      const skipped=checked();
       group.skip={};
       group.bindings.EX121.bestemming="rws";
-      const external=missingGroupWaterways(run);
+      const external=checked();
       group.outs=["RWS"];
       run.points[0].code="RWS";
-      const physicalRws=missingGroupWaterways(run);
+      const physicalRws=checked();
       run.scenarios[0].calc=false;
-      return {missing,matched,closed,skipped,external,physicalRws,unchecked:missingGroupWaterways(run)};
+      return {missing,partial,matched,closed,skipped,external,physicalRws,unchecked:checked()};
     });
     assert.equal(sourceChange.missing.length,1);
-    assert.match(sourceChange.missing[0],/Grote Pand.*basisrun/);
+    assert.match(sourceChange.missing[0],/Grote Pand.*model/);
+    assert.equal(sourceChange.partial.length,1);
     assert.deepEqual(sourceChange.matched,[]);
     assert.equal(sourceChange.closed.length,1);
     assert.deepEqual(sourceChange.skipped,[]);

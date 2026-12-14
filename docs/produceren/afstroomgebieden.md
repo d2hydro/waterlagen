@@ -4,11 +4,12 @@ editorial_status: ai
 
 # Afwateringsgebieden berekenen
 
-1. Open bij **Bestaande run** een [voltooide basisrun](afwateringseenheden.md#verder-rekenen).
+1. Open een bestaande run of [kies een zelfstandig afwateringsmodel](afwateringseenheden.md#verder-rekenen).
    Stel voor een beheerscenario zo nodig de [waterverdeling](waterverdeling.md) in.
-2. Open **Afwateringsgebieden → Sets** en kies **Set toevoegen**. Kies per set
+2. Open **Afwateringsgebieden → Sets instellen** en kies **Set toevoegen**. Kies per set
    **Kunstwerken → Alle stuwen** of **Punten uit een GeoPackage**. Selecteer in
-   het tweede geval het GeoPackage en de puntenlaag.
+   het tweede geval het GeoPackage en de puntenlaag. De kaart markeert de doelen
+   van de set die je bewerkt.
 3. Kies het scenario. **Alles open** is vooraf ingevuld als het actief is.
    Wijzig desgewenst de voorgestelde setnaam. Onder **Extra kaartlagen in
    GeoPackage** kun je de bijdragende waterlopen en afwateringseenheden toevoegen.

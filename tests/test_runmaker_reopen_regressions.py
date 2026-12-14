@@ -6,7 +6,9 @@ from unittest.mock import Mock
 
 import geopandas as gpd
 import pytest
+from pyproj import Transformer
 from shapely.geometry import Point
+from test_afwateringseenheden_watersysteem import standalone_model as standalone_model
 import test_afwateringseenheden_upstream
 from test_drainage_design import app, drainage_design
 from test_management_input import _write_points
@@ -15,6 +17,46 @@ from afwateringseenheden.management_input import create_management_input
 from waterlagen_run_script import build_batch_script, format_command, read_commands
 
 completed_run = test_afwateringseenheden_upstream.completed_run
+
+
+def test_modelkeuze_hercontroleert_waterverdeling_zonder_uitvoer(
+    request, tmp_path, monkeypatch
+):
+    model = request.getfixturevalue("standalone_model")
+    monkeypatch.setattr(
+        drainage_design, "DataStore", lambda: Mock(processed_data_dir=tmp_path)
+    )
+    monkeypatch.setattr(drainage_design, "recent_basis", lambda root: None)
+    monkeypatch.setattr(drainage_design, "remember_basis", lambda root, path: None)
+    dialogs = Mock(open=Mock(return_value=model))
+    browser = app.RunApplication(tmp_path, dialogs)
+    review = {
+        "points": [
+            {
+                "id": "P1",
+                "code": "P1",
+                "xy": Transformer.from_crs(28992, 4326, always_xy=True).transform(0, 0),
+                "klass": "doorlaat",
+                "functie": "verdelen",
+                "eenheid": "%",
+                "aansl": "",
+                "van": "ontbrekende-waterloop",
+                "naar": "",
+                "vals": {"winter": {"v": 20}},
+            }
+        ],
+        "groups": [],
+        "scenarios": [{"code": "winter", "available": True, "factor": 100}],
+        "analyses": {"sets": []},
+    }
+
+    checks = browser.dispatch(
+        "drainage-design-basis", {"standalone": True, "review": review}
+    )["model_checks"]
+    assert checks["sets"] == []
+    assert len(checks["water"]) == 1
+    assert "ontbrekende-waterloop" in checks["water"][0]
+    assert list(model.parent.iterdir()) == [model]
 
 
 def _open_batch(project: Path, arguments: list) -> tuple:

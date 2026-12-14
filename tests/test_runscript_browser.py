@@ -16,7 +16,8 @@ from urllib.request import Request, urlopen
 
 import geopandas as gpd
 import pytest
-from shapely.geometry import box, shape
+from shapely.geometry import Point, box, mapping, shape
+from test_afwateringseenheden_watersysteem import standalone_model as standalone_model
 from test_runscript_maken import REPOSITORY, generator
 
 app = importlib.import_module("runscript_tool_tests.browser_app")
@@ -88,6 +89,86 @@ def test_distribution_groups_in_edge(application, tmp_path, monkeypatch):
     )
 
 
+def test_complete_workspace_in_edge(application, tmp_path, monkeypatch, request):
+    """Doorloop de echte Runmaker-server met lokale bestanden en vervang de systeemdialogen."""
+    drainage = importlib.import_module("runscript_tool_tests.drainage_design")
+    execution = importlib.import_module("runscript_tool_tests.run_execution")
+    model = request.getfixturevalue("standalone_model")
+    processed = tmp_path / "processed"
+    store = SimpleNamespace(
+        processed_data_dir=processed, source_data_dir=tmp_path / "source_data"
+    )
+    for module in (app, drainage):
+        monkeypatch.setattr(module, "DataStore", lambda: store)
+    monkeypatch.setattr(drainage, "_managed_run_root", lambda: tmp_path / "oud")
+    monkeypatch.setattr(drainage, "recent_basis", lambda root: None)
+    monkeypatch.setattr(drainage, "remember_basis", lambda root, path: None)
+    polygon = box(5.15, 51.62, 5.85, 51.95)
+    authority = {
+        "type": "Feature",
+        "properties": {"code": "38", "name": "Aa en Maas"},
+        "geometry": mapping(polygon),
+    }
+    bounds = {
+        "authorities": {"type": "FeatureCollection", "features": [authority]},
+        "country": authority | {"geometry": mapping(box(4.0, 51.3, 6.8, 53.1))},
+    }
+    area = tmp_path / "Eigen gebied.gpkg"
+    gpd.GeoDataFrame(geometry=[polygon], crs=4326).to_file(area, layer="grens")
+    goals = tmp_path / "Doelen buiten het model.gpkg"
+    gpd.GeoDataFrame(geometry=[Point(10, 0)], crs=28992).to_file(goals, layer="doelen")
+    export = tmp_path / "Gecontroleerde opzet.ps1"
+    relocated = tmp_path / "Ander model.gpkg"
+    shutil.copyfile(model, relocated)
+    model_choices = iter([area, model, relocated])
+    own_files = iter([area, goals])
+
+    def open_file(purpose, *args, **kwargs):
+        if purpose == "Zelfstandig afwateringsmodel kiezen":
+            return next(model_choices)
+        if purpose == "Run openen":
+            return next(processed.glob("afwateringseenheden/*/*/run.toml"))
+        if purpose == "Bestand kiezen":
+            return next(own_files)
+        return area
+
+    def fail_production(project, content):
+        launch = drainage.drainage_runfile.read_form_bytes(content)
+        path = drainage._run_path(launch)
+        (path.parent / "run.json").write_text(
+            json.dumps({"status": "failed", "error": "Synthetische rekenfout"}),
+            encoding="utf-8",
+        )
+        return Mock()
+
+    monkeypatch.setattr(execution, "start_run", fail_production)
+    application.boundaries = bounds
+    application.dialogs = Mock(
+        open=Mock(side_effect=open_file), save=Mock(return_value=export)
+    )
+    server = server_module.create_server(
+        application.dispatch, tmp_path / "tiles", entry="drainage_design.html"
+    )
+    thread = threading.Thread(target=server.serve_forever)
+    thread.start()
+    try:
+        _run_edge_probe(
+            application, tmp_path, monkeypatch, "run_maken_werkruimte.cjs", server.url
+        )
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+    configs = list(processed.glob("afwateringseenheden/*/*/run.toml"))
+    assert len(configs) == 1
+    settings = drainage.drainage_runfile.read_form(configs[0])["run"]
+    assert settings["brand"]["own"][0]["layer"] == "grens"
+    assert len(settings["area"]["draw"]) == 3
+    assert Path(settings["area"]["file"]).is_file()
+    assert export.with_suffix(".toml").is_file() and export.is_file()
+    assert not list(processed.rglob("brandlagen.toml"))
+
+
 def test_extra_goals_in_edge(application, tmp_path, monkeypatch):
     _run_edge_probe(application, tmp_path, monkeypatch, "run_maken_extra_goals.cjs")
 
@@ -113,10 +194,11 @@ def _run_edge_probe(application, tmp_path, monkeypatch, script, *arguments):
     monkeypatch.setattr(
         app, "available_layers", lambda: {"afwateringseenheden": "Afwateringseenheden"}
     )
-    application.boundaries = {
-        "authorities": {"type": "FeatureCollection", "features": []},
-        "country": None,
-    }
+    if application.boundaries is None:
+        application.boundaries = {
+            "authorities": {"type": "FeatureCollection", "features": []},
+            "country": None,
+        }
     fixture = tmp_path / "bootstrap.json"
     fixture.write_text(json.dumps(application.bootstrap()), encoding="utf-8")
     result = subprocess.run(

@@ -11,7 +11,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import pyogrio
-from afwateringseenheden.area_sets import AREA_DIRECTORY
+from afwateringseenheden.area_sets import AREA_DIRECTORY, _point_goal
 from afwateringseenheden.discharge_cli import STATIONARY_DISCHARGE_DIR
 from afwateringseenheden.discharge_supply import validate_discharge_raster
 from afwateringseenheden.extra_goals import (
@@ -32,11 +32,14 @@ from afwateringseenheden.model import (
     run_network_path,
 )
 from afwateringseenheden.runmaker_draft import RUN_DISTRIBUTION
+from afwateringseenheden.scenario_routing import area_scenario
 from afwateringseenheden.upstream_files import analysis_arguments
-from afwateringseenheden.upstream_network import CompletedRun
+from afwateringseenheden.upstream_network import CompletedRun, DrainageNetwork
 from afwateringseenheden.upstream_scenario import ALL_WEIRS
 from pyproj import Transformer
 from shapely import STRtree, get_point
+from shapely.geometry import mapping
+from shapely.ops import transform
 from waterlagen._production import validate_run_options
 from waterlagen.datastore import DataStore
 
@@ -396,7 +399,7 @@ def _scenario_load_error(scenario: dict) -> str | None:
     return None
 
 
-def _network(path: Path) -> dict:
+def _network(path: Path, *, standalone: bool = False) -> dict:
     basis = path
     if path.is_file():
         gpkg = path
@@ -404,7 +407,7 @@ def _network(path: Path) -> dict:
         model = read_model(gpkg)
         meta = {}
     else:
-        gpkg = run_network_path(path)
+        gpkg = path / MODEL_FILENAME if standalone else run_network_path(path)
         model = read_model(gpkg) if gpkg.name == MODEL_FILENAME else None
         meta = basis_metadata(path) if model is None else {}
     if model is not None:
@@ -465,8 +468,10 @@ def _network(path: Path) -> dict:
         "duiker/sifon/hevel": "D",
         "afsluitmiddel": "A",
     }
+    coverage = None
     if model is not None:
         to_map = Transformer.from_crs(lines.crs, 4326, always_xy=True)
+        coverage = mapping(transform(to_map.transform, model.coverage))
         for structure in model.linked_structures():
             x, y = to_map.transform(structure.point.x, structure.point.y)
             works.append(
@@ -556,6 +561,8 @@ def _network(path: Path) -> dict:
         "scope": model.scope
         if model is not None
         else meta.get("scope") or path.parent.name,
+        "area_name": model.area_name if model is not None else None,
+        "coverage": coverage,
         "basis_inlets": model is None and class_file.is_file(),
         "basis_settings": {
             name: parameters[name]
@@ -595,6 +602,83 @@ def _preview_commands(app, values: dict, outputs: AnalysisOutputs) -> list[str]:
             command.replace(format_command([stage]), format_command([proposed]))
             for command in commands
         ]
+
+
+def _review_model_inputs(path: Path, run: dict) -> dict[str, list[str]]:
+    """Controleer bestaande invoer op het gekozen netwerk zonder uitvoer te schrijven."""
+    warnings: dict[str, list[str]] = {"water": [], "sets": []}
+    sets = [
+        settings
+        for settings in run.get("analyses", {}).get("sets", ())
+        if settings.get("source") == "puntenbestand" and settings.get("path")
+    ]
+    has_distribution = bool(run.get("points") or run.get("groups"))
+    if not sets and not has_distribution:
+        return warnings
+    model_path = path / MODEL_FILENAME if path.is_dir() else path
+    model_run = CompletedRun(
+        model_path, vector_only=True, keep_endpoint_nodes=not has_distribution
+    )
+    assert model_run.model is not None
+    if has_distribution:
+        with TemporaryDirectory() as temp:
+            distribution = Path(temp) / RUN_DISTRIBUTION
+            try:
+                _write_distribution(distribution, run)
+                scenarios = _available_scenarios(run)
+            except ValueError as error:
+                warnings["water"].append(str(error))
+                scenarios = set()
+            for code in sorted(scenarios):
+                try:
+                    routing = area_scenario(
+                        model_run.network,
+                        model_run.model.vispassages,
+                        code,
+                        distribution,
+                        model_run.tolerance,
+                    )
+                except ValueError as error:
+                    warnings["water"].append(f"{code}: {error}")
+                    continue
+                warnings["water"].extend(
+                    item["reden"]
+                    for item in routing.decisions
+                    if "reden" in item
+                    and (
+                        item.get("aansluiting") == "te beoordelen"
+                        or item.get("koppelstatus") == "te beoordelen"
+                    )
+                )
+    if not sets:
+        return warnings
+    goal_network = model_run.network
+    if has_distribution:
+        goal_network = DrainageNetwork(
+            model_run.model.segments,
+            model_run.model.connections,
+            keep_endpoint_nodes=True,
+        )
+    for settings in sets:
+        name = settings.get("name") or "Afwateringsgebieden"
+        try:
+            points = read_extra_goals(
+                Path(settings["path"]),
+                settings.get("layer"),
+                layer_option="--puntenlaag",
+            ).points.to_crs(goal_network.crs)
+        except ValueError as error:
+            warnings["sets"].append(f"{name}: {error}")
+            continue
+        findings = sum(
+            _point_goal(goal_network, int(fid), point).finding is not None
+            for fid, point in points.geometry.items()
+        )
+        if findings:
+            warnings["sets"].append(
+                f"{name}: {findings} van {len(points)} doelen zonder eenduidige koppeling in dit model."
+            )
+    return warnings
 
 
 def _reopened_distribution(app, run: dict) -> dict:
@@ -935,19 +1019,25 @@ def _save_run(
     return result
 
 
-def _matches_started_basis(values: dict, metadata: dict) -> bool:
+def _same_saved_basis_settings(values: dict, metadata: dict) -> bool:
     production = values["production"]
     previous = metadata.get("basis_production", {})
     try:
-        same = (
+        return (
             (production.get("output_root") or "") == (previous.get("output_root") or "")
             and same_basis_settings(production, previous)
             and brand_config(values["run"].get("brand", {}))
             == brand_config(metadata.get("basis_brand", {}))
         )
-        if not same:
-            return False
-        goals = extra_goal_identity(production)
+    except (OSError, TypeError, ValueError, KeyError):
+        return False
+
+
+def _matches_started_basis(values: dict, metadata: dict) -> bool:
+    if not _same_saved_basis_settings(values, metadata):
+        return False
+    try:
+        goals = extra_goal_identity(values["production"])
         if goals is None:
             return True
         path = Path(metadata["basis_result"]) / "run.json"
@@ -1014,6 +1104,38 @@ def _completed_basis(form: dict) -> Path | None:
     return None
 
 
+def _basis_progress(form: dict) -> dict[str, str]:
+    """Lees de uitkomst van de laatst gestarte basisberekening."""
+    metadata = form.get("metadata", {})
+    basis = metadata.get("basis_result")
+    if not basis or form["run"].get("basis"):
+        return {}
+    if not _same_saved_basis_settings(form, metadata):
+        return {"status": "gewijzigd"}
+    try:
+        manifest = json.loads(
+            (Path(basis) / "run.json").read_text(encoding="utf-8-sig")
+        )
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(manifest, dict):
+        return {}
+    if manifest.get("status") == "failed":
+        return {"status": "mislukt", "error": str(manifest.get("error") or "")}
+    if manifest.get("status") == "complete":
+        if not is_completed_basis(Path(basis)):
+            return {
+                "status": "mislukt",
+                "error": "Het berekende afwateringsmodel ontbreekt.",
+            }
+        if not _matches_started_basis(form, metadata):
+            return {"status": "gewijzigd"}
+        return {"status": "voltooid", "path": basis}
+    if manifest.get("status") == "running":
+        return {"status": "bezig"}
+    return {}
+
+
 def _list_saved_runs() -> list[dict]:
     rows = []
     candidates = [
@@ -1063,9 +1185,9 @@ def _open_run(app, values: dict) -> dict:
         options = container.get(key, [])
         if any(option["flag"] == "brandlagen-config" for option in options):
             if "brand" not in run:
-                raise ValueError(
-                    "Kies de brandlagen opnieuw. Deze run bevat alleen een verwijzing "
-                    "naar een oud brandlagenbestand."
+                run["reopenWarning"] = (
+                    "Kies de brandlagen opnieuw. Het oude losse brandlagenbestand "
+                    "kan niet worden gebruikt."
                 )
             container[key] = [
                 option for option in options if option["flag"] != "brandlagen-config"
@@ -1085,16 +1207,21 @@ def _open_run(app, values: dict) -> dict:
         if package is not None:
             run.update(source=str(package), wvOwned=True)
         else:
+            warning = "De waterverdeling in deze runmap ontbreekt of is gewijzigd. De invoer uit run.toml is geladen."
             run.update(
                 source=None,
                 wvSaved=False,
-                reopenWarning="De waterverdeling in deze runmap ontbreekt of is gewijzigd. De invoer uit run.toml is geladen.",
+                reopenWarning=" ".join(
+                    filter(None, (run.get("reopenWarning"), warning))
+                ),
             )
     basis = _completed_basis(form)
     if basis and not run.get("basis"):
         form["completed_basis"] = str(basis)
     if path.is_relative_to(_managed_run_root()):
         form["legacy_location"] = True
+    if progress := _basis_progress(form):
+        form["basis_progress"] = progress
     return form
 
 
@@ -1265,6 +1392,12 @@ def dispatch(app, action: str, values: dict) -> dict:
         return saved
     if action == "open-run":
         return _open_run(app, values)
+    if action == "basis-progress":
+        directory = getattr(app, "drainage_run_directory", None)
+        path = Path(values["path"]).resolve()
+        if directory is None or path != directory / "run.toml" or not path.is_file():
+            return {}
+        return _basis_progress(drainage_runfile.read_form(path))
     if action == "listed-runs":
         return {"runs": _list_saved_runs()}
     if action == "export-run":
@@ -1370,6 +1503,9 @@ def dispatch(app, action: str, values: dict) -> dict:
                 "steps": details,
                 "existing": outputs.existing,
                 "skipped_scenarios": outputs.skipped_scenarios,
+                "model_checks": _review_model_inputs(Path(run["basis"]), run)
+                if values.get("review_links") and run.get("basis")
+                else {},
             }
         encoded = base64.b64encode(json.dumps(state, allow_nan=False).encode()).decode()
         digest = hashlib.sha256(script.encode()).hexdigest()
@@ -1468,20 +1604,44 @@ def dispatch(app, action: str, values: dict) -> dict:
         return {"runs": _basis_list(runs)}
     if action in {"network", "basis"}:
         root = DataStore().processed_data_dir
+        standalone = bool(values.get("standalone"))
         if action == "network":
             path = Path(values["path"]).resolve()
+        elif standalone:
+            start = recent_basis(root) or root / "afwateringseenheden"
+            selected = app.dialogs.open(
+                "Zelfstandig afwateringsmodel kiezen",
+                "*.gpkg",
+                initialdir=start if start.is_dir() else root,
+            )
+            if selected is None:
+                return {"cancelled": True}
+            path = Path(selected).resolve()
+            if path.suffix.casefold() != ".gpkg" or not path.is_file():
+                raise ValueError(
+                    "Kies een zelfstandig afwateringsmodel in een GeoPackage."
+                )
         else:
             path = choose_basis_file(
                 app.dialogs, root, recent_basis(root), allow_standalone=True
             )
             if path is None:
                 return {"cancelled": True}
-        result = _network(path)
+        try:
+            result = _network(path, standalone=True) if standalone else _network(path)
+        except ValueError as error:
+            if standalone:
+                raise ValueError(
+                    f"{error} Kies een geldig zelfstandig model of bereken opnieuw."
+                ) from error
+            raise
+        if standalone and "review" in values:
+            result["model_checks"] = _review_model_inputs(path, values["review"])
         entry = next(iter(_basis_list([result])), result)
         result.update(
             {key: entry[key] for key in ("saved_at", "run_directory") if key in entry}
         )
-        remember_basis(root, path)
+        remember_basis(root, path.parent if path.is_file() else path)
         return result
     if action == "open-run-folder":
         path = Path(values["path"]).resolve()
@@ -1546,5 +1706,10 @@ def dispatch(app, action: str, values: dict) -> dict:
         selection = read_extra_goals(
             Path(values["path"]), values.get("layer"), layer_option=option
         )
-        return {"path": str(selection.path), "layer": selection.layer}
+        result = {"path": str(selection.path), "layer": selection.layer}
+        if action == "area-goal-layer" and values.get("preview"):
+            result["coordinates"] = [
+                (point.x, point.y) for point in selection.points.to_crs(4326).geometry
+            ]
+        return result
     raise ValueError("Onbekende kaartopdracht.")

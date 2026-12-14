@@ -68,7 +68,7 @@ async function checkExtraGoals() {
     await choose.click();
     await modal.getByRole("button", { name: "uitlaten" }).click();
     await page.getByText("Puntenlaag uitlaten", { exact: true }).waitFor();
-    await page.getByRole("button", { name: "Gereed", exact: true }).click();
+    await page.getByRole("button", { name: "Terug naar overzicht", exact: true }).click();
     await page.evaluate(async () => {
       await saveDraft();
       await openRun({ path: "D:/data/afwateringseenheden/test/run.toml" });
