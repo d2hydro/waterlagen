@@ -38,9 +38,15 @@ from waterlagen.ahn import dekking
 from waterlagen.ahn import productie as ahn_productie
 from waterlagen.ahn.gti import LAYER, gti_path, verify_snapshot
 from waterlagen.areas import area_from_bounds
+from waterlagen.cbs import buurtgegevens_2025_path
 from waterlagen.datastore import DataStore
 from waterlagen.raster.vrt import create_vrt_file
-from waterlagen.source_provenance import SourceFile, resolve_source_file, sha256_file
+from waterlagen.source_provenance import (
+    SourceFile,
+    prepare_public_source_files,
+    resolve_source_file,
+    sha256_file,
+)
 from wswo_lagen.autos.productie import main as produce_autos
 from wswo_lagen.dem.workflow import main as produce_dem
 from wswo_lagen.functioneel_landgebruik import parallel as landuse_parallel
@@ -230,6 +236,70 @@ def test_inwoners_en_autos(reference_dirs, tmp_path, monkeypatch):
         526 * 760 / 480, rel=0, abs=1e-8
     )
     assert cars["personenautos"].sum() == pytest.approx(322, rel=0, abs=1e-8)
+
+
+def test_cached_cbs_requires_original_conversion_evidence(tmp_path, monkeypatch):
+    def reject_request(*args, **kwargs):
+        pytest.fail("De offline controle mag geen HTTP-verzoek doen.")
+
+    monkeypatch.setattr("requests.sessions.Session.request", reject_request)
+    bundle = Path("tests/fixtures/productiereferenties/brondata.zip")
+    source_dir = tmp_path / "s"
+    with zipfile.ZipFile(bundle) as archive:
+        archive.extractall(source_dir)
+
+    register = tmp_path / "register.json"
+    store = DataStore(
+        _env_file=(),
+        source_data_dir=source_dir,
+        processed_data_dir=tmp_path / "out",
+        source_archive_dir=tmp_path / "arc",
+        source_metadata_file=register,
+        bag_file=source_dir / "bag" / "bag-oud-rochdale.gpkg",
+    )
+    inputs = {
+        "bag": store.bag_file,
+        "buurtkaart": wijk_buurtkaart_2025_path(store.administratieve_gebieden_dir),
+        "cbs": buurtgegevens_2025_path(store.cbs_dir),
+    }
+    for path in inputs.values():
+        assert path.is_file()
+        assert not path.with_name(path.name + ".source.json").exists()
+    register.write_text(
+        json.dumps(
+            {
+                sha256_file(path): {
+                    "source": name,
+                    "supplier": "Fixtureleverancier",
+                    "version": "2025",
+                    "original_filename": path.name,
+                    "license": "Fixturelicentie",
+                    "rights": "Interne archivering toegestaan",
+                    "archive_allowed": True,
+                }
+                for name, path in inputs.items()
+            }
+        ),
+        encoding="utf-8",
+    )
+    result = produce_inwoners(
+        store,
+        area=area_from_bounds((111420, 515250, 111560, 515360)),
+        run_id="r",
+        offline=True,
+    )
+    metadata = json.loads((result.parent / "run.json").read_text(encoding="utf-8"))
+    groups = {
+        group: {
+            name: SourceFile.model_validate(record) for name, record in records.items()
+        }
+        for group, records in metadata["source_files"].items()
+    }
+    for name in ("buurtkaart", "cbs"):
+        entry = groups["cbs_inputs"][name]
+        print(f"{name}: {entry.operation=} {entry.problem=} {list(entry.parents)=}")
+    with pytest.raises(ValueError, match="bewijs van eerdere verwerking"):
+        prepare_public_source_files(store, groups)
 
 
 def test_afwateringseenheden(reference_dirs, tmp_path, monkeypatch):
