@@ -1099,9 +1099,19 @@ def test_runmaker_relocated_datastore_preserves_dem(
     for key in DataStore.model_fields:
         monkeypatch.delenv(key.upper(), raising=False)
     monkeypatch.delenv("WATERLAGEN_DATASTORE", raising=False)
-    (tmp_path / ".datastore").write_text("DATA_DIR=./data\n", encoding="utf-8")
-    sources = tmp_path / "data/source_data"
-    standard_output = tmp_path / "data/processed_data"
+    run = Path("dem/nederland/proef")
+    data_folder = "data"
+    if sys.platform == "win32":
+        # Keep the GeoPackage journal path regression reproducible on short temp roots.
+        default_run_path = tmp_path / data_folder / "processed_data" / run
+        data_folder += "x" * max(0, 167 - len(str(default_run_path)))
+    (tmp_path / ".datastore").write_text(
+        f"DATA_DIR=./{data_folder}\n", encoding="utf-8"
+    )
+    sources = tmp_path / data_folder / "source_data"
+    standard_output = tmp_path / data_folder / "processed_data"
+    if sys.platform == "win32":
+        assert len(str(standard_output / run)) >= 167
     chosen_output = tmp_path / "gekozen resultaten"
     dependency = _completed_landuse_run(tmp_path, landuse_inputs, nested=True)
     boundary = sources / "administratieve_gebieden"
@@ -1185,7 +1195,6 @@ def test_runmaker_relocated_datastore_preserves_dem(
     produce(replace(options, datastore_file=profile, output_root=chosen_output))
     assert not (chosen_output / ".waterlagen-cache").exists()
 
-    run = Path("dem/nederland/proef")
     for name in ("dem", "dem_float", "dem_bron"):
         with (
             rasterio.open(standard_output / run / f"{name}.tif") as before,

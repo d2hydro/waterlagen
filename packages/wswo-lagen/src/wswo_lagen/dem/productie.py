@@ -567,7 +567,7 @@ def _build_tile(
     overwrite: bool,
 ) -> _TileBuild:
     paths = _tile_paths(output, tile)
-    staged = DemTilePaths.in_folder(stage / paths.terrain.parent.name)
+    staged = DemTilePaths.in_folder(stage)
     marker = paths.terrain.parent / "status.json"
     with rasterio.open(tile) as reference:
         _validate_grid(ahn, reference)
@@ -879,7 +879,11 @@ def _prepare_heights(
         else nullcontext()
     )
     report()
-    with TemporaryDirectory(dir=batch_dir, prefix=".work-") as stage, pool as executor:
+    # Keep SQLite's temporary database and journal paths shorter than the cache paths.
+    with (
+        TemporaryDirectory(dir=batch_dir.parent, prefix=".work-") as stage,
+        pool as executor,
+    ):
         for number, tile in enumerate(tiles, 1):
             while len(pending) >= workers:
                 collect()
@@ -1008,11 +1012,11 @@ def _build_tiles(
                     ahn_path,
                     height_path,
                     target_dir,
-                    Path(stage),
+                    Path(stage) / str(number),
                     config,
                     overwrite,
                 )
-                for tile in group
+                for number, tile in enumerate(group, start)
             ]
             builds: Iterable[tuple[Path, Callable[[], _TileBuild]]]
             if executor is None:
