@@ -55,6 +55,23 @@ def _profile(production: PublicationProductions, directory: Path) -> Path:
     return profile
 
 
+def _export_examples(work: Path, reports: Path) -> None:
+    requested = os.getenv("WATERLAGEN_PUBLICATIEVOORBEELDEN")
+    if not requested:
+        return
+    output = Path(requested).resolve()
+    if output.is_relative_to(work.resolve()):
+        raise ValueError(
+            "Kies voor de voorbeelden een map buiten de tijdelijke pytest-uitvoer."
+        )
+    output.mkdir(parents=True, exist_ok=False)
+    copytree(work / "uitgifte", output / "pakketten")
+    copytree(work / "pogingen", output / "controles" / "samenstellen")
+    copytree(reports, output / "controles" / "verificeren")
+    print(f"Voorbeeldpakketten: {output / 'pakketten'}")
+    print(f"Controlerapporten: {output / 'controles'}")
+
+
 def _assert_valid_controls(
     packages, profile_a, reports, verified_digests
 ) -> tuple[Path, bytes]:
@@ -227,18 +244,45 @@ def test_verifies_publications_offline_without_run_or_ambient_profile(
 ) -> None:
     production = publication_productions
     packages = {}
-    for dataset in production.runs:
+    counts = {"functioneel_landgebruik": 13, "dem": 16, "inwoners": 8, "autos": 8}
+    for dataset, count in counts.items():
         result = _assemble(production, dataset, tmp_path)
         assert result.package is not None, result.report
         packages[dataset] = result.package
+        assert len(list(result.package.iterdir())) == count
+        expected = "waarschuwing" if dataset == "functioneel_landgebruik" else "geldig"
+        assert result.report.published and result.report.verdict == expected
+    snapshots = {path: _contents(path) for path in packages.values()}
+    repeat = _assemble(production, "dem", tmp_path)
+    assert repeat.package is None and repeat.report.verdict == "geblokkeerd"
+    assert repeat.report.findings[-1].code == "promotie"
+    assert all(path.is_file() for path in (repeat.json_report, repeat.html_report))
+    assert _contents(packages["dem"]) == snapshots[packages["dem"]]
     inputs = json.loads((production.runs["inwoners"] / "run.json").read_bytes())
     digest = inputs["software_provenance"]["inputs"]["cbs_inputs/bag"]
     profile_a = _profile(production, tmp_path / "archief-a")
     profile_b = _profile(production, tmp_path / "archief-b")
-    processing = production.store.processed_data_dir
-    processing.rename(tmp_path / "weggelegde-producties")
+    moved = tmp_path / "verplaatst-bewijs"
+    profile_a.parent.rename(moved)
+    assert not profile_a.exists()
+    profile_a = moved / profile_a.name
+
+    # De verifier werkt met de pakketten en kopieën van het interne bewijs.
+    store = production.store
+    unavailable = tmp_path / "weggelegd"
+    unavailable.mkdir()
+    for location in (
+        store.processed_data_dir,
+        store.source_data_dir,
+        store.source_archive_dir,
+        store.software_reference_dir,
+        tmp_path / "brondata",
+        tmp_path / "beoordelingen.json",
+    ):
+        assert location is not None
+        location.rename(unavailable / location.name)
+        assert not location.exists()
     assert all(not path.exists() for path in production.runs.values())
-    snapshots = {path: _contents(path) for path in packages.values()}
     reports = tmp_path / "controles"
     old_profile = tmp_path / "verdwenen.datastore"
     monkeypatch.setenv("WATERLAGEN_DATASTORE", str(old_profile))
@@ -262,7 +306,10 @@ def test_verifies_publications_offline_without_run_or_ambient_profile(
 
     def count_reads(store, reference):
         verified_digests[reference.sha256] += 1
-        return original_reference_reader(store, reference)
+        resolved = original_reference_reader(store, reference)
+        assert not store.source_data_dir.exists()
+        assert resolved.is_relative_to(store.source_archive_dir)
+        return resolved
 
     monkeypatch.setattr(publication_verification, "resolve_source_file", count_reads)
     saved_report = _assert_valid_controls(
@@ -281,6 +328,7 @@ def test_verifies_publications_offline_without_run_or_ambient_profile(
 
     _assert_cold_public_control(package, tmp_path, reports, old_profile)
     _assert_damaged_packages_are_blocked(packages, tmp_path, reports)
+    _export_examples(tmp_path, reports)
 
 
 @pytest.mark.parametrize("module_first", [False, True])

@@ -67,10 +67,26 @@ de levering. Voeg de oorspronkelijke URL toe als die bekend is.
 Ook na productie kan een beheerder ontbrekende gegevens per SHA-256 aanvullen.
 Staat een eigen bestand buiten de datastore, dan kan het met
 `waterlagen.source_provenance.archive_local_source` en de vastgelegde SHA-256
-aan het archief worden toegevoegd. Een bestaande run zonder bronbewijs kan
-bruikbaar blijven voor berekeningen. Voor publicatie is aantoonbaar bewijs
-nodig, ook van eerdere verwerking en toegestane archivering. Ontbreken de
-originele bytes van een conversie, gebruik dan een nieuwe productie met bronbewijs.
+aan het archief worden toegevoegd. Gebruik daarbij het gekozen profiel en
+de hash die in het bronregister bij deze levering staat.
+
+```python
+from hashlib import file_digest
+from pathlib import Path
+
+from waterlagen.datastore import DataStore
+from waterlagen.source_provenance import archive_local_source
+
+profiel = DataStore(_env_file=Path("beheer/lvo.datastore"))
+bestand = Path("levering/eigen_bag.gpkg")
+with bestand.open("rb") as invoer:
+    sha256 = file_digest(invoer, "sha256").hexdigest()
+archive_local_source(profiel, bestand, sha256=sha256)
+```
+
+Gebruik voor publicatie een run met controleerbaar bronbewijs, inclusief
+eerdere verwerking en toegestane archivering. Ontbreken de originele bytes
+van een conversie, gebruik dan een nieuwe productie met bronbewijs.
 Voor zelf aangeleverde AHN-rasters kun je een eigen mozaïek kiezen met
 `--ahn-vrt`. Automatisch geselecteerde AHN-tegels vereisen per TIFF een
 omzettingsbewijs met de oorspronkelijke download. Dezelfde eis geldt voor

@@ -4,122 +4,165 @@ editorial_status: ai
 
 # Een publicatiepakket samenstellen
 
-Kies een afgeronde landelijke run, de interne datastore waarmee de bron- en
-softwarebestanden te vinden zijn en een [bevestigde publicatieconfiguratie](publicatierechten.md).
-Geef een datasetversie in de vorm `YYYY.MM.revisie`, een publicatiedatum
-en een korte toelichting bij de uitgifte. De versie staat los van de
-bronjaargangen en softwareversies.
+[Installeer het WSWO-productiepakket](installatie.md). Kies één afgeronde
+landelijke run, de interne `.datastore` met het bron- en softwarebewijs en
+een [bevestigde `publicatie.toml`](publicatierechten.md). Controleer eerst
+de [bronherkomst](bronherkomst.md) en [kwaliteit](kwaliteit.md) van de run.
 
 ## Met de Runmaker
 
 Kies **Publicatie openen** in het startvenster of open **Publicatie** naast
 **Basislagen maken**. Kies **Publicatiepakket maken**, selecteer de runmap en
-bevestig of kies het interne datastoreprofiel. Controleer het versievoorstel,
-de datum en de bestemming. Vul een toelichting in. **Alleen opslaan** schrijft
-`run.bat`. **Opslaan en starten** voert dezelfde opdracht uit. Met **Runscript
-openen…** laad je de opgeslagen keuzes.
+bevestig of kies het interne datastoreprofiel. Selecteer de configuratie en
+uitvoermap. Controleer de herkende laag, versie, datum en bestemming. Vul een
+toelichting in. **Alleen opslaan** schrijft `run.bat`. **Opslaan en starten**
+voert dezelfde opdracht uit. Met **Runscript openen…** laad je de keuzes
+inclusief de vastgelegde publicatiedatum. De Runmaker onthoudt de laatst
+gekozen configuratie en uitvoermap.
 
 Kies **Publicatiepakket verifiëren** en selecteer de versiemap. De controle is
 standaard **Openbaar**. Kies **Ook intern** en selecteer een datastoreprofiel
 om bron- en releasebestanden te controleren. Het venster toont de meldingen en
 links naar beide rapporten.
 
-## Met Python of de terminal
+## Via de terminal
 
-Gebruik `pixi run maak-publicatie --help` en `pixi run verifieer-publicatie --help`
-in de checkout. Voeg `--locked --environment wswo` na `pixi run` toe in de
-uitgepakte WSWO-productiezip. Na installatie van `wswo-lagen` zijn beide
-opdrachten ook rechtstreeks beschikbaar.
+Voer de opdrachten uit vanuit de uitgepakte WSWO-zip. Laat
+`--locked --environment wswo` weg in een ontwikkelcheckout. Na installatie
+van `wswo-lagen` zijn `maak-publicatie` en `verifieer-publicatie` rechtstreeks
+beschikbaar.
 
-```python
-from datetime import date
-from pathlib import Path
-
-from waterlagen.datastore import DataStore
-from wswo_lagen.publication_config import load_publication_config
-from wswo_lagen.publication_package import assemble_publication
-
-resultaat = assemble_publication(
-    run_directory=Path("resultaten/dem/nederland/mijn-run"),
-    store=DataStore(_env_file=Path("mijn-project/.datastore").resolve(strict=True)),
-    config=load_publication_config(Path("mijn-project/publicatie.toml")),
-    output_directory=Path("uitgiften"),
-    version="2026.12.0",
-    issued=date(2026, 12, 15),
-    version_notes="Eerste uitgifte met de nieuwe bronselectie.",
-)
-print(resultaat.report.verdict, resultaat.json_report, resultaat.html_report)
+```console
+pixi run --locked --environment wswo maak-publicatie --run "resultaten/dem/nederland/run01" --datastore "beheer/lvo.datastore" --config "beheer/publicatie.toml" --versie 2026.12.0 --datum 2026-12-15 --toelichting "Eerste landelijke uitgifte" --uitvoer "uitgiften"
+pixi run --locked --environment wswo verifieer-publicatie "uitgiften/hydrodem/2026.12.0"
+pixi run --locked --environment wswo verifieer-publicatie "uitgiften/hydrodem/2026.12.0" --datastore "beheer/lvo.datastore"
 ```
 
-In het voorbeeld verschijnt de nieuwe versie in
-`uitgiften/hydrodem/2026.12.0/`. De andere laagmappen heten
-`functioneel_landgebruik`, `inwoners` en `autos`. Een bestaande versie
-blijft behouden. Geef een correctie een nieuwe revisie. Kies een uitvoermap,
-rapportmap en bronarchief buiten de mappen van eerdere versies.
-Gebruik op Windows padnamen zonder afsluitende punten of spaties.
-Een ontbrekende of beschadigde archiefkopie kan buiten de oorspronkelijke
-run worden hersteld wanneer een bestand met dezelfde SHA-256 beschikbaar is.
+Laat `--datum` weg om de lokale dag van uitvoering te gebruiken. Een
+expliciete datum heeft de vorm `YYYY-MM-DD`.
 
-De [bestandsmetadata](publicatiemetadata.md), rechtenverklaring, README en
-controlekaart beschrijven dezelfde uitgifte. De SHA-256-controlelijst omvat
-alle overige pakketbestanden. Het pakket bevat de publicatiebestanden van de
-laag en de bijbehorende stijlen. De openbare rasterbijlage bevat uitsluitend
-dezelfde attribuuttabel als de GeoTIFF. De GTI-mozaïeken, tegels en overige
-werkbestanden blijven in de productierun. Originele bronnen blijven in de
-interne datastore. Lokale samenstelling publiceert geen bestanden online.
+## Met Python
 
-De pakketcontrole vindt vóór vrijgave plaats. Bij een blokkade verschijnt
-geen nieuwe laagversie. Een waarschuwing kan samengaan met vrijgave.
-Ook bij een blokkade komen `publicatiecontrole.html` en
-`publicatiecontrole.json` onder `Waterlagen/publicatiecontroles` in de
-persoonlijke gebruikersmap, of in de opgegeven rapportmap. Kies een
-schrijfbare rapportmap buiten de productierun en bestaande pakketten.
-Als die scheiding niet vaststaat of de rapportmap niet schrijfbaar is, stopt
-de poging zonder rapporten.
-Het resultaat geeft de exacte paden van beide rapporten. Bekijk daar de
-bevindingen en de herstelactie. Na verplaatsing naar de versiemap is het
-pakket vrijgegeven. Bij onderbreking vóór het zichtbaar maken staan de
-rapporten in de gereserveerde map. Een latere controle kan de
-bestandschecksums vergelijken. Die vergelijking bewijst geen authenticiteit
-van de uitgever.
+```python
+from pathlib import Path
+
+from wswo_lagen.publicatie import maak_publicatie, verifieer_publicatie
+
+datastore = Path("beheer/lvo.datastore")
+resultaat = maak_publicatie(
+    run=Path("resultaten/dem/nederland/run01"),
+    datastore=datastore,
+    config=Path("beheer/publicatie.toml"),
+    versie="2026.12.0",
+    datum="2026-12-15",
+    toelichting="Eerste landelijke uitgifte",
+    uitvoer=Path("uitgiften"),
+)
+print(resultaat.report.verdict, resultaat.json_report, resultaat.html_report)
+if resultaat.package is not None:
+    openbaar = verifieer_publicatie(resultaat.package)
+    intern = verifieer_publicatie(resultaat.package, datastore=datastore)
+    print(openbaar.report.verdict, intern.report.verdict)
+```
+
+## Welke bestanden krijgt een afnemer?
+
+Iedere laagversie bevat `README.md`, `RIGHTS.txt`, `METADATA.jsonld`,
+`PROVENANCE.json`, `controle.gpkg` en `SHA256SUMS.txt`. De extra bestanden
+hangen af van de laag.
+
+| Laagmap | DCAT-distributies | Overige laagbestanden | Totaal |
+| --- | --- | --- | ---: |
+| `functioneel_landgebruik` | `functioneel_landgebruik.tif` | `functioneel_landgebruik_bronnen.tif`, `landgebruik_met_code.csv` en rasterbijlagen bij beide TIFFs | 13 |
+| `hydrodem` | `dem.tif`, `dem_float.tif` | `dem_bron.tif`, `gebouwhoogten.gpkg` en rasterbijlagen bij alle drie de TIFFs | 16 |
+| `inwoners` | `inwoners.gpkg`, `inwoners.parquet` | — | 8 |
+| `autos` | `autos.gpkg`, `autos.parquet` | — | 8 |
+
+Bij iedere TIFF staat een gelijknamige `.qml` en `.tif.aux.xml`. De
+attribuuttabel staat ook in de TIFF. Lees waar de overige velden staan bij
+[publicatiemetadata per bestandsformaat](publicatiemetadata.md#metadata-in-afzonderlijke-geobestanden).
+
+GTI-mozaïeken, tegels, VRT’s, `nodata.gpkg`, de JSON-bronlegenda, productielogs
+en overige werkbestanden blijven in de runmap. De interne datastore houdt
+de originele bronnen, ontvangstbewijzen en officiële releasebestanden bij.
+In het pakket verwijst `PROVENANCE.json` logisch naar dat bewijs.
+
+## Versies en uitgifte door LVO
+
+De lokale map wordt bijvoorbeeld `uitgiften/hydrodem/2026.12.0/`.
+De datasetversie `YYYY.MM.revisie` staat los van de bronjaargangen en
+softwareversies. Per laag en publicatiemaand stelt de Runmaker revisie `0`
+voor, of de hoogste aanwezige revisie plus één. Geef een correctie een
+nieuwe revisie. De controle blokkeert een bestaande bestemming.
+
+Na bevestiging van de [publicatierechten](publicatierechten.md) verzorgt LVO
+de online uitgifte op `<basis-URL>/<laag>/<versie>/`, bijvoorbeeld
+`https://data.example.nl/wswo/hydrodem/2026.12.0/`. Iedere datasetcitatie en
+bestandslink gebruikt de vaste versie-URL. LVO kan `<basis-URL>/<laag>/latest/`
+laten verwijzen naar de nieuwste uitgifte. Samenstellen geeft het pakket
+lokaal vrij. De uitgifte op de website is een aparte handeling van LVO.
 
 ## Een bestaand pakket verifiëren
 
-Kies de pakketmap met `METADATA.jsonld` en `SHA256SUMS.txt`. De openbare
-controle werkt offline en heeft geen productierun of datastore nodig. Zij
-toetst de bestanden, checksums, versie, rechten, metadata, het openbare
-softwarebewijs en de kwaliteit ten opzichte van de geleverde geobestanden.
-De twee rapporten vermelden welke bron- en releasebestanden bij deze modus
-niet controleerbaar zijn.
-U kunt het pakket verplaatsen. Als de doelmap de vaste laag- of
-versienamen gebruikt, moeten deze overeenkomen met de metadata.
+**Openbaar** controleert de pakketbestanden, SHA-256, versie, metadata,
+rechten, openbaar softwarebewijs en kwaliteitscijfers. Deze controle werkt
+offline met alleen de pakketmap, ook bij een ingesteld datastoreprofiel.
+Het rapport vermeldt welke interne bron- en releasecontroles ontbreken.
+Bij verplaatsing moeten herkenbare laag- en versiemappen met de metadata
+overeenkomen.
 
-```python
-from pathlib import Path
+**Ook intern** toetst aanvullend de gebruikte bronbestanden en officiële
+softwarereleases, ook van hergebruikte tussenproducten. Selecteer daarvoor
+expliciet de `.datastore` die naar het interne archief en de releasebestanden
+wijst. De controle werkt ook met een verplaatste datastore. Pas bij
+verplaatsing de profielpaden aan of behoud de relatieve indeling. Een
+ontbrekend of onleesbaar profiel blokkeert de gevraagde interne controle.
+Het pakket en het interne archief blijven intact.
 
-from wswo_lagen.publication_verification import verify_publication
+`SHA256SUMS.txt` omvat elk ander pakketbestand. Een geldige checksum toont
+overeenkomst met de meegeleverde lijst. Authenticiteit van de uitgever
+vereist een vertrouwde herkomst voor het pakket of checksummanifest.
 
-pakket = Path("uitgiften/hydrodem/2026.12.0")
-openbaar = verify_publication(pakket)
-print(openbaar.report.verdict, openbaar.json_report, openbaar.html_report)
+## Rapporteer en herstel
 
-intern = verify_publication(
-    pakket,
-    datastore_profile=Path("mijn-project/.datastore"),
-)
-print(intern.report.verdict, intern.json_report, intern.html_report)
+Open `publicatiecontrole.html` voor het oordeel, de getroffen bestanden en
+de herstelacties. `publicatiecontrole.json` bevat dezelfde bevindingen voor
+verdere verwerking. Iedere poging krijgt een eigen map onder
+`~/Waterlagen/publicatiecontroles/`. De Runmaker en terminal tonen de paden.
+Rapportage vereist een schrijfbare map buiten de gekozen run of uitgifte.
+Houd ook de uitvoermap en het bronarchief buiten bestaande pakketten.
+
+- **Waarschuwing:** controleer de locaties in `controle.gpkg`. Een verklaard
+  dekkingsprobleem kan samengaan met vrijgave.
+- **Geblokkeerd:** herstel het genoemde bron-, release- of kwaliteitsbewijs
+  of de uitgiftebesluiten. Herstel bronarchiefkopieën uitsluitend met de
+  vastgelegde SHA-256. Hervat productie voor een afgebroken kwaliteitsmeting
+  en gebruik een nieuwe run bij gewijzigde invoer. Stel daarna opnieuw samen.
+- **Bestaande versie:** behoud de eerder vrijgegeven map en kies een nieuwe
+  revisie voor de correctie.
+
+Bij vrijgave wordt de gecontroleerde tijdelijke map verplaatst naar de
+definitieve versiemap. Bij een blokkade blijven productie en bestaande
+uitgiften beschikbaar. Gebruik op Windows padnamen zonder afsluitende punten
+of spaties.
+
+## Vier offline voorbeeldpakketten
+
+Bekijk de [JSON-LD-leesvoorbeelden en het veldcontract](../reference/publicatievelden.md).
+Maak de vier complete proefpakketten vanuit een ontwikkelcheckout met Pixi.
+De test gebruikt kleine fixtures en bevestigde proefbesluiten. De pakketten
+bevatten hun eigen metadata, controles, stijlen en checksums.
+
+```powershell
+$env:WATERLAGEN_PUBLICATIEVOORBEELDEN = '.tmp/publicatievoorbeelden'
+pixi run --locked python -m pytest -q -s tests/test_publication_verification.py::test_verifies_publications_offline_without_run_or_ambient_profile
 ```
 
-Voor de aanvullende interne controle kiest u het profiel met het bronarchief
-en de onafhankelijke releasebestanden van de productie. Een ontbrekend
-profiel blokkeert de gevraagde interne controle. Als u het profielargument
-weglaat, wordt alleen de openbare controle uitgevoerd, ook als eerder een
-ander profiel is ingesteld. Lokale
-archiefverwijzingen en SHA-256 blijven bruikbaar na verplaatsing van die
-bestanden. Herstel een ontbrekend of afwijkend bestand in het gekozen
-archief en voer de controle opnieuw uit. Bij een releasebestand vermeldt
-het rapport ook de getroffen hergebruikte productiestappen. De verificatie
-schrijft alleen nieuwe rapporten en laat het pakket, archief en de
-releasebestanden intact.
-Een waarschuwing staat naast het eindoordeel en de locaties die aandacht
-vragen. Een blokkade maakt duidelijk welk bewijs ontbreekt of afwijkt.
+De vier laagmappen staan in `.tmp/publicatievoorbeelden/pakketten`. In
+`controles/` staan de rapporten voor samenstellen en verificatie. Kies een
+vrije mapnaam voor een volgende proef. Op Linux stel je dezelfde variabele
+in met `export WATERLAGEN_PUBLICATIEVOORBEELDEN=.tmp/publicatievoorbeelden`.
+De proef toont openbare verificatie zonder bron- of runmap en interne
+verificatie met een verplaatst archief en releasebewijs. De SHA-256-lijsten
+gelden per poging. Productietijdstippen en geobestanden kunnen tussen
+omgevingen verschillen.

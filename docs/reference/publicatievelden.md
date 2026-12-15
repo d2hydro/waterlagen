@@ -16,9 +16,10 @@ Numerieke RDF-typen worden expliciet aangegeven.
 
 ## Metadata per laag
 
-De voorbeelden bevatten uitsluitend synthetische proefgegevens en
-fixturebesluiten. De beschreven data- en controlebestanden behoren tot de
-testfixture. De URI’s zijn illustratieve referenties.
+Deze leesvoorbeelden gebruiken synthetische contractfixtures met illustratieve
+URI’s. [Reproduceer de vier complete voorbeeldpakketten](../produceren/publicatiepakket.md#vier-offline-voorbeeldpakketten)
+voor bijpassende geobestanden, controlekaarten en SHA-256-lijsten. Gebruik per
+set de metadata en het productiebewijs uit dezelfde map.
 
 | Laag | DCAT-record | Productiebewijs |
 | --- | --- | --- |
@@ -279,7 +280,9 @@ $records = Get-ChildItem docs/reference/voorbeelden/metadata -Recurse -Filter ME
 pixi run python tests/check_publication_shacl.py --shapes .tmp/shapes $records.FullName
 ```
 
-De vier records voldoen aan de shapes. Per record meldt de EU-proef een
-waarschuwing omdat de LVO-uitgever geen EU corporate-body-IRI gebruikt.
-De ontwikkelproef verwijdert vervolgens afzonderlijk de acht verplichte
-datasetvelden en verwacht dat elk gewijzigd record wordt afgekeurd.
+Gebruik `.tmp/publicatievoorbeelden/pakketten` als zoekmap om de records uit
+de complete proefpakketten te controleren. Beide sets van vier records
+voldoen aan de vormen. Per record meldt de EU-proef een waarschuwing omdat de
+proefuitgever geen EU corporate-body-IRI gebruikt. De ontwikkelproef toetst
+ook of het ontbreken van elk van de acht verplichte datasetvelden wordt
+afgekeurd.
