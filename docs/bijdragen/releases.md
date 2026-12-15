@@ -45,6 +45,23 @@ Wswo-lagen en Afwateringseenheden ondersteunen aanvankelijk alleen stabiel Water
 
 Vóór publicatie test de workflow een nieuwe wheel van Wswo-lagen of Afwateringseenheden buiten de checkout met de stabiele Waterlagen-versies in de opgegeven band. De workflow geeft bij een Waterlagen-uitgifte advies op basis van de gepubliceerde productmetadata. Waterlagen wordt onafhankelijk naar PyPI gepubliceerd.
 
+Na PyPI-verificatie van een stabiele Wswo-lagen- of Afwateringseenheden-uitgifte
+controleert de workflow ook de [WSWO-proef](../produceren/cli.md#vier-wswo-lagen-testen-rond-dordrecht).
+Hij kiest de nieuwste passende stabiele Wswo-lagen en vervolgens de hoogste
+ondersteunde Waterlagen, zonder een bestaande pin te verlagen. Bij gelijke pins
+wordt de bestaande lock gecontroleerd. Een nieuwe combinatie gaat na controle
+van de Windows-installatie en CLI's als pull request naar `main`, met
+`production/pixi.toml` en `production/pixi.lock`.
+
+Schakel onder **Settings → Actions → General → Workflow permissions** de optie
+**Allow GitHub Actions to create and approve pull requests** in.
+[GitHub Actions-instellingen](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/managing-github-actions-settings-for-a-repository#preventing-github-actions-from-creating-or-approving-pull-requests)
+
+Klik in de automatisch geopende PR op **Approve workflows to run** om de
+gewone PR-controles te starten. Deze goedkeuring geldt voor workflows die zijn
+gestart door een PR die met `GITHUB_TOKEN` is geopend.
+[GitHub-workflowtriggers](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow#triggering-a-workflow-from-a-workflow)
+
 ## Beide productiezips leveren
 
 Houd GitHub-releaseassets bewerkbaar. De workflow kiest de eigen tagversie en voor de andere twee packages de nieuwste stabiele, niet-ingetrokken PyPI-versies met een wheel. Hij toetst of beide productpackages de gekozen Waterlagen-versie ondersteunen. Bij een ontbrekende of incompatibele combinatie blijft de GitHub-uitgifte een prerelease. Een volgende stabiele uitgifte toetst opnieuw de dan nieuwste combinatie.

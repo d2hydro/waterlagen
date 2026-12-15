@@ -95,17 +95,24 @@ def _waterlagen_band(requirements: list[str]) -> tuple[Version, Version] | None:
     return (lower, upper) if lower <= upper else None
 
 
-def supports_waterlagen(
-    package: str, package_version: str, waterlagen_version: str
-) -> bool:
-    """Check a consumer's declared stable band using metadata of that exact PyPI release."""
+def published_waterlagen_band(
+    package: str, package_version: str
+) -> tuple[Version, Version] | None:
+    """Read the tested Waterlagen bounds from the exact published PyPI release."""
     with urlopen(
         f"https://pypi.org/pypi/{package}/{package_version}/json", timeout=30
     ) as response:
         info = json.load(response)["info"]
     if canonicalize_name(info["name"]) != package or info["version"] != package_version:
         raise ValueError(f"PyPI metadata does not match {package} {package_version}")
-    band = _waterlagen_band(info["requires_dist"] or [])
+    return _waterlagen_band(info["requires_dist"] or [])
+
+
+def supports_waterlagen(
+    package: str, package_version: str, waterlagen_version: str
+) -> bool:
+    """Check if a published consumer declares support for a Waterlagen version."""
+    band = published_waterlagen_band(package, package_version)
     return bool(
         band
         and re.fullmatch(STABLE_CALVER, waterlagen_version)
