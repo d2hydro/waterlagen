@@ -204,6 +204,8 @@ def test_one_area_product_with_full_tiles_and_selected_authorities(
             (Brandlaag(source, "objects"),), brandwaarde=1, prioriteit=0
         )
     brandlagen = config
+    snap_options = {"waterloop_snapafstand": 1} if optional_burn else {}
+    expected_snap = 1 if optional_burn else 2.0
     result = production.main(
         store,
         area=area,
@@ -212,6 +214,7 @@ def test_one_area_product_with_full_tiles_and_selected_authorities(
         workers=2,
         brandlagen=config,
         **method_options,
+        **snap_options,
     )
     assert (
         result
@@ -232,6 +235,7 @@ def test_one_area_product_with_full_tiles_and_selected_authorities(
     metadata_path = result.parent / "run.json"
     metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
     assert metadata["parameters"]["dem_resampling"] == dem_resampling
+    assert metadata["parameters"]["waterloop_snapafstand"] == expected_snap
     assert metadata["parameters"]["ahn_version"] == "latest"
     assert metadata["parameters"]["tile_size_m"] == 10000
     assert calculate.call_args.kwargs["brandlagen"] == (config or BrandlagenConfig())
@@ -293,6 +297,7 @@ def test_one_area_product_with_full_tiles_and_selected_authorities(
             **{mode: True},
         )
         assert calculate.call_args.kwargs["overwrite"] is (mode == "overwrite")
+        assert prepare.call_args.kwargs["waterloop_snapafstand"] == expected_snap
     if name == "waterschap_38":
         with pytest.raises(ValueError, match="andere instellingen"):
             production.main(

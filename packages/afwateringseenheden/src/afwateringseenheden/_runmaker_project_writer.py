@@ -17,10 +17,24 @@ from qgis.core import (
 
 sys.path.insert(0, os.environ["WATERLAGEN_QGIS_WRITER_DIR"])
 
-from _discharge_project_layers import load  # noqa: E402
+from _discharge_project_layers import disabled_codes, load  # noqa: E402
 from _discharge_project_selection import bind_result, point_area_layers  # noqa: E402
-from _discharge_project_styles import style_discharge, style_flow_direction  # noqa: E402
-from _qgis_project_writer import style_model_waterways  # noqa: E402
+from _discharge_project_writer import (  # noqa: E402
+    _add_drainage_units,
+    _add_input,
+    _add_signals,
+    _finish_project,
+    _group_waterways,
+    _scenario_tree,
+    _secondary_waterways,
+)
+from _qgis_project_writer import (  # noqa: E402
+    _add_backgrounds,
+    add_waterloop_aansluitingen,
+    base_inlet_ids,
+    style_base_structures,
+    style_model_waterways,
+)
 
 
 def _add(project, group, layer, *, checked=True):
@@ -48,7 +62,7 @@ def _optional_group(project, parent, path, title, *, exclude=()):
 
 
 def _base_layers(project, parent, folder, model):
-    group = parent.addGroup("Afwateringseenheden")
+    group = parent.addGroup("02 Watersysteem")
     connections = load(
         model, "hydroobject_verbinding", "Netwerkverbindingen", read_only=True
     )
@@ -60,29 +74,47 @@ def _base_layers(project, parent, folder, model):
     ):
         raise ValueError(f"Kan gekoppelde kunstwerken niet selecteren in {model.name}.")
     structures.setDisplayExpression('coalesce("kunstwerk_code", "kunstwerk_bron_id")')
+    style_base_structures(structures, base_inlet_ids(folder))
     _add(project, group, structures)
-    lines = load(
-        model, "hydroobject_segment", "Waterlopen in het model", read_only=True
-    )
+    lines = load(model, "hydroobject_segment", read_only=True)
     style_model_waterways(lines)
-    _add(project, group, lines)
-    units = load(
-        model, "afvoergebiedaanvoergebied", "Afwateringseenheden", read_only=True
+    run_record = folder / "run.json"
+    parameters = (
+        json.loads(run_record.read_text(encoding="utf-8-sig")).get("parameters", {})
+        if run_record.is_file()
+        else {}
     )
-    _add(project, group, units)
+    _group_waterways(project, group, lines, _secondary_waterways(folder, parameters))
     _add(project, group, connections, checked=False)
     for table in ("modeldekking", "vispassages", "metadata"):
         if (layer := load(model, table, read_only=True)) is not None:
             _add(project, group, layer, checked=False)
-    for filename, title in (
-        ("watersysteem.gpkg", "Watersysteem"),
-        ("brandlagen.gpkg", "Brandlagen"),
-        ("signaalkaart.gpkg", "Signaalkaart"),
-        ("controle.gpkg", "Controle"),
+    for filename, title, exclude in (
+        (
+            "watersysteem.gpkg",
+            "Overige bronwaterlopen",
+            (
+                "hydroobject_segment",
+                "hydroobject_verbinding",
+                "hydroobject_secundair",
+                "hydroobject_secundair_niet_verbonden",
+            ),
+        ),
+        ("brandlagen.gpkg", "Brandlagen", ()),
+        (
+            "controle.gpkg",
+            "Overige controles",
+            ("primaire_aansluitingen", "waterloop_aansluitingen"),
+        ),
     ):
-        _optional_group(project, group, folder / filename, title)
+        _optional_group(
+            project,
+            group,
+            folder / filename,
+            title,
+            exclude=exclude,
+        )
     group.setExpanded(False)
-    return units
 
 
 def _area_sets(project, parent, paths):
@@ -107,23 +139,35 @@ def _area_sets(project, parent, paths):
         branch.setExpanded(False)
 
 
-def _discharge(project, parent, paths):
-    if not paths:
-        return
+def _discharge(project, parent, attached, scenarios, units):
     group = parent.addGroup("Stationaire afvoer")
-    group.setIsMutuallyExclusive(True)
-    for index, path in enumerate(paths):
-        branch = group.addGroup(path.stem)
-        result = branch.addGroup("Resultaat")
-        directions = load(path, "debieten", "Stroomrichting", read_only=True)
-        style_flow_direction(directions)
-        _add(project, result, directions)
-        flow = load(path, "debieten", "Totale afvoer (m³/s)", read_only=True)
-        style_discharge(flow)
-        _add(project, result, flow)
-        _optional_group(project, branch, path, "Controle", exclude=("debieten",))
-        branch.setExpanded(index == 0)
-        branch.setItemVisibilityChecked(index == 0)
+    group.setCustomProperty("waterlagen/rol", "scenarioselectie")
+    excluded = disabled_codes(scenarios)
+    bookmarks = set()
+    nodes = []
+    for index, scenario in enumerate(scenarios):
+        node, _ = _scenario_tree(
+            project,
+            attached,
+            group,
+            scenario,
+            index,
+            excluded,
+            bookmarks,
+            None,
+            None,
+            units,
+            {},
+        )
+        _optional_group(
+            project,
+            node,
+            Path(scenario["area"]),
+            "Controletabellen",
+            exclude=("debieten",),
+        )
+        nodes.append(node)
+    return group, nodes
 
 
 def main() -> None:
@@ -141,17 +185,57 @@ def main() -> None:
     project.writeEntry("waterlagen", "/runProject", data["name"])
     root = project.layerTreeRoot()
     folder = Path(data["folder"])
-    _area_sets(project, root, [Path(path) for path in data["areas"]])
-    _discharge(project, root, [Path(path) for path in data["discharge"]])
-    if data["distribution"]:
-        _optional_group(project, root, Path(data["distribution"]), "Waterverdeling")
-    units = _base_layers(project, root, folder, Path(data["model"]))
-    project.setCrs(units.crs())
-    extent = QgsRectangle(units.extent())
-    extent.scale(1.05)
-    project.viewSettings().setDefaultViewExtent(
-        QgsReferencedRectangle(extent, units.crs())
+    model = Path(data["model"])
+    attached = Path(os.environ["WATERLAGEN_QGIS_LAYERS"])
+    units = load(
+        model, "afvoergebiedaanvoergebied", "Afwateringseenheden", read_only=True
     )
+    project.setCrs(units.crs())
+    _add_drainage_units(project, units)
+    _area_sets(project, root, [Path(path) for path in data["areas"]])
+    scenarios = data["scenarios"]
+    if scenarios:
+        scenario_group, scenario_nodes = _discharge(
+            project, root, attached, scenarios, units
+        )
+    _base_layers(project, root, folder, model)
+    has_signals = _add_signals(project, folder, 3)
+    signal_group = root.findGroup("03 Signaalkaart")
+    _optional_group(
+        project,
+        signal_group if has_signals else root,
+        folder / "signaalkaart.gpkg",
+        "Overige signalen" if has_signals else "03 Signaalkaart",
+        exclude=("duikers_afwateringsgrens", "duikervlakken_afwateringsgrens"),
+    )
+    next_group = 4 if root.findGroup("03 Signaalkaart") else 3
+    add_waterloop_aansluitingen(project, folder)
+    distribution = Path(data["distribution"]) if data["distribution"] else None
+    if distribution:
+        _add_input(
+            project,
+            distribution,
+            scenarios,
+            None,
+            data["functions"],
+            next_group,
+            group_title="Waterverdeling",
+            include_optional_rasters=False,
+            read_only=True,
+        )
+    _add_backgrounds(project, opacity=0.45)
+    background = root.findGroup("Achtergrondkaarten")
+    background.setExpanded(False)
+    if background.children():
+        background.children()[0].setItemVisibilityChecked(True)
+    if scenarios:
+        _finish_project(project, scenario_group, scenario_nodes, units)
+    else:
+        extent = QgsRectangle(units.extent())
+        extent.scale(1.05)
+        project.viewSettings().setDefaultViewExtent(
+            QgsReferencedRectangle(extent, units.crs())
+        )
     if not project.write():
         raise OSError("QGIS kon het gezamenlijke project niet schrijven.")
     del units

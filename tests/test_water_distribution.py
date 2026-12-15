@@ -884,7 +884,7 @@ def test_qgis_toont_scenario_afvoer_richting_en_waterverdeling(
         layers
     )
     scenario = root.find(
-        f"./layer-tree-group/layer-tree-group[@name='01 Scenario’s']/layer-tree-group[@name='{name}']"
+        f"./layer-tree-group/layer-tree-group[@name='02 Scenario’s']/layer-tree-group[@name='{name}']"
     )
     assert scenario is not None
     assert scenario.find("./layer-tree-group[@name='Afvoerkaart']") is not None
@@ -902,13 +902,13 @@ def test_qgis_toont_scenario_afvoer_richting_en_waterverdeling(
 
     flow = layers["Totale afvoer (m³/s)"]
     visible_fields = [
-        field.get("name")
-        for field in flow.findall("./fieldConfiguration/field")
-        if field.find("./editWidget").get("type") != "Hidden"
+        column.get("name")
+        for column in flow.findall("./attributetableconfig/columns/column")
+        if column.get("type") == "field" and column.get("hidden") == "0"
     ]
-    assert visible_fields[:2] == ["q_m3s", "q_lokaal_m3s"]
+    assert visible_fields[:2] == ["weergave_q_m3s", "weergave_q_lokaal_m3s"]
     assert (
-        flow.find("./aliases/alias[@field='q_m3s']").get("name")
+        flow.find("./aliases/alias[@field='weergave_q_m3s']").get("name")
         == "Totale afvoer (m³/s)"
     )
     filters = {item.get("filter") for item in flow.findall("./renderer-v2/rules/rule")}

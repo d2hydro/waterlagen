@@ -12,6 +12,7 @@ import tempfile
 import zlib
 from collections.abc import Callable, Mapping, Sequence
 from io import BytesIO
+from math import isfinite
 from pathlib import Path
 from typing import BinaryIO
 from xml.etree import ElementTree
@@ -19,6 +20,13 @@ from xml.sax.saxutils import escape
 from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
 
 _QGIS_TIMEOUT_SECONDS = 300
+_PAM_STATISTICS = {
+    "STATISTICS_MINIMUM",
+    "STATISTICS_MAXIMUM",
+    "STATISTICS_MEAN",
+    "STATISTICS_STDDEV",
+    "STATISTICS_VALID_PERCENT",
+}
 
 
 def _windows_launcher() -> Path | None:
@@ -170,6 +178,148 @@ def create_discharge_project(area: Path) -> Path:
     )
 
 
+def _effective_rasters(
+    scenarios: list[dict], directory: Path, *, materialize: bool = False
+) -> list[Path]:
+    """Make the scaled rasters used by the map without changing the saved scenario."""
+    rasters: dict[tuple[str, float], Path] = {}
+    created = []
+    for index, entry in enumerate(scenarios):
+        percentage = entry["raster_percentage"]
+        if not entry["raster"] or percentage is None:
+            continue
+        if not isfinite(percentage) or percentage < 0:
+            raise ValueError(f"Ongeldig rasterpercentage voor {entry['name']}.")
+        source = Path(entry["raster"])
+        key = entry["raster_identity"] or str(source), percentage
+        if key not in rasters:
+            raster = source
+            if materialize or percentage != 100:
+                raster = directory / f"specifieke-afvoer-{index + 1}.tif"
+                _write_effective_raster(source, raster, percentage)
+                created.append(raster)
+            rasters[key] = raster
+        entry["effective_raster"] = str(rasters[key])
+    return created
+
+
+def _write_effective_raster(source_path: Path, target: Path, percentage: float) -> None:
+    """Scale valid pixels, keeping georeferencing and missing pixels in the GeoTIFF."""
+    import numpy as np
+    import rasterio
+
+    with rasterio.open(source_path, driver="GTiff") as source:
+        with rasterio.open(
+            target,
+            "w",
+            driver="GTiff",
+            width=source.width,
+            height=source.height,
+            count=1,
+            dtype="float64",
+            nodata=np.nan,
+            crs=source.crs,
+            transform=source.transform,
+            tiled=True,
+            compress="deflate",
+        ) as raster:
+            for _, window in raster.block_windows(1):
+                values = source.read(1, window=window, masked=True).astype("float64")
+                raster.write(
+                    (values * (percentage / 100)).filled(np.nan), 1, window=window
+                )
+
+
+def _statistics_only_pam(path: Path) -> bool:
+    """Recognize GDAL display statistics for a single-band normalized raster."""
+    if path.is_symlink() or not path.is_file():
+        return False
+    try:
+        dataset = ElementTree.parse(path).getroot()
+    except (OSError, ElementTree.ParseError):
+        return False
+    if dataset.tag != "PAMDataset" or dataset.attrib or len(dataset) != 1:
+        return False
+    (band,) = dataset
+    if band.tag != "PAMRasterBand" or band.attrib != {"band": "1"} or len(band) != 1:
+        return False
+    (metadata,) = band
+    if metadata.tag != "Metadata" or metadata.attrib or not len(metadata):
+        return False
+    if any((node.text or "").strip() for node in (dataset, band, metadata)) or any(
+        (node.tail or "").strip() for node in dataset.iter()
+    ):
+        return False
+    keys: set[str] = set()
+    for item in metadata:
+        key = item.get("key")
+        if (
+            item.tag != "MDI"
+            or len(item)
+            or key is None
+            or item.attrib != {"key": key}
+            or key in keys
+        ):
+            return False
+        keys.add(key)
+        value = (item.text or "").strip()
+        if key == "STATISTICS_APPROXIMATE" and value == "YES":
+            continue
+        if key not in _PAM_STATISTICS:
+            return False
+        try:
+            if not isfinite(float(value)):
+                return False
+        except ValueError:
+            return False
+    return True
+
+
+def _share_effective_rasters(
+    sources: Sequence[Path], directory: Path
+) -> dict[str, str]:
+    """Publish each self-contained display raster once per set of output bytes."""
+    from .distribution_archive import checksum, raster_file_pairs
+
+    if not sources:
+        return {}
+    directory.mkdir(exist_ok=True)
+    if directory.resolve(strict=True) != directory:
+        raise ValueError(f"De kaartlagenmap is een verwijzing: {directory.name}.")
+    shared = {}
+    for source in sources:
+        if len(raster_file_pairs(source, source, include_overviews=True)) != 1:
+            raise ValueError(
+                f"Het kaartraster heeft onverwachte zijbestanden: {source.name}."
+            )
+        digest = checksum(source)
+        target = directory / f"{digest}.tif"
+        try:
+            if os.name == "nt":
+                source.rename(target)
+            else:
+                target.hardlink_to(source)
+        except FileExistsError:
+            if (
+                target.is_symlink()
+                or not target.is_file()
+                or checksum(target) != digest
+            ):
+                raise ValueError(
+                    f"Ongeldig bestaand kaartraster: {target.name}."
+                ) from None
+        # A digest has its own file stem, so any other file with that stem
+        # is a sidecar, including formats outside the input snapshot allowlist.
+        sidecars = set(directory.glob(f"{target.stem}.*")) - {target}
+        pam = target.with_suffix(".tif.aux.xml")
+        if sidecars and (sidecars != {pam} or not _statistics_only_pam(pam)):
+            raise ValueError(
+                f"Het kaartraster heeft onverwachte zijbestanden: {target.name}."
+            )
+        shared[str(source)] = str(target)
+    return shared
+
+
 def create_run_project(
     project: Path,
     model: Path,
@@ -181,6 +331,17 @@ def create_run_project(
     distribution: Path | None,
 ) -> Path:
     """Schrijf de Runmaker-kaart voor het model en de bewezen actueel gekozen uitvoer."""
+    from .discharge_project_data import (
+        stationary_project_scenarios,
+        stationary_raster_identity,
+    )
+    from .management_input import FUNCTIONS
+
+    project = project.parent.resolve(strict=True) / project.name
+    model = model.resolve(strict=True)
+    if distribution is not None:
+        distribution = distribution.resolve(strict=True)
+    scenarios = stationary_project_scenarios(discharge, distribution)
     data = {
         "name": project.name,
         "owner": owner,
@@ -188,7 +349,8 @@ def create_run_project(
         "folder": str(project.parent),
         "model": str(model),
         "areas": list(map(str, areas)),
-        "discharge": list(map(str, discharge)),
+        "scenarios": scenarios,
+        "functions": sorted(FUNCTIONS),
         "distribution": str(distribution) if distribution else None,
     }
 
@@ -205,6 +367,8 @@ def create_run_project(
                 "./projectlayers/maplayer"
             ):
                 uri = layer.findtext("datasource") or ""
+                if layer.findtext("provider") == "wms" and uri.startswith("type=xyz&"):
+                    continue
                 file, separator, options = uri.partition("|")
                 source = (project.parent / file).resolve(strict=True)
                 if source.is_relative_to(project.parent):
@@ -221,20 +385,50 @@ def create_run_project(
                 contents = output.getvalue()
         candidate.write_bytes(contents)
 
-    with tempfile.TemporaryDirectory(prefix="waterlagen-qgis-") as directory:
-        config = Path(directory) / "run.json"
-        config.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-        return _create_project(
-            model,
-            "_runmaker_project_writer.py",
-            verify_sources,
-            project=project,
-            extra_env={
-                "WATERLAGEN_QGIS_RUN": str(config),
-                "WATERLAGEN_QGIS_WRITER_DIR": str(Path(__file__).resolve().parent),
-                "PYTHONDONTWRITEBYTECODE": "1",
-            },
-        )
+    source_dir = Path(tempfile.mkdtemp(prefix="kaartlagen-", dir=project.parent))
+    layer_source = source_dir / "kaartlagen.gpkg"
+    try:
+        with (
+            tempfile.TemporaryDirectory(
+                prefix="raster-", dir=project.parent
+            ) as raster_temp,
+            tempfile.TemporaryDirectory(prefix="waterlagen-qgis-") as directory,
+        ):
+            generated = _effective_rasters(
+                scenarios, Path(raster_temp), materialize=True
+            )
+            for scenario in scenarios:
+                if scenario["raster"]:
+                    raster = Path(scenario["raster"])
+                    if (
+                        stationary_raster_identity(raster)
+                        != scenario["raster_identity"]
+                    ):
+                        raise ValueError(
+                            f"Het berekende afvoerraster is gewijzigd: {raster.name}."
+                        )
+            shared = _share_effective_rasters(
+                generated, project.parent / "kaartlagen-rasters"
+            )
+            for scenario in scenarios:
+                if effective := scenario.get("effective_raster"):
+                    scenario["effective_raster"] = shared[effective]
+            config = Path(directory) / "run.json"
+            config.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+            return _create_project(
+                model,
+                "_runmaker_project_writer.py",
+                verify_sources,
+                project=project,
+                extra_env={
+                    "WATERLAGEN_QGIS_RUN": str(config),
+                    "WATERLAGEN_QGIS_WRITER_DIR": str(Path(__file__).resolve().parent),
+                    "WATERLAGEN_QGIS_LAYERS": str(layer_source),
+                    "PYTHONDONTWRITEBYTECODE": "1",
+                },
+            )
+    finally:
+        _discard_unused_sources(project, source_dir, (layer_source,))
 
 
 def write_project_sources(
@@ -313,13 +507,17 @@ def create_discharge_overview(
     source_dir = Path(tempfile.mkdtemp(prefix="kaartlagen-", dir=project.parent))
     layer_source = source_dir / "kaartlagen.gpkg"
 
+    generated_sources = [layer_source]
+
     def verify_layer_source(candidate: Path, _area: Path) -> None:
-        if layer_source.is_file() and not _uses_layer_source(candidate, layer_source):
-            raise ValueError(
-                "De verwijzing naar het GeoPackage met kaartlagen ontbreekt."
-            )
+        for source in generated_sources:
+            if source.is_file() and not _uses_layer_source(candidate, source):
+                raise ValueError(
+                    f"De verwijzing naar kaartlaagbestand {source.name} ontbreekt."
+                )
 
     try:
+        generated_sources.extend(_effective_rasters(data["scenarios"], source_dir))
         with tempfile.TemporaryDirectory(prefix="waterlagen-qgis-") as directory:
             config = Path(directory) / "overzicht.json"
             config.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
@@ -337,14 +535,17 @@ def create_discharge_overview(
                 extra_env=env,
             )
     finally:
-        # If publication was interrupted, only keep a source actually used by
-        # the published project. Another generation reserves a different path.
-        if not layer_source.is_file() or not _uses_layer_source(project, layer_source):
-            for suffix in ("", "-wal", "-shm", "-journal"):
-                layer_source.with_name(layer_source.name + suffix).unlink(
-                    missing_ok=True
-                )
-            source_dir.rmdir()
+        _discard_unused_sources(project, source_dir, generated_sources)
+
+
+def _discard_unused_sources(
+    project: Path, directory: Path, sources: Sequence[Path]
+) -> None:
+    # Another generation reserves a different source directory.
+    if not any(_uses_layer_source(project, source) for source in sources):
+        for generated in directory.iterdir():
+            generated.unlink(missing_ok=True)
+        directory.rmdir()
 
 
 def _uses_layer_source(project: Path, layer_source: Path) -> bool:

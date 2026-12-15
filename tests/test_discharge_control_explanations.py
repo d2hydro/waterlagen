@@ -194,9 +194,44 @@ layer = equal_assumption_layer(project, attachment, "voorbeeld", scenario, crs, 
 assumptions = {row["code"]: row for row in layer.getFeatures()}
 assert set(assumptions) == {"3, 4", "5", "6"}, list(assumptions)
 merged = assumptions["3, 4"]
-assert merged["aanvoer"] == "Segment 3 levert 0,100 m³/s. Segment 4 levert 0,200 m³/s.", merged.attributes()
+assert merged["aanvoer"] == "Segment 3 levert 0,1000 m³/s. Segment 4 levert 0,2000 m³/s.", merged.attributes()
 assert len(merged["bronmelding"].splitlines()) == 2 and "7, 8" in merged["bronmelding"]
 assert merged["reden"] == "Zonder verdeelregel krijgt elke uitgaande tak 50% van de aanvoer."
 assert assumptions["6"]["label"] == "50% per lusuitgang"
+
+from qgis.PyQt.QtCore import QSize
+from qgis.core import QgsExpressionContext, QgsExpressionContextScope, QgsSymbolLayerUtils
+from _discharge_project_styles import _CONTROL_MARKS, control_marker
+
+def size_at(symbol, scale, canvas_mm):
+    scope = QgsExpressionContextScope()
+    if scale is not None:
+        scope.setVariable("map_scale", scale)
+        scope.setVariable("map_extent_height", scale * canvas_mm / 1000)
+        scope.setVariable("map_extent_width", scale * canvas_mm / 1000 * 1.8)
+    context = QgsExpressionContext()
+    context.appendScope(scope)
+    value, ok = symbol.dataDefinedSize().valueAsDouble(context)
+    assert ok
+    return value
+
+swatches = {}
+for kind in _CONTROL_MARKS:
+    symbol = control_marker(kind)
+    assert abs(size_at(symbol, None, 0) - symbol.size()) < 1e-8
+    laptop = size_at(symbol, 325000, 132)
+    desktop = size_at(symbol, 325000, 238)
+    detail = size_at(symbol, 26000, 238)
+    assert 2.4 < laptop < desktop < detail, (kind, laptop, desktop, detail)
+    image = QgsSymbolLayerUtils.symbolPreviewPixmap(symbol, QSize(22, 22)).toImage()
+    pixels = tuple(image.pixel(x, y) for y in range(image.height()) for x in range(image.width()))
+    assert len(set(pixels)) > 2 and pixels not in swatches, (kind, swatches.get(pixels))
+    swatches[pixels] = kind
+for control_layer, kind in (
+    (controls["controle-samenkomst"], "Aanvoer deels onbekend"),
+    (layer, "Automatisch gelijk verdeelde afvoer"),
+):
+    expected = control_marker(kind)
+    assert control_layer.renderer().symbol().symbolLayer(0).path() == expected.symbolLayer(0).path()
 os._exit(0)
 """

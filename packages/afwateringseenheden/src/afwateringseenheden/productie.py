@@ -69,6 +69,7 @@ from .brandlagen_overzicht import _write_brandlagen_overzicht
 from .runmaker_draft import is_runmaker_draft, validate_runmaker_revision
 from .complexen import COMPLEX_POLICY, validate_complex_length
 from .duikers import CULVERT_POLICY, _culvert_code_map, _validate_culvert_options
+from .endpoint_gaps import PRIMARY_ENDPOINT_GAP_M, validate_snapafstand
 from .extra_goals import EXTRA_GOALS, read_extra_goals
 from .model import MODEL_FILENAME
 from .signalen import BGT_SOURCE, write_duiker_signaalkaart
@@ -239,6 +240,7 @@ def main(
     extra_afwateringsdoelen_laag: str | None = None,
     rijkswateren_url: str = RIJKSWATEREN_URL,
     duiker_tolerance: float = 0.5,
+    waterloop_snapafstand: float | None = None,
     max_aansluitlengte: float | None = None,
     max_complex_routelengte: float = 100.0,
     dem_resampling: str = "min",
@@ -293,6 +295,9 @@ def main(
         is requested. Without an authority code, RWS also supplies targets.
     duiker_tolerance : float, optional
         Inclusive maximum endpoint distance to primary lines, default 0.5 m.
+    waterloop_snapafstand : float, optional
+        Maximale afstand in meters tussen vrije primaire waterloopeinden.
+        Een nieuwe run gebruikt 2 m. Bij hervatten geldt de opgeslagen keuze.
     max_complex_routelengte : float, optional
         Maximum full parallel route length in metres, default 100; zero disables
         complex target exclusion. Burning remains unchanged.
@@ -319,6 +324,8 @@ def main(
         Combined afwateringseenheden GeoPackage.
     """
     _validate_dem_resampling(dem_resampling)
+    if waterloop_snapafstand is not None:
+        validate_snapafstand(waterloop_snapafstand)
     if ahn_version not in (None, "latest", *LATEST_AHN):
         raise ValueError("Kies voor AHN latest, 4, 5 of 6.")
     code = ",".join(area_authority_codes(area)) or None
@@ -394,6 +401,14 @@ def main(
     if (resume or overwrite) and metadata_path.is_file():
         previous_run = json.loads(metadata_path.read_text(encoding="utf-8"))
         brandlagen = _recorded_public_paths(brandlagen, previous_run)
+    if waterloop_snapafstand is None:
+        waterloop_snapafstand = (
+            previous_run.get("parameters", {}).get("waterloop_snapafstand")
+            if previous_run
+            else PRIMARY_ENDPOINT_GAP_M
+        )
+    if waterloop_snapafstand is not None:
+        validate_snapafstand(waterloop_snapafstand)
     if ahn_version is None:
         saved_version = (
             previous_run.get("parameters", {}).get("ahn_version", 4)
@@ -433,6 +448,8 @@ def main(
         ahn_version=ahn_version,
         brandlagen=brandlagen,
     )
+    if waterloop_snapafstand is not None:
+        parameters["waterloop_snapafstand"] = waterloop_snapafstand
     if extra_goals is not None:
         parameters[EXTRA_GOALS] = extra_goals.identity()
     if requested_public_sources:
@@ -600,6 +617,7 @@ def main(
             max_aansluitlengte=max_aansluitlengte,
             max_complex_routelengte=max_complex_routelengte,
             puntobjecten_context=sources.points_context,
+            waterloop_snapafstand=waterloop_snapafstand,
             extra_afwateringsdoelen=extra_goals.points
             if extra_goals is not None
             else None,

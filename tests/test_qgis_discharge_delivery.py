@@ -7,7 +7,7 @@ import pyogrio
 import test_afwateringseenheden_upstream
 from afwateringseenheden import discharge_cli, qgis_project
 from afwateringseenheden.discharge_delivery import package_project
-from shapely.geometry import LineString, box
+from shapely.geometry import LineString, Point, box
 
 completed_run = test_afwateringseenheden_upstream.completed_run
 
@@ -51,6 +51,21 @@ def test_klantkaart_behoudt_geselecteerde_waterlopen_en_referentiegebieden(
         waters, layer="hydroobject_secundair_niet_verbonden", index=False
     )
 
+    gpd.GeoDataFrame(
+        {
+            "van_segment": [10, 20],
+            "naar_segment": [30, None],
+            "afstand_m": [0.188, 0.35],
+            "status": ["verbonden", "te beoordelen"],
+            "kandidaten": [None, "30 (0.35 m), 40 (0.60 m)"],
+            "reden": ["Eén passende aansluiting.", "Meer dan één kandidaat."],
+        },
+        geometry=[Point(1, 0), Point(4, 0)],
+        crs=28992,
+    ).to_file(
+        completed_run / "controle.gpkg", layer="waterloop_aansluitingen", index=False
+    )
+
     references = {}
     for state, xmax in (("open", 7), ("dicht", 3)):
         reference = tmp_path / f"{state}.gpkg"
@@ -89,7 +104,6 @@ def test_klantkaart_behoudt_geselecteerde_waterlopen_en_referentiegebieden(
         "QT_QPA_PLATFORM": "offscreen",
         "PYTHONUTF8": "1",
         "TEST_PROJECT": str(destination / project.name),
-        "TEST_LOCAL_SOURCE_GROUP": Path(windows_source).name,
         "TEST_SOURCE_FOLDER": str(completed_run),
         "WATERLAGEN_QGIS_WRITER_DIR": str(Path(qgis_project.__file__).resolve().parent),
     }
@@ -113,26 +127,65 @@ _CHECK = r"""
 import os
 import sys
 from pathlib import Path
-from qgis.core import QgsApplication, QgsProject, QgsVectorLayer
+from qgis.PyQt.QtCore import Qt
+from qgis.core import (
+    QgsApplication, QgsFeatureRequest, QgsLayerTreeModel, QgsProject,
+    QgsSymbolLayer, QgsVectorLayer,
+)
 
 app = QgsApplication([], False)
 app.initQgis()
 project = QgsProject.instance()
 assert project.read(os.environ["TEST_PROJECT"])
 root = project.layerTreeRoot()
-waterways = root.findGroup("Waterlopen")
+units_node, = root.findGroup("01 Afwateringseenheden").findLayers()
+units = units_node.layer()
+assert units.isValid()
+edge = units.renderer().symbol().symbolLayer(0)
+assert edge.dataDefinedProperties().isActive(QgsSymbolLayer.PropertyStrokeColor)
+assert edge.dataDefinedProperties().isActive(QgsSymbolLayer.PropertyStrokeWidth)
+legend_model = QgsLayerTreeModel(root)
+icon = legend_model.data(legend_model.node2index(units_node), Qt.ItemDataRole.DecorationRole)
+preview = icon.pixmap(16, 16).toImage()
+assert any(
+    pixel.alpha() >= 180 and pixel.lightness() <= 130
+    for x in range(preview.width())
+    for y in range(preview.height())
+    if (pixel := preview.pixelColor(x, y))
+)
+control_group = root.findGroup("Controle basisrun")
+assert control_group and not control_group.itemVisibilityChecked()
+control, = control_group.findLayers()
+layer = control.layer()
+assert layer.isValid() and layer.name() == "Aansluitingen waterlopen"
+assert layer.labeling().settings().minimumScale == 10000
+assert {category.value() for category in layer.renderer().categories()} == {"verbonden", "te beoordelen"}
+assert {feature["van_segment"] for feature in layer.getFeatures()} == {10, 20}
+assert Path(layer.source().split("|", 1)[0]).is_relative_to(Path(os.environ["TEST_PROJECT"]).parent)
+flow, = project.mapLayersByName("Totale afvoer (m³/s)")
+assert flow.isValid() and flow.featureCount() > 0
+assert Path(flow.source().split("|", 1)[0]).is_relative_to(Path(os.environ["TEST_PROJECT"]).parent)
+raw = flow.fields().indexFromName("q_m3s")
+shown = flow.fields().indexFromName("weergave_q_m3s")
+assert flow.editorWidgetSetup(raw).type() == "Hidden"
+assert flow.attributeAlias(shown) == "Totale afvoer (m³/s)"
+feature = next(flow.getFeatures(QgsFeatureRequest().setFilterExpression('"q_m3s" > 0')))
+value = feature["q_m3s"]
+expected = "< 0,0001" if value < 0.0001 else f"{value:.4f}".replace(".", ",")
+assert feature["weergave_q_m3s"] == expected
+waterways = root.findGroup("03 Watersysteem").findGroup("Waterlopen")
 assert waterways is not None
-gkw = waterways.findGroup("GKW HyDAMO").findGroup("Secundaire waterlopen")
-assert {node.name() for node in gkw.findLayers()} == {"Verbonden", "Niet verbonden"}
-assert waterways.findGroup(os.environ["TEST_LOCAL_SOURCE_GROUP"]).findGroup("Secundaire waterlopen")
-assert waterways.findGroup("Bron onbekend").findGroup("Secundaire waterlopen")
-connected = project.mapLayersByName("Verbonden")
-assert len(connected) == 3
-assert all(layer.isValid() and layer.featureCount() == 1 for layer in connected)
-assert {f["bron_id"] for layer in connected for f in layer.getFeatures()} == {"west", "oost", "onbekend"}
+assert [node.name() for node in waterways.children()] == [
+    "hydroobject_segment", "hydroobject_secundair", "hydroobject_secundair_niet_verbonden"
+]
+for node in waterways.findLayers():
+    assert f"watersysteem.gpkg|layername={node.name()}" in node.layer().source()
+connected, = project.mapLayersByName("hydroobject_secundair")
+assert connected.isValid() and connected.featureCount() == 3
+assert {f["bron_id"] for f in connected.getFeatures()} == {"west", "oost", "onbekend"}
 
 for state, area in (("open", 7.0), ("dicht", 3.0)):
-    layer, = project.mapLayersByName(f"Bovenstrooms gebied met inlaten {state}")
+    layer, = project.mapLayersByName(f"Afwateringsgebied met inlaten {state}")
     assert layer.isValid() and layer.featureCount() == 1
     feature, = layer.getFeatures()
     assert feature.geometry().area() == area
@@ -144,33 +197,26 @@ from _discharge_project_writer import _group_waterways, _secondary_waterways
 
 project.clear()
 source_folder = Path(os.environ["TEST_SOURCE_FOLDER"])
-unique_values = QgsVectorLayer.uniqueValues
-def incomplete_waterway_sources(layer, index, limit=-1):
-    if layer.name() == "Niet verbonden":
-        return set()
-    if layer.name() == "Verbonden":
-        return {str(source_folder / "hydamo.gpkg")}
-    return unique_values(layer, index, limit)
-QgsVectorLayer.uniqueValues = incomplete_waterway_sources
+QgsVectorLayer.uniqueValues = lambda *args: set()
 QgsVectorLayer.featureCount = lambda layer: -1
 
-run = {"inputs": {"hydamo": {"path": str(source_folder / "hydamo.gpkg")}}}
 layers = _secondary_waterways(source_folder, {"waterbeheercode": 38})
 system = project.layerTreeRoot().addGroup("Watersysteem")
-_group_waterways(project, system, run, None, layers)
+_group_waterways(project, system, None, layers)
 waterways = system.findGroup("Waterlopen")
-gkw = waterways.findGroup("GKW HyDAMO").findGroup("Secundaire waterlopen")
-assert {node.name() for node in gkw.findLayers()} == {"Verbonden", "Niet verbonden"}
-disconnected, = project.mapLayersByName("Niet verbonden")
+assert {node.name() for node in waterways.findLayers()} == {
+    "hydroobject_secundair", "hydroobject_secundair_niet_verbonden"
+}
+disconnected, = project.mapLayersByName("hydroobject_secundair_niet_verbonden")
 assert {f["bron_id"] for f in disconnected.getFeatures()} == {"west"}
-connected = project.mapLayersByName("Verbonden")
-assert {f["bron_id"] for layer in connected for f in layer.getFeatures()} == {"west", "oost", "onbekend"}
+connected, = project.mapLayersByName("hydroobject_secundair")
+assert {f["bron_id"] for f in connected.getFeatures()} == {"west", "oost", "onbekend"}
 
 project.clear()
 system = project.layerTreeRoot().addGroup("Watersysteem")
 outside = _secondary_waterways(source_folder, {"waterbeheercode": 99})
 assert len(outside) == 2  # Both source tables exist, but their filtered subsets are empty.
-_group_waterways(project, system, run, None, outside)
+_group_waterways(project, system, None, outside)
 assert not system.children()
 os._exit(0)
 """

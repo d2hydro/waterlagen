@@ -8,6 +8,7 @@ from shutil import copyfile
 from zipfile import ZipFile
 
 import pytest
+import rasterio
 from afwateringseenheden import qgis_project
 from afwateringseenheden.discharge_delivery import package_project
 from afwateringseenheden.discharge_project_data import overview_data
@@ -69,6 +70,52 @@ def test_klantzip_behoudt_geo_tiff_ligging(tmp_path, pyqgis, extension, world_fi
     env["DELIVERY_PROJECT"] = str(detached / project.name)
 
     qgis_project._run_qgis(command, env, detached, _CHECK.encode("utf-8"))
+
+
+def test_scenariokaart_toont_het_werkelijk_gebruikte_raster_in_de_zip(tmp_path, pyqgis):
+    areas = []
+    for name, factor in (("zomer", 5), ("maatgevend", 100)):
+        folder = tmp_path / name
+        area = _edition(folder, name, {})
+        source = folder / "afvoerraster.tif"
+        _write_tiff(source, embedded_transform=False)
+        world = source.with_suffix(".tfw")
+        world.write_text(_WORLD_FILE, encoding="ascii")
+        with gdal.ExceptionMgr(), gdal.Open(str(source), gdal.GA_Update) as raster:
+            band = raster.GetRasterBand(1)
+            band.SetNoDataValue(0)
+            band.WriteRaster(1, 1, 1, 1, bytes(1))
+        manifest = area.with_name("scenario.json")
+        metadata = json.loads(manifest.read_bytes())
+        metadata["rasterpercentage"] = factor
+        metadata["bestanden"] = {
+            "raster": {"naam": source.name, "sha256": _digest(source)},
+            "raster.tfw": {"naam": world.name, "sha256": _digest(world)},
+        }
+        manifest.write_text(json.dumps(metadata), encoding="utf-8")
+        areas.append(area)
+    project = qgis_project.create_discharge_overview(areas, tmp_path / "Kaart.qgz")
+    package = package_project(project, tmp_path / "Kaart.zip")
+    detached = tmp_path / "ontvanger"
+    with ZipFile(package) as archive:
+        archive.extractall(detached)
+    rasters = {
+        label: source
+        for label, source in _layer_sources(detached / project.name).items()
+        if "afvoer (mm/dag)" in label or label.startswith("Afvoerraster")
+    }
+    assert set(rasters) == {
+        "Specifieke afvoer (mm/dag) \u00b7 5%",
+        "Specifieke afvoer (mm/dag) \u00b7 100%",
+    }
+    for name, expected in ((5, 0.6), (100, 12)):
+        with rasterio.open(
+            detached / rasters[f"Specifieke afvoer (mm/dag) \u00b7 {name}%"]
+        ) as layer:
+            assert tuple(layer.bounds) == _BOUNDS
+            values = layer.read(1, masked=True)
+            assert values[0, 0] == pytest.approx(expected)
+            assert values.mask[1, 1]
 
 
 def test_qgis_overzicht_houdt_identieke_tiff_met_andere_ligging_apart(tmp_path, pyqgis):
@@ -326,8 +373,10 @@ assert set(rasters) == {"Afvoerraster (mm/dag) · droog", "Afvoerraster (mm/dag)
 assert all(layer.isValid() for layer in rasters.values())
 assert rasters["Afvoerraster (mm/dag) · droog"].source().endswith("laag.tif")
 assert rasters["Afvoerraster (mm/dag) · nat"].source().endswith("hoog.tif")
-inputs = project.layerTreeRoot().findGroup("05 Invoer voor waterverdeling")
-children = [child.name() for child in inputs.children()]
+root = project.layerTreeRoot()
+sources = root.findGroup("05 Brongegevens")
+assert root.children()[-1].name() == "06 Achtergrondkaarten"
+children = [child.name() for child in sources.children()]
 assert any("onleesbaar.tif" in name for name in children), children
 project.clear()
 """

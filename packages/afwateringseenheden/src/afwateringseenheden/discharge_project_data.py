@@ -26,10 +26,13 @@ from afwateringseenheden.upstream_network import CompletedRun
 _SCENARIO_LABELS = {"zomer_hoogwater": "zomer", "winter_hoogwater": "winter"}
 
 
-def _table(path: Path, table: str, columns: str) -> list:
+def _table(path: Path, table: str, columns: str, *, immutable: bool = False) -> list:
     if not path.is_file():
         return []
-    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+    uri = path.resolve().as_uri() + "?mode=ro"
+    if immutable:
+        uri += "&immutable=1"
+    with closing(sqlite3.connect(uri, uri=True)) as db:
         exists = db.execute(
             "SELECT 1 FROM sqlite_master WHERE name = ?", (table,)
         ).fetchone()
@@ -39,6 +42,58 @@ def _table(path: Path, table: str, columns: str) -> list:
         ):
             return []
         return db.execute(f"SELECT {columns} FROM {table}").fetchall()
+
+
+def stationary_raster_identity(path: Path) -> str:
+    """Fingerprint a GeoTIFF and the sidecars that affect its map values or location."""
+    return manifest_hash(
+        {
+            role: checksum(source)
+            for role, (source, _) in raster_file_pairs(path, path).items()
+        }
+    )
+
+
+def stationary_project_scenarios(
+    paths: Sequence[Path], distribution: Path | None
+) -> list[dict]:
+    """Read the selected one-file results for the combined Runmaker project."""
+    scenarios = []
+    for path in paths:
+        # Runmaker has published the result and holds the run lock while making the map.
+        # Read the committed file without creating SQLite sidecars in the run.
+        status = _table(
+            path,
+            "scenario",
+            "scenario, status, afvoerraster, rasterpercentage",
+            immutable=True,
+        )
+        if len(status) != 1 or status[0][1] != "compleet":
+            raise ValueError(f"Geen voltooid scenario in {path.name}.")
+        code, _, raster, percentage = status[0]
+        raster_path = Path(raster).resolve(strict=True) if raster else None
+        identity = None
+        if raster_path is not None:
+            identity = stationary_raster_identity(raster_path)
+            saved = _table(path, "scenario", "afvoerraster_sha256", immutable=True)
+            if saved and saved[0][0] and saved[0][0] != identity:
+                raise ValueError(
+                    f"Het berekende afvoerraster is gewijzigd: {raster_path.name}."
+                )
+        scenarios.append(
+            {
+                "code": code,
+                "name": code,
+                "input_code": code,
+                "area": str(path),
+                "single_file": True,
+                "snapshot": str(distribution) if distribution else None,
+                "raster": str(raster_path) if raster_path else None,
+                "raster_percentage": percentage,
+                "raster_identity": identity,
+            }
+        )
+    return scenarios
 
 
 def _goal_segments(run: CompletedRun) -> dict[str, list[int]]:
@@ -103,6 +158,7 @@ def overview_data(
                 "run_identity": metadata.get("bronrun"),
                 "base_hash": metadata.get("basismanifest_sha256"),
                 "raster": str(raster) if raster is not None else None,
+                "raster_percentage": metadata.get("rasterpercentage"),
                 "raster_sha": raster_sha,
                 "raster_identity": raster_identity,
                 "snapshot": str(snapshot) if snapshot is not None else None,

@@ -14,6 +14,7 @@ from shapely.geometry import LineString, Point
 from shapely.ops import substring
 from waterlagen._geopandas import read_file
 
+from .endpoint_gaps import LEGACY_GAP_CONNECTION
 from .lines import (
     StructurePassages,
     connect_near_endpoints,
@@ -49,6 +50,7 @@ class DrainageNetwork:
         segments: gpd.GeoDataFrame,
         connections: gpd.GeoDataFrame,
         *,
+        recover_legacy_gaps: bool = True,
         keep_endpoint_nodes: bool = False,
     ) -> None:
         self.segments = segments.set_index(
@@ -64,7 +66,10 @@ class DrainageNetwork:
                 numbered=True,
                 old_passages=self.old_structure_passages,
             )
-            connections = connect_near_endpoints(segments, connections, numbered=True)
+            if recover_legacy_gaps:
+                connections = connect_near_endpoints(
+                    segments, connections, numbered=True
+                )
         self.connections = connections
         if (
             not segments.crs
@@ -89,26 +94,21 @@ class DrainageNetwork:
         )
         by_node: dict[tuple[float, float], list[tuple[int, int]]] = defaultdict(list)
         recorded_sides: dict[tuple[float, float, int], set[str]] = defaultdict(set)
-        for x, y, a, b in zip(
-            connections.geometry.x,
-            connections.geometry.y,
-            connections.van_segment,
-            connections.naar_segment,
-            strict=True,
-        ):
-            by_node[x, y].append((a, b))
-        if has_end_sides:
-            for row in connections.itertuples(index=False):
-                xy = row.geometry.x, row.geometry.y
+        for row in connections.itertuples(index=False):
+            xy = row.geometry.x, row.geometry.y
+            by_node[xy].append((row.van_segment, row.naar_segment))
+            if has_end_sides:
                 recorded_sides[*xy, row.van_segment].add(row.van_eindzijde)
                 recorded_sides[*xy, row.naar_segment].add(row.naar_eindzijde)
+            elif getattr(row, "verbindingstype", None) == LEGACY_GAP_CONNECTION:
+                recorded_sides[*xy, row.van_segment].add("eind")
+                recorded_sides[*xy, row.naar_segment].add("begin")
         # Separate disconnected groups at the same XY (e.g. culvert cuts).
         for xy, pairs in by_node.items():
             for group in connected_segment_groups(pairs):
                 incoming, outgoing = [], []
                 for identifier in group:
-                    if has_end_sides:
-                        sides = recorded_sides[*xy, identifier]
+                    if sides := recorded_sides.get((*xy, identifier)):
                         if sides & {"eind", "beide"}:
                             incoming.append(identifier)
                         if sides & {"begin", "beide"}:
@@ -212,6 +212,8 @@ class CompletedRun:
                 self.network = DrainageNetwork(
                     self.model.segments,
                     self.model.connections,
+                    recover_legacy_gaps="waterloop_snapafstand"
+                    not in self.model.parameters,
                     keep_endpoint_nodes=keep_endpoint_nodes,
                 )
                 self.coverage = self.model.coverage
@@ -259,7 +261,13 @@ class CompletedRun:
                 raise ValueError(
                     f"Kan het watersysteem niet lezen: {gpkg}. {error}"
                 ) from error
-        self.network = DrainageNetwork(segments, connections)
+        self.network = DrainageNetwork(
+            segments,
+            connections,
+            recover_legacy_gaps="waterloop_snapafstand"
+            not in self.metadata.get("parameters", {}),
+            keep_endpoint_nodes=keep_endpoint_nodes,
+        )
         self.units_path = path / MODEL_FILENAME
         if not self.units_path.is_file():
             raise ValueError(f"Ontbreekt: {self.units_path}")

@@ -135,6 +135,9 @@ async function openRun(item){
   const savedAhn=(d.production?.extra_options||r.importedOptions||[])
     .find(option=>option.layer==="afwateringseenheden"&&option.flag==="ahn-version");
   if(savedAhn)r.settings.ahn=String(savedAhn.value);
+  const savedDistance=(d.production?.extra_options||r.importedOptions||[])
+    .find(option=>option.layer==="afwateringseenheden"&&option.flag==="waterloop-snapafstand");
+  if(savedDistance)r.settings.snapafstand=String(savedDistance.value);
   if(r.discharge.replay?.length){
     r.reopenWarning="Herhaal gearchiveerde afvoerkaarten in de terminal met afvoerkaart --opnieuw.";
     delete r.discharge.replay;
@@ -632,7 +635,7 @@ const pickAreaSetSource=attempt(async(run,set)=>{
 });
 function productionOptions(r){
   const a=r.area,st=r.settings;
-  const extra=(r.importedOptions||[]).filter(o=>!["inlaten-doorlaten","classificatielaag","classificatieveld","extra-afwateringsdoelen","extra-afwateringsdoelen-laag","ahn-version"].includes(o.flag));
+  const extra=(r.importedOptions||[]).filter(o=>!["inlaten-doorlaten","classificatielaag","classificatieveld","extra-afwateringsdoelen","extra-afwateringsdoelen-laag","ahn-version","waterloop-snapafstand"].includes(o.flag));
   const set=(flag,value)=>{if(value!==""&&value!=null&&value!==false)extra.push({layer:"afwateringseenheden",flag,value});};
   if(r.network.source==="eigen"){
     set("eigen-hydamo",r.network.hydamo);
@@ -641,6 +644,7 @@ function productionOptions(r){
   set("extra-afwateringsdoelen-laag",r.network.extraGoals?.layer);
   set("ahn-version",st.ahn);
   if(st.dem!=="min")set("dem-resampling",st.dem);if(st.duiker!=="0.5")set("duiker-tolerance",st.duiker);
+  set("waterloop-snapafstand",st.snapafstand);
   set("max-aansluitlengte",st.aansluit);if(st.complex!=="100")set("max-complex-routelengte",st.complex);
   set("rijkswateren-url",st.rws);
   if(a.mode==="waterschap"){
@@ -757,6 +761,9 @@ function runReviewErrors(run){
   if(run.basisError||S.basisChoice==="existing"&&!run.basis){
     issues.push({target:"home",messages:["Kies een geldig zelfstandig afwateringsmodel."]});
   }else if(willRunBasis(run)){
+    const distance=Number(run.settings.snapafstand??2);
+    if(run.settings.snapafstand===""||!Number.isFinite(distance)||distance<0)
+      issues.push({target:"settings",messages:["Kies een snapafstand van minimaal 0 m."]});
     if(!areaConfirmed(run))
       issues.push({target:"area",messages:["Bevestig het gebied eerst met Gereed."]});
     if(run.network.source==="eigen"&&!run.network.hydamo)

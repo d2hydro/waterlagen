@@ -636,7 +636,7 @@ for (const [index, [key, name]] of layers.entries()) {
       "extra-afwateringsdoelen", "extra-afwateringsdoelen-laag",
     ]);
     addOptionGroup(fields, "Afstroming en duikers", [
-      "dem-resampling", "duiker-tolerance", "max-aansluitlengte",
+      "dem-resampling", "duiker-tolerance", "waterloop-snapafstand", "max-aansluitlengte",
       "max-complex-routelengte", "overige-waterschappen",
     ]);
     q(".form-content").append(q("#rm-drainage-analysis-control").content.cloneNode(true));

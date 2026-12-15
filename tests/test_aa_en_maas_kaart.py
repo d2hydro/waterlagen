@@ -33,9 +33,17 @@ def kaart():
         layer.findtext("id"): layer
         for layer in root.findall("./projectlayers/maplayer")
     }
-    tree = root.find("./layer-tree-group/layer-tree-group[@name='01 Scenario’s']")
-    assert tree is not None
+    tree = _scenario_groups(root)
     return project.parent, models, tree
+
+
+def _scenario_groups(root):
+    (group,) = [
+        group
+        for group in root.findall("./layer-tree-group/layer-tree-group")
+        if group.get("name", "").partition(" ")[2] == "Scenario’s"
+    ]
+    return group
 
 
 def _records(directory, layer):
@@ -270,9 +278,7 @@ def test_klantlevering_maatgevend_en_zomer(tmp_path):
             continue
         path = (tmp_path / uri.partition("|")[0]).resolve(strict=True)
         assert path.is_relative_to(tmp_path)
-    groups = root.findall(
-        "./layer-tree-group/layer-tree-group[@name='01 Scenario’s']/layer-tree-group"
-    )
+    groups = _scenario_groups(root).findall("./layer-tree-group")
     assert [g.get("name") for g in groups] == ["maatgevend", "zomer"]
     assert (
         root.find(

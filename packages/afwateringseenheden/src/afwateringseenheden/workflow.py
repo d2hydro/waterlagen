@@ -33,6 +33,7 @@ from .endpoint_gaps import (
     ENDPOINT_GAP_CONTROLS,
     PRIMARY_ENDPOINT_GAP_M,
     repair_primary_endpoint_gaps,
+    validate_snapafstand,
 )
 from .extra_goals import EXTRA_GOALS, split_at_extra_goals
 from .lines import (
@@ -81,6 +82,7 @@ def prepare_watersysteem(
     max_aansluitlengte: float | None = None,
     max_complex_routelengte: float = 100.0,
     puntobjecten_context: gpd.GeoDataFrame | None = None,
+    waterloop_snapafstand: float | None = None,
     extra_afwateringsdoelen: gpd.GeoDataFrame | None = None,
 ) -> WatersysteemResult:
     """Prepare primary hydroobjecten and final segment connections.
@@ -132,6 +134,8 @@ def prepare_watersysteem(
         Zero disables complex target exclusion without changing burning.
     puntobjecten_context : geopandas.GeoDataFrame, optional
         Full point context for complex recognition; defaults to puntobjecten.
+    waterloop_snapafstand : float, optional
+        Maximum end-to-start gap in metres, default 2. Zero disables gap repair.
     extra_afwateringsdoelen : geopandas.GeoDataFrame, optional
         Points that split the nearest prepared primary segment within 2 m.
         Unmatched or ambiguous points are returned as controls.
@@ -142,7 +146,7 @@ def prepare_watersysteem(
         ``hydroobject_segmenten`` contains stable ``bron_id`` and
         ``segment_key`` values. ``hydroobject_verbinding`` contains deterministic
         directed relations between final segments, including unique free
-        end-to-start gaps of at most 2 m. ``endpoint_gap_controls`` lists
+        end-to-start gaps. ``endpoint_gap_controls`` records repaired gaps and
         candidates with competing attachments or a possible structure passage.
     """
     if tolerance < 0:
@@ -150,7 +154,10 @@ def prepare_watersysteem(
     if max_length <= 0:
         raise ValueError("max_length must be greater than zero")
 
+    if waterloop_snapafstand is None:
+        waterloop_snapafstand = PRIMARY_ENDPOINT_GAP_M
     validate_complex_length(max_complex_routelengte)
+    validate_snapafstand(waterloop_snapafstand)
     _validate_culvert_options(duiker_tolerance, max_aansluitlengte)
     culverts = None
     lines = hydroobjecten
@@ -222,8 +229,8 @@ def prepare_watersysteem(
         json.dumps(
             {
                 "policy": COMPLEX_POLICY,
-                "schema_style": 2,
-                "endpoint_gap_m": PRIMARY_ENDPOINT_GAP_M,
+                "schema_style": 3,
+                "endpoint_gap_m": waterloop_snapafstand,
                 "maximum": max_complex_routelengte,
                 "primary": _frame_identity(context),
                 "points": _frame_identity(context_points),
@@ -257,7 +264,8 @@ def prepare_watersysteem(
     verbindingen, endpoint_gap_controls = repair_primary_endpoint_gaps(
         segmenten,
         verbindingen,
-        puntobjecten,
+        context_points,
+        distance_m=waterloop_snapafstand,
         tolerance=tolerance,
         unmatched_culverts=culverts.controls if culverts is not None else None,
         culvert_tolerance=duiker_tolerance,
@@ -710,7 +718,10 @@ def _write_inspection_layer(
     if features is None:
         if not path.exists() or layer not in set(gpd.list_layers(path)["name"]):
             return
-        features = read_file(path, layer=layer).iloc[:0].copy()
+        existing = read_file(path, layer=layer)
+        if existing.empty:
+            return
+        features = existing.iloc[:0].copy()
     logger.info(
         "Writing inspection layer %s with %s features to %s", layer, len(features), path
     )
@@ -730,8 +741,8 @@ def _number_endpoint_gap_controls(
     identifiers = dict(zip(keys, range(1, len(keys) + 1), strict=True))
     result = controls.copy()
     for direction in ("van", "naar"):
-        result[f"{direction}_segment"] = result.pop(f"{direction}_segment_key").map(
-            identifiers
+        result[f"{direction}_segment"] = (
+            result.pop(f"{direction}_segment_key").map(identifiers).astype("int64")
         )
     return result
 
