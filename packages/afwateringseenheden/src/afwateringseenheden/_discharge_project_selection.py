@@ -349,9 +349,7 @@ def _label_area(layer, selector, scenario, label_column):
 
 def comparison_result(source_path, selector, state):
     """Follow the exact chosen target in one independent reference area layer."""
-    layer = load(
-        source_path, "afvoergebied", f"Afwateringsgebied met inlaten {state}"
-    )
+    layer = load(source_path, "afvoergebied", f"Afwateringsgebied met inlaten {state}")
     if layer is None:
         return None
     columns = layer.fields().names()

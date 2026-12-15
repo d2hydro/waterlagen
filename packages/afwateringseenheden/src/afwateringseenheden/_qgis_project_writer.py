@@ -444,9 +444,7 @@ def organize_analysis_layers(
     order = root.layerOrder()
     group = root.insertGroup(0, "Afwateringsgebieden")
     group.setExpanded(True)
-    _show_polygon_area(
-        areas, "oppervlak_bovenstrooms_ha", "Aanvoerend oppervlak (ha)"
-    )
+    _show_polygon_area(areas, "oppervlak_bovenstrooms_ha", "Aanvoerend oppervlak (ha)")
     for result in (goals, areas):
         node = root.findLayer(result.id())
         group.addChildNode(node.clone())
