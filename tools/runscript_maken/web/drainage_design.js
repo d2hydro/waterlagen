@@ -57,7 +57,7 @@ function freshRun(kind){
     network:{source:"gkw",hydamo:null,extraGoals:null}, brand:{iso:10,layers:brandDefaults().map(l=>({...l,on:false})),own:[]},
     settings:{workers:4,offline:false,refresh:false,debug:false,dem:"min",duiker:"0.5",aansluit:"",complex:"100",rws:"",metRws:false,overige:false},
     analyses:{sets:[]},
-    discharge:{accept:false},
+    discharge:{accept:false,zip:false},
     wvFile:"waterverdeling.gpkg", wvLayer:"inlaten_doorlaten", wvField:"classificatie", wvSaved:true, points:[], groups:[], scenarios:allScenarios(),
   };
   return base;
@@ -865,9 +865,6 @@ function rasterName(path){return path.split(/[\\/]/).pop();}
 // ---------- commando's ----------
 // ---------- schermen ----------
 const V={};
-function hasAnalysis(run){
-  return selectedUpstream(run)||selectedDischarge(run).length>0;
-}
 function upstreamSummary(run, activeOnly=false){
   const active=new Set(availableScenarios(run).map(s=>s.code));
   const sets=(run.analyses.sets||[]).filter(set=>!activeOnly||active.has(set.scenario));

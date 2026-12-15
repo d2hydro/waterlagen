@@ -757,8 +757,6 @@ function runReviewErrors(run){
       issues.push({target:"area",messages:["Bevestig het gebied eerst met Gereed."]});
     if(run.network.source==="eigen"&&!run.network.hydamo)
       issues.push({target:"network",messages:["Kies de eigen HyDAMO-levering."]});
-  }else if(!hasAnalysis(run)&&!S.analysisProgress?.format){
-    issues.push({target:"home",messages:["Kies een set bij Afwateringsgebieden of een scenario bij Stationaire afvoer."]});
   }
   const setIssues=[];
   const names=new Set();
@@ -798,14 +796,16 @@ V.script=()=>{
   if(selectedUpstream(r))items.push(["Afwateringsgebieden",upstreamSummary(r,true)]);
   const summaries=items.map(([label,value])=>`<div class="run-check-item"><dt>${label}</dt><dd>${esc(value)}</dd></div>`).join("");
   $("body").innerHTML=`<section class="run-check">${screenHeader("script","Runnen",{back:"home"})}
-    <h3>Dit gaat er draaien</h3><dl class="run-check-items">${summaries}</dl>
+    ${summaries?`<h3>Dit gaat er draaien</h3><dl class="run-check-items">${summaries}</dl>`:"<p>De QGIS-kaart wordt bijgewerkt.</p>"}
     <ul class="run-check-list" id="run-checks" aria-live="polite"></ul>
     <p id="review-run"></p>
     ${r.basis?"":`<div class="field" id="run-existing" ${r.status==="mislukt"?"":"hidden"}><label class="l" for="ie">Als de run al bestaat</label>
       <select id="ie"><option value="hervatten">Hervatten</option><option value="overschrijven">Overschrijven</option></select>
     </div>`}
+    <div class="field"><label><input id="run-zip" type="checkbox" ${r.discharge.zip?"checked":""}> Overdrachts-ZIP maken</label></div>
     <details><summary>Geplande opdrachten</summary><pre id="scriptText"></pre></details></section>`;
   const checks=$("run-checks"), pre=$("scriptText");
+  $("run-zip").onchange=event=>{r.discharge.zip=event.currentTarget.checked;};
   foot("");
   updateReviewDescription(r);
   const mode=$("ie"), existing=$("run-existing");
@@ -858,6 +858,7 @@ V.script=()=>{
       }
       if(existing)existing.hidden=!(r.status==="mislukt"||data.existing);
       pre.textContent=data.steps;
+      pre.parentElement.hidden=!data.steps;
       if(!warnings.length)checks.innerHTML='<li class="ok">Geen fouten gevonden.</li>';
       reviewFooter(false);
     }catch(error){

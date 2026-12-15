@@ -82,6 +82,16 @@ async function run() {
       const runBounds=await runButton.boundingBox();
       assert.ok(runBounds.y+runBounds.height<firstStep.y);
       assert.ok(await page.locator("#foot").isHidden());
+      await runButton.click();
+      const transfer=page.getByRole("checkbox",{name:"Overdrachts-ZIP maken"});
+      assert.ok(await transfer.isVisible() && !await transfer.isChecked());
+      await transfer.check();
+      assert.ok(await page.evaluate(()=>payload().run.discharge.zip && draftRun().discharge.zip));
+      await page.getByRole("button",{name:"Terug naar overzicht"}).click();
+      await runButton.click();
+      assert.ok(await transfer.isChecked());
+      await transfer.uncheck();
+      await page.getByRole("button",{name:"Terug naar overzicht"}).click();
       await page.evaluate(()=>{
         Object.assign(S.run.area,{mode:"eigen",how:"teken",draw:[]});
         go("area");

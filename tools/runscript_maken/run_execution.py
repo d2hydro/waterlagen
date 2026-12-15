@@ -9,6 +9,7 @@ import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from typing import TYPE_CHECKING, cast
@@ -261,7 +262,10 @@ def execute(
         _execute_analyses(app, values, basis, checksum, inputs)
         return
     if metadata.get("run_directory") and basis is None:
-        from .drainage_design import _publish_drawing
+        from .drainage_design import _local_distribution, _publish_drawing
+        from .drainage_project import discard_run_project, publish_run_project
+        from .drainage_results import model_checksum, model_file
+        from .drainage_reuse import is_completed_basis
 
         folder = _run_path(values).parent
         owner = metadata["run_owner"]
@@ -270,10 +274,11 @@ def execute(
             distribution = _distribution_checksum(values)
             _check_input_digest(values, inputs)
             published_revision = _create_run_form(values, folder, owner, distribution)
-        with _locked_run_form(values, folder, owner, published_revision):
+        with _locked_run_form(values, folder, owner, published_revision) as saved:
             _check_input_digest(values, inputs)
             values = _publish_drawing(values, folder)
             revision = _config_checksum(folder)
+            discard_run_project(folder, saved)
         if values["kind"] == "snapshot" and (folder / "run.json").is_file():
             values["production"]["run_mode"] = "resume"
         outputs = AnalysisOutputs()
@@ -290,6 +295,29 @@ def execute(
             flush=True,
         )
         cli(steps[0][1:], brandlagen=brand, runmaker=True, runmaker_revision=revision)
+        if is_completed_basis(folder):
+            # De basisproductie neemt zelf het runslot. Controleer de invoer
+            # opnieuw voordat deze uitvoering daarna de kaart publiceert.
+            with _locked_run_form(values, folder, owner, revision) as saved:
+                model = model_file(folder)
+                logpath = folder / "productie.log"
+                if logpath.is_file():
+                    from .drainage_results import check_local_path
+
+                    check_local_path(logpath)
+                    if logpath.stat().st_nlink != 1:
+                        raise ValueError(f"Ongeldig productielog: {logpath}")
+                with logpath.open("a", encoding="utf-8") as log:
+                    publish_run_project(
+                        folder,
+                        saved,
+                        model,
+                        model_checksum(model),
+                        _local_distribution(folder / "run.toml", saved),
+                        log,
+                        transfer=bool(run.get("discharge", {}).get("zip")),
+                        analyses=False,
+                    )
         return
     _check_input_digest(values, inputs)
     if (
@@ -425,7 +453,7 @@ def _create_run_form(
         prepared = _publish_drawing(values, staged, private=True)
         form = prepared | {"run": dict(prepared["run"])}
         _relocate_drawing(form, staged, folder)
-        metadata = {"run_owner": owner}
+        metadata = {"run_owner": owner, "created_at": datetime.now(UTC).isoformat()}
         if not form["run"].get("basis"):
             metadata.update(
                 basis_result=str(folder),
@@ -465,8 +493,10 @@ def _copy_bound_distribution(
 def _execute_analyses(
     app: "RunApplication", values: dict, basis: Path, revision: str, inputs: str | None
 ) -> None:
-    from .drainage_design import _check_bound_model, _run_path
+    from .drainage_design import _check_bound_model, _local_distribution, _run_path
+    from .drainage_project import discard_run_project, publish_run_project
     from .drainage_results import (
+        _open_log,
         calculate_results,
         model_checksum,
         model_file,
@@ -499,6 +529,7 @@ def _execute_analyses(
         published_revision = _create_run_form(values, folder, owner, distribution)
     run = values["run"]
     with _locked_run_form(values, folder, owner, published_revision) as saved:
+        discard_run_project(folder, saved)
         digest = run.get("basis_sha256")
         if digest is None:
             digest = saved.get("run", {}).get("basis_sha256") or model_checksum(basis)
@@ -543,6 +574,19 @@ def _execute_analyses(
                 revision=revision,
                 distribution_sha256=distribution,
             )
+            # De selectie op schijf toetst ook extern uitgevoerde scripts
+            # aan de bewaarde run. Toon alleen het actuele snijvlak.
+            with _open_log(folder, owner) as log:
+                publish_run_project(
+                    folder,
+                    saved,
+                    model_file(basis),
+                    digest,
+                    _local_distribution(folder / "run.toml", saved),
+                    log,
+                    transfer=bool(run.get("discharge", {}).get("zip")),
+                    analyses=True,
+                )
 
 
 def _analysis_steps(

@@ -4,10 +4,11 @@ editorial_status: ai
 
 # Afvoerkaarten bekijken in QGIS
 
-Open `stationaire_afvoer/<scenario>.gpkg` en voeg de laag `debieten` toe.
-Gebruik `q_m3s` voor het totale debiet en `status` voor de mate van zekerheid.
-Voeg voor controle de relevante lagen toe, bijvoorbeeld `waterbalans`,
-`meldingen` of `verdeelpunten`.
+Open de QGZ in de runmap. Kies onder **Stationaire afvoer** een scenario.
+**Totale afvoer (m³/s)** toont het debiet en markeert ondergrenzen met een
+stippellijn. Open **Controle** voor de waterbalans, meldingen en toegepaste regels.
+De gegevens staan ook in `stationaire_afvoer/<scenario>.gpkg`. Gebruik in
+`debieten` het veld `q_m3s` voor het totale debiet en `status` voor de zekerheid.
 
 ## Eerder gemaakte QGIS-projecten
 

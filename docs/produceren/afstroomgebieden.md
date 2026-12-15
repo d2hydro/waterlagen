@@ -15,8 +15,14 @@ editorial_status: ai
    GeoPackage** kun je de bijdragende waterlopen en afwateringseenheden toevoegen.
 4. Bewaar de keuzes met **Opslaan**. Kies **Runnen** en daarna **Starten**.
    Sets met een uitgeschakeld scenario worden overgeslagen.
-5. Kies **Runmap openen**. Open `afwateringsgebieden/<setnaam>.gpkg` in QGIS en bekijk de lagen
-   `doelen`, `afvoergebied` en `controle`. Met `doel_id` vind je het gebied
-   en de eventuele extra kaartlagen bij een doel.
+5. Kies **Runmap openen** en open de QGZ. Klap onder **Afwateringsgebieden** de
+   gewenste set en **Resultaat** open. Activeer **Selecteer een afwateringsdoel**
+   en selecteer één punt met het QGIS-selectiegereedschap. De kaart toont het
+   vlak en de beschikbare waterlopen en bijdragen van dat doel. Open **Controle**
+   voor de toegepaste scenarioregels en eventuele meldingen.
+
+De lagen staan ook in `afwateringsgebieden/<setnaam>.gpkg`. Bekijk de lagen
+`doelen`, `afvoergebied` en `controle`. Met `doel_id` vind je het gebied
+en de eventuele extra kaartlagen bij een doel.
 
 [Betekenis van de lagen](../bewerkte-lagen/bovenstrooms-afvoergebied.md) · [Berekenen via de terminal](afwateringseenheden-terminal.md#dezelfde-analyse-in-de-terminal-uitvoeren)

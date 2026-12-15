@@ -4,6 +4,21 @@ editorial_status: ai
 
 # Afwateringseenheden controleren in QGIS
 
+Kies **Runmap openen** in de Runmaker en open het QGZ-project. Onder
+**Afwateringseenheden** staan de vlakken, modelwaterlopen, gekoppelde kunstwerken
+en beschikbare basiscontroles. De berekende sets en scenario’s staan in hun
+eigen groepen. [Afwateringsgebieden](afstroomgebieden.md) · [Stationaire afvoer](afvoerkaarten-qgis.md)
+
+Kies **Starten** nadat je een selectie wijzigt of resultaten uitvinkt. Na de
+uitvoering toont de kaart alleen de actuele resultaten. Als de QGZ ontbreekt,
+bekijk dan `productie.log` of `analyse.log` in de runmap. De GeoPackages van de
+berekening blijven beschikbaar.
+
+Kies bij **Runnen** voor **Overdrachts-ZIP maken** om de kaart met de benodigde
+gegevens te delen. Pak de ZIP uit en open de QGZ in de uitgepakte map.
+
+## Losse basislagen bekijken
+
 1. Open `afwateringseenheden.gpkg`. Koppel een vlak aan een waterloopsegment met `segment_id`. De gerichte verbindingen en gekoppelde kunstwerken staan in `hydroobject_verbinding`. Bekijk `modeldekking` voor de modelgrens en `metadata` voor de bronnen, versies en rekeninstellingen.
 2. Open `watersysteem.gpkg` om de primaire en secundaire waterlopen te bekijken. Open `controle.gpkg` voor `niet_toegewezen`, `ongekoppelde_kunstwerken` en meldingen over duikers.
 3. Leg `signaalkaart.gpkg` over de afwateringseenheden. Controleer bij een gemarkeerde BGT-duiker of er een verbinding ontbreekt. Gebruik `id` en `bronhouder` om het bronobject op te zoeken.

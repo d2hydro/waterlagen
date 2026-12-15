@@ -402,10 +402,13 @@ def _commands(
             raise ValueError(
                 " ".join(f"{code}: {error}" for code, error in invalid_loads.items())
             )
-        if destination is not None and has_selection(destination):
-            return commands
         if a.get("upstream") and not run_upstream or a.get("sets"):
-            raise ValueError("Kies een beschikbaar scenario voor Afwateringsgebieden.")
+            if destination is None or not has_selection(destination):
+                raise ValueError(
+                    "Kies een beschikbaar scenario voor Afwateringsgebieden."
+                )
+        if destination is not None:
+            return commands
         raise ValueError("Kies een afvoerkaart of bovenstroomse berekening.")
     return commands
 
@@ -1006,6 +1009,10 @@ def _commit_run(
     ):
         if has_input and collection in run:
             run[collection] = [row | {"original": row[name]} for row in run[collection]]
+    if overwrite:
+        from .drainage_project import discard_changed_run_project
+
+        discard_changed_run_project(target.parent, old, form | {"metadata": metadata})
     if not overwrite:
         if has_input:
             digest = _prepare_distribution(package, run_input, calculation)
@@ -1134,8 +1141,12 @@ def _write_run(
     form = _run_values(values)
     run = form["run"]
     old_metadata = old.get("metadata", {})
+    saved_at = datetime.now(UTC).isoformat()
     metadata = {
-        "saved_at": datetime.now(UTC).isoformat(),
+        "saved_at": saved_at,
+        "created_at": old_metadata.get("created_at")
+        or old_metadata.get("saved_at")
+        or saved_at,
         "run_owner": old_metadata.get("run_owner") or uuid4().hex,
     }
     copied_basis = None

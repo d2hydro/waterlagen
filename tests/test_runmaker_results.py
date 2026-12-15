@@ -8,13 +8,20 @@ import sys
 from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import Mock
+from xml.etree import ElementTree
+from zipfile import ZipFile
 
 import geopandas as gpd
 import pytest
 from pyproj import Transformer
 from shapely.geometry import Point
 from test_afwateringseenheden_watersysteem import standalone_model as standalone_model
-from tools.runscript_maken import drainage_design, drainage_results, run_execution
+from tools.runscript_maken import (
+    drainage_design,
+    drainage_project,
+    drainage_results,
+    run_execution,
+)
 from tools.runscript_maken.browser_app import RunApplication
 from tools.runscript_maken.drainage_runfile import read_form
 from waterlagen._run_lock import production_lock
@@ -224,6 +231,73 @@ def test_uitvinken_en_opnieuw_selecteren_met_dezelfde_bestanden(analysis_run):
     with pytest.raises(ValueError, match="ander resultaat"):
         run_execution.execute(*_prepare(app, form, launcher))
     assert _versions(paths) == initial
+
+
+def test_kaartselectie_vernieuwt_met_eigen_naam_en_behoudt_bestanden(
+    analysis_run, pyqgis, monkeypatch
+):
+    app, form, launcher, folder = analysis_run
+    run_execution.execute(*_prepare(app, form, launcher))
+    paths = _files(folder)
+    initial = _versions(paths)
+    project = folder / "proef.qgz"
+    original = project.read_bytes()
+    copied = folder / "handmatige-kopie.qgz"
+    copied.write_bytes(original)
+    assert _qgis_groups(project) >= {
+        "Afwateringsgebieden",
+        "Stationaire afvoer",
+        "Waterverdeling",
+    }
+    drainage_design.dispatch(app, "save-run", form)
+    assert project.read_bytes() == original
+    for scenario in form["run"]["scenarios"]:
+        scenario["available"] = False
+    drainage_design.dispatch(app, "save-run", form)
+    assert not project.exists()
+    run_execution.execute(*_prepare(app, form, launcher))
+    assert _versions(paths) == initial
+    assert _qgis_groups(project) >= {"Afwateringseenheden"}
+    assert not _qgis_groups(project) & {"Afwateringsgebieden", "Stationaire afvoer"}
+    assert copied.read_bytes() == original
+
+    form["run"]["scenarios"][0]["available"] = True
+    form["run"]["label"] = "Winter & eigen punten"
+    run_execution.execute(*_prepare(app, form, launcher))
+    assert _versions(paths) == initial
+    renamed = folder / "Winter & eigen punten.qgz"
+    assert _qgis_groups(renamed) >= {"eigen", "winter"}
+    assert "zomer" not in _qgis_groups(renamed)
+    assert not project.exists()
+    assert copied.read_bytes() == original
+
+    form["run"]["analyses"]["sets"].clear()
+    run_execution.execute(*_prepare(app, form, launcher))
+    assert "Afwateringsgebieden" not in _qgis_groups(renamed)
+    assert "winter" in _qgis_groups(renamed)
+    assert _versions(paths) == initial
+
+    def failed_qgis(*_args, **_kwargs):
+        assert not renamed.exists()
+        raise RuntimeError("PyQGIS-proeffout")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(drainage_project, "create_run_project", failed_qgis)
+        run_execution.execute(*_prepare(app, form, launcher))
+        assert drainage_results.read_selection(folder)["status"] == "voltooid"
+        assert "PyQGIS-proeffout" in (folder / "analyse.log").read_text(
+            encoding="utf-8"
+        )
+        assert not renamed.exists()
+        assert _versions(paths) == initial
+        assert copied.read_bytes() == original
+
+
+def _qgis_groups(project):
+    with ZipFile(project) as archive:
+        (definition,) = [name for name in archive.namelist() if name.endswith(".qgs")]
+        root = ElementTree.fromstring(archive.read(definition))
+    return {node.get("name") for node in root.iter("layer-tree-group")}
 
 
 def test_model_opnieuw_aanwijzen_en_zelfstandige_kopie(analysis_run, tmp_path):
