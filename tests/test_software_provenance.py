@@ -1,5 +1,6 @@
 import json
 import sys
+from collections import Counter
 from dataclasses import asdict
 from datetime import date
 from hashlib import sha256
@@ -46,6 +47,7 @@ from waterlagen.datastore import DataStore
 from waterlagen.software_provenance import (
     SoftwareStep,
     capture_software,
+    check_release_references,
     verify_software_steps,
 )
 from waterlagen.source_provenance import (
@@ -1345,6 +1347,7 @@ def test_bundle_verifies_official_zip_lock_and_scripts(
     assert software.bundle.commit == "f" * 40
     monkeypatch.chdir(original)
     verify_software_steps(store, SoftwareStep(name="productie", software=software))
+    _assert_release_checks_keep_reused_steps(store, software, monkeypatch)
     monkeypatch.chdir(work)
     (work / "run-maken.bat").write_bytes(b"gewijzigde startopdracht")
     assert (
@@ -1356,6 +1359,71 @@ def test_bundle_verifies_official_zip_lock_and_scripts(
         "pixi.lock"
         in capture_software(store, "waterlagen", "wswo-lagen").bundle.problem
     )
+
+
+def _assert_release_checks_keep_reused_steps(store, software, monkeypatch):
+    package = software.packages["wswo-lagen"]
+    wrong_package = package.model_copy(update={"content_sha256": "0" * 64})
+    wrong_bundle = software.bundle.model_copy(update={"archive_sha256": "0" * 64})
+    other_runtime = software.runtime.model_copy(update={"python": "3.11.99"})
+    reused_environment = software.model_copy(update={"runtime": other_runtime})
+    conflicting_environment = software.model_copy(
+        update={
+            "packages": software.packages | {"wswo-lagen": wrong_package},
+            "bundle": wrong_bundle,
+        }
+    )
+    output = {"bestand": "f" * 64}
+    dependencies = {
+        name: SoftwareStep(name=name, software=env, outputs=output)
+        for name, env in (
+            ("zelfde", software),
+            ("andere-runtime", reused_environment),
+            ("tegenstrijdig", conflicting_environment),
+        )
+    }
+    step = SoftwareStep(
+        name="dem",
+        software=software,
+        dependencies=dependencies,
+        dependency_inputs={name: output for name in dependencies},
+    )
+    reads = Counter()
+    original_wheel = software_provenance.wheel_reference
+    original_bundle = software_provenance.bundle_reference
+    original_content = software_provenance._wheel_content
+
+    def read_wheel(store, name, version):
+        reads["wheel", name] += 1
+        return original_wheel(store, name, version)
+
+    def read_bundle(store, tag):
+        reads["bundle", tag] += 1
+        return original_bundle(store, tag)
+
+    def read_wheel_content(path, name):
+        reads["inhoud", name] += 1
+        return original_content(path, name)
+
+    with monkeypatch.context() as checks:
+        checks.setattr(software_provenance, "wheel_reference", read_wheel)
+        checks.setattr(software_provenance, "bundle_reference", read_bundle)
+        checks.setattr(software_provenance, "_wheel_content", read_wheel_content)
+        results = list(check_release_references(store, step))
+    assert len(reads) == 5
+    assert set(reads.values()) == {1}
+    for release in (f"wswo-lagen {package.version}", software.bundle.tag):
+        relevant = [
+            (label, error) for label, _, error in results if label.endswith(release)
+        ]
+        assert len(relevant) == 2
+        assert relevant[0] == (f"dem, dem/zelfde, dem/andere-runtime, {release}", None)
+        assert relevant[1][0] == f"dem/tegenstrijdig, {release}"
+        assert isinstance(relevant[1][1], ValueError)
+    with pytest.raises(ValueError) as blocked:
+        verify_software_steps(store, step)
+    assert f"dem/tegenstrijdig, wswo-lagen {package.version}" in str(blocked.value)
+    assert f"dem/tegenstrijdig, {software.bundle.tag}" in str(blocked.value)
 
 
 def test_official_wheel_cache_checks_published_digest(

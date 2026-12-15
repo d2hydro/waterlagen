@@ -3,6 +3,7 @@ import os
 import subprocess
 import sys
 from collections import Counter
+from dataclasses import replace
 from datetime import date
 from html import escape
 from importlib import import_module
@@ -14,7 +15,7 @@ from publication_fixtures import PublicationProductions
 from publication_fixtures import (
     build_publication_productions as build_publication_productions,
 )
-from test_publication_package import _assemble, _contents
+from test_publication_package import _assemble, _assemble_without_run, _contents
 from test_software_provenance import release_fixtures as release_fixtures
 
 from waterlagen.datastore import DataStore
@@ -323,6 +324,18 @@ def test_pub09_r1_missing_release_indicates_affected_reused_step(dem_package, tm
     package, productions = dem_package
     profile = _profile(productions, tmp_path / "intern")
     release = profile.parent / "releases" / "wheels" / "wswo-lagen" / "2026.1.2"
+    reports = tmp_path / "controle"
+    complete = verify_publication(
+        package, datastore_profile=profile, reports_root=reports
+    )
+    assert complete.report.verdict == "geldig"
+    assert any(
+        finding.code == "releasebestand"
+        and finding.status == "geldig"
+        and "dem/functioneel_landgebruik" in finding.message
+        and "wswo-lagen 2026.1.2" in finding.message
+        for finding in complete.report.findings
+    )
     next(release.glob("*.whl")).unlink()
 
     result = verify_publication(
@@ -337,6 +350,21 @@ def test_pub09_r1_missing_release_indicates_affected_reused_step(dem_package, tm
     ]
     assert any("dem/functioneel_landgebruik" in message for message in missing), missing
 
+    replacement = productions.store.model_copy(
+        update={"software_reference_dir": profile.parent / "releases"}
+    )
+    assembled = _assemble(
+        replace(productions, store=replacement), "dem", tmp_path / "nieuwe-poging"
+    )
+    assert assembled.report.verdict == "geblokkeerd"
+    assert assembled.package is None
+    assert assembled.html_report.is_file() and assembled.json_report.is_file()
+    assert any(
+        "dem/functioneel_landgebruik" in finding.message
+        and "wswo-lagen 2026.1.2" in finding.message
+        for finding in assembled.report.findings
+    )
+
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows-laagmap is hoofdletterongevoelig")
 def test_pub09_r1_recognizes_wrong_layer_in_windows_directory(dem_package, tmp_path):
@@ -348,6 +376,16 @@ def test_pub09_r1_recognizes_wrong_layer_in_windows_directory(dem_package, tmp_p
     result = verify_publication(wrong_layer, reports_root=tmp_path / "controle")
 
     assert result.report.verdict == "geblokkeerd", result.report.model_dump_json()
+    assert any(
+        finding.code == "pakketidentiteit" and finding.status == "afwijkend"
+        for finding in result.report.findings
+    )
+
+    for correct_name in ("HyDroDEM", "ontvangen"):
+        moved = tmp_path / "verplaatst" / correct_name / package.name
+        copytree(package, moved)
+        allowed = verify_publication(moved, reports_root=tmp_path / "controle")
+        assert allowed.report.verdict == "geldig", allowed.report
 
 
 def test_pub09_r1_non_directory_ancestor_still_gets_both_reports(tmp_path: Path):
@@ -394,3 +432,41 @@ def test_pub09_r1_assembly_reports_a_non_directory_run_ancestor(tmp_path: Path):
     assert json.loads(result.json_report.read_bytes())["verdict"] == "geblokkeerd"
     assert not output.exists()
     assert regular_file.read_bytes() == b"{}"
+
+
+@pytest.mark.parametrize("operation", ["verificatie", "samenstelling"])
+@pytest.mark.parametrize("problem", ["voorouder", "onder-bestand", "onbewijsbaar"])
+def test_pub09_r1_non_directory_ancestor_requires_safe_report_location(
+    tmp_path, monkeypatch, operation, problem
+):
+    root = tmp_path / "doel"
+    root.mkdir()
+    regular_file = root / "bestand.json"
+    regular_file.write_text("{}", encoding="utf-8")
+    protected = regular_file / "eerste" / "tweede"
+    reports = tmp_path / "controle"
+    expected_error = OSError
+    if problem == "voorouder":
+        reports = root
+        expected_error = ValueError
+    elif problem == "onder-bestand":
+        reports = regular_file / "controle"
+    else:
+        original_resolve = Path.resolve
+
+        def denied(path, *, strict=False):
+            if path == regular_file:
+                raise PermissionError("Grens onleesbaar")
+            return original_resolve(path, strict=strict)
+
+        monkeypatch.setattr(Path, "resolve", denied)
+
+    with pytest.raises(expected_error):
+        if operation == "verificatie":
+            verify_publication(protected, reports_root=reports)
+        else:
+            _assemble_without_run(protected, reports, tmp_path)
+    assert list(root.iterdir()) == [regular_file]
+    assert regular_file.read_bytes() == b"{}"
+    assert not (tmp_path / "controle").exists()
+    assert not (tmp_path / "uitgifte").exists()

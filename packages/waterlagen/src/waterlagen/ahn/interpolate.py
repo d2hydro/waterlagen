@@ -15,7 +15,7 @@ from rasterio.windows import Window, from_bounds
 from rasterio.windows import transform as window_transform
 from shapely.geometry import base, box
 
-from waterlagen.datastore import get_default_datastore
+from waterlagen.datastore import datastore
 from waterlagen.logger import get_logger
 from waterlagen.raster.vrt import create_vrt_file, list_tif_files_in_vrt_file
 
@@ -267,7 +267,7 @@ def interpolate_ahn_tiles(
         Path to VRT-file (create_vrt=True) or destination directory
     """
     # make destination directory
-    dst_dir = get_default_datastore().processed_data_dir.joinpath(dir_name)
+    dst_dir = datastore.processed_data_dir.joinpath(dir_name)
     dst_dir.mkdir(exist_ok=True, parents=True)
     with rasterio.Env():
         tiles = _tiles_series_from_vrt(vrt_file=ahn_vrt_file, indices=indices)

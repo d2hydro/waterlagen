@@ -1,5 +1,6 @@
 """Stel een gecontroleerd en onveranderlijk WSWO-publicatiepakket samen."""
 
+import os
 import re
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -215,16 +216,20 @@ def check_publication_package(
 def _check_package_location(directory: Path, dataset: Dataset, version: str) -> None:
     # Een los verplaatst pakket mag een vrije mapnaam krijgen. Waar de
     # bekende laag- of versie-indeling aanwezig is, moet die wel kloppen.
-    layer = directory.parent.name
-    if layer in LAYER_DIRECTORIES.values() and layer != LAYER_DIRECTORIES[dataset]:
-        raise ValueError("De laagmap hoort bij een andere dataset.")
-    if (
-        re.fullmatch(r"[0-9]{4}\.[0-9]{2}\.[0-9]+", directory.name)
-        and directory.name != version
-    ):
-        raise ValueError(
-            "De mapversie wijkt af van de datasetversie in PROVENANCE.json."
-        )
+    locations: tuple[Path, ...] = (directory,)
+    if os.name == "nt":
+        locations += (directory.resolve(strict=True),)
+    for location in locations:
+        layer = os.path.normcase(location.parent.name)
+        if layer in LAYER_DIRECTORIES.values() and layer != LAYER_DIRECTORIES[dataset]:
+            raise ValueError("De laagmap hoort bij een andere dataset.")
+        if (
+            re.fullmatch(r"[0-9]{4}\.[0-9]{2}\.[0-9]+", location.name)
+            and location.name != version
+        ):
+            raise ValueError(
+                "De mapversie wijkt af van de datasetversie in PROVENANCE.json."
+            )
 
 
 def _snapshot(run: Path, dataset: Dataset) -> dict[str, str]:

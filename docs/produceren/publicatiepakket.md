@@ -96,7 +96,9 @@ weglaat, wordt alleen de openbare controle uitgevoerd, ook als eerder een
 ander profiel is ingesteld. Lokale
 archiefverwijzingen en SHA-256 blijven bruikbaar na verplaatsing van die
 bestanden. Herstel een ontbrekend of afwijkend bestand in het gekozen
-archief en voer de controle opnieuw uit. De verificatie schrijft alleen
-nieuwe rapporten en laat het pakket, archief en de releasebestanden intact.
+archief en voer de controle opnieuw uit. Bij een releasebestand vermeldt
+het rapport ook de getroffen hergebruikte productiestappen. De verificatie
+schrijft alleen nieuwe rapporten en laat het pakket, archief en de
+releasebestanden intact.
 Een waarschuwing staat naast het eindoordeel en de locaties die aandacht
 vragen. Een blokkade maakt duidelijk welk bewijs ontbreekt of afwijkt.

@@ -288,8 +288,8 @@ def capture_software(
 
 def _validated_environments(
     step: SoftwareStep | None,
-) -> list[tuple[str, SoftwareEnvironment]]:
-    environments: dict[str, tuple[str, SoftwareEnvironment]] = {}
+) -> list[tuple[list[str], SoftwareEnvironment]]:
+    environments: dict[str, tuple[list[str], SoftwareEnvironment]] = {}
 
     def verify(item: SoftwareStep | None, path: str) -> None:
         if item is None:
@@ -302,7 +302,7 @@ def _validated_environments(
             raise ValueError(
                 f"{path}: softwarebewijs ontbreekt voor {', '.join(sorted(missing))}. Bereken deze stap opnieuw."
             )
-        key = env.model_dump_json()
+        key = json.dumps(env.model_dump(mode="json"), sort_keys=True)
         if key not in environments:
             if not env.packages:
                 raise ValueError(
@@ -334,7 +334,8 @@ def _validated_environments(
                     raise ValueError(
                         f"{path}: productiezip onbewezen. Installeer de officiële zip."
                     )
-            environments[key] = (path, env)
+            environments[key] = ([], env)
+        environments[key][0].append(path)
         if item.dependency_inputs.keys() - item.dependencies.keys():
             raise ValueError(
                 f"{path}: gebruikte tussenuitvoer verwijst naar een ontbrekende stap."
@@ -371,53 +372,67 @@ def validate_software_record(step: SoftwareStep) -> None:
 def check_release_references(
     store: DataStore, step: SoftwareStep | None
 ) -> Iterator[tuple[str, Path, Exception | None]]:
-    """Controleer elke vastgelegde release lokaal, zonder ontbrekend bewijs aan te vullen."""
+    """Controleer elke release lokaal en vermeld alle stappen die ernaar verwijzen."""
     root = _reference_directory(store)
-    checked: set[tuple[str, str]] = set()
-    for path, environment in _validated_environments(step):
+    wheel_uses: dict[
+        tuple[PackageName, str], dict[str, tuple[PackageEvidence, list[str]]]
+    ] = {}
+    bundle_uses: dict[str, dict[str, tuple[BundleEvidence, list[str]]]] = {}
+    for paths, environment in _validated_environments(step):
         for name, package in environment.packages.items():
-            fingerprint = (name, package.model_dump_json())
-            if fingerprint in checked:
-                continue
-            checked.add(fingerprint)
-            location = root / "wheels" / name / package.version
-            try:
-                official, wheel = wheel_reference(store, name, package.version)
-                if (
-                    official != package.release
-                    or _wheel_content(wheel, name) != package.content_sha256
-                ):
-                    raise ValueError("wheel of bestandsinhoud wijkt af")
-            except (OSError, ValueError, BadZipFile) as error:
-                yield f"{path}, {name} {package.version}", location, error
-            else:
-                yield f"{path}, {name} {package.version}", wheel, None
+            claims = wheel_uses.setdefault((name, package.version), {})
+            _, affected = claims.setdefault(package.model_dump_json(), (package, []))
+            affected.extend(paths)
         if bundle := environment.bundle:
-            bundle_fingerprint = ("bundel", bundle.model_dump_json())
-            if bundle_fingerprint in checked:
-                continue
-            checked.add(bundle_fingerprint)
-            location = root / "bundles" / bundle.tag
-            try:
-                official_bundle, archive, manifest_hash = bundle_reference(
-                    store, bundle.tag
-                )
-                if (
-                    manifest_hash != bundle.manifest_sha256
-                    or official_bundle.assets["wswo-productie.zip"]
-                    != bundle.archive_sha256
-                    or official_bundle.lock_sha256 != bundle.lock_sha256
-                    or official_bundle.revision != bundle.revision
-                    or official_bundle.commit != bundle.commit
-                    or official_bundle.versions != bundle.versions
-                ):
-                    raise ValueError(
-                        "zip, manifest, revisie, commit of pixi.lock wijkt af"
-                    )
-            except (OSError, ValueError, KeyError) as error:
-                yield f"{path}, {bundle.tag}", location, error
+            claims_for_tag = bundle_uses.setdefault(bundle.tag, {})
+            fingerprint = json.dumps(bundle.model_dump(mode="json"), sort_keys=True)
+            _, affected = claims_for_tag.setdefault(fingerprint, (bundle, []))
+            affected.extend(paths)
+
+    for (name, package_version), claims in wheel_uses.items():
+        location = root / "wheels" / name / package_version
+        try:
+            official, wheel = wheel_reference(store, name, package_version)
+            content_sha256 = _wheel_content(wheel, name)
+        except (OSError, ValueError, BadZipFile) as error:
+            paths = [path for _, affected in claims.values() for path in affected]
+            yield f"{', '.join(paths)}, {name} {package_version}", location, error
+            continue
+        for package, paths in claims.values():
+            label = f"{', '.join(paths)}, {name} {package_version}"
+            if official != package.release or content_sha256 != package.content_sha256:
+                yield label, location, ValueError("wheel of bestandsinhoud wijkt af")
             else:
-                yield f"{path}, {bundle.tag}", archive, None
+                yield label, wheel, None
+
+    for tag, claims_for_tag in bundle_uses.items():
+        location = root / "bundles" / tag
+        try:
+            official_bundle, archive, manifest_hash = bundle_reference(store, tag)
+        except (OSError, ValueError, KeyError) as error:
+            paths = [
+                path for _, affected in claims_for_tag.values() for path in affected
+            ]
+            yield f"{', '.join(paths)}, {tag}", location, error
+            continue
+        for bundle, paths in claims_for_tag.values():
+            label = f"{', '.join(paths)}, {tag}"
+            if (
+                manifest_hash != bundle.manifest_sha256
+                or official_bundle.assets.get("wswo-productie.zip")
+                != bundle.archive_sha256
+                or official_bundle.lock_sha256 != bundle.lock_sha256
+                or official_bundle.revision != bundle.revision
+                or official_bundle.commit != bundle.commit
+                or official_bundle.versions != bundle.versions
+            ):
+                yield (
+                    label,
+                    location,
+                    ValueError("zip, manifest, revisie, commit of pixi.lock wijkt af"),
+                )
+            else:
+                yield label, archive, None
 
 
 def verify_software_steps(
@@ -425,15 +440,19 @@ def verify_software_steps(
     step: SoftwareStep | None,
 ) -> dict[str, object]:
     """Verifieer structuur en officiële wheel- en ZIP-referenties offline."""
+    errors = []
+    first_error = None
     for label, location, error in check_release_references(store, step):
         if error is not None:
+            if first_error is None:
+                first_error = error
             reference = (
                 "productiezipreferentie"
                 if "bundles" in location.parts[-2:]
                 else "wheelreferentie"
             )
-            raise ValueError(
-                f"{label}: herstel de officiële {reference}. {error}"
-            ) from error
+            errors.append(f"{label}: herstel de officiële {reference}. {error}")
+    if errors:
+        raise ValueError("\n".join(errors)) from first_error
     assert step is not None
     return step.model_dump(mode="json")

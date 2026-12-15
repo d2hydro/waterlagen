@@ -17,6 +17,12 @@ _PACKAGE_MARKERS = ("PROVENANCE.json", "METADATA.jsonld", "SHA256SUMS.txt")
 _VERSION_DIRECTORY = re.compile(PUBLICATION_VERSION_PATTERN)
 
 
+class _RegularFileAncestor(NotADirectoryError):
+    def __init__(self, path: Path) -> None:
+        super().__init__(f"Geen map in het gekozen pad: {path}")
+        self.path = path
+
+
 def _plain_absolute_path(path: Path) -> Path:
     if ".." in path.parts:
         raise ValueError(f"Ouderverwijzing in pad: {path}")
@@ -113,6 +119,8 @@ def _write_location(path: Path) -> tuple[Path, tuple[Path, ...]]:
     literal = _plain_absolute_path(path)
     boundaries = []
     for spelling, physical in _protection_locations(literal):
+        if isinstance(physical, _RegularFileAncestor):
+            raise physical
         _require_outside_package(spelling)
         if physical != spelling:
             _require_outside_package(physical)
@@ -137,8 +145,13 @@ def _resolve_path(path: Path, *, require_directory: bool = True) -> Path | None:
         except FileNotFoundError:
             return None
         raise
-    if require_directory and not stat.S_ISDIR(resolved.stat().st_mode):
-        raise NotADirectoryError(f"Geen map in het gekozen pad: {resolved}")
+    if require_directory:
+        mode = resolved.stat().st_mode
+        if stat.S_ISREG(mode):
+            _plain_absolute_path(path)
+            raise _RegularFileAncestor(resolved)
+        if not stat.S_ISDIR(mode):
+            raise NotADirectoryError(f"Geen map in het gekozen pad: {resolved}")
     return resolved
 
 
@@ -203,13 +216,23 @@ def _physical_protection_boundary(path: Path) -> Path:
     return _plain_absolute_path(parent.joinpath(*(entry.name for entry in missing)))
 
 
-def _protection_locations(path: Path) -> Iterator[tuple[Path, Path]]:
+def _protection_locations(
+    path: Path,
+) -> Iterator[tuple[Path, Path | _RegularFileAncestor]]:
     """Lever mogelijke spellingen en hun fysieke grenzen uitsluitend voor bescherming."""
     path = path.absolute()
     alias = _windows_protection_spelling(path)
-    if alias != path:
-        yield alias, _physical_protection_boundary(alias)
-    yield path, _physical_protection_boundary(path)
+    spellings = (path,) if alias == path else (alias, path)
+    for spelling in spellings:
+        try:
+            boundary: Path | _RegularFileAncestor = _physical_protection_boundary(
+                spelling
+            )
+        except _RegularFileAncestor as error:
+            if ".." in spelling.parts:
+                raise
+            boundary = error
+        yield spelling, boundary
 
 
 def preflight_report_location(
@@ -223,9 +246,16 @@ def preflight_report_location(
         selection = selection_error
     # De opgeloste paden dienen alleen om de fysieke schrijfgrens te bepalen.
     try:
-        protected_boundaries = tuple(
-            physical for _, physical in _protection_locations(protected_directory)
-        )
+        protected_boundaries = []
+        for _, physical in _protection_locations(protected_directory):
+            if isinstance(physical, _RegularFileAncestor):
+                if isinstance(selection, Path):
+                    selection = physical
+                elif not isinstance(selection, NotADirectoryError):
+                    raise physical
+                protected_boundaries.append(physical.path)
+            else:
+                protected_boundaries.append(physical)
     except (OSError, ValueError, RuntimeError) as resolution_error:
         if isinstance(selection, (OSError, ValueError)):
             raise selection from resolution_error
