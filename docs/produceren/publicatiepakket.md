@@ -43,9 +43,9 @@ De [bestandsmetadata](publicatiemetadata.md), rechtenverklaring, README en
 controlekaart beschrijven dezelfde uitgifte. De SHA-256-controlelijst omvat
 alle overige pakketbestanden. Het pakket bevat de publicatiebestanden van de
 laag en de bijbehorende stijlen. De openbare rasterbijlage bevat uitsluitend
-dezelfde attribuuttabel als de GeoTIFF. Werkbestanden en originele bronnen
-horen bij de productierun en de interne datastore. Lokale samenstelling
-publiceert geen bestanden online.
+dezelfde attribuuttabel als de GeoTIFF. De GTI-mozaïeken, tegels en overige
+werkbestanden blijven in de productierun. Originele bronnen blijven in de
+interne datastore. Lokale samenstelling publiceert geen bestanden online.
 
 De pakketcontrole vindt vóór vrijgave plaats. Bij een blokkade verschijnt
 geen nieuwe laagversie. Een waarschuwing kan samengaan met vrijgave.

@@ -19,6 +19,7 @@ from waterlagen._production import _file_identity
 from waterlagen.ahn import interpolate
 from waterlagen.ahn import productie as ahn
 from waterlagen.ahn.migratie import migrate_vrt
+from waterlagen.raster import legenda
 from waterlagen.raster.gti import MosaicTile, create_gti_file
 from waterlagen.raster.hoogtestijl import (
     build_elevation_rat,
@@ -422,7 +423,7 @@ def test_02d_resume_of_vrt_run_adds_gti_and_reuses_tiles_and_cogs(
     assert _identities(everything) == opened
 
     _forbid_recalculation(monkeypatch)
-    for module in (dem, herkomst, exports):
+    for module in (legenda, exports):
         monkeypatch.setattr(module, "create_cog_file", _forbid_cog)
     bouw_dem_tiles(run, **options)
 
@@ -525,7 +526,7 @@ def test_02d_interrupted_publication_keeps_previous_cog_and_completes_later(
         raise RuntimeError("onderbroken COG-export")
 
     with monkeypatch.context() as patch:
-        patch.setattr(dem, "create_cog_file", interrupted)
+        patch.setattr(legenda, "create_cog_file", interrupted)
         with pytest.raises(RuntimeError, match="onderbroken"):
             bouw_dem_tiles(run, **options)
     assert _identities([run / "dem.tif"]) == old_cog

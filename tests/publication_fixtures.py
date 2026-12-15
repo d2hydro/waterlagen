@@ -68,6 +68,7 @@ class PublicationProductions:
     store: DataStore
     config: PublicationConfig
     runs: dict[Dataset, Path]
+    terrain: Path
 
 
 def _zip_file(path: Path, member: str) -> bytes:
@@ -369,4 +370,5 @@ def build_publication_productions(
             "inwoners": inwoners_run,
             "autos": autos_run,
         },
+        terrain,
     )

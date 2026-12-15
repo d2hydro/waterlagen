@@ -3,7 +3,10 @@ from datetime import date
 from pathlib import Path
 from shutil import copyfile, copytree
 
+import numpy as np
+import pyogrio
 import pytest
+import rasterio
 from publication_fixtures import (
     PublicationProductions,
 )
@@ -14,6 +17,8 @@ from test_software_provenance import release_fixtures as release_fixtures
 
 from waterlagen._filesystem import sha256_file
 from waterlagen.datastore import DataStore
+from wswo_lagen.dem.workflow import main as produce_dem
+from wswo_lagen.functioneel_landgebruik.productie import main as produce_landuse
 from wswo_lagen.production_evidence import verify_production_evidence
 from wswo_lagen.publication_embedding import (
     embed_publication_file,
@@ -24,8 +29,165 @@ from wswo_lagen.publication_metadata import (
     validate_publication_metadata,
     write_publication_metadata,
 )
+from wswo_lagen.publication_package import assemble_publication
 from wswo_lagen.publication_provenance import prepare_publication_inputs
+from wswo_lagen.publication_quality import verify_raster_presentation
 from wswo_lagen.publication_rights import write_rights_file
+from wswo_lagen.publication_verification import verify_publication
+
+
+def test_gti_producties_hervatten_verplaatsen_en_publiceren(
+    publication_productions: PublicationProductions, tmp_path: Path
+) -> None:
+    production = publication_productions
+    landuse = production.runs["functioneel_landgebruik"]
+    dem = production.runs["dem"]
+    mosaics = {
+        landuse: (
+            "functioneel_landgebruik",
+            "functioneel_landgebruik_bronnen",
+            "functioneel_landgebruik_gebouw_ids",
+        ),
+        dem: ("dem", "dem_bron"),
+    }
+    raster_names = {
+        "functioneel_landgebruik": (
+            "functioneel_landgebruik",
+            "functioneel_landgebruik_bronnen",
+        ),
+        "dem": ("dem", "dem_float", "dem_bron"),
+    }
+    layer_files = {
+        "functioneel_landgebruik": "landgebruik_met_code.csv",
+        "dem": "gebouwhoogten.gpkg",
+    }
+    stable = {
+        path: (sha256_file(path), path.stat().st_mtime_ns)
+        for run in mosaics
+        for path in run.rglob("*")
+        if path.is_file()
+        and (path.suffix in {".tif", ".qml", ".xml"} or path.name.endswith(".gti.gpkg"))
+    }
+    before = {run: json.loads((run / "run.json").read_bytes()) for run in mosaics}
+    presentation = {
+        path: stable.pop(path)[0]
+        for path in (
+            landuse / "functioneel_landgebruik_bronnen.qml",
+            landuse / "functioneel_landgebruik_bronnen.tif.aux.xml",
+            dem / "dem_bron.qml",
+            dem / "dem_bron.tif.aux.xml",
+        )
+    }
+    for path in presentation:
+        path.unlink()
+
+    assert (
+        produce_landuse(
+            production.store, workers=1, run_id=landuse.name, offline=True, resume=True
+        ).parent
+        == landuse
+    )
+    assert (
+        produce_dem(
+            data_store=production.store,
+            landuse_run=landuse,
+            ahn_vrt=production.terrain,
+            workers=1,
+            building_workers=1,
+            offline=True,
+            run_id=dem.name,
+            resume=True,
+        ).parent
+        == dem
+    )
+    assert {
+        path: (sha256_file(path), path.stat().st_mtime_ns) for path in stable
+    } == stable
+    assert {path: sha256_file(path) for path in presentation} == presentation
+    for run in mosaics:
+        meta = json.loads((run / "run.json").read_bytes())
+        assert meta["mode"] == "resume" and meta["status"] == "complete"
+        assert meta["quality_control"]["status"] == "complete"
+        assert meta["source_files"] == before[run]["source_files"]
+        assert meta["output_hashes"] == before[run]["output_hashes"]
+
+    packages = {}
+    common = {
+        "controle.gpkg",
+        "README.md",
+        "RIGHTS.txt",
+        "METADATA.jsonld",
+        "PROVENANCE.json",
+        "SHA256SUMS.txt",
+    }
+    reports = tmp_path / "controles"
+    for dataset in ("functioneel_landgebruik", "dem"):
+        run = production.runs[dataset]
+        attempt = assemble_publication(
+            run,
+            production.store,
+            production.config,
+            tmp_path / "pakketten",
+            version="2026.12.0",
+            issued=date(2026, 12, 15),
+            version_notes="Offline GTI-ketenproef.",
+            reports_root=reports,
+        )
+        package = attempt.package
+        assert package is not None, attempt.report
+        assert {file.name for file in package.iterdir()} == common | {
+            layer_files[dataset]
+        } | {
+            stem + suffix
+            for stem in raster_names[dataset]
+            for suffix in (".tif", ".tif.aux.xml", ".qml")
+        }
+        packages[dataset] = package
+        for stem in raster_names[dataset]:
+            verify_raster_presentation(run / f"{stem}.tif")
+            verify_raster_presentation(package / f"{stem}.tif")
+
+    for run, names in mosaics.items():
+        assert not list(run.glob("*.vrt"))
+        rasters = {}
+        for name in names:
+            path = run / f"{name}.gti.gpkg"
+            tiles = pyogrio.read_dataframe(path, read_geometry=False)["location"]
+            assert len(tiles) and all(tile.startswith("tiles/") for tile in tiles)
+            with rasterio.open(path) as source:
+                rasters[name] = (source.profile, source.read(1), source.read_masks(1))
+        moved = tmp_path / "verplaatst" / run.parent.parent.name
+        moved.parent.mkdir(exist_ok=True)
+        run.rename(moved)
+        assert not run.exists()
+        for name, (profile, values, mask) in rasters.items():
+            with rasterio.open(moved / f"{name}.gti.gpkg") as source:
+                assert source.profile == profile
+                np.testing.assert_array_equal(source.read(1), values)
+                np.testing.assert_array_equal(source.read_masks(1), mask)
+
+    archive = production.store.source_archive_dir
+    releases = production.store.software_reference_dir
+    assert archive is not None and releases is not None
+    evidence = tmp_path / "bewijs"
+    copytree(archive, evidence / "archief")
+    copytree(releases, evidence / "releases")
+    profile = evidence / ".datastore"
+    profile.write_text(
+        "SOURCE_ARCHIVE_DIR=archief\nSOFTWARE_REFERENCE_DIR=releases\n",
+        encoding="utf-8",
+    )
+    for dataset, package in packages.items():
+        verdict = "geldig" if dataset == "dem" else "waarschuwing"
+        public = verify_publication(package, reports_root=reports)
+        internal = verify_publication(
+            package, datastore_profile=profile, reports_root=reports
+        )
+        assert public.report.verdict == verdict, public.report
+        assert internal.report.verdict == verdict, internal.report
+        assert {"bronbestand", "releasebestand"} <= {
+            item.code for item in internal.report.findings if item.status == "geldig"
+        }
 
 
 def test_offline_landelijke_publicatieproducties(

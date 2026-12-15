@@ -22,7 +22,7 @@ Open `dem.gti.gpkg` of `dem_bron.gti.gpkg` in QGIS om de rekentegels als één r
 
 Naast elke hoogtetegel staat een klein `.nap.vrt`-bestand. Daardoor krijgt `dem.gti.gpkg` het stelsel RD + NAP (EPSG:7415) zonder dat de hoogtes worden omgerekend. `dem_bron.gti.gpkg` blijft in RD (EPSG:28992).
 
-Een afgeronde run van vóór deze mozaïeken bevat `dem.vrt` en `dem_bron.vrt`. Bij hervatten krijgt zo'n run de twee GTI-mozaïeken erbij. De VRT's, tegels en GeoTIFF's blijven ongewijzigd.
+Een afgeronde run van vóór deze mozaïeken bevat `dem.vrt` en `dem_bron.vrt`. Bij hervatten krijgt zo'n run de twee GTI-mozaïeken erbij en blijven de VRT's en geldige tegels behouden. Een GeoTIFF zonder de juiste ingebedde rasterattribuuttabel wordt opnieuw verpakt.
 
 ## Controleren en hervatten
 

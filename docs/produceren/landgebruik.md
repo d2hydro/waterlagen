@@ -31,7 +31,7 @@ Open `functioneel_landgebruik.tif` in QGIS. U vindt het raster in `data/processe
 
     De mozaïeken verwijzen naar de tegels in `tiles/`. Verplaats of kopieer daarom altijd de hele runmap. De `.tif`-bestanden hebben geen tegels nodig.
 
-    Een afgeronde run van vóór deze mozaïeken bevat `.vrt`-bestanden. Bij hervatten krijgt zo'n run de drie mozaïeken erbij. De VRT's, tegels en GeoTIFF's blijven ongewijzigd.
+    Een afgeronde run van vóór deze mozaïeken bevat `.vrt`-bestanden. Bij hervatten krijgt zo'n run de drie mozaïeken erbij en blijven de VRT's en geldige tegels behouden. Een GeoTIFF zonder de juiste ingebedde rasterattribuuttabel wordt opnieuw verpakt.
 
     Meldt hervatten dat bij een tegel gebouwbestanden ontbreken? Verwijder dan die tegelmap uit `tiles/` en hervat opnieuw. Alleen die tegel wordt dan opnieuw berekend.
 
