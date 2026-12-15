@@ -1358,6 +1358,47 @@ def test_pub06_r6_cbs_totals_match_comparable_neighbourhoods(
 
 
 @pytest.mark.parametrize(
+    ("dataset", "method_name"),
+    [("autos", "personenautos"), ("inwoners", "inwoners_obv_woonvbo")],
+)
+@pytest.mark.parametrize(
+    "defect", ["afwijking-zonder-verschil", "verschil-zonder-afwijking"]
+)
+def test_pub06_r7_cbs_rejects_inconsistent_deviating_neighbourhood_count(
+    tmp_path, dataset, method_name, defect
+):
+    proof = write_publication_metadata(
+        tmp_path, prepare_metadata_fixture(tmp_path, dataset)
+    )
+    assert validate_publication_metadata(tmp_path) == proof
+    payload = proof.model_dump(mode="json")
+    measurement = payload["quality"]["measurement"]
+    method = measurement["methods"][method_name]
+    assert measurement["neighbourhoods"] - method["unusable_neighbourhoods"] == 1
+    assert method["different_neighbourhoods"] == 0
+    assert method["shortage"] == method["excess"] == method["difference"] == 0.0
+    assert (
+        method["reference"] == method["comparable_reference"] == method["result"] == 2.0
+    )
+    if defect == "afwijking-zonder-verschil":
+        method["different_neighbourhoods"] = 1
+    else:
+        # Eén vergelijkbare buurt heeft één voor de CBS-tolerantie te groot overschot.
+        method.update(
+            result=3.0,
+            excess=1.0,
+            difference=1.0,
+            excess_percentage=50.0,
+            difference_percentage=50.0,
+        )
+    amended = type(proof).model_validate(payload)
+    _update_package(tmp_path, amended)
+
+    with pytest.raises(ValueError):
+        validate_publication_metadata(tmp_path)
+
+
+@pytest.mark.parametrize(
     ("dataset", "dependency", "parameter", "value", "message"),
     [
         (

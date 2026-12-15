@@ -3,14 +3,19 @@ import sys
 from dataclasses import asdict
 from datetime import date
 from hashlib import sha256
+from importlib import import_module
 from io import BytesIO
 from pathlib import Path
 from types import ModuleType
 from zipfile import ZipFile
 
+import geopandas as gpd
 import pytest
+import rasterio
+import requests
 from shapely import box
 from test_ahn_tegelkeuze import write_tile
+from test_download_evidence import _write_tile
 
 from waterlagen import _production, official_releases, software_provenance
 from waterlagen._download_evidence import (
@@ -807,6 +812,85 @@ def test_pub02_r3_rejects_ahn_sheet_without_acquisition(dem_with_ahn_normalizati
     proof["required_dependencies"].remove(key)
 
     with pytest.raises(ValueError):
+        verify_production_evidence(store, metadata)
+
+
+def test_pub02_r7_ahn_receipt_captures_the_raster_conversion_setting(
+    tmp_path, monkeypatch, release_fixtures
+):
+    store, versions = release_fixtures
+    original = tmp_path / "ontvangen.tif"
+    _write_tile(original, 1.234)
+    original_hash = sha256_file(original)
+    url = "https://example.invalid/M_01.tif"
+    area = box(12000, 377000, 12016, 377016)
+    tiles = gpd.GeoDataFrame({"url": [url]}, geometry=[area], index=["M_01"], crs=28992)
+
+    def get(requested, **kwargs):
+        assert requested == url
+        response = requests.Response()
+        response.status_code = 200
+        response.headers["Content-Type"] = "image/tiff"
+        response._content = original.read_bytes()
+        return response
+
+    def reject_network(*args, **kwargs):
+        pytest.fail("Deze proef gebruikt geen netwerk.")
+
+    download = import_module("waterlagen.ahn.download")
+    monkeypatch.setattr(productie, "get_tiles_features", lambda **kwargs: tiles)
+    monkeypatch.setattr(download, "http_get", get)
+    monkeypatch.setattr("requests.sessions.Session.request", reject_network)
+
+    snapshots = []
+    for centimetres, version in ((True, "2026.1.1"), (False, "2026.2.1")):
+        versions["waterlagen"] = version
+        monkeypatch.setattr(download.settings, "m_to_cm", centimetres)
+        selection = productie._prepare_version(
+            store, area, SourcePreparation(store=store, refresh=True), 4
+        )
+        [sheet] = selection.sheets
+        receipt = read_evidence(sheet.path)
+        assert receipt is not None and receipt.software is not None
+        step = receipt.software
+        assert step.inputs == {"input_1": original_hash}
+        assert step.outputs == {"file": sha256_file(sheet.path)}
+        assert (
+            verify_software_steps(store, step)["software"]["packages"]["waterlagen"][
+                "version"
+            ]
+            == version
+        )
+        with rasterio.open(sheet.path) as raster:
+            height = float(raster.read(1)[0, 0]) * raster.scales[0]
+            snapshots.append((raster.dtypes[0], height, step.parameters))
+
+    centimetres, metres = snapshots
+    assert (centimetres[0], metres[0]) == ("int16", "float32")
+    assert centimetres[1] == pytest.approx(1.23)
+    assert metres[1] == pytest.approx(1.234)
+    assert centimetres[2] != metres[2], snapshots
+
+
+def test_pub02_r7_dem_blocks_ahn_receipt_without_the_download_conversion_setting(
+    dem_with_ahn_normalization,
+):
+    store, metadata, _ = dem_with_ahn_normalization
+    proof = metadata["software_provenance"]
+    role = "ahn4_M_01AA2_tif"
+    receipt_name = f"ahn_selection/{role}/ontvangst-1"
+    assert proof["parameters"]["ahn_m_to_cm"] is True
+    recorded = proof["dependencies"][receipt_name]
+    acquisition = metadata["source_files"]["ahn_selection"][role]["parents"][
+        "acquisition"
+    ]
+    assert acquisition["software"]["parameters"] == recorded["parameters"]
+
+    without_settings = {"conversion": recorded["parameters"]["conversion"]}
+    recorded["parameters"] = without_settings
+    acquisition["software"]["parameters"] = without_settings.copy()
+
+    with pytest.raises(ValueError, match=receipt_name):
         verify_production_evidence(store, metadata)
 
 
