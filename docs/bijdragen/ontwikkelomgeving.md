@@ -34,7 +34,9 @@ Voor de Run Maker-bedieningstest hebt u Node.js nodig. Installeer de testpakkett
 
 Draai de volledige testsuite parallel met dekkingscontrole via `pixi run --environment afwateringseenheden test-cov`. Voeg `-n 0` toe om dezelfde taak serieel te draaien.
 
-Bij een pull request naar `main` draaien de offline tests, inclusief de productiereferenties, parallel zodra de PR klaar is voor beoordeling. De online tests downloaden serieel AHN-, BAG- en BGT-gegevens. Lokaal kiest u met `pytest -m "not online"` of `pytest -m online` dezelfde groepen.
+Bij een pull request naar `main` draaien de offline tests, inclusief de productiereferenties, parallel zodra de PR klaar is voor beoordeling. De verplichte check `test-cov` vereist minimaal 90% dekking van de offline suite, inclusief subprocessen. De volledige online tests downloaden serieel AHN-, BAG- en BGT-gegevens via de afzonderlijke workflow **Tests (Online)**, elke maandag om 04.17 UTC op `main`. Lokaal kiest u met `pytest -m "not online"` of `pytest -m online` dezelfde groepen.
+
+Start de volledige online tests handmatig op GitHub via **Actions ? Tests (Online) ? Run workflow**. Kies de gewenste branch en klik op **Run workflow**. Bekijk de testuitkomst in de run en download `test-results-online` voor testduren en foutdetails.
 
 Werkt u aan parallel rekenen? Zie [tests en meetresultaten voor afwateringseenheden](afwateringseenheden-scaling.md).
 
