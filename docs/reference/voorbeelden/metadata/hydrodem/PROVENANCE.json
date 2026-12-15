@@ -62,7 +62,65 @@
         "supplier": "Fictieve bronhouder",
         "version": "testlevering-A",
         "reference_date": "2025-01-01",
-        "sha256": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e",
+        "sha256": "19abb8168e03c78455655813166fdc8c13e74a3f92c199477e880ed5e4677545",
+        "license": {
+          "identifier": "CC-BY-4.0",
+          "uri": "https://creativecommons.org/licenses/by/4.0/"
+        },
+        "attribution": [
+          "Vermeld dat dit een fictieve bron is."
+        ],
+        "conditions": [],
+        "operations": [
+          "Gegevens selecteren"
+        ],
+        "via_landuse": true
+      },
+      {
+        "source": "Testbron",
+        "supplier": "Fictieve bronhouder",
+        "version": "testlevering-A",
+        "reference_date": "2025-01-01",
+        "sha256": "1fd730875b84e367fd72bb82c5f5f7f18d60d7abdc5454d3391ed8410d23a0fd",
+        "license": {
+          "identifier": "CC-BY-4.0",
+          "uri": "https://creativecommons.org/licenses/by/4.0/"
+        },
+        "attribution": [
+          "Vermeld dat dit een fictieve bron is."
+        ],
+        "conditions": [],
+        "operations": [
+          "Brongegevens omzetten",
+          "Gegevens selecteren"
+        ],
+        "via_landuse": true
+      },
+      {
+        "source": "Testbron",
+        "supplier": "Fictieve bronhouder",
+        "version": "testlevering-A",
+        "reference_date": "2025-01-01",
+        "sha256": "4869b3776110a1ba563d27fda6f778398b7eb8cb8c8ff5a22fd773428b8a787a",
+        "license": {
+          "identifier": "CC-BY-4.0",
+          "uri": "https://creativecommons.org/licenses/by/4.0/"
+        },
+        "attribution": [
+          "Vermeld dat dit een fictieve bron is."
+        ],
+        "conditions": [],
+        "operations": [
+          "Gegevens selecteren"
+        ],
+        "via_landuse": true
+      },
+      {
+        "source": "Testbron",
+        "supplier": "Fictieve bronhouder",
+        "version": "testlevering-A",
+        "reference_date": "2025-01-01",
+        "sha256": "518fb2a4b00544ae27439ed33aa998d6b89e9218fa984d18d58d869390e71767",
         "license": {
           "identifier": "CC-BY-4.0",
           "uri": "https://creativecommons.org/licenses/by/4.0/"
@@ -72,6 +130,84 @@
         ],
         "conditions": [],
         "operations": [],
+        "via_landuse": false
+      },
+      {
+        "source": "Testbron",
+        "supplier": "Fictieve bronhouder",
+        "version": "testlevering-A",
+        "reference_date": "2025-01-01",
+        "sha256": "5c544252e6487f40535ff3a087a1171f967d472829750d5a48d3e960c57449f1",
+        "license": {
+          "identifier": "CC-BY-4.0",
+          "uri": "https://creativecommons.org/licenses/by/4.0/"
+        },
+        "attribution": [
+          "Vermeld dat dit een fictieve bron is."
+        ],
+        "conditions": [],
+        "operations": [
+          "Gegevens selecteren"
+        ],
+        "via_landuse": true
+      },
+      {
+        "source": "Testbron",
+        "supplier": "Fictieve bronhouder",
+        "version": "testlevering-A",
+        "reference_date": "2025-01-01",
+        "sha256": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e",
+        "license": {
+          "identifier": "CC-BY-4.0",
+          "uri": "https://creativecommons.org/licenses/by/4.0/"
+        },
+        "attribution": [
+          "Vermeld dat dit een fictieve bron is."
+        ],
+        "conditions": [],
+        "operations": [
+          "Gegevens selecteren"
+        ],
+        "via_landuse": true
+      },
+      {
+        "source": "Testbron",
+        "supplier": "Fictieve bronhouder",
+        "version": "testlevering-A",
+        "reference_date": "2025-01-01",
+        "sha256": "f6af14a933ae47b7d39bceae561ab1bdffd835e127217907c06dcd262892458a",
+        "license": {
+          "identifier": "CC-BY-4.0",
+          "uri": "https://creativecommons.org/licenses/by/4.0/"
+        },
+        "attribution": [
+          "Vermeld dat dit een fictieve bron is."
+        ],
+        "conditions": [],
+        "operations": [
+          "Brongegevens omzetten",
+          "Gegevens selecteren"
+        ],
+        "via_landuse": true
+      },
+      {
+        "source": "Testbron",
+        "supplier": "Fictieve bronhouder",
+        "version": "testlevering-A",
+        "reference_date": "2025-01-01",
+        "sha256": "f98fc3e51229d603d540de83165298e2d593fb1d12dd346fc4731f2ebe3ab8b7",
+        "license": {
+          "identifier": "CC-BY-4.0",
+          "uri": "https://creativecommons.org/licenses/by/4.0/"
+        },
+        "attribution": [
+          "Vermeld dat dit een fictieve bron is."
+        ],
+        "conditions": [],
+        "operations": [
+          "Brongegevens omzetten",
+          "Gegevens selecteren"
+        ],
         "via_landuse": true
       }
     ]
@@ -105,7 +241,7 @@
           "release": {
             "package": "wswo-lagen",
             "version": "2026.12.0",
-            "filename": "wswo-lagen-2026.12.0-py3-none-any.whl",
+            "filename": "wswo_lagen-2026.12.0-py3-none-any.whl",
             "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
             "release_url": "https://github.com/d2hydro/waterlagen/releases/tag/wswo-lagen-v2026.12.0"
           },
@@ -123,13 +259,26 @@
     },
     "parameters": {},
     "inputs": {
-      "ahn_mosaic/mosaic": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e",
-      "dem_boundaries/land": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e",
-      "landuse_upstream/landuse_inputs/bag_gpkg": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e",
-      "landuse_dependency/tile_index": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e",
+      "ahn_mosaic/mosaic": "518fb2a4b00544ae27439ed33aa998d6b89e9218fa984d18d58d869390e71767",
+      "dem_boundaries/land": "4869b3776110a1ba563d27fda6f778398b7eb8cb8c8ff5a22fd773428b8a787a",
+      "landuse_upstream/landuse_selection/classification": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e",
+      "landuse_upstream/landuse_selection/land_boundary": "4869b3776110a1ba563d27fda6f778398b7eb8cb8c8ff5a22fd773428b8a787a",
+      "landuse_upstream/landuse_inputs/bag_gpkg": "1fd730875b84e367fd72bb82c5f5f7f18d60d7abdc5454d3391ed8410d23a0fd",
+      "landuse_upstream/landuse_inputs/bgt_gpkg": "5c8208b4fb9fc0596a8551449833807d128fae918fa8ae5a80e762df93e4c936",
+      "landuse_upstream/landuse_inputs/brp_gpkg": "5c544252e6487f40535ff3a087a1171f967d472829750d5a48d3e960c57449f1",
+      "landuse_upstream/landuse_inputs/top10nl_gpkg": "19abb8168e03c78455655813166fdc8c13e74a3f92c199477e880ed5e4677545",
+      "landuse_upstream/landuse_inputs/buitendijks_gpkg": "f1a9c12816f6410949de3a4b427036ef23c7017389fe0543a5fe2011a654eac9",
+      "landuse_upstream/bgt_gpkg_original/archive": "f6af14a933ae47b7d39bceae561ab1bdffd835e127217907c06dcd262892458a",
+      "landuse_upstream/buitendijks_gpkg_original/raster": "f98fc3e51229d603d540de83165298e2d593fb1d12dd346fc4731f2ebe3ab8b7",
+      "landuse_upstream/bag_indexes/pand_vbo": "108f8d99fdb48e0a118334799f2ea64233674359981c683ec1ccdfefb17c5a06",
+      "landuse_upstream/bag_indexes/building_ids": "ebd22724a2aece63cd2d6830937c83c8685940448729718c97c5de5fea0fe5f5",
+      "landuse_dependency/tile_index": "b7d12dc85c52ae331138890eab6fda9096c086b1364517ee9a64ec96c1edbb91",
       "landuse_dependency/mapping": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e",
-      "landuse_dependency/grid": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e",
-      "landuse_dependency/landuse_0": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e"
+      "landuse_dependency/grid": "286e46229dddc1e6f01444db429fd7c0759a0a8d738a837579d1293fe988710c",
+      "landuse_dependency/landuse_0": "556108591ff0877e069d76784715e6cced354c1c5acabae5733948e28cc82e97",
+      "landuse_dependency/sources_0": "bcda6cdabcb145a7b2237bb2b21dd0f7a7c7169a2e79cae6a94d48a08b65bbaa",
+      "landuse_dependency/ids_0": "6640f9a9878ef3f870f11c8a5df88b71e6cdb72dfc4e50bbb6bd5fe4fa71d9ca",
+      "landuse_dependency/buildings_0": "69138fa4405ec3dd4094e3c71623b502b417f6627b9b44d479c90a81ba7aac06"
     },
     "outputs": {
       "dem.tif": "022b68adce500dd494cdb96bfade9672d3e22ae592cd1ddf219b04b4be634d82",
@@ -137,9 +286,249 @@
       "dem_bron.tif": "1cec81b38e6fc77e9e2c9a3ffa32d1ca51cfbd41a31c0d82a7e7676c0a7e6989",
       "gebouwhoogten.gpkg": "7b3fed8f4c293340431dc81bf2ee08583b0a605b82172398db615768473003f5"
     },
-    "dependencies": {},
-    "dependency_inputs": {},
-    "required_dependencies": []
+    "dependencies": {
+      "functioneel_landgebruik": {
+        "name": "functioneel_landgebruik",
+        "software": {
+          "packages": {
+            "waterlagen": {
+              "version": "2026.11.0",
+              "content_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+              "release": {
+                "package": "waterlagen",
+                "version": "2026.11.0",
+                "filename": "waterlagen-2026.11.0-py3-none-any.whl",
+                "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+                "release_url": "https://github.com/d2hydro/waterlagen/releases/tag/waterlagen-v2026.11.0"
+              },
+              "problem": null
+            },
+            "wswo-lagen": {
+              "version": "2026.11.0",
+              "content_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+              "release": {
+                "package": "wswo-lagen",
+                "version": "2026.11.0",
+                "filename": "wswo_lagen-2026.11.0-py3-none-any.whl",
+                "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+                "release_url": "https://github.com/d2hydro/waterlagen/releases/tag/wswo-lagen-v2026.11.0"
+              },
+              "problem": null
+            }
+          },
+          "runtime": {
+            "python": "1.0",
+            "gdal": "1.0",
+            "proj": "1.0",
+            "rasterio_gdal": "1.0",
+            "rasterio_proj": "1.0"
+          },
+          "bundle": null
+        },
+        "parameters": {},
+        "inputs": {
+          "landuse_selection/classification": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e",
+          "landuse_selection/land_boundary": "4869b3776110a1ba563d27fda6f778398b7eb8cb8c8ff5a22fd773428b8a787a",
+          "landuse_inputs/bag_gpkg": "1fd730875b84e367fd72bb82c5f5f7f18d60d7abdc5454d3391ed8410d23a0fd",
+          "landuse_inputs/bgt_gpkg": "5c8208b4fb9fc0596a8551449833807d128fae918fa8ae5a80e762df93e4c936",
+          "landuse_inputs/brp_gpkg": "5c544252e6487f40535ff3a087a1171f967d472829750d5a48d3e960c57449f1",
+          "landuse_inputs/top10nl_gpkg": "19abb8168e03c78455655813166fdc8c13e74a3f92c199477e880ed5e4677545",
+          "landuse_inputs/buitendijks_gpkg": "f1a9c12816f6410949de3a4b427036ef23c7017389fe0543a5fe2011a654eac9",
+          "bgt_gpkg_original/archive": "f6af14a933ae47b7d39bceae561ab1bdffd835e127217907c06dcd262892458a",
+          "buitendijks_gpkg_original/raster": "f98fc3e51229d603d540de83165298e2d593fb1d12dd346fc4731f2ebe3ab8b7",
+          "bag_indexes/pand_vbo": "108f8d99fdb48e0a118334799f2ea64233674359981c683ec1ccdfefb17c5a06",
+          "bag_indexes/building_ids": "ebd22724a2aece63cd2d6830937c83c8685940448729718c97c5de5fea0fe5f5"
+        },
+        "outputs": {
+          "tiles.gpkg": "b7d12dc85c52ae331138890eab6fda9096c086b1364517ee9a64ec96c1edbb91",
+          "landgebruik_met_code.csv": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e",
+          "grid.gpkg": "286e46229dddc1e6f01444db429fd7c0759a0a8d738a837579d1293fe988710c",
+          "tiles/testtegel/functioneel_landgebruik.tif": "556108591ff0877e069d76784715e6cced354c1c5acabae5733948e28cc82e97",
+          "tiles/testtegel/functioneel_landgebruik_bronnen.tif": "bcda6cdabcb145a7b2237bb2b21dd0f7a7c7169a2e79cae6a94d48a08b65bbaa",
+          "tiles/testtegel/gebouw_ids.tif": "6640f9a9878ef3f870f11c8a5df88b71e6cdb72dfc4e50bbb6bd5fe4fa71d9ca",
+          "tiles/testtegel/gebouwen.gpkg": "69138fa4405ec3dd4094e3c71623b502b417f6627b9b44d479c90a81ba7aac06"
+        },
+        "dependencies": {
+          "bgt_gpkg": {
+            "name": "BGT-vlakken voorbereiden",
+            "software": {
+              "packages": {
+                "waterlagen": {
+                  "version": "2026.11.0",
+                  "content_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+                  "release": {
+                    "package": "waterlagen",
+                    "version": "2026.11.0",
+                    "filename": "waterlagen-2026.11.0-py3-none-any.whl",
+                    "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+                    "release_url": "https://github.com/d2hydro/waterlagen/releases/tag/waterlagen-v2026.11.0"
+                  },
+                  "problem": null
+                },
+                "wswo-lagen": {
+                  "version": "2026.11.0",
+                  "content_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+                  "release": {
+                    "package": "wswo-lagen",
+                    "version": "2026.11.0",
+                    "filename": "wswo_lagen-2026.11.0-py3-none-any.whl",
+                    "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+                    "release_url": "https://github.com/d2hydro/waterlagen/releases/tag/wswo-lagen-v2026.11.0"
+                  },
+                  "problem": null
+                }
+              },
+              "runtime": {
+                "python": "1.0",
+                "gdal": "1.0",
+                "proj": "1.0",
+                "rasterio_gdal": "1.0",
+                "rasterio_proj": "1.0"
+              },
+              "bundle": null
+            },
+            "parameters": {},
+            "inputs": {
+              "archive": "f6af14a933ae47b7d39bceae561ab1bdffd835e127217907c06dcd262892458a"
+            },
+            "outputs": {
+              "bgt.gpkg": "5c8208b4fb9fc0596a8551449833807d128fae918fa8ae5a80e762df93e4c936"
+            },
+            "dependencies": {},
+            "dependency_inputs": {},
+            "required_dependencies": []
+          },
+          "buitendijks_gpkg": {
+            "name": "LIWO-klassen polygoniseren",
+            "software": {
+              "packages": {
+                "waterlagen": {
+                  "version": "2026.11.0",
+                  "content_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+                  "release": {
+                    "package": "waterlagen",
+                    "version": "2026.11.0",
+                    "filename": "waterlagen-2026.11.0-py3-none-any.whl",
+                    "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+                    "release_url": "https://github.com/d2hydro/waterlagen/releases/tag/waterlagen-v2026.11.0"
+                  },
+                  "problem": null
+                },
+                "wswo-lagen": {
+                  "version": "2026.11.0",
+                  "content_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+                  "release": {
+                    "package": "wswo-lagen",
+                    "version": "2026.11.0",
+                    "filename": "wswo_lagen-2026.11.0-py3-none-any.whl",
+                    "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+                    "release_url": "https://github.com/d2hydro/waterlagen/releases/tag/wswo-lagen-v2026.11.0"
+                  },
+                  "problem": null
+                }
+              },
+              "runtime": {
+                "python": "1.0",
+                "gdal": "1.0",
+                "proj": "1.0",
+                "rasterio_gdal": "1.0",
+                "rasterio_proj": "1.0"
+              },
+              "bundle": null
+            },
+            "parameters": {},
+            "inputs": {
+              "raster": "f98fc3e51229d603d540de83165298e2d593fb1d12dd346fc4731f2ebe3ab8b7"
+            },
+            "outputs": {
+              "buitendijks_gebied_uit_liwo.gpkg": "f1a9c12816f6410949de3a4b427036ef23c7017389fe0543a5fe2011a654eac9"
+            },
+            "dependencies": {},
+            "dependency_inputs": {},
+            "required_dependencies": []
+          },
+          "bag_zoekindex": {
+            "name": "BAG pand-VBO-index",
+            "software": {
+              "packages": {
+                "waterlagen": {
+                  "version": "2026.11.0",
+                  "content_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+                  "release": {
+                    "package": "waterlagen",
+                    "version": "2026.11.0",
+                    "filename": "waterlagen-2026.11.0-py3-none-any.whl",
+                    "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+                    "release_url": "https://github.com/d2hydro/waterlagen/releases/tag/waterlagen-v2026.11.0"
+                  },
+                  "problem": null
+                },
+                "wswo-lagen": {
+                  "version": "2026.11.0",
+                  "content_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+                  "release": {
+                    "package": "wswo-lagen",
+                    "version": "2026.11.0",
+                    "filename": "wswo_lagen-2026.11.0-py3-none-any.whl",
+                    "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+                    "release_url": "https://github.com/d2hydro/waterlagen/releases/tag/wswo-lagen-v2026.11.0"
+                  },
+                  "problem": null
+                }
+              },
+              "runtime": {
+                "python": "1.0",
+                "gdal": "1.0",
+                "proj": "1.0",
+                "rasterio_gdal": "1.0",
+                "rasterio_proj": "1.0"
+              },
+              "bundle": null
+            },
+            "parameters": {},
+            "inputs": {
+              "bag": "1fd730875b84e367fd72bb82c5f5f7f18d60d7abdc5454d3391ed8410d23a0fd"
+            },
+            "outputs": {
+              "1fd730875b84e367fd72bb82c5f5f7f18d60d7abdc5454d3391ed8410d23a0fd.sqlite": "108f8d99fdb48e0a118334799f2ea64233674359981c683ec1ccdfefb17c5a06"
+            },
+            "dependencies": {},
+            "dependency_inputs": {},
+            "required_dependencies": []
+          }
+        },
+        "dependency_inputs": {
+          "bgt_gpkg": {
+            "bgt.gpkg": "5c8208b4fb9fc0596a8551449833807d128fae918fa8ae5a80e762df93e4c936"
+          },
+          "buitendijks_gpkg": {
+            "buitendijks_gebied_uit_liwo.gpkg": "f1a9c12816f6410949de3a4b427036ef23c7017389fe0543a5fe2011a654eac9"
+          },
+          "bag_zoekindex": {
+            "1fd730875b84e367fd72bb82c5f5f7f18d60d7abdc5454d3391ed8410d23a0fd.sqlite": "108f8d99fdb48e0a118334799f2ea64233674359981c683ec1ccdfefb17c5a06"
+          }
+        },
+        "required_dependencies": [
+          "bag_zoekindex",
+          "bgt_gpkg",
+          "buitendijks_gpkg"
+        ]
+      }
+    },
+    "dependency_inputs": {
+      "functioneel_landgebruik": {
+        "tiles.gpkg": "b7d12dc85c52ae331138890eab6fda9096c086b1364517ee9a64ec96c1edbb91",
+        "landgebruik_met_code.csv": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e",
+        "grid.gpkg": "286e46229dddc1e6f01444db429fd7c0759a0a8d738a837579d1293fe988710c",
+        "tiles/testtegel/functioneel_landgebruik.tif": "556108591ff0877e069d76784715e6cced354c1c5acabae5733948e28cc82e97",
+        "tiles/testtegel/functioneel_landgebruik_bronnen.tif": "bcda6cdabcb145a7b2237bb2b21dd0f7a7c7169a2e79cae6a94d48a08b65bbaa",
+        "tiles/testtegel/gebouw_ids.tif": "6640f9a9878ef3f870f11c8a5df88b71e6cdb72dfc4e50bbb6bd5fe4fa71d9ca",
+        "tiles/testtegel/gebouwen.gpkg": "69138fa4405ec3dd4094e3c71623b502b417f6627b9b44d479c90a81ba7aac06"
+      }
+    },
+    "required_dependencies": [
+      "functioneel_landgebruik"
+    ]
   },
   "source_files": {
     "ahn_mosaic": {
@@ -147,15 +536,15 @@
         "operation": "use",
         "reference": {
           "datastore_key": "source_archive",
-          "relative_path": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e",
-          "sha256": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e"
+          "relative_path": "518fb2a4b00544ae27439ed33aa998d6b89e9218fa984d18d58d869390e71767",
+          "sha256": "518fb2a4b00544ae27439ed33aa998d6b89e9218fa984d18d58d869390e71767"
         },
         "origin": {
           "source": "Testbron",
           "supplier": "Fictieve bronhouder",
           "version": "testlevering-A",
           "reference_date": "2025-01-01",
-          "original_filename": "testbron.bin",
+          "original_filename": "ahn.tif",
           "download_url": null,
           "downloaded_at": null,
           "license": "CC-BY-4.0",
@@ -170,15 +559,15 @@
         "operation": "use",
         "reference": {
           "datastore_key": "source_archive",
-          "relative_path": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e",
-          "sha256": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e"
+          "relative_path": "4869b3776110a1ba563d27fda6f778398b7eb8cb8c8ff5a22fd773428b8a787a",
+          "sha256": "4869b3776110a1ba563d27fda6f778398b7eb8cb8c8ff5a22fd773428b8a787a"
         },
         "origin": {
           "source": "Testbron",
           "supplier": "Fictieve bronhouder",
           "version": "testlevering-A",
           "reference_date": "2025-01-01",
-          "original_filename": "testbron.bin",
+          "original_filename": "landgebied.gpkg",
           "download_url": null,
           "downloaded_at": null,
           "license": "CC-BY-4.0",
@@ -189,19 +578,61 @@
       }
     },
     "landuse_upstream": {
+      "landuse_selection/classification": {
+        "operation": "use",
+        "reference": {
+          "datastore_key": "source_archive",
+          "relative_path": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e",
+          "sha256": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e"
+        },
+        "origin": {
+          "source": "Testbron",
+          "supplier": "Fictieve bronhouder",
+          "version": "testlevering-A",
+          "reference_date": "2025-01-01",
+          "original_filename": "landgebruik_met_code.csv",
+          "download_url": null,
+          "downloaded_at": null,
+          "license": "CC-BY-4.0",
+          "rights": "Voorwaarden in de fixture"
+        },
+        "details": {},
+        "parents": {}
+      },
+      "landuse_selection/land_boundary": {
+        "operation": "use",
+        "reference": {
+          "datastore_key": "source_archive",
+          "relative_path": "4869b3776110a1ba563d27fda6f778398b7eb8cb8c8ff5a22fd773428b8a787a",
+          "sha256": "4869b3776110a1ba563d27fda6f778398b7eb8cb8c8ff5a22fd773428b8a787a"
+        },
+        "origin": {
+          "source": "Testbron",
+          "supplier": "Fictieve bronhouder",
+          "version": "testlevering-A",
+          "reference_date": "2025-01-01",
+          "original_filename": "landgebied.gpkg",
+          "download_url": null,
+          "downloaded_at": null,
+          "license": "CC-BY-4.0",
+          "rights": "Voorwaarden in de fixture"
+        },
+        "details": {},
+        "parents": {}
+      },
       "landuse_inputs/bag_gpkg": {
         "operation": "use",
         "reference": {
           "datastore_key": "source_archive",
-          "relative_path": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e",
-          "sha256": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e"
+          "relative_path": "1fd730875b84e367fd72bb82c5f5f7f18d60d7abdc5454d3391ed8410d23a0fd",
+          "sha256": "1fd730875b84e367fd72bb82c5f5f7f18d60d7abdc5454d3391ed8410d23a0fd"
         },
         "origin": {
           "source": "Testbron",
           "supplier": "Fictieve bronhouder",
           "version": "testlevering-A",
           "reference_date": "2025-01-01",
-          "original_filename": "testbron.bin",
+          "original_filename": "bag.gpkg",
           "download_url": null,
           "downloaded_at": null,
           "license": "CC-BY-4.0",
@@ -209,91 +640,431 @@
         },
         "details": {},
         "parents": {}
+      },
+      "landuse_inputs/bgt_gpkg": {
+        "operation": "conversion",
+        "reference": {
+          "datastore_key": "source_archive",
+          "relative_path": "5c8208b4fb9fc0596a8551449833807d128fae918fa8ae5a80e762df93e4c936",
+          "sha256": "5c8208b4fb9fc0596a8551449833807d128fae918fa8ae5a80e762df93e4c936"
+        },
+        "origin": {
+          "source": null,
+          "supplier": null,
+          "version": null,
+          "reference_date": null,
+          "original_filename": null,
+          "download_url": null,
+          "downloaded_at": null,
+          "license": null,
+          "rights": null
+        },
+        "details": {},
+        "parents": {
+          "archive": {
+            "operation": "use",
+            "reference": {
+              "datastore_key": "source_archive",
+              "relative_path": "f6af14a933ae47b7d39bceae561ab1bdffd835e127217907c06dcd262892458a",
+              "sha256": "f6af14a933ae47b7d39bceae561ab1bdffd835e127217907c06dcd262892458a"
+            },
+            "origin": {
+              "source": "Testbron",
+              "supplier": "Fictieve bronhouder",
+              "version": "testlevering-A",
+              "reference_date": "2025-01-01",
+              "original_filename": "bgt-light.zip",
+              "download_url": null,
+              "downloaded_at": null,
+              "license": "CC-BY-4.0",
+              "rights": "Voorwaarden in de fixture"
+            },
+            "details": {},
+            "parents": {}
+          }
+        }
+      },
+      "landuse_inputs/brp_gpkg": {
+        "operation": "use",
+        "reference": {
+          "datastore_key": "source_archive",
+          "relative_path": "5c544252e6487f40535ff3a087a1171f967d472829750d5a48d3e960c57449f1",
+          "sha256": "5c544252e6487f40535ff3a087a1171f967d472829750d5a48d3e960c57449f1"
+        },
+        "origin": {
+          "source": "Testbron",
+          "supplier": "Fictieve bronhouder",
+          "version": "testlevering-A",
+          "reference_date": "2025-01-01",
+          "original_filename": "brp.gpkg",
+          "download_url": null,
+          "downloaded_at": null,
+          "license": "CC-BY-4.0",
+          "rights": "Voorwaarden in de fixture"
+        },
+        "details": {},
+        "parents": {}
+      },
+      "landuse_inputs/top10nl_gpkg": {
+        "operation": "use",
+        "reference": {
+          "datastore_key": "source_archive",
+          "relative_path": "19abb8168e03c78455655813166fdc8c13e74a3f92c199477e880ed5e4677545",
+          "sha256": "19abb8168e03c78455655813166fdc8c13e74a3f92c199477e880ed5e4677545"
+        },
+        "origin": {
+          "source": "Testbron",
+          "supplier": "Fictieve bronhouder",
+          "version": "testlevering-A",
+          "reference_date": "2025-01-01",
+          "original_filename": "top10nl.gpkg",
+          "download_url": null,
+          "downloaded_at": null,
+          "license": "CC-BY-4.0",
+          "rights": "Voorwaarden in de fixture"
+        },
+        "details": {},
+        "parents": {}
+      },
+      "landuse_inputs/buitendijks_gpkg": {
+        "operation": "conversion",
+        "reference": {
+          "datastore_key": "source_archive",
+          "relative_path": "f1a9c12816f6410949de3a4b427036ef23c7017389fe0543a5fe2011a654eac9",
+          "sha256": "f1a9c12816f6410949de3a4b427036ef23c7017389fe0543a5fe2011a654eac9"
+        },
+        "origin": {
+          "source": null,
+          "supplier": null,
+          "version": null,
+          "reference_date": null,
+          "original_filename": null,
+          "download_url": null,
+          "downloaded_at": null,
+          "license": null,
+          "rights": null
+        },
+        "details": {},
+        "parents": {
+          "raster": {
+            "operation": "use",
+            "reference": {
+              "datastore_key": "source_archive",
+              "relative_path": "f98fc3e51229d603d540de83165298e2d593fb1d12dd346fc4731f2ebe3ab8b7",
+              "sha256": "f98fc3e51229d603d540de83165298e2d593fb1d12dd346fc4731f2ebe3ab8b7"
+            },
+            "origin": {
+              "source": "Testbron",
+              "supplier": "Fictieve bronhouder",
+              "version": "testlevering-A",
+              "reference_date": "2025-01-01",
+              "original_filename": "liwo.tif",
+              "download_url": null,
+              "downloaded_at": null,
+              "license": "CC-BY-4.0",
+              "rights": "Voorwaarden in de fixture"
+            },
+            "details": {},
+            "parents": {}
+          }
+        }
+      },
+      "bgt_gpkg_original/archive": {
+        "operation": "use",
+        "reference": {
+          "datastore_key": "source_archive",
+          "relative_path": "f6af14a933ae47b7d39bceae561ab1bdffd835e127217907c06dcd262892458a",
+          "sha256": "f6af14a933ae47b7d39bceae561ab1bdffd835e127217907c06dcd262892458a"
+        },
+        "origin": {
+          "source": "Testbron",
+          "supplier": "Fictieve bronhouder",
+          "version": "testlevering-A",
+          "reference_date": "2025-01-01",
+          "original_filename": "bgt-light.zip",
+          "download_url": null,
+          "downloaded_at": null,
+          "license": "CC-BY-4.0",
+          "rights": "Voorwaarden in de fixture"
+        },
+        "details": {},
+        "parents": {}
+      },
+      "buitendijks_gpkg_original/raster": {
+        "operation": "use",
+        "reference": {
+          "datastore_key": "source_archive",
+          "relative_path": "f98fc3e51229d603d540de83165298e2d593fb1d12dd346fc4731f2ebe3ab8b7",
+          "sha256": "f98fc3e51229d603d540de83165298e2d593fb1d12dd346fc4731f2ebe3ab8b7"
+        },
+        "origin": {
+          "source": "Testbron",
+          "supplier": "Fictieve bronhouder",
+          "version": "testlevering-A",
+          "reference_date": "2025-01-01",
+          "original_filename": "liwo.tif",
+          "download_url": null,
+          "downloaded_at": null,
+          "license": "CC-BY-4.0",
+          "rights": "Voorwaarden in de fixture"
+        },
+        "details": {},
+        "parents": {}
+      },
+      "bag_indexes/pand_vbo": {
+        "operation": "conversion",
+        "reference": {
+          "datastore_key": "source_archive",
+          "relative_path": "108f8d99fdb48e0a118334799f2ea64233674359981c683ec1ccdfefb17c5a06",
+          "sha256": "108f8d99fdb48e0a118334799f2ea64233674359981c683ec1ccdfefb17c5a06"
+        },
+        "origin": {
+          "source": null,
+          "supplier": null,
+          "version": null,
+          "reference_date": null,
+          "original_filename": null,
+          "download_url": null,
+          "downloaded_at": null,
+          "license": null,
+          "rights": null
+        },
+        "details": {},
+        "parents": {
+          "bag": {
+            "operation": "use",
+            "reference": {
+              "datastore_key": "source_archive",
+              "relative_path": "1fd730875b84e367fd72bb82c5f5f7f18d60d7abdc5454d3391ed8410d23a0fd",
+              "sha256": "1fd730875b84e367fd72bb82c5f5f7f18d60d7abdc5454d3391ed8410d23a0fd"
+            },
+            "origin": {
+              "source": "Testbron",
+              "supplier": "Fictieve bronhouder",
+              "version": "testlevering-A",
+              "reference_date": "2025-01-01",
+              "original_filename": "bag.gpkg",
+              "download_url": null,
+              "downloaded_at": null,
+              "license": "CC-BY-4.0",
+              "rights": "Voorwaarden in de fixture"
+            },
+            "details": {},
+            "parents": {}
+          }
+        }
+      },
+      "bag_indexes/building_ids": {
+        "operation": "conversion",
+        "reference": {
+          "datastore_key": "source_archive",
+          "relative_path": "ebd22724a2aece63cd2d6830937c83c8685940448729718c97c5de5fea0fe5f5",
+          "sha256": "ebd22724a2aece63cd2d6830937c83c8685940448729718c97c5de5fea0fe5f5"
+        },
+        "origin": {
+          "source": null,
+          "supplier": null,
+          "version": null,
+          "reference_date": null,
+          "original_filename": null,
+          "download_url": null,
+          "downloaded_at": null,
+          "license": null,
+          "rights": null
+        },
+        "details": {},
+        "parents": {
+          "bag": {
+            "operation": "use",
+            "reference": {
+              "datastore_key": "source_archive",
+              "relative_path": "1fd730875b84e367fd72bb82c5f5f7f18d60d7abdc5454d3391ed8410d23a0fd",
+              "sha256": "1fd730875b84e367fd72bb82c5f5f7f18d60d7abdc5454d3391ed8410d23a0fd"
+            },
+            "origin": {
+              "source": "Testbron",
+              "supplier": "Fictieve bronhouder",
+              "version": "testlevering-A",
+              "reference_date": "2025-01-01",
+              "original_filename": "bag.gpkg",
+              "download_url": null,
+              "downloaded_at": null,
+              "license": "CC-BY-4.0",
+              "rights": "Voorwaarden in de fixture"
+            },
+            "details": {},
+            "parents": {}
+          }
+        }
       }
     },
     "landuse_dependency": {
       "tile_index": {
-        "operation": "use",
+        "operation": "selection",
         "reference": {
           "datastore_key": "source_archive",
-          "relative_path": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e",
-          "sha256": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e"
+          "relative_path": "b7d12dc85c52ae331138890eab6fda9096c086b1364517ee9a64ec96c1edbb91",
+          "sha256": "b7d12dc85c52ae331138890eab6fda9096c086b1364517ee9a64ec96c1edbb91"
         },
         "origin": {
-          "source": "Testbron",
-          "supplier": "Fictieve bronhouder",
-          "version": "testlevering-A",
-          "reference_date": "2025-01-01",
-          "original_filename": "testbron.bin",
+          "source": null,
+          "supplier": null,
+          "version": null,
+          "reference_date": null,
+          "original_filename": null,
           "download_url": null,
           "downloaded_at": null,
-          "license": "CC-BY-4.0",
-          "rights": "Voorwaarden in de fixture"
+          "license": null,
+          "rights": null
         },
-        "details": {},
+        "details": {
+          "upstream_group": "landuse_upstream",
+          "upstream_output": "tiles.gpkg"
+        },
         "parents": {}
       },
       "mapping": {
-        "operation": "use",
+        "operation": "selection",
         "reference": {
           "datastore_key": "source_archive",
           "relative_path": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e",
           "sha256": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e"
         },
         "origin": {
-          "source": "Testbron",
-          "supplier": "Fictieve bronhouder",
-          "version": "testlevering-A",
-          "reference_date": "2025-01-01",
-          "original_filename": "testbron.bin",
+          "source": null,
+          "supplier": null,
+          "version": null,
+          "reference_date": null,
+          "original_filename": null,
           "download_url": null,
           "downloaded_at": null,
-          "license": "CC-BY-4.0",
-          "rights": "Voorwaarden in de fixture"
+          "license": null,
+          "rights": null
         },
-        "details": {},
+        "details": {
+          "upstream_group": "landuse_upstream",
+          "upstream_output": "landgebruik_met_code.csv"
+        },
         "parents": {}
       },
       "grid": {
-        "operation": "use",
+        "operation": "selection",
         "reference": {
           "datastore_key": "source_archive",
-          "relative_path": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e",
-          "sha256": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e"
+          "relative_path": "286e46229dddc1e6f01444db429fd7c0759a0a8d738a837579d1293fe988710c",
+          "sha256": "286e46229dddc1e6f01444db429fd7c0759a0a8d738a837579d1293fe988710c"
         },
         "origin": {
-          "source": "Testbron",
-          "supplier": "Fictieve bronhouder",
-          "version": "testlevering-A",
-          "reference_date": "2025-01-01",
-          "original_filename": "testbron.bin",
+          "source": null,
+          "supplier": null,
+          "version": null,
+          "reference_date": null,
+          "original_filename": null,
           "download_url": null,
           "downloaded_at": null,
-          "license": "CC-BY-4.0",
-          "rights": "Voorwaarden in de fixture"
+          "license": null,
+          "rights": null
         },
-        "details": {},
+        "details": {
+          "upstream_group": "landuse_upstream",
+          "upstream_output": "grid.gpkg"
+        },
         "parents": {}
       },
       "landuse_0": {
-        "operation": "use",
+        "operation": "selection",
         "reference": {
           "datastore_key": "source_archive",
-          "relative_path": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e",
-          "sha256": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e"
+          "relative_path": "556108591ff0877e069d76784715e6cced354c1c5acabae5733948e28cc82e97",
+          "sha256": "556108591ff0877e069d76784715e6cced354c1c5acabae5733948e28cc82e97"
         },
         "origin": {
-          "source": "Testbron",
-          "supplier": "Fictieve bronhouder",
-          "version": "testlevering-A",
-          "reference_date": "2025-01-01",
-          "original_filename": "testbron.bin",
+          "source": null,
+          "supplier": null,
+          "version": null,
+          "reference_date": null,
+          "original_filename": null,
           "download_url": null,
           "downloaded_at": null,
-          "license": "CC-BY-4.0",
-          "rights": "Voorwaarden in de fixture"
+          "license": null,
+          "rights": null
         },
-        "details": {},
+        "details": {
+          "upstream_group": "landuse_upstream",
+          "upstream_output": "tiles/testtegel/functioneel_landgebruik.tif"
+        },
+        "parents": {}
+      },
+      "sources_0": {
+        "operation": "selection",
+        "reference": {
+          "datastore_key": "source_archive",
+          "relative_path": "bcda6cdabcb145a7b2237bb2b21dd0f7a7c7169a2e79cae6a94d48a08b65bbaa",
+          "sha256": "bcda6cdabcb145a7b2237bb2b21dd0f7a7c7169a2e79cae6a94d48a08b65bbaa"
+        },
+        "origin": {
+          "source": null,
+          "supplier": null,
+          "version": null,
+          "reference_date": null,
+          "original_filename": null,
+          "download_url": null,
+          "downloaded_at": null,
+          "license": null,
+          "rights": null
+        },
+        "details": {
+          "upstream_group": "landuse_upstream",
+          "upstream_output": "tiles/testtegel/functioneel_landgebruik_bronnen.tif"
+        },
+        "parents": {}
+      },
+      "ids_0": {
+        "operation": "selection",
+        "reference": {
+          "datastore_key": "source_archive",
+          "relative_path": "6640f9a9878ef3f870f11c8a5df88b71e6cdb72dfc4e50bbb6bd5fe4fa71d9ca",
+          "sha256": "6640f9a9878ef3f870f11c8a5df88b71e6cdb72dfc4e50bbb6bd5fe4fa71d9ca"
+        },
+        "origin": {
+          "source": null,
+          "supplier": null,
+          "version": null,
+          "reference_date": null,
+          "original_filename": null,
+          "download_url": null,
+          "downloaded_at": null,
+          "license": null,
+          "rights": null
+        },
+        "details": {
+          "upstream_group": "landuse_upstream",
+          "upstream_output": "tiles/testtegel/gebouw_ids.tif"
+        },
+        "parents": {}
+      },
+      "buildings_0": {
+        "operation": "selection",
+        "reference": {
+          "datastore_key": "source_archive",
+          "relative_path": "69138fa4405ec3dd4094e3c71623b502b417f6627b9b44d479c90a81ba7aac06",
+          "sha256": "69138fa4405ec3dd4094e3c71623b502b417f6627b9b44d479c90a81ba7aac06"
+        },
+        "origin": {
+          "source": null,
+          "supplier": null,
+          "version": null,
+          "reference_date": null,
+          "original_filename": null,
+          "download_url": null,
+          "downloaded_at": null,
+          "license": null,
+          "rights": null
+        },
+        "details": {
+          "upstream_group": "landuse_upstream",
+          "upstream_output": "tiles/testtegel/gebouwen.gpkg"
+        },
         "parents": {}
       }
     }
@@ -307,7 +1078,10 @@
       "dem.tif": "022b68adce500dd494cdb96bfade9672d3e22ae592cd1ddf219b04b4be634d82",
       "dem_float.tif": "5eb8bf03b05fe007da387886019b927e6a306c36bc5fa44de12d6b88bb08835a"
     },
-    "inputs": {},
+    "inputs": {
+      "landgebied": "4869b3776110a1ba563d27fda6f778398b7eb8cb8c8ff5a22fd773428b8a787a",
+      "landgebruik_0": "556108591ff0877e069d76784715e6cced354c1c5acabae5733948e28cc82e97"
+    },
     "control_sha256": "9e422eddde5ffeb66515904e3afc617ac42566517be96a841f15419a3b37d320",
     "layers": {
       "raster_nodata": 1
@@ -375,11 +1149,24 @@
       "source_inputs": [
         "ahn_mosaic/mosaic",
         "dem_boundaries/land",
+        "landuse_dependency/buildings_0",
         "landuse_dependency/grid",
+        "landuse_dependency/ids_0",
         "landuse_dependency/landuse_0",
         "landuse_dependency/mapping",
+        "landuse_dependency/sources_0",
         "landuse_dependency/tile_index",
-        "landuse_upstream/landuse_inputs/bag_gpkg"
+        "landuse_upstream/bag_indexes/building_ids",
+        "landuse_upstream/bag_indexes/pand_vbo",
+        "landuse_upstream/bgt_gpkg_original/archive",
+        "landuse_upstream/buitendijks_gpkg_original/raster",
+        "landuse_upstream/landuse_inputs/bag_gpkg",
+        "landuse_upstream/landuse_inputs/bgt_gpkg",
+        "landuse_upstream/landuse_inputs/brp_gpkg",
+        "landuse_upstream/landuse_inputs/buitendijks_gpkg",
+        "landuse_upstream/landuse_inputs/top10nl_gpkg",
+        "landuse_upstream/landuse_selection/classification",
+        "landuse_upstream/landuse_selection/land_boundary"
       ],
       "derived_from_files": [],
       "software_step": "dem",
@@ -416,11 +1203,24 @@
       "source_inputs": [
         "ahn_mosaic/mosaic",
         "dem_boundaries/land",
+        "landuse_dependency/buildings_0",
         "landuse_dependency/grid",
+        "landuse_dependency/ids_0",
         "landuse_dependency/landuse_0",
         "landuse_dependency/mapping",
+        "landuse_dependency/sources_0",
         "landuse_dependency/tile_index",
-        "landuse_upstream/landuse_inputs/bag_gpkg"
+        "landuse_upstream/bag_indexes/building_ids",
+        "landuse_upstream/bag_indexes/pand_vbo",
+        "landuse_upstream/bgt_gpkg_original/archive",
+        "landuse_upstream/buitendijks_gpkg_original/raster",
+        "landuse_upstream/landuse_inputs/bag_gpkg",
+        "landuse_upstream/landuse_inputs/bgt_gpkg",
+        "landuse_upstream/landuse_inputs/brp_gpkg",
+        "landuse_upstream/landuse_inputs/buitendijks_gpkg",
+        "landuse_upstream/landuse_inputs/top10nl_gpkg",
+        "landuse_upstream/landuse_selection/classification",
+        "landuse_upstream/landuse_selection/land_boundary"
       ],
       "derived_from_files": [],
       "software_step": "dem",
@@ -457,11 +1257,24 @@
       "source_inputs": [
         "ahn_mosaic/mosaic",
         "dem_boundaries/land",
+        "landuse_dependency/buildings_0",
         "landuse_dependency/grid",
+        "landuse_dependency/ids_0",
         "landuse_dependency/landuse_0",
         "landuse_dependency/mapping",
+        "landuse_dependency/sources_0",
         "landuse_dependency/tile_index",
-        "landuse_upstream/landuse_inputs/bag_gpkg"
+        "landuse_upstream/bag_indexes/building_ids",
+        "landuse_upstream/bag_indexes/pand_vbo",
+        "landuse_upstream/bgt_gpkg_original/archive",
+        "landuse_upstream/buitendijks_gpkg_original/raster",
+        "landuse_upstream/landuse_inputs/bag_gpkg",
+        "landuse_upstream/landuse_inputs/bgt_gpkg",
+        "landuse_upstream/landuse_inputs/brp_gpkg",
+        "landuse_upstream/landuse_inputs/buitendijks_gpkg",
+        "landuse_upstream/landuse_inputs/top10nl_gpkg",
+        "landuse_upstream/landuse_selection/classification",
+        "landuse_upstream/landuse_selection/land_boundary"
       ],
       "derived_from_files": [],
       "software_step": "dem",
@@ -498,11 +1311,24 @@
       "source_inputs": [
         "ahn_mosaic/mosaic",
         "dem_boundaries/land",
+        "landuse_dependency/buildings_0",
         "landuse_dependency/grid",
+        "landuse_dependency/ids_0",
         "landuse_dependency/landuse_0",
         "landuse_dependency/mapping",
+        "landuse_dependency/sources_0",
         "landuse_dependency/tile_index",
-        "landuse_upstream/landuse_inputs/bag_gpkg"
+        "landuse_upstream/bag_indexes/building_ids",
+        "landuse_upstream/bag_indexes/pand_vbo",
+        "landuse_upstream/bgt_gpkg_original/archive",
+        "landuse_upstream/buitendijks_gpkg_original/raster",
+        "landuse_upstream/landuse_inputs/bag_gpkg",
+        "landuse_upstream/landuse_inputs/bgt_gpkg",
+        "landuse_upstream/landuse_inputs/brp_gpkg",
+        "landuse_upstream/landuse_inputs/buitendijks_gpkg",
+        "landuse_upstream/landuse_inputs/top10nl_gpkg",
+        "landuse_upstream/landuse_selection/classification",
+        "landuse_upstream/landuse_selection/land_boundary"
       ],
       "derived_from_files": [],
       "software_step": "dem",
@@ -517,11 +1343,24 @@
       "source_inputs": [
         "ahn_mosaic/mosaic",
         "dem_boundaries/land",
+        "landuse_dependency/buildings_0",
         "landuse_dependency/grid",
+        "landuse_dependency/ids_0",
         "landuse_dependency/landuse_0",
         "landuse_dependency/mapping",
+        "landuse_dependency/sources_0",
         "landuse_dependency/tile_index",
-        "landuse_upstream/landuse_inputs/bag_gpkg"
+        "landuse_upstream/bag_indexes/building_ids",
+        "landuse_upstream/bag_indexes/pand_vbo",
+        "landuse_upstream/bgt_gpkg_original/archive",
+        "landuse_upstream/buitendijks_gpkg_original/raster",
+        "landuse_upstream/landuse_inputs/bag_gpkg",
+        "landuse_upstream/landuse_inputs/bgt_gpkg",
+        "landuse_upstream/landuse_inputs/brp_gpkg",
+        "landuse_upstream/landuse_inputs/buitendijks_gpkg",
+        "landuse_upstream/landuse_inputs/top10nl_gpkg",
+        "landuse_upstream/landuse_selection/classification",
+        "landuse_upstream/landuse_selection/land_boundary"
       ],
       "derived_from_files": [
         "dem.tif",
@@ -544,8 +1383,8 @@
     {
       "name": "RIGHTS.txt",
       "meaning": "Rechtenverklaring van deze versie",
-      "size_bytes": 678,
-      "sha256": "66d10527af30b0d388ded33d7079cf1d5959c0c898a46e4bdc5cb661e770e28f",
+      "size_bytes": 1149,
+      "sha256": "23baa64db4546c77f58864766c442641a2397f6973aeff93d1ed254013c3b766",
       "production_sha256": null,
       "source_inputs": [],
       "derived_from_files": [],

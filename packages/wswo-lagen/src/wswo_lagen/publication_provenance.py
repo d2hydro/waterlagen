@@ -11,9 +11,10 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, TypeAdapter
 
 from waterlagen._filesystem import sha256_file
 from waterlagen.datastore import DataStore
-from waterlagen.software_provenance import SoftwareStep
+from waterlagen.software_provenance import SoftwareStep, validate_software_record
 from waterlagen.source_provenance import Sha256, SourceFile, public_source_file
 from wswo_lagen.production_evidence import verify_production_evidence
+from wswo_lagen.production_chain import validate_production_links
 from wswo_lagen.publication_config import PublicationConfig, Text, WebAddress
 from wswo_lagen.publication_inventory import publication_inventory
 from wswo_lagen.publication_rights import (
@@ -231,6 +232,7 @@ def _verify_source_contract(inputs: PublicationInputs) -> None:
         raise ValueError(
             "De vastgelegde landgebruiksketen of landgebruikstegels ontbreken."
         )
+    validate_production_links(inputs.software, groups)
     validate_resolved_source_rights(inputs.rights, inputs.source_files)
 
 
@@ -245,15 +247,16 @@ def _verify_inputs(inputs: PublicationInputs) -> None:
         or inputs.production.recorded_at < inputs.production.created
     ):
         raise ValueError("De gegevens horen niet bij dezelfde landelijke productie.")
-    if inputs.software.software.packages.keys() != {"waterlagen", "wswo-lagen"} or any(
-        entry.problem or entry.release is None or not entry.content_sha256
-        for entry in inputs.software.software.packages.values()
-    ):
-        raise ValueError("Het oorspronkelijke pakketbewijs is onvolledig.")
+    validate_software_record(inputs.software)
     if any(finding.severity == "block" for finding in quality.findings):
         raise ValueError("Kwaliteitsbevinding blokkeert publicatie.")
+    missing_outputs = quality.products.keys() - inputs.software.outputs.keys()
+    if missing_outputs:
+        raise ValueError(
+            f"Oorspronkelijke productiehash ontbreekt voor {', '.join(sorted(missing_outputs))}."
+        )
     if any(
-        name in inputs.software.outputs and inputs.software.outputs[name] != digest
+        inputs.software.outputs[name] != digest
         for name, digest in quality.products.items()
     ):
         raise ValueError(
@@ -298,7 +301,36 @@ def _verify_inputs(inputs: PublicationInputs) -> None:
             "HVD-categorie en toepasselijke uitvoeringsverordening horen bij elkaar."
         )
     _verify_source_contract(inputs)
+    validate_quality_input_links(quality, inputs.software.inputs)
     _assert_public_values(inputs.model_dump(mode="json"))
+
+
+def validate_quality_input_links(
+    report: QualityReport, sources: Mapping[str, str]
+) -> None:
+    """Koppel de bronrollen van de meting aan de vastgelegde productie-invoer."""
+    if report.dataset == "functioneel_landgebruik":
+        expected = {"landgebied": sources.get("landuse_selection/land_boundary")}
+    elif report.dataset == "dem":
+        expected = {
+            "landgebied": sources.get("dem_boundaries/land"),
+            **{
+                "landgebruik_" + key.removeprefix("landuse_dependency/landuse_"): digest
+                for key, digest in sources.items()
+                if key.startswith("landuse_dependency/landuse_")
+            },
+        }
+    else:
+        group = "vbo_buurt" if report.scope == "nederland" else "selected_vbo_buurt"
+        expected = {
+            "statline": sources.get("cbs_inputs/cbs"),
+            "buurtkaart": sources.get("cbs_inputs/buurtkaart"),
+            "woonvbos": sources.get(f"{group}/bag_vbo"),
+        }
+    if report.inputs != expected:
+        raise ValueError(
+            "De kwaliteitscontrole verwijst naar andere bronbestanden dan de productie."
+        )
 
 
 def prepare_publication_inputs(

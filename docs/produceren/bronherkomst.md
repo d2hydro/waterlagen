@@ -100,7 +100,10 @@ Bewaar de referentiemap intern. De productie vergelijkt lokaal de werkelijk
 geladen bestanden met de officiële wheels en registreert de software,
 productieparameters en gebruikte tussenproducten onder `software_provenance`
 in `run.json`. Een hergebruikt tussenproduct behoudt het bewijs van de
-oorspronkelijke maker. Bij een productiezip worden ook de bestanden, revisie,
+oorspronkelijke maker. De controle koppelt de bestandsnaam en hash van de
+gebruikte tussenuitvoer aan haar bronrol. Bij HydroDEM staat ook het relatieve
+uitvoerpad van ieder gebruikt landgebruiksbestand in het bewijs. Bij een
+productiezip worden ook de bestanden, revisie,
 Git-commit en SHA-256 van `pixi.lock` gecontroleerd.
 
 Regionale producties en ontwikkelruns blijven mogelijk. Publicatie vereist

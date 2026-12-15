@@ -57,6 +57,8 @@ from wswo_lagen.functioneel_landgebruik import parallel as landuse_parallel
 from wswo_lagen.functioneel_landgebruik import productie as landuse
 from wswo_lagen.inwoners.productie import main as produce_inwoners
 from wswo_lagen.quality import verify_quality_for_publication
+from wswo_lagen.production_chain import validate_landuse_output_roles
+from wswo_lagen.publication_provenance import validate_quality_input_links
 
 WSWO_AREA = (111420, 515250, 111560, 515360)
 WSWO_INTERIOR = (111430, 515230, 111570, 515370)
@@ -209,6 +211,8 @@ def test_landgebruik_en_hydrodem(reference_dirs, tmp_path, monkeypatch):
     _assert_publication_legends(landuse_run, dem_run, tmp_path)
     for path in (landuse_run, wider_landuse, dem_run, wider_dem):
         quality = verify_quality_for_publication(path)
+        metadata = json.loads((path / "run.json").read_bytes())
+        validate_quality_input_links(quality, metadata["software_provenance"]["inputs"])
         main_raster = path / (
             "dem.tif" if quality.dataset == "dem" else "functioneel_landgebruik.tif"
         )
@@ -226,6 +230,11 @@ def test_landgebruik_en_hydrodem(reference_dirs, tmp_path, monkeypatch):
     dem_sources = dem_metadata["source_files"]
     landuse_step = landuse_metadata["software_provenance"]
     dem_step = dem_metadata["software_provenance"]
+    validate_landuse_output_roles(dem_sources["landuse_dependency"])
+    assert {
+        record["details"]["upstream_output"]: record["reference"]["sha256"]
+        for record in dem_sources["landuse_dependency"].values()
+    } == dem_step["dependency_inputs"]["functioneel_landgebruik"]
     assert dem_step["dependencies"]["functioneel_landgebruik"] == landuse_step
     assert landuse_step["dependencies"]["bgt_gpkg"] is None
     assert (
@@ -371,6 +380,9 @@ def test_inwoners_en_autos(reference_dirs, tmp_path, monkeypatch):
         metadata = json.loads((product.parent / "run.json").read_text(encoding="utf-8"))
         records = metadata["source_files"]
         software = metadata["software_provenance"]
+        validate_quality_input_links(
+            verify_quality_for_publication(product.parent), software["inputs"]
+        )
         assert software["dependencies"]["vbo_buurt"]["outputs"][
             "bag_vbo.gpkg"
         ] == sha256_file(store.bag_vbo_path)

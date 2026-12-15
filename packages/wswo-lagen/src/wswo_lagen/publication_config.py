@@ -1,28 +1,64 @@
 """Uitgiftebesluiten en vaste gegevens uit een gekozen publicatie.toml."""
 
+import re
 import tomllib
+from ipaddress import ip_address
 from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, StringConstraints
 
-from waterlagen.source_provenance import Sha256, public_download_url
+from waterlagen.source_provenance import Sha256
 
 Dataset = Literal["functioneel_landgebruik", "dem", "inwoners", "autos"]
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
 
-def _web_address(value: str) -> str:
+def validate_web_address(value: str) -> str:
+    """Valideer een absolute openbare HTTP(S)-IRI zonder gegevens weg te filteren."""
+    if re.search(
+        r'[\s\x00-\x1f\x7f-\x9f\ud800-\udfff<>"{}|\^\x60\\]', value
+    ) or re.search(r"%(?![0-9a-fA-F]{2})", value):
+        raise ValueError("Ongeldige openbare IRI: gebruik geldige tekencodering.")
     parts = urlsplit(value)
-    if not public_download_url(value) or parts.username is not None or parts.query:
+    if re.search(r"[\[\]#]", parts.path + parts.fragment):
         raise ValueError(
-            "Gebruik een openbaar webadres zonder inlog- of querygegevens."
+            "Ongeldige openbare IRI: codeer gereserveerde tekens in het pad of fragment."
         )
+    host = parts.hostname
+    if (
+        parts.scheme not in {"https", "http"}
+        or not host
+        or "@" in parts.netloc
+        or parts.netloc.endswith(":")
+        or "?" in value.split("#", 1)[0]
+        or (parts.port is not None and parts.port == 0)
+    ):
+        raise ValueError(
+            "Gebruik een geldige openbare IRI zonder inlog- of querygegevens."
+        )
+    try:
+        address = ip_address(host)
+    except ValueError:
+        labels = host.rstrip(".").encode("idna").decode("ascii").split(".")
+        if (
+            len(labels) < 2
+            or labels[-1] in {"local", "internal", "localhost"}
+            or all(label.isdecimal() for label in labels)
+            or any(
+                not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label, re.I)
+                for label in labels
+            )
+        ):
+            raise ValueError("Gebruik een geldige openbare hostnaam.") from None
+    else:
+        if not address.is_global:
+            raise ValueError("Gebruik een openbaar IP-adres.")
     return value
 
 
-WebAddress = Annotated[Text, AfterValidator(_web_address)]
+WebAddress = Annotated[str, AfterValidator(validate_web_address)]
 
 
 class _ConfigModel(BaseModel):

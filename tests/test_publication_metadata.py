@@ -12,7 +12,10 @@ from waterlagen.source_provenance import (
     SourceOrigin,
     public_source_file,
 )
-from wswo_lagen.publication_config import load_publication_config
+from wswo_lagen.publication_config import (
+    load_publication_config,
+    validate_web_address,
+)
 from wswo_lagen.publication_inventory import publication_inventory
 from wswo_lagen.publication_metadata import (
     render_publication_metadata,
@@ -37,51 +40,110 @@ _SOURCE_BYTES = b"Gebruikte gegevens in de offline testfixture\n"
 _SOURCE_HASH = sha256(_SOURCE_BYTES).hexdigest()
 
 
-def _source_groups(dataset, origin):
-    source = SourceFile(
-        operation="use",
-        reference=FileReference(
-            datastore_key="source_archive",
-            relative_path=_SOURCE_HASH,
-            sha256=_SOURCE_HASH,
-        ),
-        origin=origin,
+def _fixture_source(name, origin=None, *, parents=None, upstream_output=None):
+    digest = (
+        _SOURCE_HASH
+        if name == "landgebruik_met_code.csv"
+        else sha256(name.encode()).hexdigest()
     )
-    serialized = public_source_file(source)
+    details = (
+        {"upstream_group": "landuse_upstream", "upstream_output": upstream_output}
+        if upstream_output
+        else {}
+    )
+    return SourceFile(
+        operation="conversion"
+        if parents
+        else "selection"
+        if upstream_output
+        else "use",
+        reference=FileReference(
+            datastore_key="source_archive", relative_path=digest, sha256=digest
+        ),
+        origin=origin.model_copy(update={"original_filename": name})
+        if origin
+        else SourceOrigin(),
+        parents=parents or {},
+        details=details,
+    )
+
+
+_DEM_OUTPUTS = {
+    "tile_index": "tiles.gpkg",
+    "mapping": "landgebruik_met_code.csv",
+    "grid": "grid.gpkg",
+    "landuse_0": "tiles/testtegel/functioneel_landgebruik.tif",
+    "sources_0": "tiles/testtegel/functioneel_landgebruik_bronnen.tif",
+    "ids_0": "tiles/testtegel/gebouw_ids.tif",
+    "buildings_0": "tiles/testtegel/gebouwen.gpkg",
+}
+
+
+def _source_groups(dataset, origin):
     if dataset == "functioneel_landgebruik":
-        return {
+        bgt = _fixture_source("bgt-light.zip", origin)
+        liwo = _fixture_source("liwo.tif", origin)
+        bag = _fixture_source("bag.gpkg", origin)
+        bag_index = bag.reference.sha256 + ".sqlite"
+        groups = {
             "landuse_selection": {
-                key: serialized
-                for key in ("classification", "land_boundary", "area_boundary")
+                "classification": _fixture_source("landgebruik_met_code.csv", origin),
+                "land_boundary": _fixture_source("landgebied.gpkg", origin),
             },
             "landuse_inputs": {
-                key: serialized
-                for key in (
-                    "bag_gpkg",
-                    "bgt_gpkg",
-                    "brp_gpkg",
-                    "top10nl_gpkg",
-                    "buitendijks_gpkg",
-                )
+                "bag_gpkg": bag,
+                "bgt_gpkg": _fixture_source("bgt.gpkg", parents={"archive": bgt}),
+                "brp_gpkg": _fixture_source("brp.gpkg", origin),
+                "top10nl_gpkg": _fixture_source("top10nl.gpkg", origin),
+                "buitendijks_gpkg": _fixture_source(
+                    "buitendijks.gpkg", parents={"raster": liwo}
+                ),
+            },
+            "bgt_gpkg_original": {"archive": bgt},
+            "buitendijks_gpkg_original": {"raster": liwo},
+            "bag_indexes": {
+                "pand_vbo": _fixture_source(bag_index, parents={"bag": bag}),
+                "building_ids": _fixture_source(
+                    "gebouw_index.sqlite", parents={"bag": bag}
+                ),
             },
         }
-    if dataset == "dem":
-        return {
-            "ahn_mosaic": {"mosaic": serialized},
-            "dem_boundaries": {"land": serialized},
-            "landuse_upstream": {"landuse_inputs/bag_gpkg": serialized},
+    elif dataset == "dem":
+        upstream = {
+            f"{group}/{name}": SourceFile.model_validate(file)
+            for group, files in _source_groups(
+                "functioneel_landgebruik", origin
+            ).items()
+            for name, file in files.items()
+        }
+        groups = {
+            "ahn_mosaic": {"mosaic": _fixture_source("ahn.tif", origin)},
+            "dem_boundaries": {"land": _fixture_source("landgebied.gpkg", origin)},
+            "landuse_upstream": upstream,
             "landuse_dependency": {
-                key: serialized
-                for key in ("tile_index", "mapping", "grid", "landuse_0")
+                role: _fixture_source(Path(name).name, upstream_output=name)
+                for role, name in _DEM_OUTPUTS.items()
+            },
+        }
+    else:
+        cbs = {
+            name: _fixture_source(name + ".bin", origin)
+            for name in ("bag", "buurtkaart", "cbs")
+        }
+        groups = {
+            "cbs_inputs": cbs,
+            "vbo_buurt": {
+                name: _fixture_source(name + ".gpkg", parents=cbs)
+                for name in ("bag_vbo", "cbs_buurt")
             },
         }
     return {
-        "cbs_inputs": {key: serialized for key in ("bag", "buurtkaart", "cbs")},
-        "vbo_buurt": {key: serialized for key in ("bag_vbo", "cbs_buurt")},
+        group: {name: public_source_file(file) for name, file in files.items()}
+        for group, files in groups.items()
     }
 
 
-def _quality(dataset, original_hashes, control_hash):
+def _quality(dataset, original_hashes, control_hash, source_hashes):
     if dataset in {"functioneel_landgebruik", "dem"}:
         inside = cell_counts(4, 1, 0.25)
         outside = cell_counts(0, 0, 0.25)
@@ -138,7 +200,20 @@ def _quality(dataset, original_hashes, control_hash):
         "scope": "nederland",
         "run_id": "test_metadata",
         "products": original_hashes,
-        "inputs": {},
+        "inputs": (
+            {"landgebied": source_hashes["landuse_selection/land_boundary"]}
+            if dataset == "functioneel_landgebruik"
+            else {
+                "landgebied": source_hashes["dem_boundaries/land"],
+                "landgebruik_0": source_hashes["landuse_dependency/landuse_0"],
+            }
+            if dataset == "dem"
+            else {
+                "statline": source_hashes["cbs_inputs/cbs"],
+                "buurtkaart": source_hashes["cbs_inputs/buurtkaart"],
+                "woonvbos": source_hashes["vbo_buurt/bag_vbo"],
+            }
+        ),
         "layers": layers,
         "control_sha256": control_hash,
         "findings": [],
@@ -146,20 +221,20 @@ def _quality(dataset, original_hashes, control_hash):
     }
 
 
-def _software(dataset, groups, outputs):
+def _step(name, version, inputs, outputs, dependencies, used=None):
     return {
-        "name": dataset,
+        "name": name,
         "software": {
             "packages": {
                 name: {
-                    "version": VERSION,
+                    "version": version,
                     "content_sha256": "1" * 64,
                     "release": {
                         "package": name,
-                        "version": VERSION,
+                        "version": version,
                         "sha256": "2" * 64,
-                        "filename": f"{name}-{VERSION}-py3-none-any.whl",
-                        "release_url": f"https://github.com/d2hydro/waterlagen/releases/tag/{name}-v{VERSION}",
+                        "filename": f"{name.replace('-', '_')}-{version}-py3-none-any.whl",
+                        "release_url": f"https://github.com/d2hydro/waterlagen/releases/tag/{name}-v{version}",
                     },
                 }
                 for name in ("waterlagen", "wswo-lagen")
@@ -169,13 +244,85 @@ def _software(dataset, groups, outputs):
                 for name in ("python", "gdal", "proj", "rasterio_gdal", "rasterio_proj")
             },
         },
-        "inputs": {
-            f"{group}/{name}": _SOURCE_HASH
-            for group, files in groups.items()
-            for name in files
-        },
+        "inputs": inputs,
         "outputs": outputs,
+        "dependencies": dependencies,
+        "dependency_inputs": used
+        if used is not None
+        else {name: step["outputs"] for name, step in dependencies.items()},
+        "required_dependencies": sorted(dependencies),
     }
+
+
+def _software(dataset, groups, outputs, version=VERSION):
+    inputs = {
+        f"{group}/{name}": file["reference"]["sha256"]
+        for group, files in groups.items()
+        for name, file in files.items()
+    }
+    if dataset == "functioneel_landgebruik":
+        dependencies = {
+            "bgt_gpkg": _step(
+                "BGT-vlakken voorbereiden",
+                version,
+                {"archive": inputs["bgt_gpkg_original/archive"]},
+                {"bgt.gpkg": inputs["landuse_inputs/bgt_gpkg"]},
+                {},
+            ),
+            "buitendijks_gpkg": _step(
+                "LIWO-klassen polygoniseren",
+                version,
+                {"raster": inputs["buitendijks_gpkg_original/raster"]},
+                {
+                    "buitendijks_gebied_uit_liwo.gpkg": inputs[
+                        "landuse_inputs/buitendijks_gpkg"
+                    ]
+                },
+                {},
+            ),
+            "bag_zoekindex": _step(
+                "BAG pand-VBO-index",
+                version,
+                {"bag": inputs["landuse_inputs/bag_gpkg"]},
+                {
+                    inputs["landuse_inputs/bag_gpkg"] + ".sqlite": inputs[
+                        "bag_indexes/pand_vbo"
+                    ]
+                },
+                {},
+            ),
+        }
+    elif dataset == "dem":
+        upstream = {}
+        for key, file in groups["landuse_upstream"].items():
+            group, role = key.split("/", 1)
+            upstream.setdefault(group, {})[role] = file
+        used = {
+            filename: inputs[f"landuse_dependency/{role}"]
+            for role, filename in _DEM_OUTPUTS.items()
+        }
+        dependencies = {
+            "functioneel_landgebruik": _software(
+                "functioneel_landgebruik",
+                upstream,
+                used,
+                version="2026.11.0",
+            )
+        }
+    else:
+        dependencies = {
+            "vbo_buurt": _step(
+                "BAG-woonverblijfsobjecten aan CBS-buurten koppelen",
+                version,
+                {name: inputs[f"cbs_inputs/{name}"] for name in groups["cbs_inputs"]},
+                {
+                    name + ".gpkg": inputs[f"vbo_buurt/{name}"]
+                    for name in groups["vbo_buurt"]
+                },
+                {},
+            )
+        }
+    return _step(dataset, version, inputs, outputs, dependencies)
 
 
 def prepare_metadata_fixture(directory, dataset, *, with_hvd=False):
@@ -262,6 +409,7 @@ def prepare_metadata_fixture(directory, dataset, *, with_hvd=False):
     control_hash = outputs.pop("controle.gpkg")
     write_rights_file(directory, rights)
     moment = datetime(2026, 12, 14, tzinfo=UTC)
+    software = _software(dataset, groups, outputs)
     return PublicationInputs.model_validate(
         {
             "rights": rights,
@@ -272,9 +420,9 @@ def prepare_metadata_fixture(directory, dataset, *, with_hvd=False):
                 "recorded_at": moment,
             },
             "version_notes": "Synthetisch voorbeeld voor validatie van het publicatiecontract.",
-            "software": _software(dataset, groups, outputs),
+            "software": software,
             "source_files": groups,
-            "quality": _quality(dataset, checked, control_hash),
+            "quality": _quality(dataset, checked, control_hash, software["inputs"]),
         }
     )
 
@@ -562,3 +710,151 @@ def test_public_field_contract_rejects_invalid_version_iri(tmp_path):
             tmp_path, inputs.model_copy(update={"rights": rights})
         )
         validate_publication_metadata(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "https://data.rijkswaterstaat.nl/WSWO lagen",
+        "https://data.rijkswaterstaat.nl/WSWO\tlagen",
+        "https://data.rijkswaterstaat.nl/WSWO%2",
+        "https://data.rijkswaterstaat.nl:/wswo",
+        "https://data.rijkswaterstaat.nl:65536/wswo",
+        "https://data.rijkswaterstaat.nl/WSWO\\lagen",
+        "https://data.rijkswaterstaat.nl/WSWO[lagen]",
+        "https://data.rijkswaterstaat.nl/wswo#een#twee",
+        "https://user@data.rijkswaterstaat.nl/wswo",
+        "https://data.rijkswaterstaat.nl/wswo?token=waarde",
+        "https://test..rijkswaterstaat.nl/wswo",
+    ],
+)
+def test_public_address_rejects_invalid_or_private_syntax(address):
+    with pytest.raises(ValueError):
+        validate_web_address(address)
+
+
+def test_public_address_preserves_encoded_paths_and_permitted_fragments():
+    address = "https://data.rijkswaterstaat.nl/WSWO%20lagen#toelichting"
+    assert validate_web_address(address) == address
+
+
+@pytest.mark.parametrize(
+    ("defect", "message"),
+    [
+        ("dependency", "softwarebewijs hoort bij een andere tussenstap"),
+        ("cache", "tussenuitvoer wijkt af"),
+        ("credits", "Toeschrijving voor methodiek en software ontbreekt"),
+        ("source_conditions", "vastgestelde openbare bronvoorwaarden ontbreken"),
+        ("publisher", "Na overdracht is LVO creator en publisher"),
+        ("quality", "kwaliteitscontrole verwijst naar andere bronbestanden"),
+        ("iri", "Ongeldige openbare IRI"),
+    ],
+)
+def test_public_verification_rejects_coherently_rewritten_package(
+    tmp_path, defect, message
+):
+    dataset = "inwoners" if defect == "cache" else "dem"
+    inputs = prepare_metadata_fixture(tmp_path, dataset)
+    proof = write_publication_metadata(tmp_path, inputs)
+    assert validate_publication_metadata(tmp_path) == proof
+    change = {}
+    if defect == "dependency":
+        software = proof.software.model_dump()
+        software["dependencies"]["functioneel_landgebruik"].update(
+            name="onbekende-stap",
+            dependencies={},
+            dependency_inputs={},
+            required_dependencies=[],
+        )
+        change["software"] = type(proof.software).model_validate(software)
+    elif defect == "cache":
+        software = proof.software.model_dump()
+        software["dependencies"]["vbo_buurt"]["outputs"]["bag_vbo.gpkg"] = "1" * 64
+        software["dependency_inputs"]["vbo_buurt"]["bag_vbo.gpkg"] = "1" * 64
+        change["software"] = type(proof.software).model_validate(software)
+    elif defect == "quality":
+        change["quality"] = proof.quality.model_copy(
+            update={"inputs": {**proof.quality.inputs, "landgebruik_0": "0" * 64}}
+        )
+    else:
+        rights = proof.rights
+        if defect == "credits":
+            rights = rights.model_copy(update={"credits": ()})
+        elif defect == "source_conditions":
+            source, *other = rights.sources
+            source = source.model_copy(update={"attribution": (), "conditions": ()})
+            rights = rights.model_copy(update={"sources": (source, *other)})
+        elif defect == "publisher":
+            publisher = rights.publisher.model_copy(update={"name": "Andere uitgever"})
+            rights = rights.model_copy(update={"publisher": publisher})
+        else:
+            rights = rights.model_copy(
+                update={"base_url": "https://data.rijkswaterstaat.nl/WSWO lagen"}
+            )
+        updated_text = write_rights_file(tmp_path, rights).read_bytes()
+        change.update(
+            rights=rights,
+            files=tuple(
+                file.model_copy(
+                    update={
+                        "size_bytes": len(updated_text),
+                        "sha256": sha256(updated_text).hexdigest(),
+                    }
+                )
+                if file.name == "RIGHTS.txt"
+                else file
+                for file in proof.files
+            ),
+        )
+    tampered = proof.model_copy(update=change)
+    raw_proof = tampered.model_dump_json().encode()
+    (tmp_path / "PROVENANCE.json").write_bytes(raw_proof)
+    (tmp_path / "METADATA.jsonld").write_text(
+        json.dumps(
+            render_publication_metadata(tampered, sha256(raw_proof).hexdigest())
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match=message):
+        validate_publication_metadata(tmp_path)
+
+
+def test_dem_keeps_equal_tile_hashes_tied_to_all_output_roles(tmp_path):
+    inputs = prepare_metadata_fixture(tmp_path, "dem")
+    group = inputs.source_files["landuse_dependency"]
+    software = inputs.software.model_dump()
+    parent = software["dependencies"]["functioneel_landgebruik"]
+    used = software["dependency_inputs"]["functioneel_landgebruik"]
+    for role, name in _DEM_OUTPUTS.items():
+        if role.endswith("_0"):
+            paired_name = name.replace("testtegel/", "testtegel-tweede/")
+            paired_role = f"{role.removesuffix('_0')}_1"
+            record = group[role]
+            group[paired_role] = {
+                **record,
+                "details": {
+                    **record["details"],
+                    "upstream_output": paired_name,
+                },
+            }
+            digest = software["inputs"][f"landuse_dependency/{role}"]
+            used[paired_name] = parent["outputs"][paired_name] = digest
+            software["inputs"][f"landuse_dependency/{paired_role}"] = digest
+    inputs = inputs.model_copy(
+        update={
+            "software": type(inputs.software).model_validate(software),
+            "quality": inputs.quality.model_copy(
+                update={
+                    "inputs": {
+                        **inputs.quality.inputs,
+                        "landgebruik_1": inputs.quality.inputs["landgebruik_0"],
+                    }
+                }
+            ),
+        }
+    )
+    proof = write_publication_metadata(tmp_path, inputs)
+    assert validate_publication_metadata(tmp_path) == proof
+    group["landuse_1"]["details"]["upstream_output"] = _DEM_OUTPUTS["landuse_0"]
+    with pytest.raises(ValueError, match="bronrol landuse_1"):
+        write_publication_metadata(tmp_path, inputs)

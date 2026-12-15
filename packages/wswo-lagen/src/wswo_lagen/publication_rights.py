@@ -20,10 +20,12 @@ from wswo_lagen.publication_config import (
     Decision,
     License,
     PublicationConfig,
+    Publisher,
     SourcePolicy,
     SourceUse,
     Text,
     WebAddress,
+    validate_web_address,
 )
 from wswo_lagen.publication_inventory import LAYER_DIRECTORIES
 
@@ -123,21 +125,24 @@ def _decision_findings(decision: Decision, subject: str) -> list[str]:
 def _is_definitive_url(value: str | None, *, allow_fragment: bool = False) -> bool:
     if value is None:
         return False
+    try:
+        validate_web_address(value)
+    except ValueError:
+        return False
     address = urlsplit(value)
     host = address.hostname or ""
     placeholders = {"example", "voorbeeld", "invalid", "test", "localhost"}
-    return (
-        "." in host
-        and not placeholders.intersection(host.rstrip(".").split("."))
-        and (allow_fragment or not address.fragment)
+    return not placeholders.intersection(host.rstrip(".").split(".")) and (
+        allow_fragment or "#" not in value
     )
 
 
-def _publisher_findings(config: PublicationConfig) -> list[str]:
-    publisher = config.publisher
-    findings = _decision_findings(
-        publisher.decision, "Productieverantwoordelijkheid LVO"
-    )
+def _publisher_findings(
+    publisher: Publisher | PublicPublisher,
+    base_url: str | None,
+    credits: tuple[Credit, ...],
+) -> list[str]:
+    findings = []
     if (
         publisher.name != "Landelijke Voorziening Overstromingsinformatie"
         or publisher.abbreviation != "LVO"
@@ -146,17 +151,17 @@ def _publisher_findings(config: PublicationConfig) -> list[str]:
     for label, value in (
         ("organisatie-URI LVO", publisher.uri),
         ("contactpunt LVO", publisher.contact_point),
-        ("basis-URL", config.base_url),
+        ("basis-URL", base_url),
     ):
         if not _is_definitive_url(value):
             findings.append(f"Een definitieve {label} ontbreekt.")
-    credits = {credit.name: set(credit.roles) for credit in config.credits}
+    roles = {credit.name: set(credit.roles) for credit in credits}
     for name in ("D2Hydro", "Hoes Wateradvies"):
-        if not {"methodiek", "software"} <= credits.get(name, set()):
+        if not {"methodiek", "software"} <= roles.get(name, set()):
             findings.append(
                 f"Toeschrijving voor methodiek en software ontbreekt voor {name}."
             )
-    for credit in config.credits:
+    for credit in credits:
         if credit.uri is not None and not _is_definitive_url(
             credit.uri, allow_fragment=True
         ):
@@ -329,6 +334,43 @@ def _license_findings(license: License, subject: str) -> list[str]:
     return findings
 
 
+def _public_dataset_findings(
+    layer: DatasetPolicy | ResolvedPublicationRights,
+    legislation: tuple[str, ...],
+    hvd: tuple[str, ...],
+) -> list[str]:
+    findings = _license_findings(layer.license, layer.title)
+    if not layer.rights_statement:
+        findings.append(
+            f"{layer.title}: bevestigde openbare rechtenverklaring ontbreekt."
+        )
+    if not (layer.themes and layer.keywords and layer.processing):
+        findings.append(
+            f"{layer.title}: thema's, trefwoorden of bewerkingen ontbreken."
+        )
+    if _license_key(layer.license.identifier) == "mit":
+        findings.append(
+            f"{layer.title}: de MIT-softwarelicentie geldt niet als productlicentie."
+        )
+    if any(
+        not _is_definitive_url(uri, allow_fragment=True)
+        for uri in (*layer.themes, *legislation, *hvd)
+    ):
+        findings.append(
+            f"{layer.title}: thema of wettelijk gegeven bevat een voorbeeld-URI."
+        )
+    return findings
+
+
+def _public_source_findings(
+    license: License | None, use: SourceUse | ResolvedSourceRights, label: str
+) -> list[str]:
+    findings = _license_findings(license, label) if license is not None else []
+    if not (use.conditions or use.attribution):
+        findings.append(f"{label}: vastgestelde openbare bronvoorwaarden ontbreken.")
+    return findings
+
+
 def _matches(policy: SourcePolicy, claim: _SourceClaim) -> bool:
     origin = claim.origin
     return (
@@ -356,8 +398,7 @@ def _check_source(
         findings.append(
             f"{label}: bevestiging hoort bij een versie, peildatum of SHA-256."
         )
-    if policy.license is not None:
-        findings.extend(_license_findings(policy.license, label))
+    findings.extend(_public_source_findings(policy.license, use, label))
     if (
         policy.license is None
         or not claim.origin.license
@@ -383,8 +424,6 @@ def _check_source(
         findings.append(
             f"{label}: vereiste productlicentie is strijdig met het uitgiftebesluit."
         )
-    if not (use.conditions or use.attribution):
-        findings.append(f"{label}: vastgestelde openbare bronvoorwaarden ontbreken.")
     return findings
 
 
@@ -468,35 +507,25 @@ def resolve_publication_rights(
     PublicationRightsError
         Een besluit, bronvoorwaarde of uitgiftegegeven ontbreekt of conflicteert.
     """
-    findings = _publisher_findings(config)
+    findings = _decision_findings(
+        config.publisher.decision, "Productieverantwoordelijkheid LVO"
+    )
+    findings.extend(
+        _publisher_findings(config.publisher, config.base_url, config.credits)
+    )
     layer = config.datasets.get(dataset)
     if layer is None:
         findings.append(f"Publicatieconfiguratie voor {dataset} ontbreekt.")
         raise PublicationRightsError(findings)
     findings.extend(_decision_findings(layer.decision, layer.title))
     findings.extend(_regulatory_findings(layer))
-    findings.extend(_license_findings(layer.license, layer.title))
-    if not layer.rights_statement:
-        findings.append(
-            f"{layer.title}: bevestigde openbare rechtenverklaring ontbreekt."
+    findings.extend(
+        _public_dataset_findings(
+            layer,
+            layer.regulation.applicable_legislation,
+            layer.regulation.hvd_categories,
         )
-    if not (layer.themes and layer.keywords and layer.processing):
-        findings.append(
-            f"{layer.title}: thema's, trefwoorden of bewerkingen ontbreken."
-        )
-    if _license_key(layer.license.identifier) == "mit":
-        findings.append(
-            f"{layer.title}: de MIT-softwarelicentie geldt niet als productlicentie."
-        )
-    public_links = (
-        *layer.themes,
-        *layer.regulation.applicable_legislation,
-        *layer.regulation.hvd_categories,
     )
-    if any(not _is_definitive_url(uri, allow_fragment=True) for uri in public_links):
-        findings.append(
-            f"{layer.title}: thema of wettelijk gegeven bevat een voorbeeld-URI."
-        )
     claims, source_findings = _source_claims(
         _SOURCE_GROUPS.validate_python(verified_source_files)
     )
@@ -558,7 +587,18 @@ def validate_resolved_source_rights(
     rights: ResolvedPublicationRights, source_files: object
 ) -> None:
     """Controleer dat gepubliceerde verklaringen precies de gebruikte bronnen dekken."""
+    rights = ResolvedPublicationRights.model_validate(rights.model_dump())
     claims, findings = _source_claims(_SOURCE_GROUPS.validate_python(source_files))
+    findings.extend(
+        _publisher_findings(rights.publisher, rights.base_url, rights.credits)
+    )
+    findings.extend(
+        _public_dataset_findings(
+            rights,
+            rights.applicable_legislation,
+            rights.hvd_categories,
+        )
+    )
     expected = {
         (
             claim.origin.source,
@@ -594,7 +634,7 @@ def validate_resolved_source_rights(
                 f"Openbare bronrechten wijken af voor {source.source} ({source.sha256})."
             )
         checked.add(key)
-        findings.extend(_license_findings(source.license, source.source))
+        findings.extend(_public_source_findings(source.license, source, source.source))
     if checked != expected.keys():
         findings.append(
             "De openbare bronrechten dekken niet alle gebruikte bronbestanden."

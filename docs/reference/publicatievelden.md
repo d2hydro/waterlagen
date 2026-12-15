@@ -181,13 +181,13 @@ kardinaliteit 0..1 kan `null` bevatten.
 | Bronbestand `.origin.original_filename` | Oorspronkelijke bestandsnaam | V bij gebruikte oorsprong, 1 | Basisnaam zonder pad |
 | Bronbestand `.origin.download_url`, `.downloaded_at` | Publieke ontvangst-URL en downloadtijd | C, elk 0..1, tijd vereist bij downloads | Geregeld ontvangstbewijs met openbare URL zonder authenticatie |
 | Bronbestand `.origin.license`, `.rights` | Historische bronlicentie en verklaring | V bij gebruikte oorsprong, elk 1 | Bronregistratie |
-| Bronbestand `.details.*` | Stapdetails als benoemd object | C, 0..n | Bijvoorbeeld omzetting, bladnaam, product of `upstream_group` |
+| Bronbestand `.details.*` | Stapdetails als benoemd object | C, 0..n | Bijvoorbeeld omzetting, bladnaam, product, `upstream_group` of het relatieve `upstream_output` van de gebruikte landgebruikrun |
 | Bronbestand `.parents.*` | Voorouders met hetzelfde bestandscontract | C, 0..n | Originele ZIP, CBS-pagina, andere selectie of omzetting |
 | `software.name` | Naam van de productie- of bewerkingsstap | V, 1 per stap | `dem` |
 | `software.parameters.*` | Vastgelegde parameters | C, 0..n | Productieparameters, bijvoorbeeld CRS of resolutie |
 | `software.inputs.*`, `.outputs.*` | SHA-256 per logische invoer en oorspronkelijke uitvoer | C, 0..n per stap | Bijvoorbeeld `landuse_selection/classification` en `dem_float.tif` |
 | `software.dependencies.*` | Eerdere stappen met hetzelfde softwarecontract | C, 0..n | Oorspronkelijk gemaakte tussenproducten, releases en cachebewijzen |
-| `software.dependency_inputs.*.*` | Gebruikte hash per benoemde tussenuitvoer | C, 0..n | Bijvoorbeeld SHA-256 van de uit landgebruik gebruikte tegel |
+| `software.dependency_inputs.*.*` | Gebruikte hash per benoemde tussenuitvoer | C, 0..n | Bijvoorbeeld SHA-256 van de uit landgebruik gebruikte tegel. Naam en hash moeten bij de vastgelegde bronrol en oorspronkelijke uitvoer passen. |
 | `software.required_dependencies[]` | Vereiste afhankelijke stappen | C, 0..n | Vastgelegd bij de maker van de stap |
 | `software.software.packages.*.version`, `.content_sha256` | Geïnstalleerde pakketversie en inhoudshash | V, elk 1 per pakket | Bewijs van daadwerkelijk geladen bestanden |
 | Pakket `.release.package`, `.version`, `.filename` | Officiële wheel-identiteit | V, elk 1 | Naam, versie en basisnaam van officiële wheel |
@@ -197,7 +197,7 @@ kardinaliteit 0..1 kan `null` bevatten.
 | Bundle `.tag`, `.revision`, `.commit`, `.versions.*` | Productieziprevisie, commit en pakketversies | C, elk 1 indien productiezip gebruikt | Officieel geverifieerde bundel |
 | Bundle `.lock_sha256`, `.manifest_sha256`, `.archive_sha256`, `.problem` | Lockbestand-, manifest- en ziphash, bewijsprobleem | C bij productiezip, probleem `null` voor geldige uitgifte | Vastgelegde bundelcontroles |
 | `quality.schema_version`, `.dataset`, `.scope`, `.run_id` | Versie van kwaliteitscontract en herkomst van de telling | V, elk 1 | Gemeten kwaliteitsrapport van dezelfde run |
-| `quality.products.*`, `.inputs.*`, `.control_sha256` | Runhashes van gemeten uitvoer, invoer en ruimtelijke controle | V voor uitvoer en controle, 0..n invoermetingen | Kwaliteitsbewijs vóór metadata-inbedding |
+| `quality.products.*`, `.inputs.*`, `.control_sha256` | Runhashes van gemeten uitvoer, invoer en ruimtelijke controle | V voor uitvoer, invoer en controle | Kwaliteitsbewijs vóór metadata-inbedding. De invoerrollen koppelen de gebruikte landgrens, eventuele landgebruikstegels en CBS-bronnen aan de vastgelegde bronbestanden. |
 | `quality.layers.*` | Aantal objecten in de ruimtelijke controlelaag | V, 1..n | Bijvoorbeeld `raster_nodata: 1` |
 | `quality.findings[].severity`, `.code`, `.message` | Niveau, herkenbare code en verklaring | C, 0..n bevindingen | Waarschuwingen uit de kwaliteitscontrole. Een blokkade verhindert uitgifte. |
 | `quality.measurement.kind` | `raster` of `cbs` | V, 1 | Kwaliteitsrapport |
