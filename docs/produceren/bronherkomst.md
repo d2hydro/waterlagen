@@ -32,8 +32,9 @@ LOCAL_SOURCES_DIR=./eigen-bronnen
 ```
 
 Bestanden waarvoor archivering is toegestaan worden eenmaal per SHA-256
-opgeslagen in de archiefmap. Bewaar die map bij een verhuizing en pas de
-datastorepaden aan. Bij bronverversing kan het eerdere bestand op inhoud worden
+opgeslagen in de archiefmap. Neem bij een verhuizing het archief en de
+bronbestanden met hun ontvangstbewijzen mee. Pas daarna de datastorepaden aan.
+Bij bronverversing kan het eerdere bestand op inhoud worden
 teruggevonden in het archief. Bewaar `run.json` en het bronregister intern.
 
 Start de productie opnieuw als het opslaan van een download is onderbroken.

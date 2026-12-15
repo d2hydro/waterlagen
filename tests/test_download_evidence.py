@@ -381,9 +381,9 @@ def test_bag_download_can_recover_after_receipt_write_failure(tmp_path, monkeypa
     assert public["cbs_inputs"]["bag"]["reference"]["sha256"] == sha256_file(supplied)
 
 
-@pytest.mark.parametrize("legacy", [False, True])
+@pytest.mark.parametrize("receipt_format", ["current", "legacy", "r6"])
 def test_bag_refresh_preserves_proven_cache_when_placement_fails(
-    tmp_path, monkeypatch, legacy
+    tmp_path, monkeypatch, receipt_format
 ):
     store = DataStore(_env_file=(), data_dir=tmp_path / "d")
     target = store.bag_dir / "bag-light.gpkg"
@@ -418,10 +418,13 @@ def test_bag_refresh_preserves_proven_cache_when_placement_fails(
     original_digest = sha256_file(target)
     original_evidence = read_evidence(target)
     assert original_evidence is not None and original_evidence.software is not None
-    if legacy:
-        evidence_path(target, original_digest).replace(
-            target.with_name(target.name + ".source.json")
-        )
+    receipt = evidence_path(target)
+    if receipt_format == "legacy":
+        receipt.replace(target.with_name(target.name + ".source.json"))
+    elif receipt_format == "r6":
+        previous = target.with_name(target.name + ".source") / f"{original_digest}.json"
+        previous.parent.mkdir()
+        receipt.replace(previous)
 
     # Een refresh met dezelfde bytes houdt de ontvangst en software van die bytes vast.
     ensure("identiek", refresh=True)
@@ -434,7 +437,13 @@ def test_bag_refresh_preserves_proven_cache_when_placement_fails(
 
     def fail_placement(path, destination):
         if destination == target:
-            assert evidence_path(target, new_digest).is_file()
+            assert evidence_path(target).is_file()
+            current = read_evidence(target)
+            assert current == original_evidence
+            prepared = read_evidence(target, verified_sha256=new_digest)
+            assert prepared is not None and prepared.reference is not None
+            assert prepared.reference.sha256 == new_digest
+            assert prepared.origin.version == "afgebroken"
             raise OSError("Plaatsing tijdelijk geblokkeerd")
         return replace(path, destination)
 
@@ -493,7 +502,13 @@ def test_ahn_refresh_keeps_the_previous_index_if_revision_cannot_be_placed(
 
     def fail_revision(path, destination):
         assert ".revisies" in destination.parts
-        assert evidence_path(destination, sha256_file(path)).is_file()
+        assert evidence_path(destination).is_file()
+        digest = sha256_file(path)
+        prepared = read_evidence(destination, verified_sha256=digest)
+        assert prepared is not None and prepared.reference is not None
+        assert prepared.reference.sha256 == digest
+        assert prepared.origin.version == "AHN4"
+        assert prepared.parents["input_1"].reference.sha256 == sha256_file(supplied)
         assert not destination.exists()
         raise OSError("Revisie tijdelijk geblokkeerd")
 
@@ -607,3 +622,134 @@ def test_identical_cbs_refresh_does_not_leave_temporary_json(
         path.name for path in target.parent.glob(f".{target.name}.*.json")
     )
     assert temporary == []
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_refresh_does_not_overwrite_unreadable_receipt(tmp_path, monkeypatch, legacy):
+    store = DataStore(_env_file=(), data_dir=tmp_path, source_data_dir=tmp_path)
+    target = tmp_path / "bron.bin"
+    staged = tmp_path / "download.tmp"
+    url = "https://example.org/bron.bin"
+    origin = SourceOrigin(source="Proefbron")
+    staged.write_bytes(b"old")
+    with _download_evidence.collect_download(store, origin):
+        _download_evidence.install_download(staged, target, url=url)
+    receipt = evidence_path(target)
+    if legacy:
+        receipt = receipt.replace(target.with_name(target.name + ".source.json"))
+    original_proof = read_evidence(target)
+    assert original_proof is not None
+    staged.write_bytes(b"new")
+    read_text = Path.read_text
+
+    def unreadable(path, *args, **kwargs):
+        if path == receipt:
+            raise PermissionError("Ontvangstbewijs tijdelijk onleesbaar")
+        return read_text(path, *args, **kwargs)
+
+    with monkeypatch.context() as unavailable_disk:
+        unavailable_disk.setattr(Path, "read_text", unreadable)
+        with pytest.raises(
+            PermissionError, match="Ontvangstbewijs tijdelijk onleesbaar"
+        ):
+            with _download_evidence.collect_download(store, origin):
+                _download_evidence.install_download(staged, target, url=url)
+
+    assert target.read_bytes() == b"old"
+    assert read_evidence(target) == original_proof
+    assert read_evidence(target, verified_sha256=sha256_file(staged)) is None
+
+
+def test_receipt_discards_abandoned_candidate_after_next_refresh(tmp_path, monkeypatch):
+    store = DataStore(_env_file=(), data_dir=tmp_path, source_data_dir=tmp_path)
+    target = tmp_path / "bron.bin"
+    staged = tmp_path / "download.tmp"
+    url = "https://example.org/bron.bin"
+
+    def download(content, version):
+        staged.write_bytes(content)
+        origin = SourceOrigin(source="Proefbron", version=version)
+        with _download_evidence.collect_download(store, origin):
+            _download_evidence.install_download(staged, target, url=url)
+
+    download(b"installed", "geplaatst")
+    replace = Path.replace
+
+    def fail_placement(path, destination):
+        if destination == target:
+            raise OSError("Plaatsing tijdelijk geblokkeerd")
+        return replace(path, destination)
+
+    monkeypatch.setattr(Path, "replace", fail_placement)
+    with pytest.raises(OSError, match="Plaatsing tijdelijk geblokkeerd"):
+        download(b"first candidate", "eerste poging")
+    first_digest = sha256_file(staged)
+    assert (
+        read_evidence(target, verified_sha256=first_digest).origin.version
+        == "eerste poging"
+    )
+
+    with pytest.raises(OSError, match="Plaatsing tijdelijk geblokkeerd"):
+        download(b"second candidate", "tweede poging")
+    second_digest = sha256_file(staged)
+    assert read_evidence(target).origin.version == "geplaatst"
+    assert read_evidence(target, verified_sha256=first_digest) is None
+    assert (
+        read_evidence(target, verified_sha256=second_digest).origin.version
+        == "tweede poging"
+    )
+
+
+def test_ahn_revision_receipt_survives_moving_long_datastore(tmp_path, monkeypatch):
+    padding = max(1, 135 - len(str(tmp_path)) - 1)
+    store = DataStore(_env_file=(), data_dir=tmp_path / ("a" * padding))
+    cached = store.ahn_tiles(4) / "M_01.tif"
+    cached.parent.mkdir(parents=True)
+    _write_tile(cached, 1)
+    supplied = tmp_path / "source.tif"
+    _write_tile(supplied, 2)
+    url = "https://example.org/M_01.tif"
+    area = box(12000, 377000, 12016, 377016)
+    index = gpd.GeoDataFrame({"url": [url]}, geometry=[area], index=["M_01"], crs=28992)
+
+    def get(requested, **kwargs):
+        assert requested == url
+        response = requests.Response()
+        response.status_code = 200
+        response.headers["Content-Type"] = "image/tiff"
+        response._content = supplied.read_bytes()
+        return response
+
+    monkeypatch.setattr(productie, "get_tiles_features", lambda **kwargs: index)
+    monkeypatch.setattr(import_module("waterlagen.ahn.download"), "http_get", get)
+    metadata = {
+        "source:AHN4": {
+            "license": "CC0-1.0",
+            "rights": "Intern archiveren toegestaan",
+            "archive_allowed": True,
+        }
+    }
+    (store.source_data_dir / "source_metadata.json").write_text(
+        json.dumps(metadata), encoding="utf-8"
+    )
+    selection = productie._prepare_version(
+        store, area, SourcePreparation(store=store, refresh=True), 4
+    )
+    [sheet] = selection.sheets
+    assert len(str(sheet.path)) >= 190 and ".revisies" in sheet.path.parts
+    run = ProductionRun(tmp_path, {"source_files": {}})
+    sources = productie.AHNSelection(publications=[selection]).register(run, store)
+    digest = sha256_file(sheet.path)
+
+    relocated = store.data_dir.rename(tmp_path / ("b" * padding))
+    moved = DataStore(_env_file=(), data_dir=relocated)
+    tile = relocated / sheet.path.relative_to(store.data_dir)
+    receipt = read_evidence(tile)
+    assert receipt is not None and receipt.reference is not None
+    assert receipt.reference.sha256 == digest
+    assert resolve_source_file(moved, receipt.reference) == tile
+    original = receipt.parents["input_1"].reference
+    assert original is not None and original.sha256 == sha256_file(supplied)
+    assert resolve_source_file(moved, original).read_bytes() == supplied.read_bytes()
+    public = prepare_public_source_files(moved, {"ahn": sources})
+    assert public["ahn"]["ahn4_M_01_tif"]["reference"]["sha256"] == digest

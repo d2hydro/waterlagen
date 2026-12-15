@@ -259,9 +259,8 @@ def _write_download(path: Path, payload: dict[str, object]) -> None:
             url=CBS_STATLINE_ODATA_URL,
             conversion="Buurtcodes en geselecteerde kerncijfers samenvoegen",
         )
-    except Exception:
+    finally:
         temporary_path.unlink(missing_ok=True)
-        raise
 
 
 def _read_download_count(path: Path) -> int:

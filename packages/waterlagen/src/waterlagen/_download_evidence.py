@@ -16,9 +16,7 @@ from waterlagen.source_provenance import (
     SourceFile,
     SourceOrigin,
     capture_source_file,
-    evidence_path,
-    preferred_existing_evidence,
-    sha256_file,
+    prepare_download_receipt,
     write_json,
 )
 
@@ -173,12 +171,7 @@ def install_download(
         )
         evidence = evidence.model_copy(update={"software": step})
 
-    if preferred_existing_evidence(target, evidence) is not None:
-        return
-    same_bytes = target.is_file() and sha256_file(target) == reference.sha256
-    receipt = evidence_path(target, reference.sha256)
-    receipt.parent.mkdir(exist_ok=True)
-    write_json(receipt, evidence.model_dump(mode="json"))
+    same_bytes = prepare_download_receipt(target, evidence, write=write_json)
     # Bij een onderbreking selecteert de lezer nog steeds het bewijs van de aanwezige bytes.
     if not same_bytes:
         temporary.replace(target)

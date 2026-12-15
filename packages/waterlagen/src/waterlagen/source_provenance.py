@@ -2,7 +2,7 @@
 
 import json
 import shutil
-from collections.abc import Collection, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping
 from datetime import datetime
 from ipaddress import ip_address
 from pathlib import Path, PurePosixPath
@@ -318,36 +318,60 @@ def public_source_file(source: SourceFile) -> dict[str, object]:
     }
 
 
-def _evidence_directory(path: Path) -> Path:
-    return path.with_name(path.name + ".source")
+def evidence_path(path: Path) -> Path:
+    """Geef de korte locatie van het interne ontvangstbewijs naast het bronbestand."""
+    return path.with_name(path.name + ".src.json")
 
 
-def evidence_path(path: Path, sha256: str) -> Path:
-    """Geef de interne locatie van het ontvangstbewijs voor dit doel en deze hash."""
-    return _evidence_directory(path) / f"{sha256}.json"
+def _read_receipt(path: Path) -> object:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError):
+        return None
+
+
+def _match_receipt(payload: object, digest: str) -> SourceFile | None:
+    if isinstance(payload, dict) and isinstance(payload.get("receipts"), dict):
+        payload = payload["receipts"].get(digest)
+    if payload is None:
+        return None
+    try:
+        record = SourceFile.model_validate(payload)
+    except ValueError:
+        return None
+    if record.reference and record.reference.sha256 == digest:
+        return record
+    return None
+
+
+def _receipt_for_digest(path: Path, digest: str, payload: object) -> SourceFile | None:
+    if record := _match_receipt(payload, digest):
+        return record
+    previous_directory = path.with_name(path.name + ".source")
+    if previous_directory.is_dir():
+        previous = previous_directory / f"{digest}.json"
+        if record := _match_receipt(_read_receipt(previous), digest):
+            return record
+    legacy = path.with_name(path.name + ".source.json")
+    return _match_receipt(_read_receipt(legacy), digest)
 
 
 def read_evidence(
     path: Path, *, verified_sha256: str | None = None
 ) -> SourceFile | None:
     """Lees het bewijs voor de aanwezige bytes, ook uit een oud ontvangstbestand."""
-    legacy = path.with_name(path.name + ".source.json")
-    if not legacy.is_file() and not _evidence_directory(path).is_dir():
-        return None
     try:
+        receipt = evidence_path(path)
+        if (
+            not receipt.is_file()
+            and not path.with_name(path.name + ".source.json").is_file()
+            and not path.with_name(path.name + ".source").is_dir()
+        ):
+            return None
         digest = verified_sha256 or sha256_file(path)
-    except FileNotFoundError:
+        return _receipt_for_digest(path, digest, _read_receipt(receipt))
+    except OSError:
         return None
-    for candidate in (evidence_path(path, digest), legacy):
-        try:
-            record = SourceFile.model_validate_json(
-                candidate.read_text(encoding="utf-8")
-            )
-        except (OSError, ValueError):
-            continue
-        if record.reference and record.reference.sha256 == digest:
-            return record
-    return None
 
 
 def _has_download_release_evidence(record: SourceFile) -> bool:
@@ -364,23 +388,51 @@ def _has_download_release_evidence(record: SourceFile) -> bool:
     )
 
 
-def preferred_existing_evidence(path: Path, download: SourceFile) -> SourceFile | None:
-    """Behoud eerder ontvangstbewijs voor dezelfde bytes met passend softwarebewijs."""
-    if download.reference is None or not path.is_file():
-        return None
+def _prefer_existing_evidence(previous: SourceFile, download: SourceFile) -> bool:
+    return previous.problem not in {"legacy", "unknown_conversion"} and not (
+        _has_download_release_evidence(download)
+        and not _has_download_release_evidence(previous)
+    )
+
+
+def prepare_download_receipt(
+    path: Path,
+    download: SourceFile,
+    *,
+    write: Callable[[Path, object], None],
+) -> bool:
+    """Schrijf het ontvangstbewijs en geef aan of de bytes al op het doel staan."""
+    if download.reference is None:
+        raise ValueError(f"Bronverwijzing ontbreekt: {path}")
     digest = download.reference.sha256
-    previous = read_evidence(path, verified_sha256=digest)
+    receipt = evidence_path(path)
+    # Leesfouten anders dan een ontbrekend bestand mogen bestaand bewijs niet wissen.
+    payload = _read_receipt(receipt)
+    try:
+        current_digest = sha256_file(path)
+    except FileNotFoundError:
+        current_digest = None
+    previous = (
+        _receipt_for_digest(path, current_digest, payload) if current_digest else None
+    )
+    same_bytes = current_digest == digest
     if (
-        previous is None
-        or previous.problem in {"legacy", "unknown_conversion"}
-        or (
-            _has_download_release_evidence(download)
-            and not _has_download_release_evidence(previous)
-        )
-        or sha256_file(path) != digest
+        same_bytes
+        and previous is not None
+        and _prefer_existing_evidence(previous, download)
     ):
-        return None
-    return previous
+        return True
+
+    prepared = download.model_dump(mode="json")
+    if previous is not None and current_digest is not None and not same_bytes:
+        prepared = {
+            "receipts": {
+                current_digest: previous.model_dump(mode="json"),
+                digest: prepared,
+            }
+        }
+    write(receipt, prepared)
+    return same_bytes
 
 
 def relocate_evidence(
@@ -392,17 +444,26 @@ def relocate_evidence(
     previous_path: Path | None = None,
 ) -> None:
     """Bereid het ontvangstbewijs voor op de definitieve locatie van deze bytes."""
-    record = read_evidence(staged, verified_sha256=verified_sha256)
-    if record is None or preferred_existing_evidence(target, record) is not None:
-        return
-    if previous_path is not None:
-        record = preferred_existing_evidence(previous_path, record) or record
+    record = _receipt_for_digest(
+        staged, verified_sha256, _read_receipt(evidence_path(staged))
+    )
+    if record is None:
+        raise ValueError(
+            f"Ontvangstbewijs voor te verplaatsen bron ontbreekt: {staged}"
+        )
+    if previous_path is not None and previous_path != target:
+        previous = read_evidence(previous_path)
+        if (
+            previous is not None
+            and previous.reference is not None
+            and previous.reference.sha256 == verified_sha256
+            and _prefer_existing_evidence(previous, record)
+        ):
+            record = previous
     final = record.with_verified_location(
         _reference(store, target.parent.resolve() / target.name, verified_sha256)
     )
-    receipt = evidence_path(target, verified_sha256)
-    receipt.parent.mkdir(exist_ok=True)
-    write_json(receipt, final.model_dump(mode="json"))
+    prepare_download_receipt(target, final, write=write_json)
 
 
 def prepare_public_source_files(

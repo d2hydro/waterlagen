@@ -92,7 +92,7 @@ def test_identical_redownload_can_supply_missing_release_evidence(release_fixtur
 
     download("historisch")
     digest = sha256_file(target)
-    receipt = evidence_path(target, digest)
+    receipt = evidence_path(target)
     receipt.replace(target.with_name(target.name + ".source.json"))
     historical = read_evidence(target)
     assert historical is not None and historical.software is None
