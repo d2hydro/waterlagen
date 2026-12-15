@@ -38,6 +38,7 @@ from .lines import (
     split_hydroobjecten_at_points,
     split_hydroobjecten_by_length,
 )
+from .waterloop_aansluitingen import CONTROL_LAYER, connect_waterloop_ends
 
 logger = get_logger(__name__)
 
@@ -64,6 +65,7 @@ def prepare_watersysteem(
     max_aansluitlengte: float | None = None,
     max_complex_routelengte: float = 100.0,
     puntobjecten_context: gpd.GeoDataFrame | None = None,
+    waterloop_snapafstand: float | None = None,
 ) -> WatersysteemResult:
     """Prepare primary hydroobjecten and final segment connections.
 
@@ -114,6 +116,8 @@ def prepare_watersysteem(
         Zero disables complex target exclusion without changing burning.
     puntobjecten_context : geopandas.GeoDataFrame, optional
         Full point context for complex recognition; defaults to puntobjecten.
+    waterloop_snapafstand : float, optional
+        Afstand in meters voor vrije aansluitingen. None behoudt de oude aanpak.
 
     Returns
     -------
@@ -202,6 +206,11 @@ def prepare_watersysteem(
                 "policy": COMPLEX_POLICY,
                 "schema_style": 2,
                 "endpoint_gap_m": ENDPOINT_GAP_M,
+                **(
+                    {"waterloop_snapafstand": waterloop_snapafstand}
+                    if waterloop_snapafstand is not None
+                    else {}
+                ),
                 "maximum": max_complex_routelengte,
                 "primary": _frame_identity(context),
                 "points": _frame_identity(context_points),
@@ -220,7 +229,17 @@ def prepare_watersysteem(
         segmenten,
         puntobjecten,
         tolerance=tolerance,
+        recover_legacy_gaps=waterloop_snapafstand is None,
     )
+    aansluitingen = None
+    if waterloop_snapafstand is not None:
+        verbindingen, aansluitingen = connect_waterloop_ends(
+            segmenten,
+            verbindingen,
+            context_points,
+            waterloop_snapafstand,
+            structure_tolerance=tolerance,
+        )
     logger.info(
         "Prepared watersysteem from %s primary hydroobjecten to %s primary segments and %s connections",
         len(hydroobjecten),
@@ -234,6 +253,7 @@ def prepare_watersysteem(
         hydroobject_primair_delen=primary_pieces,
         duiker_controle=culverts.controls if culverts is not None else None,
         preparation_signature=preparation_signature,
+        waterloop_aansluitingen=aansluitingen,
         duiker_signature=hashlib.sha256(
             json.dumps(
                 {
@@ -602,6 +622,7 @@ def _connection_segment_ids(
             "kunstwerk_code",
             "kunstwerk_naam",
             "kunstwerk_waterbeheercode",
+            *(["verbindingstype"] if "verbindingstype" in result else []),
             "geometry",
         ]
     ]
@@ -838,6 +859,9 @@ def write_watersysteem(
                 exc,
             )
         else:
+            _write_inspection_layer(
+                watersysteem.waterloop_aansluitingen, controle_path, CONTROL_LAYER
+            )
             logger.info("Reusing existing validated watersysteem at %s", output_path)
             return output_path
 
@@ -902,6 +926,9 @@ def write_watersysteem(
     except Exception:
         temporary_path.unlink(missing_ok=True)
         raise
+    _write_inspection_layer(
+        watersysteem.waterloop_aansluitingen, controle_path, CONTROL_LAYER
+    )
     logger.info(
         "Wrote watersysteem layers %s to %s",
         OUTPUT_LAYERS,

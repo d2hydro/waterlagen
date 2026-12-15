@@ -63,6 +63,7 @@ from _qgis_project_writer import (  # noqa: E402
     _add_backgrounds,
     _connected_culverts,
     _connected_points,
+    add_waterloop_aansluitingen,
     style_base_structures,
 )
 
@@ -952,6 +953,8 @@ def main():
     if selector is not None:
         configure_selector(selector, scenario_nodes, project)
     project.setCrs(first_flow.crs())
+    if base is not None:
+        add_waterloop_aansluitingen(project, base)
     _add_backgrounds(project, opacity=0.45)
     background = root.findGroup("Achtergrondkaarten")
     background.setName("04 Achtergrondkaarten")

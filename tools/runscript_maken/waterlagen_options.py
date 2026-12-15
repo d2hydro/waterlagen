@@ -322,6 +322,18 @@ EXTRA_OPTIONS = {
             minimum=0,
         ),
         ExtraOption(
+            "waterloop-snapafstand",
+            "Waterlopen verbinden tot (m)",
+            HelpText(
+                "Verbind vrije primaire waterloopeinden binnen deze afstand.",
+                "afwateringseenheden-instellen",
+                "waterlopen-verbinden",
+            ),
+            "number",
+            "1",
+            minimum=0,
+        ),
+        ExtraOption(
             "max-aansluitlengte",
             "Maximale aansluitlengte (m)",
             HelpText(

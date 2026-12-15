@@ -43,6 +43,17 @@ Open **Waternetwerk** voor een eigen HyDAMO-levering. Open **Bronnen en rekenins
 
 <span id="eigen-levering"></span>
 
+## Waterlopen verbinden
+
+1. Open **Bronnen en rekeninstellingen → Geavanceerd**. Vul bij **Waterlopen verbinden tot (m)** de maximale afstand in. Een nieuwe basisrun gebruikt standaard 1 m. Kies 0 voor alleen exacte aansluitingen.
+2. Open **Controle basisrun → Aansluitingen waterlopen** in QGIS, of laad `waterloop_aansluitingen` uit `controle.gpkg`. Een groen punt markeert een gelegde verbinding. Een oranje punt toont een mogelijke aansluiting die je moet beoordelen.
+
+Klik op een punt om de segmenten, afstand en reden te zien. Verander je de snapafstand? Kies dan een nieuwe runnaam.
+
+```console
+pixi run --locked --environment afwateringseenheden afwateringseenheden --area waterschap_38 --run-id snap-2m --waterloop-snapafstand 2
+```
+
 ??? info "Eisen aan een eigen HYDAMO-levering"
 
     - De laag `sluis` is optioneel. Waterlagen knipt aangesloten waterlopen ook bij deze sluispunten.

@@ -63,6 +63,7 @@ class WatersysteemResult:
     duiker_controle: gpd.GeoDataFrame | None = None
     duiker_signature: str | None = None
     preparation_signature: str | None = None
+    waterloop_aansluitingen: gpd.GeoDataFrame | None = None
 
 
 @dataclass(frozen=True)
@@ -648,6 +649,7 @@ def create_hydroobject_verbindingen(
     *,
     tolerance: float,
     for_complex_detection: bool = False,
+    recover_legacy_gaps: bool = True,
 ) -> gpd.GeoDataFrame:
     """Create directed Point connections between final hydroobject segments.
 
@@ -848,7 +850,10 @@ def create_hydroobject_verbindingen(
         verbindingen = restore_exact_structure_nodes(
             segmenten, verbindingen, numbered=False
         )
-        verbindingen = connect_near_endpoints(segmenten, verbindingen, numbered=False)
+        if recover_legacy_gaps:
+            verbindingen = connect_near_endpoints(
+                segmenten, verbindingen, numbered=False
+            )
     logger.info(
         "Created %s unique connections between %s hydroobject segments",
         len(verbindingen),

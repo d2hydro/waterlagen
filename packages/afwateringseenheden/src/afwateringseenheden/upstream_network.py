@@ -19,13 +19,18 @@ from .lines import (
     restore_exact_structure_nodes,
 )
 from .raster import DEM_FILENAME, has_target_cells
+from .waterloop_aansluitingen import GAP_CONNECTION
 
 
 class DrainageNetwork:
     """Reconstruct incoming and outgoing ends using the production's actual nodes."""
 
     def __init__(
-        self, segments: gpd.GeoDataFrame, connections: gpd.GeoDataFrame
+        self,
+        segments: gpd.GeoDataFrame,
+        connections: gpd.GeoDataFrame,
+        *,
+        recover_legacy_gaps: bool = True,
     ) -> None:
         self.segments = segments.set_index(
             "segment_id", drop=False, verify_integrity=True
@@ -38,7 +43,8 @@ class DrainageNetwork:
             numbered=True,
             old_passages=self.old_structure_passages,
         )
-        connections = connect_near_endpoints(segments, connections, numbered=True)
+        if recover_legacy_gaps:
+            connections = connect_near_endpoints(segments, connections, numbered=True)
         self.connections = connections
         if (
             not segments.crs
@@ -61,14 +67,26 @@ class DrainageNetwork:
             zip(segments.segment_id, zip(starts, ends, strict=True), strict=True)
         )
         by_node: dict[tuple[float, float], list[tuple[int, int]]] = defaultdict(list)
-        for x, y, a, b in zip(
+        gap_links = (
+            connections.verbindingstype.eq(GAP_CONNECTION).fillna(False)
+            if "verbindingstype" in connections
+            else (False,) * len(connections)
+        )
+        for x, y, a, b, is_gap in zip(
             connections.geometry.x,
             connections.geometry.y,
             connections.van_segment,
             connections.naar_segment,
+            gap_links,
             strict=True,
         ):
-            by_node[x, y].append((a, b))
+            if is_gap:
+                self.parents[b].add(a)
+                for segment in (a, b):
+                    self.incoming_at_end[x, y, segment] = frozenset({a})
+                    self.passages_at_end[x, y, segment] = frozenset({(a, b)})
+            else:
+                by_node[x, y].append((a, b))
         # Separate disconnected groups at the same XY (e.g. culvert cuts).
         for xy, pairs in by_node.items():
             groups: list[set[int]] = []
@@ -203,7 +221,12 @@ class CompletedRun:
             raise ValueError(
                 f"Kan het watersysteem niet lezen: {gpkg}. {error}"
             ) from error
-        self.network = DrainageNetwork(segments, connections)
+        self.network = DrainageNetwork(
+            segments,
+            connections,
+            recover_legacy_gaps="waterloop_snapafstand"
+            not in self.metadata.get("parameters", {}),
+        )
         self.units_path = path / "afwateringseenheden.gpkg"
         if not self.units_path.is_file():
             raise ValueError(f"Ontbreekt: {self.units_path}")
