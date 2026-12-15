@@ -141,8 +141,12 @@ def mixed_release_dem(release_fixtures):
     source = store.source_data_dir / "bgt.zip"
     raster = store.source_data_dir / "liwo.tif"
     top10nl = store.source_data_dir / "top10nl.gpkg"
+    boundary = store.source_data_dir / "landgebied.gpkg"
     bag = store.source_data_dir / "bag.gpkg"
+    brp = store.source_data_dir / "brp.gpkg"
     bag.write_bytes(bag.name.encode())
+    brp.write_bytes(brp.name.encode())
+    classification = b"fixture-codetabel"
     target = store.processed_data_dir / "bgt.gpkg"
     liwo = store.processed_data_dir / "buitendijks_gebied_uit_liwo.gpkg"
     bag_index = store.processed_data_dir / f"{sha256_file(bag)}.sqlite"
@@ -160,6 +164,7 @@ def mixed_release_dem(release_fixtures):
         received.write_bytes(path.name.encode())
         with collect_download(store, origin, environment):
             install_download(received, path, url=f"https://example.invalid/{path.name}")
+    _install_converted_fixture_source(store, origin, environment, boundary)
     builder = SoftwareStep(
         name="BGT-vlakken voorbereiden",
         software=environment,
@@ -186,6 +191,9 @@ def mixed_release_dem(release_fixtures):
                 software=capture_software(store, "waterlagen", "wswo-lagen")
                 if role == "bag"
                 else builder.software,
+                parameters={"classes": [1, 6], "crs": "EPSG:28992"}
+                if role == "raster"
+                else {},
             ),
         )
     with production_run(
@@ -193,11 +201,32 @@ def mixed_release_dem(release_fixtures):
         "functioneel_landgebruik",
         "nederland",
         run_id="a",
-        parameters={"resolution_m": 0.5},
+        parameters={
+            "resolution_m": 0.5,
+            "crs": "EPSG:28992",
+            "csv_sha256": sha256(classification).hexdigest(),
+        },
         producer="wswo-lagen",
         track_source_files=True,
         software_store=store,
     ) as landuse:
+        mapping = landuse.path / "landgebruik_met_code.csv"
+        mapping.write_bytes(classification)
+        landuse.record_source_files(
+            store,
+            "landuse_selection",
+            {
+                "classification": mapping,
+                "land_boundary": boundary,
+                "area_boundary": None,
+            },
+            origins={
+                "classification": origin.model_copy(
+                    update={"original_filename": mapping.name}
+                )
+            },
+            download_conversions={"land_boundary"},
+        )
         originals = {}
         for group, role, path in (
             ("bgt_gpkg_original", "archive", source),
@@ -218,15 +247,20 @@ def mixed_release_dem(release_fixtures):
             {
                 "bag_gpkg": bag,
                 "bgt_gpkg": target,
+                "brp_gpkg": brp,
                 "buitendijks_gpkg": liwo,
                 "top10nl_gpkg": top10nl,
+                "rwzi_gpkg": None,
+                "drinking_water_gpkg": None,
+                "gemalen_gpkg": None,
             },
-            local_sources={"bag_gpkg"},
+            local_sources={"bag_gpkg", "brp_gpkg"},
             direct_downloads={"top10nl_gpkg"},
             origins={
                 "bag_gpkg": origin.model_copy(
                     update={"source": "BAG-fixture", "original_filename": bag.name}
                 ),
+                "brp_gpkg": origin.model_copy(update={"original_filename": brp.name}),
             },
             parents={
                 "bgt_gpkg": {
@@ -248,12 +282,17 @@ def mixed_release_dem(release_fixtures):
             ("bag_zoekindex", bag_index),
         ):
             landuse.record_software_dependency(name, cached_software(path))
+        building_index = landuse.path / "gebouw_index.sqlite"
+        building_index.write_bytes(b"BAG-gebouwidentificaties")
         landuse.record_source_files(
             store,
             "bag_indexes",
-            {"pand_vbo": bag_index},
+            {"pand_vbo": bag_index, "building_ids": building_index},
             operation="conversion",
-            parents={"pand_vbo": {"bag": used_sources["bag_gpkg"]}},
+            parents={
+                role: {"bag": used_sources["bag_gpkg"]}
+                for role in ("pand_vbo", "building_ids")
+            },
         )
         tile = landuse.path / "tiles" / "tegel.tif"
         tile.parent.mkdir()
@@ -261,7 +300,7 @@ def mixed_release_dem(release_fixtures):
         ids, buildings = building_paths(tile)
         landuse_outputs = {
             "tile_index": landuse.path / "tiles.gpkg",
-            "mapping": landuse.path / "landgebruik_met_code.csv",
+            "mapping": mapping,
             "grid": landuse.path / "grid.gpkg",
             "landuse_0": tile,
             "sources_0": source_path(tile),
@@ -326,6 +365,24 @@ def mixed_release_dem(release_fixtures):
             "functioneel_landgebruik",
             landuse_step,
             used={output: landuse_step.outputs[output] for output in outputs.values()},
+        )
+        terrain = dem.path / "ahn.tif"
+        terrain.write_bytes(b"eigen AHN-mozaiek")
+        dem.record_source_files(
+            store,
+            "ahn_mosaic",
+            {"mosaic": terrain},
+            local_sources={"mosaic"},
+            origins={
+                "mosaic": origin.model_copy(update={"original_filename": terrain.name})
+            },
+        )
+        dem.record_source_files(
+            store,
+            "dem_boundaries",
+            {"land": boundary, "area": None, "accepted_coverage": None},
+            operation="selection",
+            download_conversions={"land"},
         )
     (landuse.path / "run.json").unlink()
     tile.unlink()
@@ -556,6 +613,28 @@ def test_pub02_inherited_top10nl_role_cannot_be_removed(mixed_release_dem):
         verify_production_evidence(store, metadata)
 
 
+@pytest.mark.parametrize(
+    "role",
+    [
+        "landuse_inputs/brp_gpkg",
+        "bag_indexes/building_ids",
+        "landuse_inputs/gemalen_gpkg",
+    ],
+)
+def test_pub02_requires_inherited_source_records(mixed_release_dem, role):
+    store, metadata, _ = mixed_release_dem
+    verify_production_evidence(store, metadata)
+    inherited = metadata["source_files"]["landuse_upstream"].pop(role)
+    proof = metadata["software_provenance"]
+    landuse = proof["dependencies"]["functioneel_landgebruik"]
+    if inherited["reference"] is not None:
+        del proof["inputs"]["landuse_upstream/" + role]
+        del landuse["inputs"][role]
+
+    with pytest.raises(ValueError, match=role):
+        verify_production_evidence(store, metadata)
+
+
 @pytest.fixture
 def dem_with_ahn_normalization(tmp_path, monkeypatch, mixed_release_dem):
     store, original, _ = mixed_release_dem
@@ -605,7 +684,13 @@ def dem_with_ahn_normalization(tmp_path, monkeypatch, mixed_release_dem):
         track_source_files=True,
         software_store=store,
     ) as run:
-        run.metadata["source_files"].update(original["source_files"])
+        run.metadata["source_files"].update(
+            {
+                group: records
+                for group, records in original["source_files"].items()
+                if group != "ahn_mosaic"
+            }
+        )
         proof = run.metadata["software_provenance"]
         previous = original["software_provenance"]
         proof["dependencies"].update(previous["dependencies"])

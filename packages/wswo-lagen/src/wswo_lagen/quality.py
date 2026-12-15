@@ -2,6 +2,7 @@
 
 import json
 from collections.abc import Callable, Mapping
+from math import isclose, isfinite, ulp
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Annotated, Literal
@@ -245,9 +246,75 @@ def verify_quality_for_publication(run_directory: Path) -> QualityReport:
     return report
 
 
-def _verify_measurement(
-    report: QualityReport, control: Path, *, cbs_year: int | None
-) -> None:
+def cbs_percentage(value: float | None, reference: float | None) -> float | None:
+    """Geef het percentage als waarde en noemer beschikbaar zijn."""
+    return 100 * value / reference if value is not None and reference else None
+
+
+_CBS_METHODS = {
+    "inwoners": {"inwoners_obv_woonvbo", "inwoners_obv_huishoudens"},
+    "autos": {"personenautos"},
+}
+
+
+def _validate_cbs_totals(report: QualityReport, measurement: CBSQuality) -> None:
+    methods = _CBS_METHODS.get(report.dataset)
+    if (
+        methods is None
+        or measurement.methods.keys() != methods
+        or report.layers.get("cbs_buurtcontrole")
+        != measurement.neighbourhoods * len(methods)
+    ):
+        raise ValueError("Volledige CBS-buurtcontrole ontbreekt")
+    for name, method in measurement.methods.items():
+        if (
+            method.unknown_reference_neighbourhoods > method.unusable_neighbourhoods
+            or method.different_neighbourhoods + method.unusable_neighbourhoods
+            > measurement.neighbourhoods
+        ):
+            raise ValueError(f"{name}: aantallen CBS-buurten wijken af.")
+        reference = method.comparable_reference
+        shortage, excess, difference = method.shortage, method.excess, method.difference
+        if reference is None:
+            if any(value is not None for value in (shortage, excess, difference)):
+                raise ValueError(
+                    f"{name}: CBS-verschillen hebben geen vergelijkbare referentie."
+                )
+        else:
+            if (
+                shortage is None
+                or excess is None
+                or difference is None
+                or not all(
+                    isfinite(value)
+                    for value in (shortage, excess, difference, reference)
+                )
+                or shortage < 0
+                or excess < 0
+                or not isclose(
+                    difference,
+                    excess - shortage,
+                    rel_tol=0,
+                    # Afzonderlijke sommen kunnen in de laatste bits verschillen.
+                    abs_tol=max(ulp(difference), ulp(shortage), ulp(excess))
+                    * measurement.neighbourhoods,
+                )
+            ):
+                raise ValueError(
+                    f"{name}: CBS-tekort, overschot en netto verschil wijken af."
+                )
+        if (
+            method.shortage_percentage != cbs_percentage(shortage, reference)
+            or method.excess_percentage != cbs_percentage(excess, reference)
+            or method.difference_percentage != cbs_percentage(difference, reference)
+        ):
+            raise ValueError(
+                f"{name}: CBS-percentages wijken af van de vergelijkbare referentie."
+            )
+
+
+def validate_quality_totals(report: QualityReport) -> None:
+    """Controleer de samenhang van tellingen, oppervlakten en percentages zonder GIS-bestanden."""
     measurement = report.measurement
     if isinstance(measurement, RasterQuality):
         if (
@@ -276,14 +343,28 @@ def _verify_measurement(
             ):
                 raise ValueError("Watertelling komt niet overeen met het landgebied")
             zones = (*zones, *inside)
+        elif any(
+            value is not None
+            for value in (
+                measurement.open_water,
+                measurement.other_land,
+                measurement.same_dem_coverage,
+            )
+        ):
+            raise ValueError(
+                "Uitsplitsing van HydroDEM-dekking hoort bij een HydroDEM-productie"
+            )
         if any(
             sum(getattr(zone, key) for zone in zones[:2])
             != getattr(measurement.total, key)
             for key in ("cells", "nodata_cells")
         ):
             raise ValueError("Cel- of NoData-totalen wijken af")
-        if measurement.total.cells == 0 or bool(measurement.total.nodata_cells) != bool(
-            report.layers["raster_nodata"]
+        gap_count = report.layers["raster_nodata"]
+        if (
+            measurement.total.cells == 0
+            or gap_count < 0
+            or bool(measurement.total.nodata_cells) != bool(gap_count)
         ):
             raise ValueError("NoData-locaties ontbreken of wijken af")
         for zone in (*zones, measurement.total):
@@ -291,6 +372,21 @@ def _verify_measurement(
                 zone.cells, zone.nodata_cells, measurement.cell_area_m2
             ):
                 raise ValueError("Celnoemer, percentages of oppervlakten wijken af")
+        warned = any(
+            item.code == "nodata_binnen_landgebied" for item in report.findings
+        )
+        if warned != bool(measurement.inside_landgebied.nodata_cells):
+            raise ValueError("Waarschuwing voor NoData binnen landgebied wijkt af")
+    else:
+        _validate_cbs_totals(report, measurement)
+
+
+def _verify_measurement(
+    report: QualityReport, control: Path, *, cbs_year: int | None
+) -> None:
+    validate_quality_totals(report)
+    measurement = report.measurement
+    if isinstance(measurement, RasterQuality):
         polygons = read_file(
             control,
             layer="raster_nodata",
@@ -313,11 +409,6 @@ def _verify_measurement(
             raise ValueError(
                 "Ruimtelijke rastercontrole telt andere NoData-cellen dan het rapport"
             )
-        warned = any(
-            item.code == "nodata_binnen_landgebied" for item in report.findings
-        )
-        if warned != bool(measurement.inside_landgebied.nodata_cells):
-            raise ValueError("Waarschuwing voor NoData binnen landgebied wijkt af")
     else:
         from wswo_lagen.cbs_quality import (
             ABSOLUTE_TOLERANCE,
@@ -326,22 +417,11 @@ def _verify_measurement(
             summarize_method,
         )
 
-        methods = {
-            "inwoners": {"inwoners_obv_woonvbo", "inwoners_obv_huishoudens"},
-            "autos": {"personenautos"},
-        }.get(report.dataset)
-        if (
-            methods is None
-            or measurement.methods.keys() != methods
-            or report.layers.get("cbs_buurtcontrole")
-            != measurement.neighbourhoods * len(methods)
-        ):
-            raise ValueError("Volledige CBS-buurtcontrole ontbreekt")
         table = read_file(control, layer="cbs_buurtcontrole", ignore_geometry=True)
         if (
             table.duplicated([CBS_BUURTCODE_COLUMN, "methode"]).any()
             or table[CBS_BUURTCODE_COLUMN].nunique() != measurement.neighbourhoods
-            or set(table["methode"]) != methods
+            or set(table["methode"]) != measurement.methods.keys()
             or (cbs_year is not None and type(cbs_year) is not int)
             or measurement.year != (CBS_YEAR if cbs_year is None else cbs_year)
             or measurement.absolute_tolerance != ABSOLUTE_TOLERANCE

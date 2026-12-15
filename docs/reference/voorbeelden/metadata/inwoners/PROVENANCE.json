@@ -329,6 +329,25 @@
     ]
   },
   "source_files": {
+    "area_selection": {
+      "boundary": {
+        "operation": "selection",
+        "reference": null,
+        "origin": {
+          "source": null,
+          "supplier": null,
+          "version": null,
+          "reference_date": null,
+          "original_filename": null,
+          "download_url": null,
+          "downloaded_at": null,
+          "license": null,
+          "rights": null
+        },
+        "details": {},
+        "parents": {}
+      }
+    },
     "cbs_inputs": {
       "bag": {
         "operation": "use",
@@ -877,7 +896,7 @@
     },
     "control_sha256": "9e422eddde5ffeb66515904e3afc617ac42566517be96a841f15419a3b37d320",
     "layers": {
-      "cbs_buurtcontrole": 2
+      "cbs_buurtcontrole": 4
     },
     "measurement": {
       "kind": "cbs",
@@ -887,7 +906,7 @@
       "relative_tolerance": 1e-09,
       "methods": {
         "inwoners_obv_woonvbo": {
-          "reference": 3.0,
+          "reference": 2.0,
           "result": 2.0,
           "comparable_reference": 2.0,
           "shortage": 0.0,
@@ -898,21 +917,21 @@
           "difference_percentage": 0.0,
           "different_neighbourhoods": 0,
           "unknown_reference_neighbourhoods": 1,
-          "unusable_neighbourhoods": 0
+          "unusable_neighbourhoods": 1
         },
         "inwoners_obv_huishoudens": {
-          "reference": 3.0,
+          "reference": 2.0,
           "result": 2.0,
           "comparable_reference": null,
-          "shortage": 0.0,
-          "excess": 0.0,
-          "difference": 0.0,
-          "shortage_percentage": 0.0,
-          "excess_percentage": 0.0,
+          "shortage": null,
+          "excess": null,
+          "difference": null,
+          "shortage_percentage": null,
+          "excess_percentage": null,
           "difference_percentage": null,
           "different_neighbourhoods": 0,
           "unknown_reference_neighbourhoods": 1,
-          "unusable_neighbourhoods": 0
+          "unusable_neighbourhoods": 2
         }
       }
     },

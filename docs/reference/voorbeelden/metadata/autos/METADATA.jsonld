@@ -437,7 +437,7 @@
           }
         },
         "spdx:checksumValue": {
-          "@value": "189ca0c82f1c1021e6504996c4141c42b55f07fac5934d2ebda20112c9ee2ce7",
+          "@value": "360994fa2d027bfec734f7acc3995d558be78f775abf420cccce0a5987368983",
           "@type": "xsd:hexBinary"
         }
       }
@@ -483,7 +483,7 @@
       },
       "wswo:status": "gemeten",
       "dqv:value": {
-        "@value": "3.0",
+        "@value": "2.0",
         "@type": "xsd:double"
       },
       "wswo:method": "personenautos"
@@ -974,7 +974,7 @@
       },
       "wswo:status": "gemeten",
       "dqv:value": {
-        "@value": "0",
+        "@value": "1",
         "@type": "xsd:integer"
       },
       "wswo:method": "personenautos"

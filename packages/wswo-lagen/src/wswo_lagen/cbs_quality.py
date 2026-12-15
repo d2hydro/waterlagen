@@ -22,7 +22,7 @@ from wswo_lagen.inwoners import (
     INWONERS_OBV_WOONVBO_COLUMN,
 )
 from wswo_lagen.inwoners.build import AANTAL_HUISHOUDENS_COLUMN, AANTAL_INWONERS_COLUMN
-from wswo_lagen.quality import CBSQuality, MethodQuality, QualityFinding
+from wswo_lagen.quality import CBSQuality, MethodQuality, QualityFinding, cbs_percentage
 from wswo_lagen.vbo_buurt.build import BAG_VBO_LAYER, VBO_ID_COLUMN
 
 BUURTCODE = CBS_BUURTCODE_COLUMN
@@ -316,9 +316,6 @@ def summarize_method(data: pd.DataFrame) -> MethodQuality:
     excess = _sum(difference.clip(lower=0))
     net = _sum(difference)
 
-    def percentage(value: float | None) -> float | None:
-        return 100 * value / denominator if value is not None and denominator else None
-
     return MethodQuality(
         reference=_sum(data["referentie"]),
         result=_sum(data["berekende_som"]),
@@ -326,9 +323,9 @@ def summarize_method(data: pd.DataFrame) -> MethodQuality:
         shortage=shortage,
         excess=excess,
         difference=net,
-        shortage_percentage=percentage(shortage),
-        excess_percentage=percentage(excess),
-        difference_percentage=percentage(net),
+        shortage_percentage=cbs_percentage(shortage, denominator),
+        excess_percentage=cbs_percentage(excess, denominator),
+        difference_percentage=cbs_percentage(net, denominator),
         different_neighbourhoods=int(
             (
                 difference.notna() & ~_close(data["berekende_som"], data["referentie"])

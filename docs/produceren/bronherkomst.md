@@ -110,6 +110,9 @@ en de BAG/CBS-cache zijn de twee gebruikte pakketten vereist. Het CBS-verslagjaa
 moet in de productie, cache en kwaliteitscontrole overeenkomen. Bij HydroDEM
 staat het relatieve pad van ieder landgebruiksbestand in het bewijs en legt
 het AHN-mozaïek vast welke bronbladen zijn gebruikt en welke zijn genormaliseerd.
+Ook voor hergebruikt landgebruik moeten de verplichte bronnen en BAG-indexen
+aanwezig zijn. Afwezige optionele bronnen blijven als lege bronrol zichtbaar.
+De gebruikte codetabel moet overeenkomen met de tabel van de landgebruikrun.
 Bij een productiezip worden ook de bestanden, revisie, Git-commit en SHA-256
 van `pixi.lock` gecontroleerd.
 

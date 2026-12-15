@@ -328,6 +328,25 @@
     ]
   },
   "source_files": {
+    "area_selection": {
+      "boundary": {
+        "operation": "selection",
+        "reference": null,
+        "origin": {
+          "source": null,
+          "supplier": null,
+          "version": null,
+          "reference_date": null,
+          "original_filename": null,
+          "download_url": null,
+          "downloaded_at": null,
+          "license": null,
+          "rights": null
+        },
+        "details": {},
+        "parents": {}
+      }
+    },
     "cbs_inputs": {
       "bag": {
         "operation": "use",
@@ -886,7 +905,7 @@
       "relative_tolerance": 1e-09,
       "methods": {
         "personenautos": {
-          "reference": 3.0,
+          "reference": 2.0,
           "result": 2.0,
           "comparable_reference": 2.0,
           "shortage": 0.0,
@@ -897,7 +916,7 @@
           "difference_percentage": 0.0,
           "different_neighbourhoods": 0,
           "unknown_reference_neighbourhoods": 1,
-          "unusable_neighbourhoods": 0
+          "unusable_neighbourhoods": 1
         }
       }
     },

@@ -192,6 +192,8 @@ def test_landgebruik_en_hydrodem(reference_dirs, tmp_path, monkeypatch):
     for size in (200, 400):
         monkeypatch.setattr(landuse, "TEGELGROOTTE_M", size)
         store = _store(source, tmp_path / f"w{size}")
+        if size == 400:
+            store.top10nl_file = store.top10nl_path
         landuse_raster = landuse.main(
             store, area=area, workers=1, run_id="referentie", offline=True
         )
@@ -258,7 +260,14 @@ def test_landgebruik_en_hydrodem(reference_dirs, tmp_path, monkeypatch):
         "rwzi_gpkg",
     ):
         assert landuse_inputs[role]["problem"] == "unknown_conversion"
-    assert landuse_inputs["top10nl_gpkg"]["problem"] is None
+    assert landuse_inputs["top10nl_gpkg"]["problem"] == "missing_download"
+    assert landuse_inputs["top10nl_gpkg"]["details"]["acquisition_mode"] == "download"
+    wider_metadata = json.loads((wider_landuse / "run.json").read_bytes())
+    local_top10nl = wider_metadata["source_files"]["landuse_inputs"]["top10nl_gpkg"]
+    assert local_top10nl["problem"] is None
+    assert local_top10nl["details"]["acquisition_mode"] == "local"
+    assert local_top10nl["parents"] == {}
+    assert local_top10nl["reference"] == landuse_inputs["top10nl_gpkg"]["reference"]
     assert (
         landuse_inputs["buitendijks_gpkg"]["parents"]["conversion"]["operation"]
         == "conversion"

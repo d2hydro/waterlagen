@@ -4,6 +4,7 @@ import json
 import re
 from collections.abc import Mapping
 from datetime import date
+from math import isclose
 from pathlib import Path
 from typing import Annotated, Final, Literal
 
@@ -19,7 +20,7 @@ from waterlagen.source_provenance import (
     validate_public_source_fields,
 )
 from wswo_lagen.production_evidence import verify_production_evidence
-from wswo_lagen.production_chain import validate_production_links
+from wswo_lagen.production_chain import landuse_cell_area, validate_production_links
 from wswo_lagen.publication_config import PublicationConfig, Text, WebAddress
 from wswo_lagen.publication_inventory import publication_inventory
 from wswo_lagen.publication_rights import (
@@ -32,6 +33,7 @@ from wswo_lagen.quality import (
     CBSQuality,
     QualityReport,
     RasterQuality,
+    validate_quality_totals,
     verify_quality_for_publication,
 )
 
@@ -59,33 +61,6 @@ _PRIVATE_PATH = re.compile(
     r"""(?:^|[\s"'(=])(?:[a-z]:[\\/]|\\\\|/(?!/)[^\s/]|file:)""", re.I
 )
 _SOURCE_GROUPS = TypeAdapter(dict[str, dict[str, SourceFile]])
-_COMMON_CBS_INPUTS = {
-    "cbs_inputs/bag",
-    "cbs_inputs/buurtkaart",
-    "cbs_inputs/cbs",
-    "vbo_buurt/bag_vbo",
-    "vbo_buurt/cbs_buurt",
-}
-_REQUIRED_INPUTS = {
-    "functioneel_landgebruik": {
-        "landuse_selection/classification",
-        "landuse_selection/land_boundary",
-        "landuse_inputs/bgt_gpkg",
-        "landuse_inputs/bag_gpkg",
-        "landuse_inputs/brp_gpkg",
-        "landuse_inputs/top10nl_gpkg",
-        "landuse_inputs/buitendijks_gpkg",
-    },
-    "dem": {
-        "ahn_mosaic/mosaic",
-        "dem_boundaries/land",
-        "landuse_dependency/tile_index",
-        "landuse_dependency/mapping",
-        "landuse_dependency/grid",
-    },
-    "inwoners": _COMMON_CBS_INPUTS,
-    "autos": _COMMON_CBS_INPUTS,
-}
 
 
 class _Record(BaseModel):
@@ -224,20 +199,6 @@ def _verify_source_contract(inputs: PublicationInputs) -> None:
         raise ValueError(
             "Het openbare bronbewijs bevat afwijkende velden of verwijzingen."
         )
-    missing = _REQUIRED_INPUTS[inputs.rights.dataset] - sha_by_input.keys()
-    if missing:
-        raise ValueError(
-            f"Vereist bronbestand ontbreekt in het bewijs: {', '.join(sorted(missing))}."
-        )
-    if inputs.rights.dataset == "dem" and (
-        not any(key.startswith("landuse_upstream/") for key in sha_by_input)
-        or not any(
-            key.startswith("landuse_dependency/landuse_") for key in sha_by_input
-        )
-    ):
-        raise ValueError(
-            "De vastgelegde landgebruiksketen of landgebruikstegels ontbreken."
-        )
     validate_production_links(inputs.software, groups)
     validate_resolved_source_rights(inputs.rights, inputs.source_files)
 
@@ -276,24 +237,11 @@ def _verify_inputs(inputs: PublicationInputs) -> None:
             if rights.dataset == "dem"
             else {"functioneel_landgebruik.tif"}
         )
-        if not expected <= quality.products.keys() or (
-            rights.dataset == "dem"
-            and (
-                quality.measurement.same_dem_coverage is not True
-                or quality.measurement.open_water is None
-                or quality.measurement.other_land is None
-            )
-        ):
+        if not expected <= quality.products.keys():
             raise ValueError("Het kwaliteitsbewijs van de rasteruitvoer is onvolledig.")
     else:
-        methods = (
-            {"inwoners_obv_woonvbo", "inwoners_obv_huishoudens"}
-            if rights.dataset == "inwoners"
-            else {"personenautos"}
-        )
         if (
             not isinstance(quality.measurement, CBSQuality)
-            or quality.measurement.methods.keys() != methods
             or not {rights.dataset + ".gpkg", rights.dataset + ".parquet"}
             <= quality.products.keys()
         ):
@@ -307,6 +255,22 @@ def _verify_inputs(inputs: PublicationInputs) -> None:
             "HVD-categorie en toepasselijke uitvoeringsverordening horen bij elkaar."
         )
     _verify_source_contract(inputs)
+    validate_quality_totals(quality)
+    if isinstance(quality.measurement, RasterQuality):
+        landuse = (
+            inputs.software.dependencies["functioneel_landgebruik"]
+            if rights.dataset == "dem"
+            else inputs.software
+        )
+        assert landuse is not None
+        if not isclose(
+            quality.measurement.cell_area_m2,
+            landuse_cell_area(landuse),
+            rel_tol=1e-9,
+        ):
+            raise ValueError(
+                "Rasterresolutie van de landgebruikrun wijkt af van de celoppervlakte in de kwaliteitscontrole."
+            )
     if isinstance(quality.measurement, CBSQuality) and (
         quality.measurement.year != inputs.software.parameters.get("cbs_year")
     ):

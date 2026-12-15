@@ -3,14 +3,21 @@
 import re
 from collections import defaultdict
 from collections.abc import Iterator, Mapping, Sequence
+from math import isfinite
 from pathlib import Path, PurePosixPath
 
+from pyproj.exceptions import CRSError as ProjectionCRSError
+from rasterio.crs import CRS
+from rasterio.errors import CRSError
+
+from waterlagen._crs import same_crs
 from waterlagen.ahn.provenance import (
     AHN_NORMALIZATION_STEP,
     AHN_RASTER_ROLES,
     ahn_role_prefix,
     is_ahn_tiff_role,
 )
+from waterlagen.liwo import SELECTED_CLASSES
 from waterlagen.software_provenance import SoftwareStep
 from waterlagen.source_provenance import (
     ACQUISITION_MODE,
@@ -56,6 +63,18 @@ _LOCAL_SOURCE_ALTERNATIVES = {
     ("landuse_inputs", "brp_gpkg"),
     ("landuse_inputs", "top10nl_gpkg"),
 }
+_REQUIRED_LANDUSE_FILES = {
+    "landuse_selection": ("classification", "land_boundary"),
+    "landuse_inputs": (
+        "bag_gpkg",
+        "bgt_gpkg",
+        "brp_gpkg",
+        "top10nl_gpkg",
+        "buitendijks_gpkg",
+    ),
+    "bag_indexes": ("pand_vbo", "building_ids"),
+}
+_DECLARED_LANDUSE_INPUTS = ("rwzi_gpkg", "drinking_water_gpkg", "gemalen_gpkg")
 
 _DEM_FIXED_OUTPUTS = {
     "tile_index": "tiles.gpkg",
@@ -88,7 +107,7 @@ def _file(groups: SourceGroups, group: str, role: str) -> SourceFile:
     record = groups.get(group, {}).get(role)
     if record is None or record.reference is None:
         raise ValueError(
-            f"Vastgelegd bronbestand ontbreekt voor {group}/{role}. Maak een nieuwe run."
+            f"Vereist bronbestand ontbreekt voor {group}/{role}. Maak een nieuwe run."
         )
     return record
 
@@ -97,6 +116,40 @@ def _digest(groups: SourceGroups, group: str, role: str) -> str:
     record = _file(groups, group, role)
     assert record.reference is not None
     return record.reference.sha256
+
+
+def _require_record(groups: SourceGroups, group: str, role: str) -> None:
+    if role not in groups.get(group, {}):
+        raise ValueError(
+            f"Vastgelegde bronrol ontbreekt voor {group}/{role}. Maak een nieuwe run."
+        )
+
+
+def landuse_cell_area(software: SoftwareStep) -> float:
+    """Bereken de oppervlakte per cel uit resolutie en CRS van de landgebruikrun."""
+    resolution = software.parameters.get("resolution_m")
+    crs_value = software.parameters.get("crs")
+    if (
+        isinstance(resolution, bool)
+        or not isinstance(resolution, (int, float))
+        or isinstance(crs_value, bool)
+        or not isinstance(crs_value, (str, int))
+    ):
+        raise ValueError(
+            "Resolutie of CRS van de landgebruikrun ontbreekt of is ongeldig."
+        )
+    try:
+        crs = CRS.from_user_input(crs_value)
+        _, to_metres = crs.linear_units_factor
+        size = float(resolution) * to_metres
+        area = size * size
+    except (CRSError, ValueError, OverflowError) as error:
+        raise ValueError(
+            "Resolutie of CRS van de landgebruikrun is ongeldig."
+        ) from error
+    if not crs.is_projected or size <= 0 or area <= 0 or not isfinite(area):
+        raise ValueError("Resolutie of CRS van de landgebruikrun is ongeldig.")
+    return area
 
 
 def _require_packages(step: SoftwareStep, role: str, *, wswo: bool) -> None:
@@ -155,6 +208,7 @@ def _verify_conversion(
 
 
 def _verify_cbs(software: SoftwareStep, groups: SourceGroups) -> None:
+    _require_record(groups, "area_selection", "boundary")
     inputs = CONVERTED_SOURCE_ROLES["cbs_inputs"]
     outputs = ("bag_vbo", "cbs_buurt")
     cache = _verify_cache(
@@ -191,11 +245,11 @@ def _verify_landuse_conversion(
     name: str,
     source_role: str,
     filename: str,
-) -> None:
+) -> SoftwareStep:
     source_group = f"{role}_original"
     original = _file(groups, source_group, source_role)
     output = _file(groups, "landuse_inputs", role)
-    _verify_cache(
+    cache = _verify_cache(
         software,
         role,
         name,
@@ -212,10 +266,26 @@ def _verify_landuse_conversion(
             f"{role}: omzettingsbewijs voor dit bestand ontbreekt. Bereken deze stap opnieuw."
         )
     _verify_conversion(conversion, {source_role: original}, role)
+    return cache
 
 
 def _verify_landuse(software: SoftwareStep, groups: SourceGroups) -> None:
-    _file(groups, "landuse_inputs", "top10nl_gpkg")
+    for group, roles in _REQUIRED_LANDUSE_FILES.items():
+        for role in roles:
+            _file(groups, group, role)
+    _require_record(groups, "landuse_selection", "area_boundary")
+    for role in _DECLARED_LANDUSE_INPUTS:
+        _require_record(groups, "landuse_inputs", role)
+    classification = _digest(groups, "landuse_selection", "classification")
+    if (
+        software.parameters.get("csv_sha256") != classification
+        or software.outputs.get("landgebruik_met_code.csv") != classification
+    ):
+        raise ValueError(
+            "landuse_selection/classification: codetabel wijkt af van parameter of uitvoer. "
+            "Maak een nieuwe landgebruikrun."
+        )
+    landuse_cell_area(software)
     bag = _digest(groups, "landuse_inputs", "bag_gpkg")
     _verify_cache(
         software,
@@ -228,13 +298,8 @@ def _verify_landuse(software: SoftwareStep, groups: SourceGroups) -> None:
     parents = {"bag": _file(groups, "landuse_inputs", "bag_gpkg")}
     indexes = groups["bag_indexes"]
     _verify_conversion(indexes["pand_vbo"], parents, "bag_indexes/pand_vbo")
-    if "building_ids" in indexes:
-        _verify_conversion(
-            _file(groups, "bag_indexes", "building_ids"),
-            parents,
-            "bag_indexes/building_ids",
-        )
-    _verify_landuse_conversion(
+    _verify_conversion(indexes["building_ids"], parents, "bag_indexes/building_ids")
+    liwo = _verify_landuse_conversion(
         software,
         groups,
         "buitendijks_gpkg",
@@ -242,6 +307,30 @@ def _verify_landuse(software: SoftwareStep, groups: SourceGroups) -> None:
         "raster",
         "buitendijks_gebied_uit_liwo.gpkg",
     )
+    classes = liwo.parameters.get("classes")
+    if (
+        not isinstance(classes, list)
+        or any(type(value) is not int for value in classes)
+        or sorted(classes) != sorted(SELECTED_CLASSES)
+    ):
+        raise ValueError(
+            "buitendijks_gpkg: de geselecteerde LIWO-klassen wijken af. Bereken deze stap opnieuw."
+        )
+    liwo_crs = liwo.parameters.get("crs")
+    landuse_crs = software.parameters["crs"]
+    assert isinstance(landuse_crs, (str, int))
+    try:
+        matches_crs = (
+            isinstance(liwo_crs, (str, int))
+            and not isinstance(liwo_crs, bool)
+            and same_crs(liwo_crs, landuse_crs)
+        )
+    except (ProjectionCRSError, ValueError):
+        matches_crs = False
+    if not matches_crs:
+        raise ValueError(
+            "buitendijks_gpkg: het LIWO-CRS wijkt af van de landgebruikrun. Bereken deze stap opnieuw."
+        )
     if software.parameters.get("local_bgt") is True:
         _digest(groups, "landuse_inputs", "bgt_gpkg")
         if (
@@ -290,6 +379,10 @@ def _is_role_path(role: str, name: str) -> bool:
 def _verify_dem(
     software: SoftwareStep, groups: SourceGroups
 ) -> tuple[SoftwareStep, SourceGroups]:
+    _file(groups, "ahn_mosaic", "mosaic")
+    _file(groups, "dem_boundaries", "land")
+    _require_record(groups, "dem_boundaries", "area")
+    _require_record(groups, "dem_boundaries", "accepted_coverage")
     parent = _dependency(software, "functioneel_landgebruik", "functioneel_landgebruik")
     inherited: dict[str, dict[str, SourceFile]] = {}
     inherited_hashes = {}
@@ -362,6 +455,13 @@ def _verify_dem(
                     f"Landgebruikstegel {role} en bronrol {companion}_{index} horen "
                     "bij verschillende tegels. Maak een nieuwe DEM-run."
                 )
+    if _digest(groups, "landuse_dependency", "mapping") != parent.parameters.get(
+        "csv_sha256"
+    ):
+        raise ValueError(
+            "landuse_dependency/mapping: de gebruikte codetabel wijkt af van de landgebruikrun. "
+            "Maak een nieuwe DEM-run."
+        )
     return parent, inherited
 
 
@@ -370,12 +470,8 @@ def _verify_ahn(software: SoftwareStep, groups: SourceGroups) -> None:
     normalized = groups.get("ahn_normalization", {})
     original_tiles = {name for name in selected if is_ahn_tiff_role(name)}
     normalized_tiles = {name for name in normalized if is_ahn_tiff_role(name)}
-    mosaic = groups.get("ahn_mosaic", {}).get("mosaic")
-    if "ahn_versions" in software.parameters and mosaic is None:
-        raise ValueError(
-            "AHN-mozaïek: vastgelegd mozaïek ontbreekt. Maak een nieuwe DEM-run."
-        )
-    if mosaic is not None and (
+    mosaic = groups["ahn_mosaic"]["mosaic"]
+    if (
         "ahn_versions" in software.parameters
         or selected
         or mosaic.details.get("upstream_group") == "ahn_selection"

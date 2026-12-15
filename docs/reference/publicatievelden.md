@@ -186,7 +186,7 @@ kardinaliteit 0..1 kan `null` bevatten.
 | AHN-mozaïek `.details.selected_sheets`, `.details.normalized_sheets` | Gebruikte en genormaliseerde AHN-bladen | V, elk 1 bij automatische AHN-selectie | Bronrollen met spaties ertussen, bijvoorbeeld `ahn4_M_01AA1_tif`. Zonder omzetting is `normalized_sheets` leeg. |
 | Bronbestand `.parents.*` | Voorouders met hetzelfde bestandscontract | C, 0..n | Originele ZIP, CBS-pagina, andere selectie of omzetting |
 | `software.name` | Naam van de productie- of bewerkingsstap | V, 1 per stap | `dem` |
-| `software.parameters.*` | Vastgelegde parameters | C, 0..n | Productieparameters, bijvoorbeeld CRS of resolutie |
+| `software.parameters.*` | Vastgelegde parameters | C, 0..n | Productieparameters, bijvoorbeeld CRS of resolutie. Bij landgebruik sluiten de CSV-hash en celoppervlakte aan op bronbewijs en kwaliteitsmeting. |
 | `software.parameters.cbs_year` en cacheparameter `cbs_year` | Jaar van de gebruikte CBS-gegevens | V, elk 1 bij inwoners en personenauto’s | Beide jaren zijn gelijk aan `quality.measurement.year`. |
 | `software.inputs.*`, `.outputs.*` | SHA-256 per logische invoer en oorspronkelijke uitvoer | C, 0..n per stap | Bijvoorbeeld `landuse_selection/classification` en `dem_float.tif` |
 | `software.dependencies.*` | Eerdere stappen met hetzelfde softwarecontract | C, 0..n | Oorspronkelijk gemaakte tussenproducten, releases en cachebewijzen |
@@ -208,7 +208,7 @@ kardinaliteit 0..1 kan `null` bevatten.
 | Rastermeting `.total`, `.inside_landgebied`, `.outside_landgebied` | Afgebakende zones met celtellingen | V bij raster, elk 1 | Hele grid, binnen landgebied, buiten landgebied |
 | Rastermeting `.open_water`, `.other_land`, `.same_dem_coverage` | Extra zones en overeenkomst tussen DEM-maskers | V voor HydroDEM, anders `null` | Gemeten water- en landzones en gelijke eindmaskers |
 | Rasterzone `.cells`, `.nodata_cells`, `.nodata_denominator_cells` | Aantallen cellen, geheel getal | V, elk 1 | Totaal, eindgaten en percentage-noemer |
-| Rasterzone `.nodata_percentage` | Percentage eindgaten | C, 0..1 | `null` bij noemer nul |
+| Rasterzone `.nodata_percentage` | Percentage eindgaten | C, 0..1 | NoData-cellen gedeeld door alle cellen van de zone. `null` bij noemer nul. |
 | Rasterzone `.area_m2`, `.nodata_area_m2` | Oppervlakten in m² | V, elk 1 | Oppervlakte van de zone en van de eindgaten |
 | CBS-meting `.year`, `.neighbourhoods` | Verslagjaar en aantal buurten | V bij CBS, elk 1 | Werkelijk gebruikte jaar en volledige buurten |
 | CBS-meting `.absolute_tolerance`, `.relative_tolerance` | Toetsbare afrondingstoleranties | V bij CBS, elk 1 | `1e-9` |

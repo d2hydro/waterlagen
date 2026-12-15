@@ -33,7 +33,12 @@ from wswo_lagen.production_chain import (
     LIWO_CACHE_STEP,
 )
 from waterlagen.hydamo import download_hydamo
-from waterlagen.liwo import FILENAME, download_raster, polygonize_selected
+from waterlagen.liwo import (
+    FILENAME,
+    SELECTED_CLASSES,
+    download_raster,
+    polygonize_selected,
+)
 from waterlagen.osm_drinkwater import download_osm_drinkwater
 from waterlagen.top10nl import download_top10nl
 from waterlagen.waterketen_damo import download_waterketen_damo
@@ -126,7 +131,7 @@ def prepare_sources(
             lambda: polygonize_selected(raster, paths.buitendijks_gpkg),
             refresh=preparation.refresh,
             software=preparation.software_step(
-                LIWO_CACHE_STEP, classes=[1, 6], crs=settings.crs
+                LIWO_CACHE_STEP, classes=sorted(SELECTED_CLASSES), crs=settings.crs
             ),
         )
     hydamo = store.source_folder("hydamo") / "hydamo.gpkg"

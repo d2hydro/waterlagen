@@ -326,7 +326,11 @@
           },
           "bundle": null
         },
-        "parameters": {},
+        "parameters": {
+          "resolution_m": 0.5,
+          "crs": "EPSG:28992",
+          "csv_sha256": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e"
+        },
         "inputs": {
           "landuse_selection/classification": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e",
           "landuse_selection/land_boundary": "4869b3776110a1ba563d27fda6f778398b7eb8cb8c8ff5a22fd773428b8a787a",
@@ -376,7 +380,12 @@
               },
               "bundle": null
             },
-            "parameters": {},
+            "parameters": {
+              "layers": [
+                "waterdeel"
+              ],
+              "crs": "EPSG:28992"
+            },
             "inputs": {
               "archive": "f6af14a933ae47b7d39bceae561ab1bdffd835e127217907c06dcd262892458a"
             },
@@ -413,7 +422,13 @@
               },
               "bundle": null
             },
-            "parameters": {},
+            "parameters": {
+              "classes": [
+                1,
+                6
+              ],
+              "crs": "EPSG:28992"
+            },
             "inputs": {
               "raster": "f98fc3e51229d603d540de83165298e2d593fb1d12dd346fc4731f2ebe3ab8b7"
             },
@@ -864,6 +879,40 @@
       }
     },
     "dem_boundaries": {
+      "area": {
+        "operation": "selection",
+        "reference": null,
+        "origin": {
+          "source": null,
+          "supplier": null,
+          "version": null,
+          "reference_date": null,
+          "original_filename": null,
+          "download_url": null,
+          "downloaded_at": null,
+          "license": null,
+          "rights": null
+        },
+        "details": {},
+        "parents": {}
+      },
+      "accepted_coverage": {
+        "operation": "selection",
+        "reference": null,
+        "origin": {
+          "source": null,
+          "supplier": null,
+          "version": null,
+          "reference_date": null,
+          "original_filename": null,
+          "download_url": null,
+          "downloaded_at": null,
+          "license": null,
+          "rights": null
+        },
+        "details": {},
+        "parents": {}
+      },
       "land": {
         "operation": "selection",
         "reference": {
@@ -935,6 +984,23 @@
       }
     },
     "landuse_upstream": {
+      "landuse_selection/area_boundary": {
+        "operation": "selection",
+        "reference": null,
+        "origin": {
+          "source": null,
+          "supplier": null,
+          "version": null,
+          "reference_date": null,
+          "original_filename": null,
+          "download_url": null,
+          "downloaded_at": null,
+          "license": null,
+          "rights": null
+        },
+        "details": {},
+        "parents": {}
+      },
       "landuse_selection/classification": {
         "operation": "use",
         "reference": {
@@ -1200,6 +1266,57 @@
             "parents": {}
           }
         }
+      },
+      "landuse_inputs/rwzi_gpkg": {
+        "operation": "use",
+        "reference": null,
+        "origin": {
+          "source": null,
+          "supplier": null,
+          "version": null,
+          "reference_date": null,
+          "original_filename": null,
+          "download_url": null,
+          "downloaded_at": null,
+          "license": null,
+          "rights": null
+        },
+        "details": {},
+        "parents": {}
+      },
+      "landuse_inputs/drinking_water_gpkg": {
+        "operation": "use",
+        "reference": null,
+        "origin": {
+          "source": null,
+          "supplier": null,
+          "version": null,
+          "reference_date": null,
+          "original_filename": null,
+          "download_url": null,
+          "downloaded_at": null,
+          "license": null,
+          "rights": null
+        },
+        "details": {},
+        "parents": {}
+      },
+      "landuse_inputs/gemalen_gpkg": {
+        "operation": "use",
+        "reference": null,
+        "origin": {
+          "source": null,
+          "supplier": null,
+          "version": null,
+          "reference_date": null,
+          "original_filename": null,
+          "download_url": null,
+          "downloaded_at": null,
+          "license": null,
+          "rights": null
+        },
+        "details": {},
+        "parents": {}
       },
       "landuse_inputs/buitendijks_gpkg": {
         "operation": "use",
@@ -1700,7 +1817,13 @@
       },
       "same_dem_coverage": true
     },
-    "findings": []
+    "findings": [
+      {
+        "severity": "warning",
+        "code": "nodata_binnen_landgebied",
+        "message": "1 NoData-cel binnen landgebied."
+      }
+    ]
   },
   "schema_version": 1,
   "profile": "https://docs.geostandaarden.nl/dcat/def-st-dcat-ap-nl30-20250526",

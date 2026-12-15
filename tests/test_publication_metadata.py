@@ -131,6 +131,7 @@ def _source_groups(dataset, origin):
         bag_index = bag.reference.sha256 + ".sqlite"
         groups = {
             "landuse_selection": {
+                "area_boundary": SourceFile(operation="selection"),
                 "classification": _fixture_source("landgebruik_met_code.csv", origin),
                 "land_boundary": _converted_source(
                     "landgebied.gpkg", origin, operation="selection"
@@ -150,6 +151,9 @@ def _source_groups(dataset, origin):
                     update=local
                 ),
                 "top10nl_gpkg": _direct_source("top10nl.gpkg", origin),
+                "rwzi_gpkg": SourceFile(operation="use"),
+                "drinking_water_gpkg": SourceFile(operation="use"),
+                "gemalen_gpkg": SourceFile(operation="use"),
                 "buitendijks_gpkg": _fixture_source(
                     "buitendijks_gebied_uit_liwo.gpkg",
                     parents={
@@ -179,9 +183,11 @@ def _source_groups(dataset, origin):
         groups = {
             "ahn_mosaic": {"mosaic": _fixture_source("ahn.tif", origin)},
             "dem_boundaries": {
+                "area": SourceFile(operation="selection"),
+                "accepted_coverage": SourceFile(operation="selection"),
                 "land": _converted_source(
                     "landgebied.gpkg", origin, operation="selection"
-                )
+                ),
             },
             "landuse_upstream": upstream,
             "landuse_dependency": {
@@ -198,6 +204,7 @@ def _source_groups(dataset, origin):
             "cbs": _converted_source("cbs.bin", origin),
         }
         groups = {
+            "area_selection": {"boundary": SourceFile(operation="selection")},
             "cbs_inputs": cbs,
             "vbo_buurt": {
                 name: _fixture_source(name + ".gpkg", parents=cbs)
@@ -211,6 +218,7 @@ def _source_groups(dataset, origin):
 
 
 def _quality(dataset, original_hashes, control_hash, source_hashes):
+    findings = []
     if dataset in {"functioneel_landgebruik", "dem"}:
         inside = cell_counts(4, 1, 0.25)
         outside = cell_counts(0, 0, 0.25)
@@ -226,9 +234,16 @@ def _quality(dataset, original_hashes, control_hash, source_hashes):
                 open_water=outside, other_land=inside, same_dem_coverage=True
             )
         layers = {"raster_nodata": 1}
+        findings.append(
+            {
+                "severity": "warning",
+                "code": "nodata_binnen_landgebied",
+                "message": "1 NoData-cel binnen landgebied.",
+            }
+        )
     else:
         method = {
-            "reference": 3.0,
+            "reference": 2.0,
             "result": 2.0,
             "comparable_reference": 2.0,
             "shortage": 0.0,
@@ -239,7 +254,7 @@ def _quality(dataset, original_hashes, control_hash, source_hashes):
             "difference_percentage": 0.0,
             "different_neighbourhoods": 0,
             "unknown_reference_neighbourhoods": 1,
-            "unusable_neighbourhoods": 0,
+            "unusable_neighbourhoods": 1,
         }
         methods = (
             {
@@ -247,7 +262,13 @@ def _quality(dataset, original_hashes, control_hash, source_hashes):
                 "inwoners_obv_huishoudens": {
                     **method,
                     "comparable_reference": None,
+                    "shortage": None,
+                    "excess": None,
+                    "difference": None,
+                    "shortage_percentage": None,
+                    "excess_percentage": None,
                     "difference_percentage": None,
+                    "unusable_neighbourhoods": 2,
                 },
             }
             if dataset == "inwoners"
@@ -261,7 +282,7 @@ def _quality(dataset, original_hashes, control_hash, source_hashes):
             relative_tolerance=1e-9,
             methods=methods,
         )
-        layers = {"cbs_buurtcontrole": 2}
+        layers = {"cbs_buurtcontrole": 2 * len(methods)}
     return {
         "dataset": dataset,
         "scope": "nederland",
@@ -283,7 +304,7 @@ def _quality(dataset, original_hashes, control_hash, source_hashes):
         ),
         "layers": layers,
         "control_sha256": control_hash,
-        "findings": [],
+        "findings": findings,
         "measurement": measurement,
     }
 
@@ -345,9 +366,15 @@ def _software(dataset, groups, outputs, version=VERSION):
         f"{group}/{name}": file["reference"]["sha256"]
         for group, files in groups.items()
         for name, file in files.items()
+        if file["reference"] is not None
     }
     parameters = {}
     if dataset == "functioneel_landgebruik":
+        parameters = {
+            "resolution_m": 0.5,
+            "crs": "EPSG:28992",
+            "csv_sha256": inputs["landuse_selection/classification"],
+        }
         dependencies = {
             "bgt_gpkg": _step(
                 "BGT-vlakken voorbereiden",
@@ -356,6 +383,7 @@ def _software(dataset, groups, outputs, version=VERSION):
                 {"bgt.gpkg": inputs["landuse_inputs/bgt_gpkg"]},
                 {},
                 wswo=False,
+                parameters={"layers": ["waterdeel"], "crs": "EPSG:28992"},
             ),
             "buitendijks_gpkg": _step(
                 "LIWO-klassen polygoniseren",
@@ -368,6 +396,7 @@ def _software(dataset, groups, outputs, version=VERSION):
                 },
                 {},
                 wswo=False,
+                parameters={"classes": [1, 6], "crs": "EPSG:28992"},
             ),
             "bag_zoekindex": _step(
                 "BAG pand-VBO-index",
@@ -1230,6 +1259,94 @@ def test_pub02_r5_hydrodem_requires_inherited_brp_source(tmp_path):
 
     with pytest.raises(ValueError, match=role):
         write_publication_metadata(tmp_path, incomplete)
+        validate_publication_metadata(tmp_path)
+
+
+def test_public_hydrodem_verifier_requires_inherited_building_index(tmp_path):
+    inputs = prepare_metadata_fixture(tmp_path, "dem")
+    proof = write_publication_metadata(tmp_path, inputs)
+    assert validate_publication_metadata(tmp_path) == proof
+    payload = proof.model_dump(mode="json")
+    role = "bag_indexes/building_ids"
+    del payload["source_files"]["landuse_upstream"][role]
+    del payload["software"]["inputs"]["landuse_upstream/" + role]
+    del payload["software"]["dependencies"]["functioneel_landgebruik"]["inputs"][role]
+    amended = type(proof).model_validate(payload)
+    _update_package(tmp_path, amended)
+    with pytest.raises(ValueError, match=role):
+        validate_publication_metadata(tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("defect", "message"),
+    [
+        ("wrong_resolution", "Rasterresolutie"),
+        ("wrong_csv_hash", "codetabel wijkt af"),
+        ("wrong_liwo_classes", "LIWO-klassen wijken af"),
+        ("wrong_liwo_crs", "LIWO-CRS wijkt af"),
+        ("wrong_nodata_percentage", "Celnoemer, percentages"),
+    ],
+)
+def test_public_hydrodem_verifier_rejects_inconsistent_proof(tmp_path, defect, message):
+    inputs = prepare_metadata_fixture(tmp_path, "dem")
+    proof = write_publication_metadata(tmp_path, inputs)
+    assert validate_publication_metadata(tmp_path) == proof
+    payload = proof.model_dump(mode="json")
+    landuse = payload["software"]["dependencies"]["functioneel_landgebruik"]
+    liwo = landuse["dependencies"]["buitendijks_gpkg"]
+    if defect == "wrong_resolution":
+        landuse["parameters"]["resolution_m"] = 17
+    elif defect == "wrong_csv_hash":
+        landuse["parameters"]["csv_sha256"] = "0" * 64
+    elif defect == "wrong_liwo_classes":
+        liwo["parameters"]["classes"] = [99]
+    elif defect == "wrong_liwo_crs":
+        liwo["parameters"]["crs"] = "EPSG:3035"
+    else:
+        payload["quality"]["measurement"]["total"]["nodata_percentage"] = 72.3
+    amended = type(proof).model_validate(payload)
+    _update_package(tmp_path, amended)
+    with pytest.raises(ValueError, match=message):
+        validate_publication_metadata(tmp_path)
+
+
+def test_public_liwo_allows_equivalent_crs_and_class_order(tmp_path):
+    proof = write_publication_metadata(
+        tmp_path, prepare_metadata_fixture(tmp_path, "functioneel_landgebruik")
+    )
+    payload = proof.model_dump(mode="json")
+    liwo = payload["software"]["dependencies"]["buitendijks_gpkg"]
+    liwo["parameters"].update(classes=[6, 1], crs=28992)
+    amended = type(proof).model_validate(payload)
+    _update_package(tmp_path, amended)
+    assert validate_publication_metadata(tmp_path) == amended
+
+
+def test_public_cbs_totals_require_percentages_of_comparable_neighbourhoods(tmp_path):
+    proof = write_publication_metadata(
+        tmp_path, prepare_metadata_fixture(tmp_path, "autos")
+    )
+    payload = proof.model_dump(mode="json")
+    method = payload["quality"]["measurement"]["methods"]["personenautos"]
+    method["shortage_percentage"] = 10.0
+    amended = type(proof).model_validate(payload)
+    _update_package(tmp_path, amended)
+    with pytest.raises(ValueError, match="CBS-percentages wijken af"):
+        validate_publication_metadata(tmp_path)
+
+
+def test_public_cbs_totals_disagree_despite_high_measurement_tolerance(tmp_path):
+    proof = write_publication_metadata(
+        tmp_path, prepare_metadata_fixture(tmp_path, "autos")
+    )
+    payload = proof.model_dump(mode="json")
+    measurement = payload["quality"]["measurement"]
+    measurement["absolute_tolerance"] = 100.0
+    method = measurement["methods"]["personenautos"]
+    method.update(difference=1.0, difference_percentage=50.0)
+    amended = type(proof).model_validate(payload)
+    _update_package(tmp_path, amended)
+    with pytest.raises(ValueError, match="netto verschil wijken af"):
         validate_publication_metadata(tmp_path)
 
 
