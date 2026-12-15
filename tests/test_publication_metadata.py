@@ -480,3 +480,85 @@ def test_independent_verification_rejects_conflicting_bytes_and_private_paths(tm
     manifest.write_text(json.dumps({**proof, "schema_version": 2}), encoding="utf-8")
     with pytest.raises(ValueError, match="schema_version"):
         validate_publication_metadata(tmp_path)
+
+
+def test_public_field_contract_requires_hydrodem_landuse_step(tmp_path):
+    inputs = prepare_metadata_fixture(tmp_path, "dem")
+    software = inputs.software.model_copy(
+        update={
+            "dependencies": {
+                name: step
+                for name, step in inputs.software.dependencies.items()
+                if name != "functioneel_landgebruik"
+            },
+            "dependency_inputs": {
+                name: used
+                for name, used in inputs.software.dependency_inputs.items()
+                if name != "functioneel_landgebruik"
+            },
+        }
+    )
+    with pytest.raises(ValueError):
+        write_publication_metadata(
+            tmp_path, inputs.model_copy(update={"software": software})
+        )
+        validate_publication_metadata(tmp_path)
+
+
+def test_public_field_contract_rejects_conflicting_intermediate_hash(tmp_path):
+    inputs = prepare_metadata_fixture(tmp_path, "inwoners")
+    original = inputs.software.model_copy(
+        update={
+            "name": "vbo_buurt",
+            "outputs": {"bag_vbo.gpkg": "1" * 64},
+            "dependencies": {},
+            "dependency_inputs": {},
+            "required_dependencies": [],
+        }
+    )
+    software = inputs.software.model_copy(
+        update={
+            "dependencies": {"vbo_buurt": original},
+            "dependency_inputs": {"vbo_buurt": {"bag_vbo.gpkg": "2" * 64}},
+            "required_dependencies": ["vbo_buurt"],
+        }
+    )
+    with pytest.raises(ValueError):
+        write_publication_metadata(
+            tmp_path, inputs.model_copy(update={"software": software})
+        )
+        validate_publication_metadata(tmp_path)
+
+
+@pytest.mark.parametrize("missing", ["developer_credits", "source_conditions"])
+def test_public_field_contract_requires_public_rights_fields(tmp_path, missing):
+    inputs = prepare_metadata_fixture(tmp_path, "autos")
+    if missing == "developer_credits":
+        rights = inputs.rights.model_copy(update={"credits": ()})
+    else:
+        source = inputs.rights.sources[0].model_copy(
+            update={"attribution": (), "conditions": ()}
+        )
+        rights = inputs.rights.model_copy(update={"sources": (source,)})
+    write_rights_file(tmp_path, rights)
+    with pytest.raises(ValueError):
+        write_publication_metadata(
+            tmp_path, inputs.model_copy(update={"rights": rights})
+        )
+        validate_publication_metadata(tmp_path)
+
+
+def test_public_field_contract_rejects_invalid_version_iri(tmp_path):
+    inputs = prepare_metadata_fixture(tmp_path, "autos")
+    with pytest.raises(ValueError):
+        rights = type(inputs.rights).model_validate(
+            {
+                **inputs.rights.model_dump(),
+                "base_url": "https://data.rijkswaterstaat.nl/WSWO lagen/",
+            }
+        )
+        write_rights_file(tmp_path, rights)
+        write_publication_metadata(
+            tmp_path, inputs.model_copy(update={"rights": rights})
+        )
+        validate_publication_metadata(tmp_path)
