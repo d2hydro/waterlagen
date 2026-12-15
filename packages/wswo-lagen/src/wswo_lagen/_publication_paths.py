@@ -87,6 +87,74 @@ def publication_write_path(path: Path) -> Path:
     return path
 
 
+def _resolve_directory(path: Path) -> Path | None:
+    try:
+        resolved = path.resolve(strict=True)
+    except FileNotFoundError:
+        # Een bestaande link zonder doel maakt de fysieke grens onbewijsbaar.
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            return None
+        raise
+    if not stat.S_ISDIR(resolved.stat().st_mode):
+        raise NotADirectoryError(f"Geen map in het gekozen pad: {resolved}")
+    return resolved
+
+
+def _physical_protection_boundary(path: Path) -> Path:
+    """Bepaal de fysieke schrijfgrens, ook als het gekozen pad nog niet bestaat."""
+    path = path.absolute()
+    prefix = Path(path.anchor)
+    parent = prefix.resolve(strict=True)
+    missing: list[Path] = []
+    for part in path.parts[1:]:
+        previous = prefix
+        prefix /= part
+        # Windows werkt `..` lexicaal uit. Onderzoek wel ieder oorspronkelijk
+        # prefix, ook als een latere `..` een link uit het pad verwijdert.
+        native = Path(os.path.abspath(prefix)) if os.name == "nt" else None
+        if part == "..":
+            if native is not None:
+                resolved = _resolve_directory(native)
+                if resolved is not None:
+                    parent = resolved
+                    missing.clear()
+                    continue
+                if len(missing) < 2 or native != missing[-2]:
+                    raise FileNotFoundError(
+                        f"Fysieke bovenliggende map ontbreekt: {native}"
+                    )
+            if missing:
+                missing.pop()
+            else:
+                parent = parent.parent
+            continue
+        candidate = (
+            native
+            if native is not None
+            else (missing[-1] if missing else parent) / part
+        )
+        if missing:
+            if candidate.parent != missing[-1]:
+                raise ValueError(
+                    f"Fysieke bovenliggende map is niet aantoonbaar: {candidate}"
+                )
+            missing.append(candidate)
+            continue
+
+        resolved = _resolve_directory(candidate)
+        if resolved is None:
+            if native is not None and native.parent != Path(os.path.abspath(previous)):
+                raise ValueError(
+                    f"Fysieke bovenliggende map is niet aantoonbaar: {candidate}"
+                )
+            missing.append(candidate)
+        else:
+            parent = resolved
+    return plain_path(parent.joinpath(*(entry.name for entry in missing)))
+
+
 def preflight_report_location(
     reports_root: Path, protected_directory: Path
 ) -> tuple[Path, Path | OSError | ValueError]:
@@ -97,10 +165,11 @@ def preflight_report_location(
     except (OSError, ValueError) as selection_error:
         # Het opgeloste pad dient alleen om de fysieke schrijfgrens te bepalen.
         try:
-            physical = plain_path(protected_directory.resolve(strict=True))
+            physical = _physical_protection_boundary(protected_directory)
+            report_boundary = _physical_protection_boundary(reports)
         except (OSError, ValueError, RuntimeError) as resolution_error:
             raise selection_error from resolution_error
-        require_separate(reports, physical)
+        require_separate(publication_write_path(report_boundary), physical)
         return reports, selection_error
     require_separate(reports, protected)
     return reports, protected

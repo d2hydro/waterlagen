@@ -26,7 +26,12 @@ from test_software_provenance import release_fixtures as release_fixtures
 from waterlagen._filesystem import sha256_file
 from waterlagen._geoparquet import write_geoparquet_atomically
 from waterlagen.datastore import DataStore
-from wswo_lagen._publication_paths import plain_path, require_separate, same_or_below
+from wswo_lagen._publication_paths import (
+    plain_path,
+    preflight_report_location,
+    require_separate,
+    same_or_below,
+)
 from wswo_lagen.publication_config import Decision, PublicationConfig, Publisher
 from wswo_lagen.publication_embedding import embed_publication_file
 from wswo_lagen.publication_inventory import LAYER_DIRECTORIES
@@ -1145,4 +1150,157 @@ def test_pub08_f7_missing_run_after_parent_reference_gets_both_reports(
     assert result.html_report.is_relative_to(reports)
     assert "geblokkeerd" in result.html_report.read_text(encoding="utf-8")
     assert list(physical_parent.iterdir()) == []
+    assert not output.exists()
+
+    nested_run = run / "overbodige-map" / ".." / "ontbrekende-run"
+    new_reports = tmp_path / "nieuwe-rapporten"
+    assert not new_reports.exists()
+    nested_result = assemble_publication(
+        run_directory=nested_run, **(options | {"reports_root": new_reports})
+    )
+    _assert_blocked_reports(nested_result, new_reports, "Ouderverwijzing in pad")
+
+    absent_parent = physical_parent / run.name
+    absent_run = absent_parent / nested_run.name
+    for overlapping_reports in (absent_parent, absent_run, absent_run / "rapporten"):
+        with pytest.raises(ValueError, match="moeten apart staan"):
+            assemble_publication(
+                run_directory=nested_run,
+                **(options | {"reports_root": overlapping_reports}),
+            )
+        assert not overlapping_reports.exists()
+    assert list(physical_parent.iterdir()) == []
+    assert not output.exists()
+
+
+def test_pub08_f7_missing_components_resume_physical_resolution_after_parent_reference(
+    tmp_path, monkeypatch
+):
+    physical = tmp_path / "fysieke-map"
+    physical.mkdir()
+    link = tmp_path / "run-verwijzing"
+    missing = "ontbrekende-bovenmap"
+    future = "ontbrekende-eindmap"
+    original_resolve = Path.resolve
+
+    def resolve(path, *, strict=False):
+        if path == link:
+            assert strict
+            return physical
+        return original_resolve(path, strict=strict)
+
+    monkeypatch.setattr(Path, "resolve", resolve)
+    selected = tmp_path / "verdwenen" / ".." / link.name / missing / future
+    reports = physical / missing / "andere-rapporten"
+    checked_reports, error = preflight_report_location(reports, selected)
+    assert checked_reports == reports
+    assert isinstance(error, ValueError) and "Ouderverwijzing in pad" in str(error)
+    assert not reports.exists()
+
+    for unsafe in (physical / missing, physical / missing / future / "rapporten"):
+        with pytest.raises(ValueError, match="moeten apart staan"):
+            preflight_report_location(unsafe, selected)
+        assert not unsafe.exists()
+    assert list(physical.iterdir()) == []
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows-padnotatie")
+@pytest.mark.parametrize("existing_run", [False, True])
+def test_pub08_f7_protects_the_windows_parent_reference_boundary(
+    tmp_path, monkeypatch, existing_run
+):
+    base = tmp_path / "basis"
+    base.mkdir()
+    target = tmp_path / "ander" / "sub"
+    target.mkdir(parents=True)
+    link = base / "link"
+    link_spellings = (link, _long_path(link))
+    tail = ("run",) if existing_run else ("run", "verdwenen-run")
+    native = base.joinpath(*tail)
+    if existing_run:
+        native.mkdir()
+    selected = link.joinpath("..", *tail)
+    sibling = target.parent.joinpath(*tail, "rapporten")
+    resolve_directory = Path.resolve
+
+    def resolve(path, *, strict=False):
+        if path in link_spellings:
+            assert strict
+            return target
+        return resolve_directory(path, strict=strict)
+
+    monkeypatch.setattr(Path, "resolve", resolve)
+    for spelling in (selected, _long_path(selected)):
+        overlapping_reports = native / "rapporten"
+        with pytest.raises(ValueError, match="moeten apart staan"):
+            preflight_report_location(overlapping_reports, spelling)
+        assert not overlapping_reports.exists()
+        reports, error = preflight_report_location(sibling, spelling)
+        assert reports == sibling and not reports.exists()
+        assert isinstance(error, ValueError) and "Ouderverwijzing in pad" in str(error)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows-padnotatie")
+def test_pub08_f7_compares_windows_aliases_for_absent_directories(tmp_path):
+    base = tmp_path / "basis"
+    base.mkdir()
+    prefix = base / ".."
+    for selected, reports in (
+        (prefix / "run.", tmp_path / "run" / "rapporten"),
+        (prefix / "run", tmp_path / "run." / "rapporten"),
+    ):
+        with pytest.raises(ValueError, match="moeten apart staan"):
+            preflight_report_location(reports, selected)
+        assert not reports.exists()
+    assert not (tmp_path / "run").exists()
+    disguised_reports = tmp_path / "inwoners" / "2026.12.0." / "rapporten"
+    with pytest.raises(ValueError, match="Schrijflocatie ligt in een publicatiepakket"):
+        preflight_report_location(disguised_reports, prefix / "run")
+    assert not disguised_reports.exists()
+
+
+@pytest.mark.parametrize("broken", [FileNotFoundError, PermissionError, RuntimeError])
+def test_pub08_f7_parent_reference_does_not_hide_unresolvable_link(
+    tmp_path, monkeypatch, broken
+):
+    link = tmp_path / "run-verwijzing"
+    original_lstat = Path.lstat
+    original_resolve = Path.resolve
+
+    def lstat(path, *args, **kwargs):
+        if path == link:
+            return SimpleNamespace(st_mode=stat.S_IFLNK, st_file_attributes=0)
+        return original_lstat(path, *args, **kwargs)
+
+    def resolve(path, *, strict=False):
+        if path == link:
+            assert strict
+            raise broken("Onoplosbare runverwijzing")
+        return original_resolve(path, strict=strict)
+
+    monkeypatch.setattr(Path, "lstat", lstat)
+    monkeypatch.setattr(Path, "resolve", resolve)
+    reports = tmp_path / "rapporten"
+    config = PublicationConfig(
+        publisher=Publisher(
+            name="Landelijke Voorziening Overstromingsinformatie",
+            abbreviation="LVO",
+            decision=Decision(status="unconfirmed"),
+        ),
+        credits=(),
+        datasets={},
+    )
+    output = tmp_path / "uitgifte"
+    with pytest.raises(ValueError, match="Ouderverwijzing in pad"):
+        assemble_publication(
+            link / ".." / "verdwenen-run",
+            DataStore(_env_file=(), data_dir=tmp_path / "datastore"),
+            config,
+            output,
+            version="2026.12.0",
+            issued=date(2026, 12, 15),
+            version_notes="Proef.",
+            reports_root=reports,
+        )
+    assert not reports.exists()
     assert not output.exists()
