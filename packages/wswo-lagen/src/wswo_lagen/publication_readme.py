@@ -45,6 +45,10 @@ def _quantity(value: float | None) -> str:
 def render_publication_readme(inputs: PublicationInputs) -> str:
     """Render de gecontroleerde Nederlandstalige toelichting voor het pakket."""
     rights = inputs.rights
+    trial = inputs.production.trial is not None
+    version_date = "Proefdatum" if trial else "Uitgegeven op"
+    publisher = "Proefprofiel" if trial else "Uitgever"
+    license_label = "Proefvoorwaarden" if trial else "Licentie"
     authors = [
         f"- {_text(credit.name)} ({', '.join(map(_text, credit.roles))})"
         for credit in rights.credits
@@ -94,16 +98,16 @@ def render_publication_readme(inputs: PublicationInputs) -> str:
         [
             f"# {_text(rights.title)}",
             "",
-            f"Versie {rights.version} · Uitgegeven op {rights.issued:%d-%m-%Y}",
+            f"Versie {rights.version} · {version_date} {rights.issued:%d-%m-%Y}",
             "",
             _text(inputs.version_notes),
             "",
             _DESCRIPTION[rights.dataset],
             "",
-            f"Uitgever: {_text(rights.publisher.name)} ({_text(rights.publisher.abbreviation)}).",
+            f"{publisher}: {_text(rights.publisher.name)} ({_text(rights.publisher.abbreviation)}).",
             *authors,
             "",
-            f"Licentie: [{_text(rights.license.identifier)}](<{rights.license.uri}>). "
+            f"{license_label}: [{_text(rights.license.identifier)}](<{rights.license.uri}>). "
             f"Zie de [rechtenverklaring](<{rights.version_uri}RIGHTS.txt>).",
             "",
             "## Kwaliteit",

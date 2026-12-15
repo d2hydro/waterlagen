@@ -15,7 +15,11 @@ from pydantic import BaseModel, ConfigDict, StringConstraints
 from waterlagen._download_conversion import incomplete_conversion_parameter
 from waterlagen._filesystem import (
     replace_file,
+)
+from waterlagen._filesystem import (
     sha256_file as sha256_file,
+)
+from waterlagen._filesystem import (
     write_json as write_json,
 )
 from waterlagen._run_lock import cache_lock
@@ -173,7 +177,12 @@ def _reference(store: DataStore, path: Path, digest: str) -> FileReference:
     )
 
 
-def resolve_source_file(store: DataStore, reference: FileReference) -> Path:
+def resolve_source_file(
+    store: DataStore,
+    reference: FileReference,
+    *,
+    reject_changed_source: bool = False,
+) -> Path:
     """Vind het bestand via de datastore of het archief en controleer SHA-256."""
     relative = PurePosixPath(reference.relative_path)
     if (
@@ -193,10 +202,15 @@ def resolve_source_file(store: DataStore, reference: FileReference) -> Path:
         if (path := getattr(store, key)) is not None:
             candidates.append(path)
     candidates.append(_archive_path(store, reference.sha256))
+    changed = False
     for path in candidates:
-        if path.is_file() and sha256_file(path) == reference.sha256:
-            return path
-    if any(path.is_file() for path in candidates):
+        if path.is_file():
+            if sha256_file(path) == reference.sha256:
+                return path
+            changed = True
+            if reject_changed_source:
+                break
+    if changed:
         raise ValueError(f"Bronbestand heeft afwijkende SHA-256: {reference.sha256}")
     raise FileNotFoundError(f"Bronbestand ontbreekt: {reference.sha256}")
 
@@ -508,10 +522,11 @@ def _validate_source_fields(
     *,
     traced: bool,
     internal: bool,
+    for_trial: bool = False,
 ) -> None:
     if source.operation == "conversion" and not traced:
         raise ValueError(f"{context}: bewijs van eerdere verwerking ontbreekt.")
-    if not traced:
+    if not traced and not for_trial:
         version = (
             origin.version if (origin.version or "").strip() else origin.reference_date
         )
@@ -535,6 +550,10 @@ def _validate_source_fields(
     if source.operation == "download":
         if origin.downloaded_at is None:
             raise ValueError(f"{context}: downloadherkomst ontbreekt (downloaded_at).")
+        if for_trial and not (origin.original_filename or "").strip():
+            raise ValueError(
+                f"{context}: downloadherkomst ontbreekt (original_filename)."
+            )
         if internal and not (origin.download_url or "").strip():
             raise ValueError(f"{context}: downloadherkomst ontbreekt (download_url).")
 
@@ -544,6 +563,7 @@ def _checked_source_groups(
     *,
     store: DataStore | None,
     check_archive_path: Callable[[Path], Path] | None = None,
+    for_trial: bool = False,
 ) -> dict[str, dict[str, SourceFile]]:
     if not groups:
         raise ValueError("In deze run ontbreekt bronbewijs. Maak een nieuwe productie.")
@@ -596,10 +616,17 @@ def _checked_source_groups(
             file.reference for ancestor in ancestors for file in ancestor.files()
         )
         _validate_source_fields(
-            source, origin, context, traced=traced, internal=store is not None
+            source,
+            origin,
+            context,
+            traced=traced,
+            internal=store is not None,
+            for_trial=for_trial,
         )
         if store is None:
             return source
+        if for_trial:
+            return source.model_copy(update={"origin": origin, "parents": parents})
         if origin.archive_allowed is None and ancestors:
             origin = origin.model_copy(
                 update={"archive_allowed": derived_origin(ancestors).archive_allowed}
@@ -623,9 +650,11 @@ def _checked_source_groups(
 
 def validate_public_source_fields(
     groups: Mapping[str, Mapping[str, SourceFile]],
+    *,
+    for_trial: bool = False,
 ) -> None:
     """Controleer bronvelden en voorouders zonder toegang tot het interne archief."""
-    _checked_source_groups(groups, store=None)
+    _checked_source_groups(groups, store=None, for_trial=for_trial)
 
 
 def prepare_public_source_files(
@@ -643,6 +672,20 @@ def prepare_public_source_files(
     return {
         group: {name: public_source_file(source) for name, source in files.items()}
         for group, files in _checked_source_groups(
-            groups, store=store, check_archive_path=check_archive_path
+            groups,
+            store=store,
+            check_archive_path=check_archive_path,
+        ).items()
+    }
+
+
+def prepare_trial_source_files(
+    store: DataStore, groups: Mapping[str, Mapping[str, SourceFile]]
+) -> dict[str, dict[str, dict[str, object]]]:
+    """Beschrijf apart gecontroleerde proefbronnen zonder archiefkopieën te maken."""
+    return {
+        group: {name: public_source_file(source) for name, source in files.items()}
+        for group, files in _checked_source_groups(
+            groups, store=store, for_trial=True
         ).items()
     }

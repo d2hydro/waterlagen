@@ -72,14 +72,18 @@ def release_fixtures(tmp_path, monkeypatch):
 
 
 def make_release_fixtures(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    versions: dict[str, str] | None = None,
 ) -> tuple[DataStore, dict[str, str]]:
     store = DataStore(
         _env_file=(),
         data_dir=tmp_path / "data",
         software_reference_dir=tmp_path / "references",
     )
-    versions = {"waterlagen": "2026.1.1", "wswo-lagen": "2026.1.2"}
+    if versions is None:
+        versions = {"waterlagen": "2026.1.1", "wswo-lagen": "2026.1.2"}
     for package, version in (
         *versions.items(),
         ("waterlagen", "2026.2.1"),

@@ -5,7 +5,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from pydantic import TypeAdapter
-
 from waterlagen.datastore import DataStore
 from waterlagen.logger import get_logger
 from waterlagen.software_provenance import check_release_references
@@ -14,23 +13,31 @@ from waterlagen.source_provenance import (
     archive_directory,
     resolve_source_file,
 )
+
 from wswo_lagen._publication_paths import plain_path, preflight_report_location
+from wswo_lagen.production_evidence import verify_production_evidence
 from wswo_lagen.publication_package import (
     check_publication_package,
     publication_quality_warnings,
 )
-from wswo_lagen.publication_provenance import PublicationProvenance
+from wswo_lagen.publication_provenance import (
+    PublicationProvenance,
+    canonical_json,
+    read_publication_json,
+)
 from wswo_lagen.publication_report import (
     PublicationFinding,
     PublicationResult,
     build_publication_report,
     expose_publication_reports,
     finding_status,
-    report_check,
     publication_reports_root,
+    report_check,
     reserve_reports,
     write_publication_reports,
 )
+from wswo_lagen.publication_trial_profile import PublicationTrial
+from wswo_lagen.quality import verify_quality_for_publication
 
 logger = get_logger(__name__)
 _SOURCE_GROUPS = TypeAdapter(dict[str, dict[str, SourceFile]])
@@ -143,6 +150,9 @@ def verify_publication(
     *,
     datastore_profile: Path | None = None,
     reports_root: Path | None = None,
+    trial: PublicationTrial | None = None,
+    trial_store: DataStore | None = None,
+    trial_run: Path | None = None,
 ) -> PublicationResult:
     """Controleer een bestaand pakket offline en schrijf beide controlerapporten.
 
@@ -155,6 +165,10 @@ def verify_publication(
         Zonder dit argument wordt uitsluitend de openbare controle uitgevoerd.
     reports_root : pathlib.Path, optional
         Afzonderlijke rapportmap. Standaard de persoonlijke Waterlagen-map.
+    trial : PublicationTrial, optional
+        Gecontroleerde releasekeuze voor een lokaal regionaal proefpakket.
+    trial_store, trial_run : optional
+        Actieve datastore en oorspronkelijke runmap voor de interne proefcontrole.
 
     Returns
     -------
@@ -173,7 +187,7 @@ def verify_publication(
         if not isinstance(selection, Path):
             raise selection
         provenance = check_publication_package(
-            selection, findings=findings, check_location=True
+            selection, findings=findings, check_location=True, trial=trial
         )
     except (Exception, KeyboardInterrupt) as error:
         if not findings or findings[-1].severity != "blokkade":
@@ -201,10 +215,18 @@ def verify_publication(
             if code not in completed
         )
     else:
+        if trial is not None:
+            findings.append(
+                PublicationFinding(
+                    code="proefpublicatie",
+                    status="geldig",
+                    message=f"Lokale releaseproef {trial.tag}.",
+                )
+            )
         findings.extend(publication_quality_warnings(provenance.quality))
     if provenance is None:
         _describe_internal_limit(findings, "Herstel eerst het openbare pakketbewijs.")
-    elif datastore_profile is None:
+    elif datastore_profile is None and trial_store is None:
         _describe_internal_limit(
             findings,
             "Herhaal de controle met het expliciet gekozen interne datastoreprofiel.",
@@ -212,18 +234,33 @@ def verify_publication(
     else:
         logger.info("Intern bron- en releasebewijs controleren voor %s", directory)
         start = len(findings)
+        store_location = str(datastore_profile or trial_run)
         try:
             with report_check(
                 findings,
                 "datastore",
-                str(datastore_profile),
+                store_location,
                 "Het gekozen datastoreprofiel is geladen.",
                 "Kies het bestaande profiel met het bronarchief en de officiële releasebestanden.",
             ):
-                profile = plain_path(datastore_profile)
-                if not profile.is_file():
-                    raise FileNotFoundError(f"Datastorebestand ontbreekt: {profile}")
-                store = DataStore(_env_file=profile)
+                if trial_store is not None:
+                    if (
+                        trial is None
+                        or trial_run is None
+                        or datastore_profile is not None
+                    ):
+                        raise ValueError(
+                            "Gebruik de actieve datastore en runmap binnen de releaseproef."
+                        )
+                    store = trial_store
+                else:
+                    assert datastore_profile is not None
+                    profile = plain_path(datastore_profile)
+                    if not profile.is_file():
+                        raise FileNotFoundError(
+                            f"Datastorebestand ontbreekt: {profile}"
+                        )
+                    store = DataStore(_env_file=profile)
         except (Exception, KeyboardInterrupt) as error:
             if len(findings) == start:
                 findings.append(
@@ -232,7 +269,7 @@ def verify_publication(
                         status=finding_status(error),
                         severity="blokkade",
                         message=str(error) or "De interne controle is afgebroken.",
-                        location=str(datastore_profile),
+                        location=store_location,
                         recovery="Controleer het gekozen profiel en de bijbehorende bewijsbestanden.",
                     )
                 )
@@ -241,19 +278,58 @@ def verify_publication(
             )
         else:
             try:
-                _check_sources(store, provenance, findings)
+                if trial_store is not None and trial_run is not None:
+                    with report_check(
+                        findings,
+                        "proefrun",
+                        str(trial_run),
+                        "Het pakket hoort bij de gecontroleerde proefproductie.",
+                        "Controleer de geselecteerde proefrun en herstel het pakketbewijs.",
+                    ):
+                        if (
+                            verify_quality_for_publication(trial_run)
+                            != provenance.quality
+                        ):
+                            raise ValueError(
+                                "Kwaliteitsbewijs wijkt af van de geselecteerde proefrun."
+                            )
+                        metadata = read_publication_json(
+                            plain_path(trial_run) / "run.json"
+                        )
+                        if not isinstance(metadata, dict):
+                            raise ValueError("run.json bevat geen productiegegevens.")
+                        source_checks: list[PublicationFinding] = []
+                        evidence = verify_production_evidence(
+                            store,
+                            metadata,
+                            run_directory=trial_run,
+                            trial=trial,
+                            source_checks=source_checks,
+                        )
+                        if canonical_json(evidence["source_files"]) != canonical_json(
+                            provenance.source_files
+                        ) or canonical_json(evidence["software"]) != canonical_json(
+                            provenance.software.model_dump(mode="json")
+                        ):
+                            raise ValueError(
+                                "Bron- of softwarebewijs wijkt af van de geselecteerde proefrun."
+                            )
+                        findings.extend(source_checks)
+                else:
+                    _check_sources(store, provenance, findings)
                 _check_releases(store, provenance, findings)
             except Exception as error:
-                findings.append(
-                    PublicationFinding(
-                        code="interne_controle",
-                        status=finding_status(error),
-                        severity="blokkade",
-                        message=str(error),
-                        location=str(datastore_profile),
-                        recovery="Controleer het gekozen profiel en de bijbehorende bewijsbestanden.",
+                if not findings or findings[-1].severity != "blokkade":
+                    findings.append(
+                        PublicationFinding(
+                            code="interne_controle",
+                            status=finding_status(error),
+                            severity="blokkade",
+                            message=str(error),
+                            location=store_location,
+                            recovery="Controleer het gekozen profiel en de bijbehorende bewijsbestanden.",
+                        )
                     )
-                )
             except KeyboardInterrupt:
                 findings.append(
                     PublicationFinding(
@@ -261,7 +337,7 @@ def verify_publication(
                         status="niet controleerbaar",
                         severity="blokkade",
                         message="De interne controle is afgebroken.",
-                        location=str(datastore_profile),
+                        location=store_location,
                         recovery="Start de interne controle opnieuw.",
                     )
                 )

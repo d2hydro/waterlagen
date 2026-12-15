@@ -8,8 +8,15 @@ from math import isclose
 from pathlib import Path
 from typing import Annotated, Final, Literal
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, TypeAdapter
-
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    TypeAdapter,
+    model_serializer,
+)
 from waterlagen._filesystem import sha256_file
 from waterlagen.datastore import DataStore
 from waterlagen.software_provenance import SoftwareStep, validate_software_record
@@ -19,16 +26,19 @@ from waterlagen.source_provenance import (
     public_source_file,
     validate_public_source_fields,
 )
-from wswo_lagen.production_evidence import verify_production_evidence
+
 from wswo_lagen.production_chain import landuse_cell_area, validate_production_links
+from wswo_lagen.production_evidence import verify_production_evidence
 from wswo_lagen.publication_config import PublicationConfig, Text, WebAddress
 from wswo_lagen.publication_inventory import publication_inventory
 from wswo_lagen.publication_rights import (
     ResolvedPublicationRights,
     render_rights_text,
     resolve_publication_rights,
+    trial_publication_rights,
     validate_resolved_source_rights,
 )
+from wswo_lagen.publication_trial_profile import PublicationTrial
 from wswo_lagen.quality import (
     CBSQuality,
     QualityReport,
@@ -71,9 +81,17 @@ class PublishedProduction(_Record):
     """Logische runidentiteit en tijdstippen, zonder locaties op schijf."""
 
     run_id: Text
-    scope: Literal["nederland"]
+    scope: Text
     created: AwareDatetime
     recorded_at: AwareDatetime
+    trial: PublicationTrial | None = None
+
+    @model_serializer(mode="wrap")
+    def _serialize(self, handler: SerializerFunctionWrapHandler) -> dict[str, object]:
+        fields = dict(handler(self))
+        if self.trial is None:
+            fields.pop("trial", None)
+        return fields
 
 
 class Applicability(_Record):
@@ -175,7 +193,8 @@ def _assert_public_values(value: object) -> None:
 
 def _verify_source_contract(inputs: PublicationInputs) -> None:
     groups = _SOURCE_GROUPS.validate_python(inputs.source_files)
-    validate_public_source_fields(groups)
+    trial = inputs.production.trial
+    validate_public_source_fields(groups, for_trial=trial is not None)
     sha_by_input = {}
     checked: dict[str, dict[str, dict[str, object]]] = {}
     for group, files in groups.items():
@@ -200,12 +219,20 @@ def _verify_source_contract(inputs: PublicationInputs) -> None:
             "Het openbare bronbewijs bevat afwijkende velden of verwijzingen."
         )
     validate_production_links(inputs.software, groups, scope=inputs.production.scope)
-    validate_resolved_source_rights(inputs.rights, inputs.source_files)
+    if trial is None:
+        validate_resolved_source_rights(inputs.rights, inputs.source_files)
+    elif inputs.rights != trial_publication_rights(
+        trial, inputs.rights.dataset, inputs.rights.issued, inputs.source_files
+    ):
+        raise ValueError(
+            "De proefvoorwaarden of vastgelegde bronverklaringen wijken af."
+        )
 
 
 def _verify_inputs(inputs: PublicationInputs) -> None:
     rights = inputs.rights
     quality = inputs.quality
+    production = inputs.production
     if (
         inputs.production.run_id != quality.run_id
         or quality.scope != inputs.production.scope
@@ -213,8 +240,18 @@ def _verify_inputs(inputs: PublicationInputs) -> None:
         or inputs.software.name != rights.dataset
         or inputs.production.recorded_at < inputs.production.created
     ):
-        raise ValueError("De gegevens horen niet bij dezelfde landelijke productie.")
-    validate_software_record(inputs.software)
+        raise ValueError("De gegevens horen niet bij dezelfde productie.")
+    if production.trial is None:
+        if production.scope != "nederland":
+            raise ValueError(
+                "Alleen een landelijke productie komt in aanmerking voor publicatie."
+            )
+        validate_software_record(inputs.software, stable_only=True)
+    else:
+        production.trial.check_production(
+            production.scope, production.run_id, inputs.software
+        )
+        validate_software_record(inputs.software)
     if any(finding.severity == "block" for finding in quality.findings):
         raise ValueError("Kwaliteitsbevinding blokkeert publicatie.")
     missing_outputs = quality.products.keys() - inputs.software.outputs.keys()
@@ -313,21 +350,35 @@ def validate_quality_input_links(
 def prepare_publication_inputs(
     run_directory: Path,
     store: DataStore,
-    config: PublicationConfig,
+    config: PublicationConfig | None,
     *,
     version: str,
     issued: date,
     version_notes: str,
+    trial: PublicationTrial | None = None,
 ) -> PublicationInputs:
     """Controleer de run, rechten en kwaliteit vóór het voorbereiden van bestanden."""
     metadata = read_publication_json(run_directory / "run.json")
     if not isinstance(metadata, dict):
         raise ValueError("run.json bevat geen productiegegevens.")
-    evidence = verify_production_evidence(store, metadata, run_directory=run_directory)
-    quality = verify_quality_for_publication(run_directory)
-    rights = resolve_publication_rights(
-        config, quality.dataset, version, issued, evidence["source_files"]
+    evidence = verify_production_evidence(
+        store, metadata, run_directory=run_directory, trial=trial
     )
+    quality = verify_quality_for_publication(run_directory)
+    if trial is None:
+        if config is None:
+            raise ValueError(
+                "Een reguliere publicatie vereist een publicatieconfiguratie."
+            )
+        rights = resolve_publication_rights(
+            config, quality.dataset, version, issued, evidence["source_files"]
+        )
+    else:
+        if config is not None or version != trial.dataset_version:
+            raise ValueError("Gebruik de vastgelegde proefversie en proefvoorwaarden.")
+        rights = trial_publication_rights(
+            trial, quality.dataset, issued, evidence["source_files"]
+        )
     inputs = PublicationInputs.model_validate(
         {
             "rights": rights,
@@ -336,6 +387,7 @@ def prepare_publication_inputs(
                 "scope": metadata["scope"],
                 "created": metadata["created"],
                 "recorded_at": metadata["updated"],
+                "trial": trial,
             },
             "version_notes": version_notes,
             "quality": quality,

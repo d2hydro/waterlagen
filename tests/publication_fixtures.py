@@ -30,6 +30,7 @@ from waterlagen.administratieve_gebieden.download import (
     CBS_WIJK_BUURTKAART_2025_URL,
     bestuurlijke_gebieden_url,
 )
+from waterlagen.areas import Area, area_from_bounds
 from waterlagen.cbs.buurtgegevens import (
     CBS_MEASURES,
     CBS_STATLINE_CODES_URL,
@@ -58,6 +59,7 @@ from wswo_lagen.publication_package import (
 )
 from wswo_lagen.publication_provenance import PublicationProvenance
 from wswo_lagen.publication_report import PublicationResult
+from wswo_lagen.publication_trial_profile import PublicationTrial
 
 _BOUNDS = (111420, 515250, 111560, 515360)
 _REVIEW = "2026-09-29"
@@ -442,9 +444,15 @@ def build_publication_productions(directory: Path) -> PublicationProductions:
 
 
 def _produce_reference(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, include_cbs: bool
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    include_cbs: bool,
+    trial: PublicationTrial | None = None,
 ) -> PublicationProductions:
-    store, _ = make_release_fixtures(tmp_path, monkeypatch)
+    store, _ = make_release_fixtures(
+        tmp_path, monkeypatch, versions=dict(trial.versions) if trial else None
+    )
     sources, _ = unpack_reference(tmp_path)
     store.processed_data_dir = tmp_path / "r"
     store.source_data_dir = tmp_path / "d"
@@ -486,24 +494,27 @@ def _produce_reference(
         partial(ProcessPoolExecutor, mp_context=get_context("spawn")),
     )
     monkeypatch.setattr(landuse, "TEGELGROOTTE_M", 200)
-    landuse_run = landuse.main(store, workers=1, run_id="proef").parent
+    area = area_from_bounds(_BOUNDS) if trial else Area.nederland
+    run_id = trial.run_id if trial else "proef"
+    landuse_run = landuse.main(store, area=area, workers=1, run_id=run_id).parent
     dem_run = produce_dem(
         data_store=store,
+        area=area,
         landuse_run=landuse_run,
         ahn_vrt=terrain,
         workers=1,
         building_workers=1,
         offline=True,
-        run_id="proef",
+        run_id=run_id,
     ).parent
     runs: dict[Dataset, Path] = {"functioneel_landgebruik": landuse_run, "dem": dem_run}
     if include_cbs:
         cbs_store = store.model_copy(update={"bag_file": cbs_bag})
         runs["inwoners"] = produce_inwoners(
-            cbs_store, write_geoparquet=True, run_id="proef"
+            cbs_store, area=area, write_geoparquet=True, run_id=run_id
         ).parent
         runs["autos"] = produce_autos(
-            cbs_store, write_geoparquet=True, offline=True, run_id="proef"
+            cbs_store, area=area, write_geoparquet=True, offline=True, run_id=run_id
         ).parent
     assert not requests_left, requests_left
     return PublicationProductions(

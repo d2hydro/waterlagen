@@ -10,12 +10,12 @@ from tempfile import TemporaryDirectory
 import rasterio
 from osgeo import gdal
 from pydantic import TypeAdapter
-
 from waterlagen._filesystem import sha256_file
 from waterlagen._run_lock import run_is_locked
 from waterlagen.datastore import DataStore
 from waterlagen.logger import get_logger
 from waterlagen.source_provenance import archive_directory
+
 from wswo_lagen._publication_paths import (
     directory_was_promoted,
     plain_path,
@@ -54,12 +54,13 @@ from wswo_lagen.publication_report import (
     build_publication_report,
     expose_publication_reports,
     finding_status,
-    report_check,
     publication_reports_root,
+    report_check,
     reserve_reports,
     write_publication_reports,
 )
 from wswo_lagen.publication_rights import PublicationVersion, write_rights_file
+from wswo_lagen.publication_trial_profile import PublicationTrial
 from wswo_lagen.quality import QualityReport
 
 logger = get_logger(__name__)
@@ -124,6 +125,7 @@ def check_publication_package(
     *,
     findings: list[PublicationFinding] | None = None,
     check_location: bool = False,
+    trial: PublicationTrial | None = None,
 ) -> PublicationProvenance:
     """Controleer een pakket offline op inhoud, bestandsmetadata en kwaliteitsbewijs."""
     with report_check(
@@ -140,6 +142,9 @@ def check_publication_package(
         data = read_publication_json(proof)
         if not isinstance(data, dict) or not isinstance(data.get("rights"), dict):
             raise ValueError("Het pakket bevat geen leesbaar rechten- en bronbewijs.")
+        production = data.get("production")
+        if isinstance(production, dict) and "trial" in production and trial is None:
+            raise ValueError("Een proefpakket is uitgesloten van reguliere uitgifte.")
         dataset: Dataset = TypeAdapter(Dataset).validate_python(
             data["rights"].get("dataset")
         )
@@ -172,6 +177,8 @@ def check_publication_package(
         "Gebruik het oorspronkelijke metadata-, rechten- en herkomstbewijs van deze uitgifte.",
     ):
         provenance = validate_publication_metadata(directory)
+        if provenance.production.trial != trial:
+            raise ValueError("Het pakket hoort niet bij de gekozen proefselectie.")
     with report_check(
         findings,
         "toelichting",
@@ -305,15 +312,16 @@ def publication_quality_warnings(report: QualityReport) -> list[PublicationFindi
 def assemble_publication(
     run_directory: Path,
     store: DataStore,
-    config: PublicationConfig,
+    config: PublicationConfig | None,
     output_directory: Path,
     *,
     version: str,
     issued: date,
     version_notes: str,
     reports_root: Path | None = None,
+    trial: PublicationTrial | None = None,
 ) -> PublicationResult:
-    """Maak en controleer één nieuw pakket uit een afgeronde landelijke run.
+    """Maak en controleer één nieuw pakket uit een afgeronde run.
 
     Parameters
     ----------
@@ -322,7 +330,7 @@ def assemble_publication(
     store : DataStore
         Expliciete interne datastore voor bronarchief en releasebestanden.
     config : PublicationConfig
-        Uitgifteconfiguratie met bevestigde besluiten.
+        Uitgifteconfiguratie met bevestigde besluiten. De proef gebruikt vaste proefvoorwaarden.
     output_directory : pathlib.Path
         Map waaronder de nieuwe laagversie verschijnt.
     version : str
@@ -333,6 +341,8 @@ def assemble_publication(
         Verplichte uitgiftetoelichting.
     reports_root : pathlib.Path, optional
         Afzonderlijke rapportmap. Standaard de persoonlijke Waterlagen-map.
+    trial : PublicationTrial, optional
+        Gecontroleerde releasekeuze voor een lokaal regionaal proefpakket.
 
     Returns
     -------
@@ -345,11 +355,24 @@ def assemble_publication(
     )
     attempt = reserve_reports(reports)
     findings: list[PublicationFinding] = []
+    if trial is not None:
+        findings.append(
+            PublicationFinding(
+                code="proefpublicatie",
+                status="geldig",
+                message=f"Lokale releaseproef {trial.tag}.",
+            )
+        )
     target = output_directory
     checks_complete = False
     published: PublicationResult | None = None
     phase = "productie"
-    recovery = "Kies een afgeronde landelijke run en controleer het bron-, release- en kwaliteitsbewijs."
+    production_recovery = (
+        "Kies een afgeronde landelijke run en controleer het bron-, release- en kwaliteitsbewijs."
+        if trial is None
+        else "Controleer de regionale proefrun en het bron-, release- en kwaliteitsbewijs."
+    )
+    recovery = production_recovery
 
     def report(*, published: bool = False) -> PublicationReport:
         return build_publication_report(
@@ -369,8 +392,9 @@ def assemble_publication(
         output = publication_write_path(output_directory)
         if same_or_below(output, reports):
             raise ValueError("Plaats de uitvoermap buiten de persoonlijke rapportmap.")
-        publication_write_path(archive_directory(store))
-        recovery = "Kies een afgeronde landelijke run en controleer het bron-, release- en kwaliteitsbewijs."
+        if trial is None:
+            publication_write_path(archive_directory(store))
+        recovery = production_recovery
         run_metadata = plain_path(run / "run.json")
         if not run_metadata.is_file():
             raise FileNotFoundError("Regulier productiebestand run.json ontbreekt.")
@@ -400,6 +424,7 @@ def assemble_publication(
                 version=version,
                 issued=issued,
                 version_notes=version_notes,
+                trial=trial,
             )
         findings.append(
             PublicationFinding(
@@ -426,7 +451,7 @@ def assemble_publication(
             logger.info(
                 "Inventaris, geobestanden en controlekaart controleren voor %s", target
             )
-            check_publication_package(stage)
+            check_publication_package(stage, trial=trial)
             if _snapshot(run, dataset) != original:
                 raise ValueError(
                     "De oorspronkelijke productie is tijdens de samenstelling gewijzigd."
@@ -442,10 +467,12 @@ def assemble_publication(
             phase = "rapporten"
             recovery = "Controleer de persoonlijke rapportmap en de schrijfrechten."
             logger.info("JSON- en HTML-controleverslag schrijven voor %s", target)
-            result = write_publication_reports(attempt, report(published=True), target)
+            result = write_publication_reports(
+                attempt, report(published=trial is None), target
+            )
             phase = "promotie"
             recovery = "Controleer de uitvoermap. Kies een nieuwe revisie als de versie al bestaat."
-            logger.info("Gecontroleerde pakketmap vrijgeven op %s", target)
+            logger.info("Gecontroleerde pakketmap bewaren op %s", target)
             original_stage = stage.stat()
             try:
                 promote_new_directory(stage, target)
@@ -468,6 +495,9 @@ def assemble_publication(
             )
     if published is not None:
         result = expose_publication_reports(published)
-        logger.info("Publicatiepakket vrijgegeven: %s", target)
+        if trial is None:
+            logger.info("Publicatiepakket vrijgegeven: %s", target)
+        else:
+            logger.info("Proefpublicatie opgeslagen: %s", target)
         return result
     return expose_publication_reports(write_publication_reports(attempt, report()))

@@ -3,20 +3,24 @@
 import argparse
 import hashlib
 import json
+import logging
 import os
 import subprocess
 import sys
 import sysconfig
-import tomllib
 from importlib.metadata import distribution
 from importlib.util import find_spec
 from pathlib import Path
 from typing import TYPE_CHECKING
 from xml.etree.ElementTree import ParseError
 
+import tomllib
+
 if TYPE_CHECKING:
     from waterlagen.areas import ProductionArea
     from waterlagen.datastore import DataStore
+    from wswo_lagen.publication_config import Dataset
+    from wswo_lagen.publication_trial_profile import PublicationTrial
 
 PROFIEL: Path | None = None
 
@@ -52,7 +56,7 @@ def _controleer_omgeving() -> dict[str, str]:
                 f"{package} {installed.version} wijkt af van {pins[package]}."
             )
         wheel_bestanden = {
-            Path(installed.locate_file(file)).resolve()
+            Path(str(installed.locate_file(file))).resolve()
             for file in installed.files or ()
         }
         for module in modules:
@@ -240,7 +244,7 @@ def _lees_manifest(manifest: Path, verwacht: dict[str, object]) -> dict[str, obj
 
 def _stappen(
     landgebruik: Path,
-) -> tuple[tuple[str, tuple[str, ...], tuple[str, ...]], ...]:
+) -> tuple[tuple["Dataset", tuple[str, ...], tuple[str, ...]], ...]:
     return (
         (
             "functioneel_landgebruik",
@@ -266,7 +270,13 @@ def _stappen(
     )
 
 
-def _voer_proef_uit(bounds: list[str], run_id: str, versions: dict[str, str]) -> int:
+def _voer_proef_uit(
+    bounds: list[str],
+    run_id: str,
+    versions: dict[str, str],
+    *,
+    trial: "PublicationTrial | None" = None,
+) -> int:
     from waterlagen._crs import same_crs
     from waterlagen._production import validate_run_options, validate_run_target
     from waterlagen.areas import area_from_bounds
@@ -281,6 +291,12 @@ def _voer_proef_uit(bounds: list[str], run_id: str, versions: dict[str, str]) ->
             f"De proef gebruikt RD-grenzen (EPSG:28992). Ingesteld: {area.crs}."
         )
     store = DataStore()
+    if trial is not None:
+        from wswo_lagen.publication_trial_profile import cache_trial_wheels
+
+        if run_id != trial.run_id:
+            raise ValueError(f"Gebruik run-ID {trial.run_id} voor deze releaseproef.")
+        cache_trial_wheels(store, trial)
     output = store.processed_data_dir.resolve()
     landgebruik = output / "functioneel_landgebruik" / area.value / run_id
     parameters = _verwachte_parameters(area, landgebruik)
@@ -288,15 +304,22 @@ def _voer_proef_uit(bounds: list[str], run_id: str, versions: dict[str, str]) ->
         "producer": {"name": "wswo-lagen", "version": versions["wswo-lagen"]},
         "source_data": {"name": "waterlagen", "version": versions["waterlagen"]},
     }
-    pixi = (os.environ["PIXI_EXE"], "run", "--locked", "--manifest-path", str(PROFIEL))
+    pixi: tuple[str, ...] = (
+        os.environ["PIXI_EXE"],
+        "run",
+        "--locked",
+        "--manifest-path",
+        str(PROFIEL),
+    )
     if "wswo" in tomllib.loads(PROFIEL.read_text("utf-8")).get("environments", {}):
         pixi += ("--environment", "wswo")
     scripts = Path(sysconfig.get_path("scripts"))
     gedeeld = ("--bounds", *bounds, "--run-id", run_id)
+    runs = {}
     for laag, opties, bestanden in _stappen(landgebruik):
         run = output / laag / area.value / run_id
         manifest = run / "run.json"
-        verwacht = {
+        verwacht: dict[str, object] = {
             "dataset": laag,
             "scope": area.value,
             "run_id": run_id,
@@ -336,6 +359,7 @@ def _voer_proef_uit(bounds: list[str], run_id: str, versions: dict[str, str]) ->
                 if not (run / naam).is_file():
                     raise FileNotFoundError(f"Resultaat ontbreekt: {run / naam}")
             print(f"{laag}: complete ({manifest})", flush=True)
+            runs[laag] = run
         except subprocess.CalledProcessError as error:
             print(f"{laag} mislukt (foutcode {error.returncode}).", file=sys.stderr)
             return error.returncode
@@ -345,7 +369,28 @@ def _voer_proef_uit(bounds: list[str], run_id: str, versions: dict[str, str]) ->
         except KeyboardInterrupt:
             print(f"{laag} onderbroken.", file=sys.stderr)
             return 130
+    if trial is not None:
+        from wswo_lagen.publication_trial import publish_trial_runs
+
+        logging.basicConfig(level=logging.INFO, format="%(message)s")
+        return publish_trial_runs(store, trial, runs)
     return 0
+
+
+def _laad_proefselectie(profile: Path, versions: dict[str, str]) -> "PublicationTrial":
+    try:
+        from wswo_lagen.publication_trial import publish_trial_runs
+        from wswo_lagen.publication_trial_profile import load_publication_trial
+    except ImportError as error:
+        raise ValueError(
+            "De geselecteerde WSWO-wheels ondersteunen proefpublicatie niet. "
+            "Kies een gepubliceerde release met ondersteuning voor proefpublicatie."
+        ) from error
+    if not callable(publish_trial_runs):
+        raise ValueError(
+            "De geselecteerde WSWO-release ondersteunt proefpublicatie niet."
+        )
+    return load_publication_trial(profile, versions)
 
 
 def main() -> int:
@@ -359,7 +404,8 @@ def main() -> int:
     PROFIEL = args.profile.resolve()
     try:
         versions = _controleer_omgeving()
-        return _voer_proef_uit(args.bounds, args.run_id, versions)
+        trial = _laad_proefselectie(PROFIEL, versions)
+        return _voer_proef_uit(args.bounds, args.run_id, versions, trial=trial)
     except (ImportError, OSError, ValueError) as error:
         print(f"Proefproductie kan niet starten: {error}", file=sys.stderr)
         return 1

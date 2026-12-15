@@ -29,30 +29,30 @@ Voeg `--help` toe om de opties van een kaartlaag te zien. Gebruik je een Git-che
 1. Installeer Pixi op Windows. Maak zo nodig in de hoofdmap een
    `.datastore`-bestand met bijvoorbeeld `DATA_DIR=./data`.
    [Opslag kiezen](configuratie.md)
-2. Kies de tag van een GitHub Release met een getoetste WSWO-combinatie.
-   Bijvoorbeeld:
+2. Kies een GitHub-releasetag met een getoetste WSWO-combinatie die
+   proefpublicatie ondersteunt. Ook een release candidate is geschikt.
 
-   ```console
-   test-productie.bat 2026.12.3rc1
-   test-productie.bat wswo-lagen-v2026.12.3
+   ```text
+   test-productie.bat <tag>
    ```
 
    Zonder argument vraagt het script om de tag. Het haalt het gepubliceerde
-   profiel met lock op en toont de geïnstalleerde versies. Bij een
-   ontbrekende of afwijkende combinatie stopt de proef vóór productie.
+   profiel met lock op en controleert de geïnstalleerde wheels. Een oudere
+   wheel zonder proefpublicatie wordt vóór productie afgewezen.
 3. Bekijk de vier stappen voor het proefgebied van 40 km². Achtereenvolgens
    worden functioneel landgebruik, HydroDEM, inwoners en personenauto’s
    geproduceerd. HydroDEM gebruikt de landgebruikrun van dezelfde proef.
    Ontbrekende bronbestanden worden opgehaald en kunnen groter zijn dan het
    proefgebied.
-4. Hervat na een onderbreking met dezelfde tag. Elke tag heeft een eigen run-ID
-   zoals `wswo-dordrecht-2026-12-3rc1`. Compatibele voltooide stappen worden
-   hergebruikt. Een andere tag krijgt eigen resultaten en gebruikt dezelfde
-   broncache. Als een vastgelegd bronbestand wijzigt of verdwijnt, stopt de
-   proef bij de betreffende laag. Bekijk zo nodig `productie.log` in de runmap.
-5. Controleer `run.json` in `processed_data/<laag>/<gebied>/<run-id>/`. De
-   vier lagen hebben na afloop dezelfde selectie en run-ID, de juiste
-   packageversies onder `packages` en `"status": "complete"`.
+4. Bekijk de vier pakketten onder `processed_data/proefpublicaties/<tag>/`.
+   Per laag staan de HTML- en JSON-rapporten in `controles/<laag>/`.
+   De pakketten vermelden de gemeten ruimtelijke dekking en zijn uitsluitend
+   voor de lokale releaseproef. In de rapporten staat of een tijdelijk
+   origineel alleen via het ontvangstbewijs kon worden gecontroleerd.
+   Een blokkade bij samenstellen of verifiëren geeft een niet-nul exitcode.
+5. Gebruik dezelfde tag om te hervatten. Afgeronde, gecontroleerde runs worden
+   hergebruikt en bestaande proefpakketten worden opnieuw geverifieerd.
+   Bekijk bij een productiefout `productie.log` en `run.json` in de runmap.
 
 ## Voortgang, fouten en hervatten
 

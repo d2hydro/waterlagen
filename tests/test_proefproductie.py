@@ -18,6 +18,7 @@ from wswo_lagen.functioneel_landgebruik.landgebruik_berekenen import (
     FunctioneelLandgebruikSources,
 )
 from wswo_lagen.functioneel_landgebruik.paths import source_path
+from wswo_lagen.publication_trial_profile import PublicationTrial
 
 spec = importlib.util.spec_from_file_location(
     "proefproductie",
@@ -33,11 +34,14 @@ VERSIES = {"waterlagen": "2026.12.2", "wswo-lagen": "2026.12.2.dev1"}
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows-proefstartbestand")
-def test_batch_kiest_proefprofiel_vanuit_andere_map(tmp_path):
+@pytest.mark.parametrize("configured_store", [True, False])
+def test_batch_kiest_proefprofiel_vanuit_andere_map(tmp_path, configured_store):
     repo = tmp_path / "checkout met spatie"
     repo.mkdir()
     launcher = repo / "test-productie.bat"
     shutil.copyfile(Path(proefproductie.__file__).parents[1] / launcher.name, launcher)
+    if configured_store:
+        (repo / ".datastore").touch()
     dev = tmp_path / "dev-env"
     stub = tmp_path / "pixi.cmd"
     stub.write_text(
@@ -72,7 +76,7 @@ def test_batch_kiest_proefprofiel_vanuit_andere_map(tmp_path):
     assert result.stdout.splitlines() == [
         "args=exec --spec python=3.13 -- python -I production/select_trial.py 2026.12.3rc1",
         f"werkmap={repo}",
-        f"datastore={repo / '.datastore'}",
+        "datastore=" + (str(repo / ".datastore") if configured_store else ""),
     ]
 
 
@@ -236,6 +240,16 @@ def _landgebruik_inputs():
 
 
 def test_hervat_onderbroken_dem_en_behoudt_landgebruik(proefmap, monkeypatch, capsys):
+    from wswo_lagen import publication_trial, publication_trial_profile
+
+    trial = PublicationTrial(
+        tag="2026.12.3rc1",
+        profile_sha256="a" * 64,
+        lock_sha256="b" * 64,
+        versions={"waterlagen": "2026.12.2", "wswo-lagen": "2026.12.3rc1"},
+    )
+    monkeypatch.setitem(globals(), "RUN_ID", trial.run_id)
+    monkeypatch.setitem(globals(), "VERSIES", trial.versions)
     output, area, scripts = proefmap
     landgebruik = output / "functioneel_landgebruik" / area.value / RUN_ID
     parameters = proefproductie._verwachte_parameters(area, landgebruik)
@@ -246,9 +260,34 @@ def test_hervat_onderbroken_dem_en_behoudt_landgebruik(proefmap, monkeypatch, ca
     cachemap.mkdir(parents=True)
     inputs = _landgebruik_inputs()
     calls = []
+    cached = []
+    published = []
+
+    def cache(store, selection):
+        assert selection == trial
+        assert store.processed_data_dir == output
+        cached.append(selection)
+
+    def publish(store, selection, runs):
+        assert selection == trial
+        assert store.processed_data_dir == output
+        assert runs == {
+            layer: output / layer / area.value / RUN_ID
+            for layer, *_ in proefproductie._stappen(landgebruik)
+        }
+        assert all(
+            json.loads((run / "run.json").read_bytes())["status"] == "complete"
+            for run in runs.values()
+        )
+        published.append(runs)
+        return 9
+
+    monkeypatch.setattr(publication_trial_profile, "cache_trial_wheels", cache)
+    monkeypatch.setattr(publication_trial, "publish_trial_runs", publish)
 
     def run(command, *, check):
         assert check is True
+        assert cached
         prefix = (
             "pixi.exe",
             "run",
@@ -288,7 +327,8 @@ def test_hervat_onderbroken_dem_en_behoudt_landgebruik(proefmap, monkeypatch, ca
         str(landgebruik),
     )
 
-    assert proefproductie._voer_proef_uit(BOUNDS, RUN_ID, VERSIES) == 17
+    assert proefproductie._voer_proef_uit(BOUNDS, RUN_ID, VERSIES, trial=trial) == 17
+    assert not published
     assert calls == [
         ("functioneel_landgebruik", ("--workers", "8")),
         ("dem", dem_opties),
@@ -296,7 +336,8 @@ def test_hervat_onderbroken_dem_en_behoudt_landgebruik(proefmap, monkeypatch, ca
     assert "dem mislukt (foutcode 17)" in capsys.readouterr().err
     bestaand = (landgebruik / "run.json").read_bytes()
 
-    assert proefproductie._voer_proef_uit(BOUNDS, RUN_ID, VERSIES) == 0
+    assert proefproductie._voer_proef_uit(BOUNDS, RUN_ID, VERSIES, trial=trial) == 9
+    assert len(published) == 1
     assert calls[2:] == [
         ("dem", (*dem_opties, "--resume")),
         ("inwoners", ()),
@@ -529,8 +570,9 @@ def test_selected_release_and_lock_are_bound_to_trial_run(tmp_path, monkeypatch,
     from io import BytesIO
     from zipfile import ZipFile
 
-    from production import select_trial
     from waterlagen._production import validate_run_options
+
+    from production import select_trial
 
     versions = {
         "waterlagen": "2026.12.2",
@@ -618,3 +660,38 @@ def test_missing_trial_lock_stops_before_pixi_or_calculation(tmp_path, monkeypat
         match="geen getoetste WSWO-combinatie|Geen getoetste WSWO-combinatie",
     ):
         select_trial.run_trial(tag, tmp_path)
+
+
+def test_oude_wheel_stopt_voordat_productie_begint(tmp_path, monkeypatch, capsys):
+    import builtins
+
+    profile = tmp_path / "pixi.toml"
+    monkeypatch.setattr(proefproductie, "_controleer_omgeving", lambda: VERSIES)
+    monkeypatch.setattr(
+        proefproductie.sys,
+        "argv",
+        [
+            "proefproductie.py",
+            "--profile",
+            str(profile),
+            "--bounds",
+            *BOUNDS,
+            "--run-id",
+            RUN_ID,
+        ],
+    )
+    original_import = builtins.__import__
+
+    def guarded_import(name, *args, **kwargs):
+        if name == "wswo_lagen.publication_trial":
+            raise ModuleNotFoundError(name)
+        return original_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", guarded_import)
+    monkeypatch.setattr(
+        proefproductie,
+        "_voer_proef_uit",
+        lambda *a, **k: pytest.fail("Productie gestart"),
+    )
+    assert proefproductie.main() == 1
+    assert "wheels ondersteunen proefpublicatie niet" in capsys.readouterr().err

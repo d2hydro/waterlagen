@@ -4,7 +4,6 @@ import hashlib
 import json
 import platform
 import sys
-import tomllib
 from collections.abc import Iterator, Mapping
 from importlib.metadata import version
 from importlib.util import find_spec
@@ -13,6 +12,7 @@ from zipfile import BadZipFile, ZipFile, ZipInfo
 
 import pyproj
 import rasterio
+import tomllib
 from osgeo import gdal
 from pydantic import BaseModel
 
@@ -291,6 +291,8 @@ def capture_software(
 
 def _validated_environments(
     step: SoftwareStep | None,
+    *,
+    stable_only: bool = False,
 ) -> list[tuple[list[str], SoftwareEnvironment]]:
     environments: dict[str, tuple[list[str], SoftwareEnvironment]] = {}
 
@@ -322,6 +324,12 @@ def _validated_environments(
                         "Gebruik een aantoonbare release en bereken deze stap opnieuw."
                     )
                 validate_wheel_identity(package.release, name, package.version)
+                if stable_only and (
+                    "rc" in package.version or ".dev" in package.version
+                ):
+                    raise ValueError(
+                        f"{path}, {name} {package.version}: reguliere uitgifte vereist stabiele software."
+                    )
             if bundle := env.bundle:
                 validate_bundle_identity(bundle.tag, bundle.revision)
                 if (
@@ -367,9 +375,9 @@ def _validated_environments(
     return list(environments.values())
 
 
-def validate_software_record(step: SoftwareStep) -> None:
+def validate_software_record(step: SoftwareStep, *, stable_only: bool = False) -> None:
     """Controleer de structuur en hashrelaties van het vastgelegde softwarebewijs."""
-    _validated_environments(step)
+    _validated_environments(step, stable_only=stable_only)
 
 
 def check_release_references(

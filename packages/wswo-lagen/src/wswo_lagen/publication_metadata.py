@@ -4,8 +4,13 @@ import math
 from decimal import Decimal
 from pathlib import Path
 
+import pyogrio
+import rasterio
+from rasterio.warp import transform_bounds
+from shapely import MultiPoint
 from waterlagen._filesystem import sha256_file, write_json
 from waterlagen.source_provenance import Sha256
+
 from wswo_lagen.publication_dqv import quality_measurements
 from wswo_lagen.publication_inventory import PublicationFile, publication_inventory
 from wswo_lagen.publication_provenance import (
@@ -88,6 +93,8 @@ _LAYER_KEYWORDS = {
     "inwoners": {"inwoners", "bevolking", "woonadressen"},
     "autos": {"personenauto’s", "autobezit"},
 }
+_TRIAL_KEYWORDS = {"WSWO", "proefpublicatie"}
+_TRIAL_CONTEXT = {**_CONTEXT, "geo": "http://www.opengis.net/ont/geosparql#"}
 
 
 def _iri(value: str, kind: str | None = None) -> dict[str, object]:
@@ -207,7 +214,12 @@ def _findability(
         raise ValueError(
             "Het verplichte DCAT-thema ontbreekt of de thema's wijken af van de EU-waardelijst."
         )
-    if not (_KEYWORDS | _LAYER_KEYWORDS[rights.dataset]) <= set(rights.keywords):
+    required = (
+        _KEYWORDS | _LAYER_KEYWORDS[rights.dataset]
+        if provenance.production.trial is None
+        else _TRIAL_KEYWORDS
+    )
+    if not required <= set(rights.keywords):
         raise ValueError("Verplichte WSWO-trefwoorden ontbreken.")
     return (
         [_eu("data-theme", value.rsplit("/", 1)[-1]) for value in rights.themes],
@@ -267,8 +279,33 @@ def _production_activity(provenance: PublicationProvenance) -> dict[str, object]
     }
 
 
+def _trial_spatial(
+    directory: Path, provenance: PublicationProvenance
+) -> dict[str, object]:
+    dataset = provenance.rights.dataset
+    if dataset in {"functioneel_landgebruik", "dem"}:
+        with rasterio.open(directory / f"{dataset}.tif") as raster:
+            bounds, crs = raster.bounds, raster.crs
+    else:
+        info = pyogrio.read_info(directory / f"{dataset}.gpkg", force_total_bounds=True)
+        bounds, crs = info["total_bounds"], info["crs"]
+    if bounds is None or crs is None or not all(map(math.isfinite, bounds)):
+        raise ValueError("De ruimtelijke dekking van het proefpakket ontbreekt.")
+    west, south, east, north = transform_bounds(crs, "OGC:CRS84", *bounds)
+    if not all(map(math.isfinite, (west, south, east, north))):
+        raise ValueError("De ruimtelijke dekking van het proefpakket is ongeldig.")
+    envelope = MultiPoint(((west, south), (east, north))).envelope
+    return {
+        "@type": "dct:Location",
+        "dcat:bbox": _literal(envelope.wkt, "geo:wktLiteral"),
+    }
+
+
 def render_publication_metadata(
-    provenance: PublicationProvenance, provenance_sha256: Sha256
+    provenance: PublicationProvenance,
+    provenance_sha256: Sha256,
+    *,
+    directory: Path | None = None,
 ) -> dict[str, object]:
     """Render het WSWO-record volgens de vastgelegde DCAT-AP-NL 3.0-serialisatie."""
     rights = provenance.rights
@@ -331,6 +368,15 @@ def render_publication_metadata(
         ],
         "dqv:hasQualityMeasurement": quality_measurements(provenance.quality, uri),
     }
+    if provenance.production.trial is not None:
+        if directory is None:
+            raise ValueError("Kies de pakketmap voor de ruimtelijke proefdekking.")
+        document["@context"] = _TRIAL_CONTEXT.copy()
+        document["dct:spatial"] = _trial_spatial(directory, provenance)
+        document["dct:accessRights"] = _eu(
+            "access-right", "NON_PUBLIC", "dct:RightsStatement"
+        )
+        document["dct:created"] = document.pop("dct:issued")
     measure = provenance.quality.measurement
     if isinstance(measure, RasterQuality):
         document["dcat:spatialResolutionInMeters"] = _resolution(measure)
@@ -373,7 +419,9 @@ def write_publication_metadata(
     canonical_json(payload)
     proof = directory / "PROVENANCE.json"
     write_json(proof, payload, newline="\n")
-    document = render_publication_metadata(provenance, sha256_file(proof))
+    document = render_publication_metadata(
+        provenance, sha256_file(proof), directory=directory
+    )
     write_json(directory / "METADATA.jsonld", document, newline="\n")
     return provenance
 
@@ -385,7 +433,10 @@ def validate_publication_metadata(directory: Path) -> PublicationProvenance:
     willekeurige JSON-LD en raadpleegt geen context- of bron-URL's.
     """
     payload = read_publication_json(directory / "METADATA.jsonld")
-    if not isinstance(payload, dict) or payload.get("@context") != _CONTEXT:
+    if not isinstance(payload, dict) or payload.get("@context") not in (
+        _CONTEXT,
+        _TRIAL_CONTEXT,
+    ):
         raise ValueError(
             "METADATA.jsonld heeft een onbekende of ontbrekende JSON-LD-context."
         )
@@ -396,7 +447,9 @@ def validate_publication_metadata(directory: Path) -> PublicationProvenance:
     }
     if {path.name for path in directory.iterdir()} - expected_names:
         raise ValueError("De publicatiemap bevat bestanden buiten de vaste inventaris.")
-    expected = render_publication_metadata(provenance, sha256_file(proof))
+    expected = render_publication_metadata(
+        provenance, sha256_file(proof), directory=directory
+    )
     if canonical_json(payload) != canonical_json(expected):
         raise ValueError(
             "METADATA.jsonld wijkt af van DCAT-AP-NL, provenance of bestandskenmerken."
