@@ -36,7 +36,11 @@ pixi run --locked --environment afwateringseenheden afwateringseenheden --area w
 pixi run --locked --environment afwateringseenheden afwateringseenheden --area waterschap_38 --run-id met-ahn4 --ahn-version 4
 ```
 
-Voor de berekening wordt gecontroleerd of de volledige rekentegels met hun buffer van 2 km binnen de Nederlandse landsgrens door AHN-bladen worden gedekt. De productie stopt als een blad ontbreekt en vermeldt welk blad nodig is. Ontbreken er bladen bij een vaste generatie, kies dan **Nieuwste beschikbare AHN** of `--ahn-version latest` en gebruik een nieuwe runnaam.
+De rekentegels met hun buffer van 2 km bepalen binnen de Nederlandse landsgrens welke AHN-bladen nodig zijn. Waar geen generatie een blad van het gekozen type publiceert, blijft de hoogte NoData. Ontbrekende hoogtes binnen aanwezige bladen worden aangevuld.
+
+Bij een vaste generatie bepalen de publicaties van AHN4 en AHN5 samen welke TOP-bladen nodig zijn. Voor kilometerbladen worden AHN4, AHN5 en AHN6 vergeleken. Ontbreekt een benodigd blad in de gekozen generatie, dan stopt de productie en vermeldt ze het blad. Kies dan **Nieuwste beschikbare AHN** of `--ahn-version latest` met een nieuwe runnaam.
+
+Ontbrekende geselecteerde rasters worden online opgehaald. De productie stopt als een geselecteerd raster ontbreekt of ongeldig blijft, of als er geen bladen zijn geselecteerd.
 
 Een bestaand script zonder versiekeuze kan bij een nieuwe run andere uitkomsten geven. Kies **AHN4** of voeg `--ahn-version 4` toe om de eerdere PDOK-bron te blijven gebruiken. Laat bij hervatten de oorspronkelijke keuze staan of gebruik **Standaard**. Zo blijven de vastgelegde bronbladen in gebruik, ook als inmiddels nieuwere bladen zijn gepubliceerd.
 

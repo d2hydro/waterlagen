@@ -284,8 +284,8 @@ def _validate_source_coverage(
     source: rasterio.io.DatasetReader,
     grid: RasterGrid,
 ) -> None:
-    """Raise a clear error when a project-CRS square is outside the AHN raster."""
-    if not same_crs(source.crs, grid.crs):
+    """Check extents for standalone rasters and allow empty GTI tile windows."""
+    if source.driver == "GTI" or not same_crs(source.crs, grid.crs):
         return
     if box(*source.bounds).intersects(box(*grid.bounds)):
         return
@@ -304,6 +304,10 @@ def _resample_dem(
     """Resample DEM values and fill NoData only within full source raster extents."""
     _validate_source_coverage(source, grid)
     data = np.full((grid.height, grid.width), np.nan, dtype=np.float64)
+    if coverage_mask is None:
+        coverage_mask = _coverage_mask(source, grid)
+    if not coverage_mask.any():
+        return data
     reproject(
         source=rasterio.band(source, 1),
         destination=data,
@@ -315,8 +319,6 @@ def _resample_dem(
         dst_nodata=np.nan,
         resampling=resampling,
     )
-    if coverage_mask is None:
-        coverage_mask = _coverage_mask(source, grid)
     # Resampling en rasteriseren kunnen een cel op de bronrand anders indelen.
     # Het dekkingsmasker is leidend, ook voor de donorcellen bij interpolatie.
     data[~coverage_mask] = np.nan

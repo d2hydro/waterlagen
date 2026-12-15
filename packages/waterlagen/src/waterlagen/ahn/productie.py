@@ -124,6 +124,8 @@ def _select_latest(
     geometry: BaseGeometry,
     preparation: SourcePreparation,
     versions: tuple[AHNVersion, ...],
+    *,
+    allow_unpublished: bool,
 ) -> list[tuple[AHNVersion, dekking.Publication, list[str]]]:
     remaining = set(dekking.required(geometry, dekking.Product.AHN6_KM))
     chosen = []
@@ -140,11 +142,47 @@ def _select_latest(
         if locations:
             chosen.append((version, publication, locations))
             remaining.difference_update(locations)
-    if remaining:
+    if remaining and not allow_unpublished:
         raise ValueError(
             "AHN mist benodigde kilometerbladen: " + ", ".join(sorted(remaining))
         )
     return chosen
+
+
+def _fixed_publication_coverage(
+    cache: Path,
+    geometry: BaseGeometry,
+    preparation: SourcePreparation,
+    version: AHNVersion,
+) -> dekking.SheetCoverage:
+    """Require the chosen generation at every published location of its sheet type."""
+    product = dekking.FIXED[version]
+    required = dekking.sheets_for_area(geometry, settings.crs, product)
+    products = (
+        tuple(dekking.KILOMETER.values())
+        if product.kilometer
+        else (dekking.Product.AHN4_TOP, dekking.Product.AHN5_TOP)
+    )
+    coverages = {
+        candidate: dekking.coverage(
+            cache,
+            candidate,
+            required,
+            offline=preparation.offline,
+            force=preparation.refresh,
+        )
+        for candidate in products
+    }
+    selected = coverages[product]
+    published_locations = {
+        location for coverage in coverages.values() for location in coverage.available
+    }
+    missing = published_locations - set(selected.available)
+    if missing:
+        raise dekking.missing_sheets_error(
+            (required[location] for location in missing), version
+        )
+    return selected
 
 
 def _prepare_tiles(
@@ -561,6 +599,7 @@ def prepare_ahn_selection(
     pdok_ahn4: bool = True,
     fixed_coverage: dekking.SheetCoverage | None = None,
     required_coverage: BaseGeometry | None = None,
+    publication_coverage: bool = False,
 ) -> AHNSelection:
     """Prepare the original terrain sheets and return their realized selection.
 
@@ -571,6 +610,8 @@ def prepare_ahn_selection(
 
     With ``required_coverage``, select only the area requiring full coverage,
     except that the AHN4 PDOK route keeps selecting across ``geometry``.
+    With ``publication_coverage``, search within ``geometry`` and require
+    coverage only at locations published for the selected sheet type.
     """
     versions = tuple(sorted(set(versions), reverse=True))
     if not versions:
@@ -580,7 +621,13 @@ def prepare_ahn_selection(
             required_coverage if required_coverage is not None else geometry,
             settings.crs,
         )
-        chosen = _select_latest(store.ahn_cache(), rd, preparation, versions)
+        chosen = _select_latest(
+            store.ahn_cache(),
+            rd,
+            preparation,
+            versions,
+            allow_unpublished=publication_coverage,
+        )
         if required_coverage is not None:
             footprint = union_all(
                 [
@@ -596,6 +643,22 @@ def prepare_ahn_selection(
                     store, preparation, version, publication, locations
                 )
                 for version, publication, locations in chosen
+            ]
+        )
+    elif publication_coverage:
+        [version] = versions
+        coverage = _fixed_publication_coverage(
+            store.ahn_cache(), geometry, preparation, version
+        )
+        selection = AHNSelection(
+            publications=[
+                _prepare_published_sheets(
+                    store,
+                    preparation,
+                    version,
+                    coverage.publication,
+                    coverage.available,
+                )
             ]
         )
     else:
@@ -664,12 +727,14 @@ def prepare_ahn(
     fixed_coverage: dekking.SheetCoverage | None = None,
     run: ProductionRun | None = None,
     required_coverage: BaseGeometry | None = None,
+    publication_coverage: bool = False,
 ) -> Path:
     """Prepare a pinned AHN terrain GTI, migrating a saved VRT at first use.
 
     ``target_vrt`` retains the historical path argument. The returned path
-    names the GTI used for terrain reads. Use ``required_coverage`` to check
-    the published sheet coverage of a new selection.
+    names the GTI used for terrain reads. Use ``required_coverage`` for full
+    geographic coverage or ``publication_coverage`` to allow locations where
+    no generation publishes a sheet of the selected type.
     """
     pdok = not include_version_raster and set(versions) == {4}
     fixed_version = versions[0] if len(versions) == 1 else None
@@ -749,6 +814,7 @@ def prepare_ahn(
             pdok_ahn4=pdok,
             fixed_coverage=fixed_coverage,
             required_coverage=required_coverage,
+            publication_coverage=publication_coverage,
         )
         if run is not None:
             selected_files = selection.register(run, store)
@@ -777,7 +843,12 @@ def prepare_ahn(
             for source_name, identity in source_tile.identities.items():
                 if originals[source_name] != identity:
                     raise ValueError(f"Vastgelegde AHN-bron wijkt af: {source_name}.")
-        if run is not None and recorded is None and required_coverage is None:
+        if (
+            run is not None
+            and recorded is None
+            and required_coverage is None
+            and not publication_coverage
+        ):
             check_snapshot_sources(originals)
             run.record_source("ahn", selection.model_dump(mode="json"))
             check_snapshot_sources(originals)
@@ -872,10 +943,14 @@ def prepare_ahn(
         dekking.require_full_coverage(
             required_coverage, settings.crs, footprint, fixed_version
         )
-        if run is not None and recorded is None:
-            check_snapshot_sources(originals)
-            run.record_source("ahn", selection.model_dump(mode="json"))
-            check_snapshot_sources(originals)
+    if (
+        run is not None
+        and recorded is None
+        and (required_coverage is not None or publication_coverage)
+    ):
+        check_snapshot_sources(originals)
+        run.record_source("ahn", selection.model_dump(mode="json"))
+        check_snapshot_sources(originals)
     if not pdok:
         band = replace(band, unit="m")
     target.parent.mkdir(parents=True, exist_ok=True)
