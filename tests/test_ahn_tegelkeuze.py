@@ -472,6 +472,145 @@ def test_fixed_ahn5_and_latest_use_different_sheets_and_only_fetch_the_missing_k
     assert len(calls) == 1
 
 
+def test_drainage_selects_all_2941_published_kilometer_sheets(tmp_path, monkeypatch):
+    locations = tuple(f"{x}_413000" for x in range(1000, 3_002_000, 1000))
+    unpublished = set(locations[99:159])
+    published = [location for location in locations if location not in unpublished]
+    names = {
+        dekking.Product.AHN5_KM: tuple(f"AHN5_M_{loc}" for loc in published[:-11]),
+        dekking.Product.AHN4_KM: tuple(f"AHN4_M_{loc}" for loc in published[-11:]),
+    }
+    publish_kilometers(monkeypatch, locations=locations, names=names)
+    chosen = productie._select_latest(
+        tmp_path,
+        box(1000, 413000, 3_002_000, 414000),
+        SourcePreparation(offline=True),
+        productie.LATEST_AHN,
+        allow_unpublished=True,
+    )
+    assert [(version, len(selected)) for version, _, selected in chosen] == [
+        (5, 2930),
+        (4, 11),
+    ]
+    assert {loc for _, _, selected in chosen for loc in selected} == set(published)
+    assert "100000_413000" in unpublished
+
+
+@pytest.mark.parametrize(
+    "version, product, tile, location, blank_location",
+    [
+        (5, dekking.Product.AHN4_TOP, "M_01AA1", "0_0_1000_1000", "1000_0_2000_1000"),
+        (6, dekking.Product.AHN5_KM, "AHN5_M_0_0", "0_0", "1000_0"),
+        (6, dekking.Product.AHN4_KM, "AHN4_M_0_0", "0_0", "1000_0"),
+    ],
+)
+def test_drainage_fixed_generation_requires_otherwise_published_locations(
+    tmp_path, monkeypatch, version, product, tile, location, blank_location
+):
+    store = DataStore(_env_file=(), data_dir=tmp_path)
+    name = location if product.kilometer else tile
+    requested = []
+
+    def publication(cache, candidate):
+        requested.append(candidate)
+        urls = (
+            {tile: f"https://example.invalid/{tile}.TIF"}
+            if candidate == product
+            else {}
+        )
+        return dekking.Publication(
+            dekking.time.time(), "", candidate, urls, dict.fromkeys(urls, location)
+        )
+
+    monkeypatch.setattr(dekking, "publication", publication)
+    monkeypatch.setattr(
+        dekking,
+        "required",
+        lambda geometry, candidate: {location: name, blank_location: "UNPUBLISHED"},
+    )
+    target = tmp_path / "ahn.gti.gpkg"
+    with pytest.raises(
+        ValueError, match=rf"AHN{version}.*{name}.*--ahn-version latest"
+    ) as error:
+        productie.prepare_ahn(
+            store,
+            box(0, 0, 2000, 1000),
+            target,
+            SourcePreparation(offline=True),
+            versions=(version,),
+            publication_coverage=True,
+        )
+    assert "UNPUBLISHED" not in str(error.value)
+    assert requested == (
+        list(dekking.KILOMETER.values())
+        if product.kilometer
+        else [dekking.Product.AHN4_TOP, dekking.Product.AHN5_TOP]
+    )
+    assert not target.exists()
+
+
+@pytest.mark.parametrize("downloaded", ["valid", "missing", "invalid"])
+def test_drainage_online_requires_the_selected_raster(
+    tmp_path, monkeypatch, downloaded
+):
+    store = DataStore(_env_file=(), data_dir=tmp_path)
+    new = "AHN6_2026_M_0_0"
+    old = "AHN5_M_0_0"
+    publish_kilometers(
+        monkeypatch,
+        locations=("0_0", "1000_0"),
+        names={dekking.Product.AHN6_KM: (new,), dekking.Product.AHN5_KM: (old,)},
+    )
+    original = write_kilometer(store, 5, old, 500)
+    payload = b"geen raster"
+    if downloaded == "valid":
+        supplier = DataStore(_env_file=(), data_dir=tmp_path / "supplier")
+        payload = write_kilometer(supplier, 6, new, 600).read_bytes()
+    calls = []
+
+    def http_get(url, **kwargs):
+        calls.append(url)
+        response = requests.Response()
+        response.url = url
+        response.status_code = 404 if downloaded == "missing" else 200
+        response._content = payload
+        return response
+
+    monkeypatch.setattr(ahn_download, "http_get", http_get)
+    monkeypatch.setattr(ahn_download, "RETRY_DELAY_S", 0)
+    monkeypatch.setattr(
+        dekking,
+        "refresh",
+        lambda cache, _, *, product, **kw: dekking.publication(cache, product),
+    )
+    target = tmp_path / "ahn.gti.gpkg"
+    args = (store, box(0, 0, 2000, 1000), target, SourcePreparation())
+    options = dict(versions=productie.LATEST_AHN, publication_coverage=True)
+    if downloaded == "valid":
+        assert read_metres(productie.prepare_ahn(*args, **options))[0] == 6
+    else:
+        with pytest.raises(RuntimeError, match=new):
+            productie.prepare_ahn(*args, **options)
+        assert not target.exists()
+    assert read_metres(original)[0] == 5
+    assert set(calls) == {f"https://example.invalid/{new}.TIF"}
+
+
+@pytest.mark.parametrize("versions", [productie.LATEST_AHN, (6,)])
+def test_drainage_stops_when_no_sheet_is_published(tmp_path, monkeypatch, versions):
+    store = DataStore(_env_file=(), data_dir=tmp_path)
+    publish_kilometers(monkeypatch, locations=("0_0",), names={})
+    with pytest.raises(ValueError, match="Geen gepubliceerde AHN-tegels"):
+        productie.prepare_ahn(
+            store,
+            box(0, 0, 1000, 1000),
+            tmp_path / "ahn.gti.gpkg",
+            SourcePreparation(offline=True),
+            versions=versions,
+            publication_coverage=True,
+        )
+
+
 def test_run_keeps_realized_selection_after_publication_changes(tmp_path, monkeypatch):
     from requests import Response
 

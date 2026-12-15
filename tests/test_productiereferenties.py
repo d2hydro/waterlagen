@@ -23,6 +23,7 @@ from osgeo_utils.samples.validate_cloud_optimized_geotiff import (
 from productiereferenties import (
     DRAINAGE_AREA,
     DRAINAGE_COVERAGE,
+    DRAINAGE_TILE,
     FIXTURES,
     assert_dem_run_rasters,
     assert_drainage_run,
@@ -42,7 +43,6 @@ from waterlagen.administratieve_gebieden.download import (
     wijk_buurtkaart_2025_path,
 )
 from waterlagen.ahn import dekking
-from waterlagen.ahn import productie as ahn_productie
 from waterlagen.ahn.gti import LAYER, gti_path, verify_snapshot
 from waterlagen.areas import area_from_bounds
 from waterlagen.cbs import buurtgegevens_2025_path
@@ -712,6 +712,8 @@ def test_afwateringseenheden_resumes_legacy_pdok_with_source_provenance(
     assert sheet["mask_identity"] == _file_identity(
         source_raster.with_suffix(".tif.msk")
     )
+    publication["catalog_checked"] = None
+    publication["catalog_etag"] = None
     del sheet["pam_identity"], sheet["overview_identity"]
 
     # Recreate the historical VRT/cache and retain the original source selection.
@@ -772,43 +774,92 @@ def test_standaardmaten_productie():
     assert drainage._DEFAULT_TILE_BUFFER_M == 2000
 
 
-@pytest.mark.parametrize("version", [None, 6])
-def test_drainage_rejects_unpublished_sheet_only_in_two_kilometer_buffer(
-    reference_dirs, tmp_path, monkeypatch, version
+def test_drainage_calculates_and_resumes_with_unpublished_kilometer_sheets(
+    reference_dirs, tmp_path, monkeypatch
 ):
+    pytest.importorskip("pcraster")
     source, _ = reference_dirs
     store = _store(source, tmp_path / "out")
     area = area_from_bounds(DRAINAGE_AREA)
     north = "111000_515000"
     south = "111000_514000"
+    archive = store.bgt_dir / area.value / "bgt_kunstwerkdeel.zip"
+    archive.parent.mkdir(parents=True)
+    shutil.copyfile(source / "bgt" / "regio-kunstwerkdeel.zip", archive)
+    _save_manifest(archive, "bgt_kunstwerkdeel_archive", None)
+    original = store.ahn_tiles(4) / "M_19BZ1.tif"
+    tile = store.ahn_tiles(5) / f"AHN5_M_{north}.tif"
+    tile.parent.mkdir(parents=True)
+    with rasterio.open(original) as cropped:
+        grid = rasterio.transform.from_origin(111000, 516000, 0.5, 0.5)
+        with rasterio.open(
+            tile,
+            "w",
+            **(cropped.profile | {"width": 2000, "height": 2000, "transform": grid}),
+        ) as target:
+            target.scales = cropped.scales
+            target.write(
+                np.full((2000, 2000), cropped.nodata, dtype=cropped.dtypes[0]), 1
+            )
+            window = rasterio.windows.from_bounds(111090, 515000, 111900, 515725, grid)
+            target.write(
+                cropped.read(1, window=cropped.window(111090, 515000, 111900, 515725)),
+                1,
+                window=window,
+            )
 
-    def only_north(cache, product, **options):
+    def only_north_ahn5(cache, product, **options):
         publication = dekking.publication(cache, product)
-        name = publication.by_location[north]
+        locations = (
+            {publication.by_location[north]: north}
+            if product == dekking.Product.AHN5_KM
+            else {}
+        )
         return replace(
             publication,
-            urls={name: publication.urls[name]},
-            locations={name: north},
+            urls={name: publication.urls[name] for name in locations},
+            locations=locations,
         )
 
-    def unexpected(*args, **kwargs):
-        pytest.fail("De download of berekening is begonnen vóór de dekkingscontrole.")
+    def no_reselection(*args, **kwargs):
+        pytest.fail("Hervatten mag de vastgelegde bladen niet opnieuw selecteren.")
 
     monkeypatch.setattr(drainage, "DEFAULT_TILE_SIZE_M", 200)
-    monkeypatch.setattr(
-        drainage, "prepare_bgt_signal_source", lambda *_args, **_kw: source / "bgt"
+    monkeypatch.setattr(dekking, "available_publication", only_north_ahn5)
+    real_required = dekking.required
+
+    def observed_search(geometry, product):
+        needed = real_required(geometry, product)
+        assert north in needed and south in needed
+        return needed
+
+    monkeypatch.setattr(dekking, "required", observed_search)
+    options = dict(
+        area=area,
+        run_id="publicatie",
+        offline=True,
+        workers=1,
     )
-    monkeypatch.setattr(dekking, "available_publication", only_north)
-    monkeypatch.setattr(ahn_productie, "_prepare_published_sheets", unexpected)
-    monkeypatch.setattr(drainage, "calculate_afwateringseenheden_tiles", unexpected)
-    with pytest.raises(ValueError, match=south) as error:
-        drainage.main(
-            store, area=area, run_id="ontbrekend", offline=True, ahn_version=version
-        )
-    assert ("--ahn-version latest" in str(error.value)) is (version == 6)
-    run = store.processed_data_dir / "afwateringseenheden" / area.value / "ontbrekend"
-    metadata = json.loads((run / "run.json").read_text(encoding="utf-8"))
+    result = drainage.main(store, **options)
+    assert not read_file(result, layer="afvoergebiedaanvoergebied").empty
+    dem = result.parent / "berekening" / "tegels" / DRAINAGE_TILE / "dem_2m.tif"
+    with rasterio.open(dem) as raster:
+        no_sheet = raster.window(111700, 514990, 111708, 515000)
+        assert raster.read(1, window=no_sheet, masked=True).mask.all()
+        published = raster.window(111700, 515100, 111708, 515108)
+        assert not raster.read(1, window=published, masked=True).mask.any()
+    run_metadata = result.parent / "run.json"
+    metadata = json.loads(run_metadata.read_text(encoding="utf-8"))
     assert metadata["parameters"]["tile_buffer_m"] == 2000
-    assert metadata["parameters"]["ahn_version"] == (version or "latest")
-    assert "ahn" not in metadata.get("source_provenance", {})
-    assert not (run / "afwateringseenheden.gpkg").exists()
+    assert metadata["parameters"]["ahn_version"] == "latest"
+    provenance = metadata["source_provenance"]["ahn"]
+    [publication] = provenance["publications"]
+    [sheet] = publication["sheets"]
+    assert (publication["generation"], sheet["location"]) == (5, north)
+
+    monkeypatch.setattr(dekking, "available_publication", no_reselection)
+    assert drainage.main(store, **options, resume=True) == result
+    assert (
+        json.loads(run_metadata.read_text(encoding="utf-8"))["source_provenance"]["ahn"]
+        == provenance
+    )

@@ -540,16 +540,16 @@ def main(
             eigen_hydamo=eigen_hydamo,
         )
         run.metadata["rws_duikersifonhevel_present"] = sources.rws_culverts_present
-        # Complete buffered tiles need usable sheet extents on land before calculation.
-        required_coverage = context.intersection(_land_area(boundary, settings.crs))
-        if required_coverage.area == 0:
+        # Zoek gepubliceerde AHN-bladen voor de gebufferde rekentegels op land.
+        ahn_search_area = context.intersection(_land_area(boundary, settings.crs))
+        if ahn_search_area.area == 0:
             raise ValueError(
                 "De rekentegels met buffer raken geen Nederlands landgebied."
             )
-        logger.info("Controleren AHN-dekking voor rekentegels inclusief buffer")
+        logger.info("AHN-bladen voorbereiden voor rekentegels inclusief buffer")
         ahn = prepare_ahn(
             store,
-            context,
+            ahn_search_area,
             run.path / "berekening" / "ahn" / "ahn.vrt",
             preparation,
             versions=ahn_versions,
@@ -559,7 +559,7 @@ def main(
                 or "ahn" in run.metadata.get("source_provenance", {})
                 else None
             ),
-            required_coverage=required_coverage,
+            publication_coverage=True,
         )
         inputs = {
             **source_paths,

@@ -12,7 +12,10 @@ from rasterio.transform import from_origin
 from rasterio.warp import transform_bounds
 from shapely.geometry import box
 
+from waterlagen._sources import SourcePreparation
+from waterlagen.ahn import dekking, productie
 from waterlagen.ahn.gti import IndexSheet, mosaic_grid, write_index
+from waterlagen.datastore import DataStore
 from waterlagen.raster.grid import RasterGrid
 
 CRS = "EPSG:28992"
@@ -249,6 +252,78 @@ def test_resampling_clears_values_on_excluded_source_boundary(tmp_path) -> None:
     assert np.isfinite(data[coverage]).all()
     valid_inside = np.isfinite(unmasked) & coverage
     np.testing.assert_array_equal(data[valid_inside], unmasked[valid_inside])
+
+
+def test_gti_allows_a_rekentegel_outside_its_published_sheets(tmp_path) -> None:
+    from afwateringseenheden.raster import _resample_dem
+
+    path = _source(tmp_path / "M_01AA1.tif")
+    mosaic = tmp_path / "test.gti.gpkg"
+    sheets = [IndexSheet.from_file(path, path.stem, path.stem, 4, opaque=False)]
+    write_index(mosaic, sheets, mosaic_grid(sheets, CRS), sheets[0].band)
+    grid = RasterGrid.from_bounds((16, 0, 24, 8), resolution=2, crs=CRS)
+    with rasterio.open(mosaic) as source:
+        coverage = _coverage_mask(source, grid)
+        data = _resample_dem(source, grid, coverage)
+    assert not coverage.any()
+    assert np.isnan(data).all()
+
+
+def test_fixed_top_selection_keeps_unpublished_area_and_buffer_nodata(
+    tmp_path, monkeypatch
+) -> None:
+    from afwateringseenheden.raster import _resample_dem
+
+    store = DataStore(_env_file=(), data_dir=tmp_path)
+    directory = store.ahn_tiles(4)
+    directory.mkdir(parents=True)
+    _source(directory / "M_01AA1.tif")
+    _source(directory / "M_01AA3.tif", x=16)
+    locations = {
+        "M_01AA1": "0_0_8_8",
+        "M_01AA3": "16_0_24_8",
+        "M_01AA5": "32_0_40_8",
+    }
+    needed = {location: name for name, location in locations.items()}
+    needed.update({"8_0_16_8": "M_01AA2", "24_0_32_8": "M_01AA4"})
+
+    def publication(cache, product):
+        names = locations if product == dekking.Product.AHN4_TOP else {}
+        return dekking.Publication(
+            dekking.time.time(),
+            "",
+            product,
+            {name: f"https://example.invalid/{name}.TIF" for name in names},
+            names,
+        )
+
+    sheet_grid = gpd.GeoDataFrame(
+        {"tile_id": list(needed.values())},
+        geometry=[
+            dekking.tile_geometry(dekking.Product.AHN4_TOP, loc) for loc in needed
+        ],
+        crs=CRS,
+    )
+    monkeypatch.setattr(dekking, "_grid", lambda filename: sheet_grid)
+    monkeypatch.setattr(dekking, "publication", publication)
+    # M_01AA2 ligt in de kerntegel; M_01AA4 raakt alleen de buffer.
+    search_area = box(0, 0, 32, 8)
+    mosaic = productie.prepare_ahn(
+        store,
+        search_area,
+        tmp_path / "ahn.gti.gpkg",
+        SourcePreparation(offline=True),
+        versions=(4,),
+        publication_coverage=True,
+    )
+    grid = RasterGrid.from_bounds(search_area.bounds, resolution=1, crs=CRS)
+    with rasterio.open(mosaic) as source:
+        coverage = _coverage_mask(source, grid)
+        data = _resample_dem(source, grid, coverage)
+    assert np.isfinite(data[:, :8]).all()
+    assert np.isnan(data[:, 8:16]).all()
+    assert np.isfinite(data[:, 16:24]).all()
+    assert np.isnan(data[:, 24:]).all()
 
 
 @pytest.mark.parametrize("method", ["nearest", "bilinear", "average", "min", "max"])
