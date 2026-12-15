@@ -1,6 +1,6 @@
 """Shared palette tables for categorical rasters."""
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
@@ -170,12 +170,14 @@ def publish_cog_with_rat(
     overwrite: bool = False,
     overview_resampling: str = "nearest",
     floating_point_predictor: bool = False,
+    validate: Callable[[Path], None] | None = None,
 ) -> Path:
     """Publish a COG with the same RAT embedded and in the PAM sidecar.
 
     Reuse a matching embedded RAT and restore a missing or stale PAM without
     replacing the TIFF. For a table upgrade, the source can be the existing
     COG. Stage and validate both representations before replacing either file.
+    The optional raster check runs before reuse or replacement.
     """
     if int(gdal.VersionInfo()) < 3120000:
         raise RuntimeError("Embedded raster attribute tables require GDAL >= 3.12")
@@ -183,6 +185,8 @@ def publish_cog_with_rat(
     if reuse:
         try:
             validate_raster_attribute_table(raster_path, rat, embedded=True)
+            if validate is not None:
+                validate(raster_path)
         except ValueError:
             reuse = False
 
@@ -218,6 +222,8 @@ def publish_cog_with_rat(
         write_rat_sidecar(staged, rat)
         validate_raster_attribute_table(staged, rat, embedded=True)
         validate_raster_attribute_table(staged, rat)
+        if validate is not None:
+            validate(staged)
         # A stale PAM must not mask the new embedded table after replacement.
         if final_sidecar.exists():
             replace_file(final_sidecar, backup_sidecar)

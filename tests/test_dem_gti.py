@@ -12,6 +12,7 @@ import pytest
 import rasterio
 from osgeo import gdal
 from pyproj import CRS
+from rasterio.transform import from_origin
 from shapely.geometry import box
 
 from test_dem import default_dem_workers, landuse_inputs, read, write_ahn  # noqa: F401
@@ -537,6 +538,42 @@ def test_02d_interrupted_publication_keeps_previous_cog_and_completes_later(
     assert (run / "dem_complete.json").is_file()
     np.testing.assert_array_equal(read(run / "dem.tif"), values)
     _verify_products(run, box(0, 0, 64, 64))
+
+
+def test_pub12_f1_rejected_provenance_palette_keeps_previous_products(tmp_path):
+    good_tile = tmp_path / "goed.tif"
+    bad_tile = tmp_path / "fout.tif"
+    for path in (good_tile, bad_tile):
+        colors = dict(herkomst.COLORMAP)
+        if path == bad_tile:
+            colors[5] = (255, 0, 0, 255)
+        with rasterio.open(
+            path,
+            "w",
+            driver="GTiff",
+            width=300,
+            height=300,
+            count=1,
+            dtype="uint8",
+            nodata=0,
+            crs="EPSG:28992",
+            transform=from_origin(0, 300, 1, 1),
+        ) as raster:
+            raster.write(np.full((300, 300), 5, dtype=np.uint8), 1)
+            raster.write_colormap(1, colors)
+    herkomst.publish_provenance(tmp_path, [good_tile])
+    products = [
+        tmp_path / f"dem_bron{suffix}"
+        for suffix in (".gti.gpkg", ".tif", ".tif.aux.xml", ".qml")
+    ]
+    retained = [*products, good_tile, bad_tile]
+    before = _identities(retained)
+
+    with pytest.raises(ValueError, match="Kleurentabel wijkt af"):
+        herkomst.publish_provenance(tmp_path, [bad_tile])
+
+    assert _identities(retained) == before
+    assert set(tmp_path.glob("dem_bron*")) == set(products)
 
 
 def test_02d_no_stray_files_after_publication(floor_below_terrain):
