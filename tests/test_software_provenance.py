@@ -1,6 +1,8 @@
 import json
 import sys
+from datetime import date
 from io import BytesIO
+from pathlib import Path
 from types import ModuleType
 from zipfile import ZipFile
 
@@ -19,6 +21,8 @@ from waterlagen.software_provenance import (
 )
 from waterlagen.source_provenance import SourceOrigin, evidence_path, read_evidence
 from wswo_lagen.production_evidence import verify_production_evidence
+from wswo_lagen.publication_config import PublicationConfig, load_publication_config
+from wswo_lagen.publication_rights import verify_publication_rights
 
 
 @pytest.fixture
@@ -177,7 +181,7 @@ def test_two_releases_keep_original_cache_and_landuse_proof(tmp_path, release_fi
                     supplier="Fixture",
                     version="a",
                     original_filename=tile.name,
-                    license="Fixturelicentie",
+                    license="CC-BY-4.0",
                     rights="Intern archiveren toegestaan",
                     archive_allowed=True,
                 )
@@ -212,11 +216,58 @@ def test_two_releases_keep_original_cache_and_landuse_proof(tmp_path, release_fi
     assert public["software"]["runtime"]["python"]
     assert str(tmp_path) not in json.dumps(public)
 
+    profile = (
+        Path(__file__).resolve().parents[1]
+        / "docs/reference/voorbeelden/publicatie.toml"
+    )
+    config_data = load_publication_config(profile).model_dump()
+    decision = {"status": "confirmed", "reference": "uitsluitend testbewijs"}
+    config_data["publisher"].update(
+        uri="https://www.rijkswaterstaat.nl/",
+        contact_point="https://www.rijkswaterstaat.nl/contact",
+        decision=decision,
+    )
+    config_data["base_url"] = "https://www.rijkswaterstaat.nl/wswo"
+    layer = config_data["datasets"]["dem"]
+    layer["decision"] = decision
+    layer["rights_statement"] = "Uitgiftevoorwaarden uit de testfixture."
+    layer["regulation"] = {
+        "decision": {**decision, "rationale": "Besluit in de testfixture."},
+        "legislation_applies": False,
+        "hvd_applies": False,
+    }
+    config_data["sources"] = [
+        {
+            "source": "Landgebruik",
+            "supplier": "Fixture",
+            "sha256": held.reference.sha256,
+            "license": layer["license"],
+            "recorded_rights": "Intern archiveren toegestaan",
+            "uses": {
+                "dem": {
+                    "decision": decision,
+                    "product_license": layer["license"],
+                    "attribution": ["Vermeld de gebruikte landgebruikrun."],
+                }
+            },
+        }
+    ]
+    config = PublicationConfig.model_validate(config_data)
+    rights = verify_publication_rights(
+        store, metadata, config, version="2026.12.0", issued=date(2026, 12, 15)
+    )
+    assert rights.sources[0].sha256 == held.reference.sha256
+    assert rights.sources[0].attribution == ("Vermeld de gebruikte landgebruikrun.",)
+
     mismatched = json.loads(json.dumps(metadata))
     changed = mismatched["software_provenance"]
     changed["dependency_inputs"]["functioneel_landgebruik"]["tegel.tif"] = "0" * 64
     with pytest.raises(ValueError, match="tussenuitvoer wijkt af"):
         verify_production_evidence(store, mismatched)
+    with pytest.raises(ValueError, match="tussenuitvoer wijkt af"):
+        verify_publication_rights(
+            store, mismatched, config, version="2026.12.0", issued=date(2026, 12, 15)
+        )
     del changed["dependencies"]["functioneel_landgebruik"]
     with pytest.raises(ValueError, match="ontbreekt voor functioneel_landgebruik"):
         verify_production_evidence(store, mismatched)

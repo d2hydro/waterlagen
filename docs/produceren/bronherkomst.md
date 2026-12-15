@@ -36,6 +36,8 @@ opgeslagen in de archiefmap. Neem bij een verhuizing het archief en de
 bronbestanden met hun ontvangstbewijzen mee. Pas daarna de datastorepaden aan.
 Bij bronverversing kan het eerdere bestand op inhoud worden
 teruggevonden in het archief. Bewaar `run.json` en het bronregister intern.
+Leg toestemming voor uitgifte vast in de
+[publicatieconfiguratie](publicatierechten.md).
 
 Start de productie opnieuw als het opslaan van een download is onderbroken.
 Een eerdere cacheversie met ontvangstbewijs blijft beschikbaar. Ontbreekt het

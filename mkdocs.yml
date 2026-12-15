@@ -55,6 +55,7 @@ nav:
           - Waterverdelingsbestand: produceren/waterverdeling-bestand.md
           - Opslag: produceren/configuratie.md
           - Bronherkomst: produceren/bronherkomst.md
+          - Publicatierechten: produceren/publicatierechten.md
           - Kwaliteit controleren: produceren/kwaliteit.md
           - BGT-vlakken voor QGIS: produceren/bgt-vlakken.md
           - Waterketen DAMO downloaden: produceren/waterketen-damo.md

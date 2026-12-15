@@ -1,0 +1,140 @@
+"""Uitgiftebesluiten en vaste gegevens uit een gekozen publicatie.toml."""
+
+import tomllib
+from pathlib import Path
+from typing import Annotated, Literal
+from urllib.parse import urlsplit
+
+from pydantic import AfterValidator, BaseModel, ConfigDict, StringConstraints
+
+from waterlagen.source_provenance import Sha256, public_download_url
+
+Dataset = Literal["functioneel_landgebruik", "dem", "inwoners", "autos"]
+Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+
+
+def _web_address(value: str) -> str:
+    parts = urlsplit(value)
+    if not public_download_url(value) or parts.username is not None or parts.query:
+        raise ValueError(
+            "Gebruik een openbaar webadres zonder inlog- of querygegevens."
+        )
+    return value
+
+
+WebAddress = Annotated[Text, AfterValidator(_web_address)]
+
+
+class _ConfigModel(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+
+class Decision(_ConfigModel):
+    """Interne vastlegging van een uitgiftebesluit."""
+
+    status: Literal["confirmed", "unconfirmed", "conflict"]
+    reference: Text | None = None
+    rationale: Text | None = None
+    open_issues: tuple[Text, ...] = ()
+
+
+class Publisher(_ConfigModel):
+    """Gegevens van de organisatie die de productie en uitgifte draagt."""
+
+    name: Text
+    abbreviation: Text
+    uri: WebAddress | None = None
+    contact_point: WebAddress | None = None
+    decision: Decision
+
+
+class Credit(_ConfigModel):
+    """Toeschrijving voor methodiek of software."""
+
+    name: Text
+    roles: tuple[Text, ...]
+    uri: WebAddress | None = None
+
+
+class License(_ConfigModel):
+    """Publiceerbare identificatie van een licentie."""
+
+    identifier: Text
+    uri: WebAddress
+
+
+class RegulatoryPolicy(_ConfigModel):
+    """Toepasselijkheid van wetgeving en hoogwaardige datasets per uitgifte."""
+
+    decision: Decision
+    legislation_applies: bool | None = None
+    hvd_applies: bool | None = None
+    applicable_legislation: tuple[WebAddress, ...] = ()
+    hvd_categories: tuple[WebAddress, ...] = ()
+
+
+class DatasetPolicy(_ConfigModel):
+    """Publicatiegegevens en besluit voor één laag."""
+
+    title: Text
+    description: Text
+    themes: tuple[WebAddress, ...]
+    keywords: tuple[Text, ...]
+    license: License
+    rights_statement: Text | None = None
+    attribution: tuple[Text, ...] = ()
+    processing: tuple[Text, ...]
+    citation_preference: Text
+    decision: Decision
+    regulation: RegulatoryPolicy
+
+
+class SourceUse(_ConfigModel):
+    """Besluit over een bron in deze specifieke laag en onder deze productlicentie."""
+
+    decision: Decision
+    product_license: License | None = None
+    required_product_license: License | None = None
+    attribution: tuple[Text, ...] = ()
+    conditions: tuple[Text, ...] = ()
+
+
+class SourcePolicy(_ConfigModel):
+    """Verwachte bronfeiten en afzonderlijke uitgiftebesluiten per laag."""
+
+    source: Text
+    supplier: Text
+    version: Text | None = None
+    reference_date: Text | None = None
+    sha256: Sha256 | None = None
+    license: License | None = None
+    recorded_rights: Text | None = None
+    evidence_urls: tuple[WebAddress, ...] = ()
+    uses: dict[Dataset, SourceUse]
+
+
+class PublicationConfig(_ConfigModel):
+    """Vaste publicatiegegevens, centraal beheerd buiten de software."""
+
+    publisher: Publisher
+    base_url: WebAddress | None = None
+    credits: tuple[Credit, ...]
+    datasets: dict[Dataset, DatasetPolicy]
+    sources: tuple[SourcePolicy, ...] = ()
+
+
+def load_publication_config(path: Path) -> PublicationConfig:
+    """Lees een expliciet gekozen TOML-bestand zonder externe opvragingen.
+
+    Parameters
+    ----------
+    path : pathlib.Path
+        Het te gebruiken publicatieprofiel.
+
+    Returns
+    -------
+    PublicationConfig
+        De instellingen en besluiten, ook als bevestiging nog ontbreekt.
+    """
+    with path.open("rb") as stream:
+        return PublicationConfig.model_validate(tomllib.load(stream))

@@ -1,3 +1,5 @@
+from datetime import date
+from pathlib import Path
 from unittest.mock import create_autospec
 
 import geopandas as gpd
@@ -10,7 +12,20 @@ from shapely.geometry import box
 from waterlagen._sources import SourcePreparation
 from waterlagen.ahn import productie as ahn
 from waterlagen.datastore import DataStore
+from waterlagen.source_provenance import (
+    SourceFile,
+    SourceOrigin,
+    capture_source_file,
+    prepare_public_source_files,
+)
 from wswo_lagen.functioneel_landgebruik import sources
+from wswo_lagen.publication_config import PublicationConfig, load_publication_config
+from wswo_lagen.publication_rights import (
+    PublicationRightsError,
+    ResolvedPublicationRights,
+    resolve_publication_rights,
+    write_rights_file,
+)
 
 
 @pytest.mark.parametrize("crs", ["EPSG:28992", "EPSG:4326"])
@@ -149,3 +164,313 @@ def test_ahn_uses_cached_index_tiles_and_stable_gti_offline(tmp_path, monkeypatc
         assert raster.bounds == (0, 0, 2, 2)
     with pytest.raises(FileNotFoundError, match="two.tif"):
         ahn.prepare_ahn(store, box(1, 0, 3, 2), vrt, SourcePreparation(offline=True))
+
+
+_EXAMPLE_PROFILE = (
+    Path(__file__).resolve().parents[1] / "docs/reference/voorbeelden/publicatie.toml"
+)
+_ISSUED = date(2026, 12, 15)
+_VERSION = "2026.12.0"
+_PRODUCT_LICENSE = {
+    "identifier": "CC-BY-4.0",
+    "uri": "https://creativecommons.org/licenses/by/4.0/",
+}
+
+
+def _confirmed(reference):
+    return {"status": "confirmed", "reference": f"testdossier – {reference}"}
+
+
+@pytest.fixture
+def publication_data():
+    data = load_publication_config(_EXAMPLE_PROFILE).model_dump()
+    data["publisher"].update(
+        uri="https://www.rijkswaterstaat.nl/",
+        contact_point="https://www.rijkswaterstaat.nl/contact",
+        decision=_confirmed("overdracht"),
+    )
+    data["base_url"] = "https://www.rijkswaterstaat.nl/wswo"
+    data["sources"] = []
+    for label, layer in data["datasets"].items():
+        layer["decision"] = _confirmed(label)
+        layer["rights_statement"] = (
+            "Hergebruik met de hieronder opgenomen vermeldingen."
+        )
+        layer["attribution"] = ["Vermeld LVO en de datasetversie."]
+        layer["regulation"] = {
+            "decision": {
+                **_confirmed("wetgeving"),
+                "rationale": "Beoordeeld voor de testuitgifte.",
+            },
+            "legislation_applies": False,
+            "hvd_applies": False,
+        }
+    return data
+
+
+@pytest.fixture
+def rights_store(tmp_path):
+    return DataStore(_env_file=(), data_dir=tmp_path)
+
+
+def _recorded_source(
+    store,
+    name,
+    *,
+    source="Waterketen DAMO",
+    supplier="PDOK",
+    contents=b"vastgelegde bytes",
+    rights="Voorwaarden voor de levering",
+    license="CC BY-SA 4.0",
+):
+    path = store.source_data_dir / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(contents)
+    return capture_source_file(
+        store,
+        path,
+        origin=SourceOrigin(
+            source=source,
+            supplier=supplier,
+            version="levering-A",
+            license=license,
+            original_filename=name,
+            rights=rights,
+            archive_allowed=True,
+        ),
+    )
+
+
+def _source_policy(source, *datasets, **selector):
+    return {
+        "source": source.origin.source,
+        "supplier": source.origin.supplier,
+        "version": source.origin.version,
+        "license": {
+            "identifier": "CC-BY-SA-4.0",
+            "uri": "https://creativecommons.org/licenses/by-sa/4.0/",
+        },
+        "recorded_rights": source.origin.rights,
+        "uses": {
+            dataset: {
+                "decision": _confirmed(f"brongebruik {dataset}"),
+                "product_license": _PRODUCT_LICENSE,
+                "attribution": [f"Vermeld {source.origin.source}."],
+                "conditions": [
+                    "Neem de vastgestelde bronvermelding ook op bij verspreiding."
+                ],
+            }
+            for dataset in datasets
+        },
+        **selector,
+    }
+
+
+def _resolve(data, dataset, store, groups):
+    source_evidence = prepare_public_source_files(store, groups)
+    return resolve_publication_rights(
+        PublicationConfig.model_validate(data),
+        dataset,
+        _VERSION,
+        _ISSUED,
+        source_evidence,
+    )
+
+
+@pytest.mark.parametrize(
+    "dataset", ["functioneel_landgebruik", "dem", "inwoners", "autos"]
+)
+def test_confirmed_publication_rights_are_shared_and_written_offline(
+    dataset, rights_store, publication_data, tmp_path
+):
+    source = _recorded_source(rights_store, "bron.gpkg")
+    publication_data["sources"].append(_source_policy(source, dataset))
+    rights = _resolve(
+        publication_data, dataset, rights_store, {"gebruikt": {"bron": source}}
+    )
+    assert rights.publisher.name == "Landelijke Voorziening Overstromingsinformatie"
+    assert rights.publisher.abbreviation == "LVO"
+    assert {credit.name for credit in rights.credits} == {"D2Hydro", "Hoes Wateradvies"}
+    assert "2026" in rights.citation and rights.citation.endswith(rights.version_uri)
+    assert rights.version_uri.endswith(f"/{_VERSION}/")
+    assert (
+        ResolvedPublicationRights.model_validate_json(rights.model_dump_json())
+        == rights
+    )
+    target = write_rights_file(tmp_path, rights)
+    assert target.name == "RIGHTS.txt"
+    text = target.read_text(encoding="utf-8")
+    assert "CC-BY-4.0" in text and "CC-BY-SA-4.0" in text
+    assert "Vermeld Waterketen DAMO." in text
+    assert "Vermeld LVO en de datasetversie." in text
+    assert "Neem de vastgestelde bronvermelding ook op bij verspreiding." in text
+    assert "testdossier" not in rights.model_dump_json()
+    assert "D2Hydro" not in text and "Hoes Wateradvies" not in text
+    assert target.read_bytes() == write_rights_file(tmp_path, rights).read_bytes()
+
+
+def test_hydrodem_requires_its_own_indirect_rights_and_merges_registered_ancestors(
+    rights_store, publication_data
+):
+    original = _recorded_source(rights_store, "waterketen.bin")
+    derived = _recorded_source(rights_store, "landgebruik.tif", contents=b"afgeleid")
+    permission = _source_policy(original, "functioneel_landgebruik")
+    publication_data["sources"].append(permission)
+    # An open rule for an unused source must not affect release.
+    publication_data["sources"].append(
+        {
+            "source": "Ongebruikte bron",
+            "supplier": "PDOK",
+            "uses": {"dem": {"decision": {"status": "conflict"}}},
+        }
+    )
+    dependency = SourceFile(
+        operation="selection",
+        reference=derived.reference,
+        details={
+            "upstream_group": "landuse_upstream",
+            "conversion": "Landgebruik toepassen in HydroDEM",
+        },
+    )
+    groups = {
+        "landuse_upstream": {
+            "origineel": original,
+            "omzetting": SourceFile(
+                operation="conversion",
+                details={"conversion": "RWZI-objecten selecteren"},
+                parents={"archief": original},
+            ),
+            "niet_gebruikt": SourceFile(operation="use"),
+        },
+        "landuse_dependency": {"landgebruik": dependency},
+    }
+    with pytest.raises(
+        PublicationRightsError, match="Waterketen DAMO.*voor dem ontbreekt"
+    ):
+        _resolve(publication_data, "dem", rights_store, groups)
+    permission["uses"]["dem"] = _source_policy(original, "dem")["uses"]["dem"]
+    rights = _resolve(publication_data, "dem", rights_store, groups)
+    assert len(rights.sources) == 1
+    assert rights.sources[0].via_landuse
+    assert rights.sources[0].operations == (
+        "Landgebruik toepassen in HydroDEM",
+        "RWZI-objecten selecteren",
+    )
+
+
+@pytest.mark.parametrize(
+    ("defect", "message"),
+    [
+        ("pending", "bevestiging met besluitreferentie ontbreekt"),
+        ("conflict", "conflicterend uitgiftebesluit"),
+        ("terms", "Onderzoek gelijk delen is nog open"),
+        ("different_release", "uitgiftebesluit voor dem ontbreekt"),
+        ("generic_approval", "hoort bij een versie, peildatum of SHA-256"),
+        ("recorded_license", "bronlicentie of rechten wijken af"),
+        (
+            "source_uri_mismatch",
+            "licentie-identificatie en licentie-URI spreken elkaar tegen",
+        ),
+        (
+            "product_uri_mismatch",
+            "licentie-identificatie en licentie-URI spreken elkaar tegen",
+        ),
+        ("required_license", "vereiste productlicentie is strijdig"),
+        ("placeholder_publisher", "definitieve basis-URL ontbreekt"),
+        ("placeholder_terms", "definitieve licentie-URI ontbreekt"),
+        ("regulation", "wetgeving en HVD"),
+    ],
+)
+def test_incomplete_or_conflicting_rights_block_release(
+    defect, message, rights_store, publication_data
+):
+    source = _recorded_source(rights_store, "bron.gpkg")
+    policy = _source_policy(source, "dem")
+    publication_data["sources"].append(policy)
+    use = policy["uses"]["dem"]
+    if defect == "pending":
+        use["decision"] = {"status": "unconfirmed"}
+    elif defect == "conflict":
+        use["decision"] = {"status": "conflict"}
+    elif defect == "terms":
+        use["decision"]["open_issues"] = ["Onderzoek gelijk delen is nog open"]
+    elif defect == "different_release":
+        policy["version"] = "levering-B"
+    elif defect == "generic_approval":
+        del policy["version"]
+    elif defect == "recorded_license":
+        policy["license"] = _PRODUCT_LICENSE
+    elif defect == "source_uri_mismatch":
+        policy["license"]["uri"] = _PRODUCT_LICENSE["uri"]
+    elif defect == "product_uri_mismatch":
+        publication_data["datasets"]["dem"]["license"]["uri"] = policy["license"]["uri"]
+    elif defect == "required_license":
+        use["required_product_license"] = policy["license"]
+    elif defect == "placeholder_publisher":
+        publication_data["base_url"] = "https://data.example.nl/wswo"
+    elif defect == "placeholder_terms":
+        policy["license"]["uri"] = "https://example.org/licentie"
+    elif defect == "regulation":
+        publication_data["datasets"]["dem"]["regulation"]["hvd_applies"] = None
+    with pytest.raises(PublicationRightsError, match=message):
+        _resolve(publication_data, "dem", rights_store, {"invoer": {"bron": source}})
+
+
+def test_same_sha_can_have_separate_source_rights_and_conflicting_scopes(
+    rights_store, publication_data
+):
+    original = _recorded_source(rights_store, "a.bin")
+    duplicate = _recorded_source(rights_store, "b.bin", source="Een andere bron")
+    assert original.reference.sha256 == duplicate.reference.sha256
+    groups = {"invoer": {"a": original, "b": duplicate}}
+    publication_data["sources"].append(_source_policy(original, "dem"))
+    with pytest.raises(PublicationRightsError, match="Een andere bron"):
+        _resolve(publication_data, "dem", rights_store, groups)
+    publication_data["sources"].append(_source_policy(duplicate, "dem"))
+    rights = _resolve(publication_data, "dem", rights_store, groups)
+    assert {claim.source for claim in rights.sources} == {
+        "Waterketen DAMO",
+        "Een andere bron",
+    }
+    conflicting = _source_policy(original, "dem", sha256=original.reference.sha256)
+    conflicting["uses"]["dem"]["decision"] = {"status": "conflict"}
+    publication_data["sources"].append(conflicting)
+    with pytest.raises(PublicationRightsError, match="overlappende uitgiftebesluiten"):
+        _resolve(publication_data, "dem", rights_store, groups)
+
+
+def test_conflicting_registered_claims_for_one_source_block_release(
+    rights_store, publication_data
+):
+    original = _recorded_source(rights_store, "a.bin")
+    other = _recorded_source(
+        rights_store, "b.bin", rights="Tegenstrijdige leveringsvoorwaarden"
+    )
+    publication_data["sources"].append(_source_policy(original, "dem"))
+    with pytest.raises(
+        PublicationRightsError, match="tegenstrijdige bronlicenties of rechten"
+    ):
+        _resolve(
+            publication_data,
+            "dem",
+            rights_store,
+            {"invoer": {"a": original, "b": other}},
+        )
+
+
+def test_example_publication_config_requires_actual_decisions(rights_store):
+    config = load_publication_config(_EXAMPLE_PROFILE)
+    assert set(config.datasets) == {
+        "functioneel_landgebruik",
+        "dem",
+        "inwoners",
+        "autos",
+    }
+    source = _recorded_source(rights_store, "bron.gpkg")
+    sources = prepare_public_source_files(rights_store, {"invoer": {"bron": source}})
+    for name, layer in config.datasets.items():
+        assert layer.decision.status == "unconfirmed"
+        with pytest.raises(
+            PublicationRightsError, match="Productieverantwoordelijkheid LVO"
+        ):
+            resolve_publication_rights(config, name, _VERSION, _ISSUED, sources)
