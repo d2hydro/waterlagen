@@ -1262,6 +1262,68 @@ def test_pub02_r5_hydrodem_requires_inherited_brp_source(tmp_path):
         validate_publication_metadata(tmp_path)
 
 
+@pytest.mark.parametrize("dataset", ("functioneel_landgebruik", "dem"))
+def test_pub02_r6_public_evidence_requires_bgt_layers(tmp_path, dataset):
+    inputs = prepare_metadata_fixture(tmp_path, dataset)
+    write_publication_metadata(tmp_path, inputs)
+    validate_publication_metadata(tmp_path)
+
+    changed = inputs.model_dump(mode="json")
+    landuse = changed["software"]
+    if dataset == "dem":
+        landuse = landuse["dependencies"]["functioneel_landgebruik"]
+    del landuse["dependencies"]["bgt_gpkg"]["parameters"]["layers"]
+    incomplete = PublicationInputs.model_validate(changed)
+
+    with pytest.raises(ValueError, match="bgt_gpkg"):
+        write_publication_metadata(tmp_path, incomplete)
+
+
+@pytest.mark.parametrize(
+    ("dataset", "method_name"),
+    [("autos", "personenautos"), ("inwoners", "inwoners_obv_woonvbo")],
+)
+@pytest.mark.parametrize(
+    "comparable",
+    [False, True],
+    ids=["alles-onvergelijkbaar", "een-vergelijkbare-buurt"],
+)
+def test_pub06_r6_cbs_totals_match_comparable_neighbourhoods(
+    tmp_path, dataset, method_name, comparable
+):
+    proof = write_publication_metadata(
+        tmp_path, prepare_metadata_fixture(tmp_path, dataset)
+    )
+    assert validate_publication_metadata(tmp_path) == proof
+    payload = proof.model_dump(mode="json")
+    measurement = payload["quality"]["measurement"]
+    method = measurement["methods"][method_name]
+    assert method["unusable_neighbourhoods"] == 1
+    assert measurement["neighbourhoods"] == 2
+    assert method["comparable_reference"] == 2.0
+    assert method["difference"] == 0.0
+
+    if comparable:
+        # Eén vergelijkbare buurt, maar ineens geen referentie of verschillen.
+        method.update(
+            comparable_reference=None,
+            shortage=None,
+            excess=None,
+            difference=None,
+            shortage_percentage=None,
+            excess_percentage=None,
+            difference_percentage=None,
+        )
+    else:
+        # Geen vergelijkbare buurten, maar een gemeten verschil van nul.
+        method["unusable_neighbourhoods"] = measurement["neighbourhoods"]
+
+    amended = type(proof).model_validate(payload)
+    _update_package(tmp_path, amended)
+    with pytest.raises(ValueError):
+        validate_publication_metadata(tmp_path)
+
+
 def test_public_hydrodem_verifier_requires_inherited_building_index(tmp_path):
     inputs = prepare_metadata_fixture(tmp_path, "dem")
     proof = write_publication_metadata(tmp_path, inputs)

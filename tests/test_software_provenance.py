@@ -563,6 +563,18 @@ def test_pub02_r4_original_download_is_required(mixed_release_dem, group, role):
         verify_production_evidence(store, metadata)
 
 
+@pytest.mark.parametrize("missing", ("layers", "crs"))
+def test_pub02_r6_reused_bgt_requires_source_parameters(mixed_release_dem, missing):
+    store, metadata, _ = mixed_release_dem
+    verify_production_evidence(store, metadata)
+
+    landuse = metadata["software_provenance"]["dependencies"]["functioneel_landgebruik"]
+    del landuse["dependencies"]["bgt_gpkg"]["parameters"][missing]
+
+    with pytest.raises(ValueError, match="bgt_gpkg"):
+        verify_production_evidence(store, metadata)
+
+
 def test_pub02_explicit_local_bgt_does_not_require_an_archive(mixed_release_dem):
     store, metadata, _ = mixed_release_dem
     proof = metadata["software_provenance"]
