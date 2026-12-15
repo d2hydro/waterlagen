@@ -55,6 +55,11 @@ PRODUCTION_ASSETS = {
     "production-manifest.json",
     "code_bijwerken.py",
 }
+PRODUCT_DELIVERY_ASSETS = PRODUCTION_ASSETS - {"pixi.lock"}
+PRODUCT_TAG_PATTERN = (
+    r"(?:(?:waterlagen|wswo-lagen|afwateringseenheden)-v)?"
+    r"\d+\.\d+\.\d+(?:(?:a|b|rc)\d+)?(?:\.post\d+)?"
+)
 # Vaste softwarepaden; nieuwe Run Maker-bestanden komen uit het releasemanifest.
 MANAGED_FILES = (
     "scripts/_datastore_select.py",
@@ -145,7 +150,7 @@ def _manifest_version(content: bytes) -> str:
             "Dit oudere project is geen versiegebonden productiepakket; automatisch bijwerken is niet beschikbaar"
         )
     version = _version(workspace["version"])
-    if {"wswo", "afwateringseenheden"}.issubset(manifest.get("environments", {})):
+    if {"wswo", "afwateringseenheden"}.intersection(manifest.get("environments", {})):
         return version
     if manifest["pypi-dependencies"]["waterlagen"] != f"=={version}":
         raise ValueError("Het productiepakket heeft geen vaste Waterlagen-versie")
@@ -237,11 +242,8 @@ def _product_release(tag: str | None, product: str) -> tuple[str, dict] | None:
     """Find complete stable deliveries across independently versioned releases."""
     base = f"https://api.github.com/repos/{REPOSITORY}/releases"
     if tag is not None:
-        if not re.fullmatch(
-            r"(?:waterlagen|wswo-lagen|afwateringseenheden)-v\d+\.\d+\.\d+(?:(?:a|b|rc)\d+)?(?:\.post\d+)?",
-            tag,
-        ):
-            raise ValueError("Gebruik de volledige package-releasetag")
+        if not re.fullmatch(PRODUCT_TAG_PATTERN, tag):
+            raise ValueError("Gebruik de volledige releasetag")
         releases = [json.loads(_get(f"{base}/tags/{tag}"))]
     else:
         releases = []
@@ -263,14 +265,11 @@ def _product_release(tag: str | None, product: str) -> tuple[str, dict] | None:
         if (
             release.get("draft")
             or release.get("prerelease")
-            or not PRODUCTION_ASSETS.issubset(names)
+            or not PRODUCT_DELIVERY_ASSETS.issubset(names)
         ):
             continue
         release_tag = release["tag_name"]
-        if not re.fullmatch(
-            r"(?:waterlagen|wswo-lagen|afwateringseenheden)-v\d+\.\d+\.\d+(?:\.post\d+)?",
-            release_tag,
-        ):
+        if not re.fullmatch(PRODUCT_TAG_PATTERN, release_tag):
             continue
         url = f"https://github.com/{REPOSITORY}/releases/download/{release_tag}/production-manifest.json"
         manifest = json.loads(_get(url))
@@ -280,6 +279,7 @@ def _product_release(tag: str | None, product: str) -> tuple[str, dict] | None:
             "afwateringseenheden-productie.zip",
         }.issubset(manifest["assets"]):
             raise ValueError("Ongeldig productieleveringsmanifest")
+        _product_metadata(manifest, product)
         candidates.append((release_tag, manifest))
     if not candidates:
         if tag is not None:
@@ -288,6 +288,16 @@ def _product_release(tag: str | None, product: str) -> tuple[str, dict] | None:
             )
         return None
     return max(candidates, key=lambda item: _release_order(item[1]["revision"]))
+
+
+def _product_metadata(manifest: dict, product: str) -> dict:
+    if manifest.get("schema") == 2:
+        entry = manifest["products"][product]
+        _version(entry["revision"])
+        if not re.fullmatch(PRODUCT_TAG_PATTERN, entry["release_tag"]):
+            raise ValueError("Ongeldige oorspronkelijke releasetag")
+        return entry
+    return manifest
 
 
 def _bundle(
@@ -316,17 +326,26 @@ def _bundle(
         ):
             raise ValueError("Onvolledig of te groot productiepakket")
         files = {name: archive.read(name) for name in names if name != ".datastore"}
-    version = _version(tag) if manifest is None else manifest["revision"]
-    if _manifest_version(files["pixi.toml"]) != version:
+    if manifest is not None and product is None:
+        raise ValueError("Kies een product voor deze levering")
+    entry = (
+        _product_metadata(manifest, product)
+        if manifest is not None and product is not None
+        else None
+    )
+    version = _version(tag) if entry is None else entry["revision"]
+    profile_version = _manifest_version(files["pixi.toml"])
+    if (manifest is None or manifest.get("schema") != 2) and profile_version != version:
         raise ValueError("De pakketversie wijkt af van de release")
     if METADATA in files:
         metadata = json.loads(files[METADATA])
-        if product is not None and (
+        if entry is not None and (
             metadata.get("product") != product
-            or metadata.get("release_tag") != tag
-            or metadata.get("versions") != manifest["versions"]
-            or metadata.get("lock_sha256") != manifest["lock_sha256"]
-            or hashlib.sha256(files["pixi.lock"]).hexdigest() != manifest["lock_sha256"]
+            or metadata.get("release_tag") != entry["release_tag"]
+            or metadata.get("commit") != entry.get("commit")
+            or metadata.get("versions") != entry["versions"]
+            or metadata.get("lock_sha256") != entry["lock_sha256"]
+            or hashlib.sha256(files["pixi.lock"]).hexdigest() != entry["lock_sha256"]
         ):
             raise ValueError("Product of lock wijkt af van de productielevering")
         expected = _metadata_files(files[METADATA], version)
@@ -593,6 +612,8 @@ def update(root: Path, *, version: str | None = None, yes: bool = False) -> None
             json.loads(metadata_path.read_bytes()) if metadata_path.exists() else {}
         )
         product = metadata.get("product")
+        if metadata.get("schema") == 2:
+            current = _version(metadata["revision"])
         manifest = None
         if product in {"wswo", "afwateringseenheden"}:
             release = _product_release(version, product)
@@ -604,7 +625,7 @@ def update(root: Path, *, version: str | None = None, yes: bool = False) -> None
                 )
                 return
             tag, manifest = release
-            latest = manifest["revision"]
+            latest = _product_metadata(manifest, product)["revision"]
         else:
             tag = _release(version)
             latest = _version(tag)

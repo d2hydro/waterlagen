@@ -19,6 +19,7 @@ from waterlagen.datastore import DataStore
 PackageName = Literal["waterlagen", "wswo-lagen"]
 Sha256 = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 _REPOSITORY = "https://github.com/d2hydro/waterlagen/releases"
+_API = "https://api.github.com/repos/d2hydro/waterlagen"
 _CALVER = r"[1-9][0-9]{3}\.(?:[1-9]|1[0-2])\.(?:0|[1-9][0-9]*)"
 _PACKAGE_VERSION = rf"{_CALVER}(?:rc(?:0|[1-9][0-9]*)|\.dev(?:0|[1-9][0-9]*))?"
 _WSWO_ZIP = "wswo-productie.zip"
@@ -64,7 +65,7 @@ def _bundle_directory(store: DataStore, tag: str) -> Path:
 
 def _check_bundle_tag(tag: str) -> None:
     if not re.fullmatch(
-        rf"(waterlagen|wswo-lagen|afwateringseenheden)-v{_CALVER}", tag
+        rf"(?:(?:waterlagen|wswo-lagen|afwateringseenheden)-v)?{_CALVER}", tag
     ):
         raise ValueError(f"Ongeldige productiereleasetag: {tag}")
 
@@ -81,12 +82,17 @@ def validate_wheel_identity(
     metadata: WheelRelease, package: PackageName, version: str
 ) -> None:
     """Controleer de identiteit zonder een officiële wheel op te vragen."""
+    tags = {f"{package}-v{version}", version}
+    if package == "waterlagen":
+        tags.update(
+            {f"wswo-lagen-v{version}", f"afwateringseenheden-v{version}", f"v{version}"}
+        )
     if (
         not re.fullmatch(_PACKAGE_VERSION, version)
         or metadata.package != package
         or metadata.version != version
         or metadata.filename != _wheel_filename(package, version)
-        or metadata.release_url != _release_url(f"{package}-v{version}")
+        or metadata.release_url not in {_release_url(tag) for tag in tags}
     ):
         raise ValueError(f"PyPI-referentie wijkt af voor {package} {version}")
 
@@ -102,14 +108,23 @@ def bundle_reference(store: DataStore, tag: str) -> tuple[BundleRelease, Path, s
     """Open de onafhankelijk bewaarde manifest- en ZIP-referentie offline."""
     directory = _bundle_directory(store, tag)
     manifest_path = directory / "production-manifest.json"
-    manifest = BundleRelease.model_validate_json(manifest_path.read_bytes())
-    validate_bundle_identity(tag, manifest.revision)
-    if manifest.release_tag != tag:
-        raise ValueError(f"Ongeldig productiemanifest voor {tag}")
+    manifest = _read_bundle_manifest(manifest_path.read_bytes(), tag)
     archive = directory / _WSWO_ZIP
     if sha256_file(archive) != manifest.assets.get(_WSWO_ZIP):
         raise ValueError(f"SHA-256 van de officiële productiezip wijkt af voor {tag}")
     return manifest, archive, sha256_file(manifest_path)
+
+
+def _read_bundle_manifest(content: bytes, tag: str) -> BundleRelease:
+    data = json.loads(content)
+    if data["release_tag"] != tag:
+        raise ValueError(f"Ongeldig productiemanifest voor {tag}")
+    validate_bundle_identity(tag, data["revision"])
+    if data.get("schema") == 2:
+        product = data["products"]["wswo"]
+        validate_bundle_identity(product["release_tag"], product["revision"])
+        data = product | {"assets": data["assets"]}
+    return BundleRelease.model_validate(data)
 
 
 def wheel_reference(
@@ -162,13 +177,17 @@ def cache_official_wheel(
     address = urlsplit(url)
     if address.scheme != "https" or address.netloc != "files.pythonhosted.org":
         raise ValueError(f"Onverwachte wheelbron voor {package} {version}")
+    source = (release.get("info", {}).get("project_urls") or {}).get("Release")
     reference = WheelRelease(
         package=package,
         version=version,
         filename=filename,
         sha256=files[0]["digests"]["sha256"],
-        release_url=_release_url(f"{package}-v{version}"),
+        release_url=source or _release_url(f"{package}-v{version}"),
     )
+    validate_wheel_identity(reference, package, version)
+    if source:
+        _verify_wheel_release(reference)
     target = directory / filename
     target.parent.mkdir(parents=True, exist_ok=True)
     with cache_lock(target):
@@ -177,15 +196,43 @@ def cache_official_wheel(
     return reference
 
 
+def _verify_wheel_release(reference: WheelRelease) -> None:
+    tag = reference.release_url.removeprefix(_release_url(""))
+    with urlopen(f"{_API}/releases/tags/{tag}", timeout=15) as response:
+        release = json.load(response)
+    with urlopen(f"{_API}/commits/tags/{tag}", timeout=15) as response:
+        commit = json.load(response)["sha"]
+    with urlopen(
+        f"{_REPOSITORY}/download/{tag}/package-release.json", timeout=15
+    ) as response:
+        record = json.load(response)
+    plan = record["plan"]
+    entry = plan["packages"][reference.package]
+    if (
+        release["draft"]
+        or release["tag_name"] != tag
+        or plan["release_id"] != release["id"]
+        or plan["tag"] != tag
+        or plan["commit"] != commit
+        or entry["publish"] is not True
+        or entry["tag"] != tag
+        or entry["commit"] != commit
+        or entry["version"] != reference.version
+        or record["sha256"].get(f"{reference.package}/{reference.filename}")
+        != reference.sha256
+    ):
+        raise ValueError(
+            f"GitHub-release wijkt af voor {reference.package} {reference.version}"
+        )
+
+
 def cache_official_bundle(store: DataStore, tag: str) -> BundleRelease:
     """Download het officiële GitHub-manifest en de gecontroleerde WSWO-productiezip."""
     directory = _bundle_directory(store, tag)
     base = f"{_REPOSITORY}/download/{tag}"
     with urlopen(f"{base}/production-manifest.json", timeout=15) as response:
         content = response.read()
-    manifest = BundleRelease.model_validate_json(content)
-    if manifest.release_tag != tag or not re.fullmatch(_CALVER, manifest.revision):
-        raise ValueError(f"GitHub-productiemanifest wijkt af voor {tag}")
+    manifest = _read_bundle_manifest(content, tag)
     target = directory / _WSWO_ZIP
     target.parent.mkdir(parents=True, exist_ok=True)
     with cache_lock(target):

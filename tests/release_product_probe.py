@@ -10,7 +10,6 @@ from pathlib import Path
 
 def main() -> None:
     product = sys.argv[1]
-    project = Path(sys.argv[2]).resolve()
     module = "wswo_lagen" if product == "wswo" else "afwateringseenheden"
     for name in ("waterlagen", module):
         imported = importlib.import_module(name)
@@ -20,10 +19,8 @@ def main() -> None:
     )
     checks = runpy.run_path(str(script))
     # Keep GDAL's nested GeoPackage paths below the Windows path limit.
-    with tempfile.TemporaryDirectory(
-        prefix="p-", dir=project.parent.parent
-    ) as temporary:
-        work = Path(temporary)
+    with tempfile.TemporaryDirectory(prefix="p-") as temporary:
+        work = Path(temporary).resolve()
         with chdir(work):
             run = checks["check_production"](work)
             if product == "afwateringseenheden":

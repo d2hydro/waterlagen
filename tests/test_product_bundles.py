@@ -1,132 +1,204 @@
-"""Verify the shared bundle inputs and isolated product launchers."""
+"""Exercise independent product locks and exact archive reuse."""
 
 import importlib
+import json
+import sys
+import tomllib
 from pathlib import Path
 from zipfile import ZipFile
 
 import pytest
-import tomllib
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+builder = importlib.import_module("tools.build_product_bundles")
+production_release = importlib.import_module("tools.production_release")
+select_plan = importlib.import_module("tools.package_release").select_plan
+ReleaseEvent = importlib.import_module("tools.release_event").ReleaseEvent
+select_release = importlib.import_module("tools.release_metadata").select_release
+
+
+def event(tag, count):
+    packages, version = select_release(tag)
+    return ReleaseEvent(
+        "d2hydro/waterlagen",
+        count,
+        tag,
+        str(count) * 40,
+        packages,
+        version,
+        f"2027.1.{count}",
+    )
+
+
+def test_assemble_reads_runmaker_and_updater_outside_the_checkout(
+    tmp_path, monkeypatch
+):
+    source = ReleaseEvent(
+        "d2hydro/waterlagen",
+        1,
+        "waterlagen-v2027.1.1",
+        "HEAD",
+        ("waterlagen",),
+        "2027.1.1",
+        "2027.1.1",
+    )
+    monkeypatch.chdir(tmp_path)
+    output = tmp_path / "delivery"
+    production_release.assemble(source, select_plan(source, None), output, {})
+
+    assert (output / "code_bijwerken.py").read_bytes() == (
+        builder.REPO_ROOT / "tools/code_bijwerken.py"
+    ).read_bytes()
 
 
 @pytest.fixture
-def builder(monkeypatch):
-    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[1]))
-    return importlib.import_module("tools.build_product_bundles")
-
-
-def test_product_archives_share_runmaker_manifest_and_lock(
-    tmp_path, monkeypatch, builder
-):
+def bundles(monkeypatch, tmp_path):
     locks = []
 
-    def lock(command, *, cwd, check):
-        assert check
-        locks.append(command)
-        (cwd / "pixi.lock").write_bytes(b"shared production lock")
+    def lock(project, *, check):
+        locks.append(check)
+        if not check:
+            (project / "pixi.lock").write_bytes((project / "pixi.toml").read_bytes())
 
-    monkeypatch.setattr(builder.subprocess, "run", lock)
-    versions = builder.ProductVersions("2026.12.0", "0.1.0", "0.2.0")
-    paths = builder.build_bundles(versions, tmp_path)
-    assert [path.name for path in paths] == [
-        "afwateringseenheden-productie.zip",
-        "wswo-productie.zip",
-    ]
-    assert len(locks) == 1
-    with ZipFile(paths[0]) as drainage, ZipFile(paths[1]) as wswo:
-        assert drainage.read("pixi.lock") == wswo.read("pixi.lock")
-        assert drainage.read("pixi.toml") == wswo.read("pixi.toml")
-        for name in drainage.namelist():
-            if name.startswith("tools/"):
-                assert drainage.read(name) == wswo.read(name)
-                assert drainage.read(name) == (builder.REPO_ROOT / name).read_bytes()
-        for archive, product in ((drainage, "afwateringseenheden"), (wswo, "wswo")):
-            launcher = archive.read("run-maken.bat").decode()
-            assert f".pixi\\envs\\{product}" in launcher
-            assert f"'install','--locked','--environment','{product}'" in launcher
-            assert f"'run','--locked','--environment','{product}','python'" in launcher
+    monkeypatch.setattr(builder, "_lock", lock)
+    monkeypatch.setattr(
+        production_release, "runmaker_fingerprint", lambda commit: "original"
+    )
+    first = event("2027.1.1", 1)
+    output = tmp_path / "baseline"
+    production_release.assemble(first, select_plan(first, None), output, {})
+    previous = {}
+    for product in builder.PRODUCT_PACKAGES:
+        path = output / f"{product}-productie.zip"
+        previous[product] = path, builder.archive_metadata(path)
+    return first, previous, locks
+
+
+def test_product_archives_share_runmaker_but_have_independent_profiles(bundles):
+    _, previous, locks = bundles
+    assert locks == [False, False]
+    with (
+        ZipFile(previous["wswo"][0]) as wswo,
+        ZipFile(previous["afwateringseenheden"][0]) as drainage,
+    ):
+        assert wswo.read("pixi.lock") != drainage.read("pixi.lock")
+        assert wswo.read("pixi.toml") != drainage.read("pixi.toml")
+        common = set(wswo.namelist()) & set(drainage.namelist())
+        assert all(
+            wswo.read(name) == drainage.read(name)
+            for name in common
+            if name.startswith("tools/")
+        )
+        wswo_manifest = tomllib.loads(wswo.read("pixi.toml").decode())
+        drainage_manifest = tomllib.loads(drainage.read("pixi.toml").decode())
+        assert "pcraster" not in wswo_manifest["dependencies"]
+        assert "pcraster" in drainage_manifest["dependencies"]
+        assert set(wswo_manifest["pypi-dependencies"]) == {"waterlagen", "wswo-lagen"}
+        assert set(drainage_manifest["pypi-dependencies"]) == {
+            "waterlagen",
+            "afwateringseenheden",
+        }
+        assert "maak-publicatie" in wswo_manifest["tasks"]
+        assert "maak-publicatie" not in drainage_manifest["tasks"]
+        assert "waterverdeling" in drainage_manifest["tasks"]
+        assert "waterverdeling" not in wswo_manifest["tasks"]
+        for product, archive in (("wswo", wswo), ("afwateringseenheden", drainage)):
+            assert (
+                f"'install','--locked','--environment','{product}'"
+                in archive.read("run-maken.bat").decode()
+            )
             assert (
                 f"--environment {product} run-maken"
                 in archive.read("run-maken.sh").decode()
             )
             assert not any(
-                name.startswith(("src/", "packages/", "scripts/", "dev-workdocs/"))
+                name.startswith(("packages/", "scripts/", "dev-workdocs/"))
                 for name in archive.namelist()
             )
-        manifest = tomllib.loads(wswo.read("pixi.toml").decode())
-        assert manifest["feature"]["wswo"]["pypi-dependencies"] == {
-            "wswo-lagen": "==0.1.0"
-        }
-        assert manifest["feature"]["afwateringseenheden"]["pypi-dependencies"] == {
-            "afwateringseenheden": "==0.2.0"
-        }
-        assert "pcraster" not in manifest["dependencies"]
-        drainage_tasks = manifest["feature"]["afwateringseenheden"]["tasks"]
-        assert {
-            task: drainage_tasks[task]
-            for task in (
-                "afvoerkaart",
-                "waterverdeling",
-                "afvoeranalyses",
-                "afvoerkaart-leveren",
-                "import-wateraanvoersysteem",
-            )
-        } == {
-            "afvoerkaart": "python -m afwateringseenheden.discharge_cli",
-            "waterverdeling": "python -m afwateringseenheden.distribution_cli",
-            "afvoeranalyses": "python -m afwateringseenheden.analysis_plan",
-            "afvoerkaart-leveren": "python -m afwateringseenheden.discharge_delivery",
-            "import-wateraanvoersysteem": "python -m afwateringseenheden.import_water_supply",
-        }
-        assert "tools/runscript_maken/discharge_workspace.py" in drainage.namelist()
-        assert "tools/runscript_maken/web/discharge.js" in drainage.namelist()
-        wswo_tasks = manifest["feature"]["wswo"]["tasks"]
-        publication_tasks = {
-            "maak-publicatie": "python -m wswo_lagen.publicatie_cli maak-publicatie",
-            "verifieer-publicatie": "python -m wswo_lagen.publicatie_cli verifieer-publicatie",
-        }
-        assert set(wswo_tasks) == {
-            "functioneel_landgebruik",
-            "dem",
-            "inwoners",
-            "autos",
-            *publication_tasks,
-        }
-        assert {
-            task: wswo_tasks[task] for task in publication_tasks
-        } == publication_tasks
-        assert not set(publication_tasks).intersection(drainage_tasks)
 
 
-def test_failed_lock_preserves_both_existing_archives(tmp_path, monkeypatch, builder):
-    for product in ("wswo", "afwateringseenheden"):
-        (tmp_path / f"{product}-productie.zip").write_bytes(product.encode())
+@pytest.mark.parametrize("runmaker_changed", [False, True])
+def test_product_only_release_keeps_other_versions_and_lock(
+    tmp_path, monkeypatch, bundles, runmaker_changed
+):
+    first, previous, locks = bundles
+    second = event("wswo-lagen-v2027.1.2", 2)
+    if runmaker_changed:
+        monkeypatch.setattr(
+            production_release, "runmaker_fingerprint", lambda commit: "changed"
+        )
+    output = tmp_path / "next"
+    plan = select_plan(second, None)
+    production_release.assemble(second, plan, output, previous)
+    before, original = previous["afwateringseenheden"]
+    after = output / before.name
+    new = builder.archive_metadata(after)
+    assert new["versions"] == original["versions"]
+    assert new["lock_sha256"] == original["lock_sha256"]
+    assert new["package_releases"] == original["package_releases"]
+    assert (
+        previous["wswo"][0].read_bytes() != (output / "wswo-productie.zip").read_bytes()
+    )
+    if runmaker_changed:
+        assert before.read_bytes() != after.read_bytes()
+        assert new["release_tag"] == second.tag
+        assert locks == [False, False, False, True]
+    else:
+        assert before.read_bytes() == after.read_bytes()
+        assert new["release_tag"] == first.tag
+        assert locks == [False, False, False]
+
+    manifest = json.loads((output / builder.MANIFEST).read_bytes())
+    assert (
+        manifest["products"]["afwateringseenheden"]["release_tag"] == new["release_tag"]
+    )
+    assert (
+        manifest["products"]["afwateringseenheden"]["versions"]["waterlagen"]
+        == "2027.1.1"
+    )
+    assert manifest["products"]["wswo"]["versions"]["waterlagen"] == "2027.1.2"
+
+
+def test_core_only_release_ships_both_archives_unchanged(tmp_path, bundles):
+    _, previous, locks = bundles
+    second = event("waterlagen-v2027.1.2", 2)
+    output = tmp_path / "core"
+    production_release.assemble(second, select_plan(second, None), output, previous)
+    assert locks == [False, False]
+    for path, _ in previous.values():
+        assert (output / path.name).read_bytes() == path.read_bytes()
+
+
+def test_product_release_can_seed_bootstrap_without_other_product(tmp_path, bundles):
+    _, previous, _ = bundles
+    second = event("wswo-lagen-v2027.1.2", 2)
+    output = tmp_path / "bootstrap"
+    plan = select_plan(second, None)
+    production_release.assemble(second, plan, output, {})
+    manifest = json.loads((output / builder.MANIFEST).read_bytes())
+    assert set(manifest["products"]) == {"wswo"}
+    assert (output / builder.TRIAL_ASSET).is_file()
+    assert not (output / previous["afwateringseenheden"][0].name).exists()
+
+
+def test_failed_lock_keeps_existing_product_zip(tmp_path, monkeypatch):
+    (tmp_path / "wswo-productie.zip").write_bytes(b"previous")
 
     def fail(*args, **kwargs):
         raise OSError("lock failed")
 
-    monkeypatch.setattr(builder.subprocess, "run", fail)
+    monkeypatch.setattr(builder, "_lock", fail)
     with pytest.raises(OSError, match="lock failed"):
-        builder.build_bundles(builder.ProductVersions("1", "2", "3"), tmp_path)
-    for product in ("wswo", "afwateringseenheden"):
-        assert (tmp_path / f"{product}-productie.zip").read_bytes() == product.encode()
-
-
-def test_second_archive_failure_restores_the_first(tmp_path, monkeypatch, builder):
-    def lock(command, *, cwd, check):
-        (cwd / "pixi.lock").write_bytes(b"shared production lock")
-
-    monkeypatch.setattr(builder.subprocess, "run", lock)
-    for product in ("wswo", "afwateringseenheden"):
-        (tmp_path / f"{product}-productie.zip").write_bytes(product.encode())
-    original = Path.replace
-
-    def replace(source, target):
-        if target == tmp_path / "wswo-productie.zip":
-            raise OSError("second archive failed")
-        return original(source, target)
-
-    monkeypatch.setattr(Path, "replace", replace)
-    with pytest.raises(OSError, match="second archive failed"):
-        builder.build_bundles(builder.ProductVersions("1", "2", "3"), tmp_path)
-    for product in ("wswo", "afwateringseenheden"):
-        assert (tmp_path / f"{product}-productie.zip").read_bytes() == product.encode()
+        builder.build_product(
+            "wswo",
+            {
+                "revision": "2027.1.1",
+                "versions": {
+                    "waterlagen": "2027.1.1",
+                    "wswo-lagen": "2027.1.1",
+                },
+            },
+            tmp_path,
+        )
+    assert (tmp_path / "wswo-productie.zip").read_bytes() == b"previous"

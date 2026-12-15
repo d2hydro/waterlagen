@@ -1477,3 +1477,88 @@ def test_official_wheel_cache_checks_published_digest(
         official_releases.wheel_reference(store, "waterlagen", expected.version)[0]
         == expected
     )
+
+
+@pytest.mark.parametrize("tag", ["2026.12.3", "wswo-lagen-v2026.12.3"])
+def test_wheel_reference_uses_release_that_actually_published_the_package(
+    tmp_path, monkeypatch, tag
+):
+    repository = "https://github.com/d2hydro/waterlagen/releases"
+    api = "https://api.github.com/repos/d2hydro/waterlagen"
+    version = "2026.12.3"
+    filename = f"waterlagen-{version}-py3-none-any.whl"
+    url = f"https://files.pythonhosted.org/packages/example/{filename}"
+    body = b"official wheel"
+    digest = sha256(body).hexdigest()
+    commit = "d" * 40
+    source = f"{repository}/tag/{tag}"
+    record = {
+        "plan": {
+            "release_id": 12,
+            "tag": tag,
+            "commit": commit,
+            "packages": {
+                "waterlagen": {
+                    "version": version,
+                    "tag": tag,
+                    "commit": commit,
+                    "publish": True,
+                }
+            },
+        },
+        "sha256": {f"waterlagen/{filename}": digest},
+    }
+    replies = {
+        url: body,
+        f"https://pypi.org/pypi/waterlagen/{version}/json": {
+            "info": {"project_urls": {"Release": source}},
+            "urls": [
+                {
+                    "packagetype": "bdist_wheel",
+                    "filename": filename,
+                    "url": url,
+                    "digests": {"sha256": digest},
+                }
+            ],
+        },
+        f"{api}/releases/tags/{tag}": {"id": 12, "draft": False, "tag_name": tag},
+        f"{api}/commits/tags/{tag}": {"sha": commit},
+        f"{repository}/download/{tag}/package-release.json": record,
+    }
+
+    def get(requested, *, timeout):
+        data = replies[requested]
+        return BytesIO(data if isinstance(data, bytes) else json.dumps(data).encode())
+
+    store = DataStore(_env_file=(), data_dir=tmp_path)
+    monkeypatch.setattr(official_releases, "urlopen", get)
+    reference = official_releases.cache_official_wheel(store, "waterlagen", version)
+    assert reference.release_url == source
+    assert (
+        official_releases.wheel_reference(store, "waterlagen", version)[0] == reference
+    )
+    record["plan"]["packages"]["waterlagen"]["publish"] = False
+    with pytest.raises(ValueError, match="GitHub-release wijkt af"):
+        official_releases.cache_official_wheel(store, "waterlagen", version)
+
+
+def test_current_delivery_preserves_original_wswo_bundle_identity():
+    original = {
+        "release_tag": "2026.12.3",
+        "revision": "2026.12.6",
+        "commit": "a" * 40,
+        "versions": {"waterlagen": "2026.12.3", "wswo-lagen": "2026.12.3"},
+        "lock_sha256": "b" * 64,
+    }
+    manifest = {
+        "schema": 2,
+        "release_tag": "afwateringseenheden-v2026.12.4",
+        "revision": "2026.12.7",
+        "commit": "c" * 40,
+        "products": {"wswo": original},
+        "assets": {"wswo-productie.zip": "d" * 64},
+    }
+    bundle = official_releases._read_bundle_manifest(
+        json.dumps(manifest).encode(), manifest["release_tag"]
+    )
+    assert bundle.model_dump() == original | {"assets": manifest["assets"]}

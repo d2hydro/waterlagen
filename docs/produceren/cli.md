@@ -24,40 +24,35 @@ Voeg `--help` toe om de opties van een kaartlaag te zien. Gebruik je een Git-che
 
 ## Vier WSWO-lagen testen rond Dordrecht
 
-1. Zorg dat Pixi op Windows beschikbaar is en maak zo nodig een bestand
-   `.datastore` in de hoofdmap van de Git-checkout. Zet hierin bijvoorbeeld
-   `DATA_DIR=./data`. [Opslag kiezen](configuratie.md)
-2. Start `test-productie.bat`. Bovenaan het script staan de RD-grenzen
-   `101000 425000 109000 430000` (40 km²) en de gezamenlijke run-ID. Het script
-   toont de geïnstalleerde PyPI-versies uit `production/pixi.lock` en maakt
-   achtereenvolgens functioneel landgebruik, HydroDEM, inwoners en personenauto’s.
-   HydroDEM gebruikt de landgebruikrun van deze proef. Ontbrekende bronbestanden
-   worden opgehaald en kunnen groter zijn dan het proefgebied.
-3. Start hetzelfde bestand na een onderbreking met dezelfde grenzen en run-ID.
-   Voltooide compatibele stappen worden overgeslagen en een compatibele
-   onderbroken stap gaat verder. Kies een nieuwe run-ID als `.datastore` voor
-   een bestaande stap een ander bronbestand aanwijst of als een vastgelegd
-   bronbestand is gewijzigd of verdwenen. Bij een fout stopt de proef en toont
-   de terminal welke laag is mislukt. Open `productie.log` in de runmap als dat
-   bestand aanwezig is.
-4. Controleer de vier bestanden `run.json` in
-   `processed_data/<laag>/<gebied>/<run-id>/` onder de gekozen gegevensmap.
-   De proef is geslaagd als alle vier voor dezelfde selectie en run-ID
-   `"status": "complete"` hebben.
+<span id="testen-met-release-candidates"></span>
 
-### Testen met release candidates
+1. Installeer Pixi op Windows. Maak zo nodig in de hoofdmap een
+   `.datastore`-bestand met bijvoorbeeld `DATA_DIR=./data`.
+   [Opslag kiezen](configuratie.md)
+2. Kies de tag van een GitHub Release met een getoetste WSWO-combinatie.
+   Bijvoorbeeld:
 
-1. Kies twee gepubliceerde versies die samen werken. Vervang lokaal de exacte
-   pins onder `[pypi-dependencies]` in `production/pixi.toml`, bijvoorbeeld
-   `waterlagen = "==2027.1.0rc1"` en `wswo-lagen = "==2027.1.1rc1"`.
-2. Leg de gekozen combinatie vast met `pixi lock --manifest-path production/pixi.toml`.
-   Bewaar `production/pixi.toml` en `production/pixi.lock` samen om dezelfde proef te herhalen.
-3. Stel bovenaan `test-productie.bat` een nieuwe `PROEF_RUN_ID` in, bijvoorbeeld
-   `wswo-dordrecht-2027.1.1rc1`. Gebruik de bestaande `.datastore` om de broncache
-   te hergebruiken en start `test-productie.bat` vanuit Windows.
-4. Controleer in elk `run.json` onder `packages` de exacte versies van
-   `producer` (Wswo-lagen) en `source_data` (Waterlagen). De proef stopt
-   vóór productie bij afwijkende versies of een module buiten de gekozen wheel.
+   ```console
+   test-productie.bat 2026.12.3rc1
+   test-productie.bat wswo-lagen-v2026.12.3
+   ```
+
+   Zonder argument vraagt het script om de tag. Het haalt het gepubliceerde
+   profiel met lock op en toont de geïnstalleerde versies. Bij een
+   ontbrekende of afwijkende combinatie stopt de proef vóór productie.
+3. Bekijk de vier stappen voor het proefgebied van 40 km². Achtereenvolgens
+   worden functioneel landgebruik, HydroDEM, inwoners en personenauto’s
+   geproduceerd. HydroDEM gebruikt de landgebruikrun van dezelfde proef.
+   Ontbrekende bronbestanden worden opgehaald en kunnen groter zijn dan het
+   proefgebied.
+4. Hervat na een onderbreking met dezelfde tag. Elke tag heeft een eigen run-ID
+   zoals `wswo-dordrecht-2026-12-3rc1`. Compatibele voltooide stappen worden
+   hergebruikt. Een andere tag krijgt eigen resultaten en gebruikt dezelfde
+   broncache. Als een vastgelegd bronbestand wijzigt of verdwijnt, stopt de
+   proef bij de betreffende laag. Bekijk zo nodig `productie.log` in de runmap.
+5. Controleer `run.json` in `processed_data/<laag>/<gebied>/<run-id>/`. De
+   vier lagen hebben na afloop dezelfde selectie en run-ID, de juiste
+   packageversies onder `packages` en `"status": "complete"`.
 
 ## Voortgang, fouten en hervatten
 

@@ -1,7 +1,6 @@
 @echo off
 setlocal
-set "PROEF_BOUNDS=101000 425000 109000 430000"
-set "PROEF_RUN_ID=wswo-dordrecht-proef"
+set "PROEF_TAG=%~1"
 set "WATERLAGEN_DATASTORE=%~dp0.datastore"
 
 pushd "%~dp0" || exit /b 1
@@ -14,9 +13,9 @@ powershell -NoLogo -NoProfile -Command ^
     "};" ^
     "Remove-Item Env:PYTHONPATH, Env:PYTHONHOME -ErrorAction SilentlyContinue;" ^
     "$env:PYTHONNOUSERSITE = '1'; $env:PYTHONSAFEPATH = '1';" ^
-    "$bounds = $env:PROEF_BOUNDS -split '\s+';" ^
     "if (-not (Get-Command pixi -ErrorAction SilentlyContinue)) { Write-Error 'Pixi ontbreekt op PATH.'; exit 1 };" ^
-    "& pixi run --locked --manifest-path production/pixi.toml python -I production/proefproductie.py --bounds @bounds --run-id $env:PROEF_RUN_ID; exit $LASTEXITCODE"
+    "$tags = @(); if ($env:PROEF_TAG) { $tags += $env:PROEF_TAG };" ^
+    "& pixi exec --spec python=3.13 -- python -I production/select_trial.py @tags; exit $LASTEXITCODE"
 set "PROEF_EXITCODE=%ERRORLEVEL%"
 popd
 exit /b %PROEF_EXITCODE%

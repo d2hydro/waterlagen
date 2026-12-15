@@ -1,19 +1,20 @@
-"""Verify the tested production assets and promote the original GitHub release."""
+"""Verify the frozen archives and atomically promote a complete stable delivery."""
 
 import argparse
 import json
 import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from zipfile import ZipFile
 
-from tools.code_bijwerken import PRODUCTION_ASSETS, _release_order
-from tools.production_release import (
-    LOCK,
+from tools.build_product_bundles import (
     MANIFEST,
-    PLAN,
-    previous_deliveries,
-    read_plan,
+    PRODUCT_PACKAGES,
+    TRIAL_ASSET,
+    delivery_manifest,
 )
+from tools.code_bijwerken import _release_order
+from tools.production_release import ASSETS, CANDIDATE, TESTED, read_deliveries
 from tools.release_event import (
     ReleaseEvent,
     asset_matches,
@@ -25,107 +26,91 @@ from tools.release_event import (
     release_assets,
     upload_asset,
 )
-from tools.release_metadata import is_prerelease
-
-PRODUCT_ZIPS = {"wswo-productie.zip", "afwateringseenheden-productie.zip"}
-
-
-def make_latest(event: ReleaseEvent, plan: dict) -> bool:
-    """Keep a historical delivery from replacing a newer production combination."""
-    previous, legacy = previous_deliveries(event)
-    revision = _release_order(plan["revision"])
-    if legacy is not None and _release_order(
-        plan["versions"]["waterlagen"]
-    ) < _release_order(legacy):
-        raise ValueError("Production would downgrade the legacy Waterlagen pin")
-    if previous is not None:
-        previous_revision = _release_order(previous["revision"])
-        if revision == previous_revision:
-            raise ValueError("A production revision may belong to only one release")
-        if revision < previous_revision:
-            return False
-        if any(
-            _release_order(version) < _release_order(previous["versions"][package])
-            for package, version in plan["versions"].items()
-        ):
-            raise ValueError("Production would downgrade a package pin")
-    return legacy is None or revision > _release_order(legacy)
-
-
-def _tested_hashes(event: ReleaseEvent, directory: Path) -> tuple[dict, dict[str, str]]:
-    plan = read_plan(directory / PLAN, event)
-    manifest = json.loads((directory / MANIFEST).read_bytes())
-    if any(
-        manifest[key] != plan[key]
-        for key in ("release_tag", "commit", "revision", "versions")
-    ):
-        raise ValueError("Production manifest differs from the frozen plan")
-    if set(manifest["assets"]) != PRODUCT_ZIPS:
-        raise ValueError("Production manifest must identify both product archives")
-    return plan, {
-        **manifest["assets"],
-        LOCK: manifest["lock_sha256"],
-        "code_bijwerken.py": manifest["updater_sha256"],
-    }
-
-
-def verify_completed_release(event: ReleaseEvent) -> None:
-    """Recognize an already promoted release from its frozen plan and assets."""
-    assets = release_assets(event)
-    for name in PRODUCTION_ASSETS | {PLAN}:
-        asset = assets.get(name)
-        if (
-            asset is None
-            or asset["state"] != "uploaded"
-            or re.fullmatch(r"sha256:[0-9a-f]{64}", asset.get("digest") or "") is None
-        ):
-            raise ValueError(f"Existing stable release lacks a verified asset: {name}")
-    with TemporaryDirectory() as temporary:
-        directory = Path(temporary)
-        for name in (PLAN, MANIFEST):
-            download_asset(event.repository, assets[name], directory / name)
-        _, hashes = _tested_hashes(event, directory)
-    for name, digest in hashes.items():
-        if assets[name]["digest"] != f"sha256:{digest}":
-            raise ValueError(
-                f"Existing stable release differs from the tested delivery: {name}"
-            )
+from tools.release_metadata import STABLE_CALVER, is_prerelease
 
 
 def finalize(event: ReleaseEvent, directory: Path) -> None:
-    """Verify local and downloaded assets before the single promotion update."""
-    if is_prerelease(event.version):
-        raise ValueError("Production requires a stable package tag")
-    plan, hashes = _tested_hashes(event, directory)
-    for name in PRODUCTION_ASSETS:
-        if not (directory / name).is_file():
-            raise ValueError(f"Missing release asset: {name}")
-    for name, digest in hashes.items():
-        if file_digest(directory / name) != digest:
-            raise ValueError(f"Release asset differs from the tested delivery: {name}")
+    """Expose the complete frozen delivery only after tests and download verification."""
+    manifest = json.loads((directory / MANIFEST).read_bytes())
+    if manifest != delivery_manifest(
+        directory, event.revision, event.tag, event.commit
+    ):
+        raise ValueError("Production assets differ from their tested manifest")
+    stable = not is_prerelease(event.version)
+    complete = stable and set(manifest["products"]) == set(PRODUCT_PACKAGES)
+    if stable and any(
+        not re.fullmatch(STABLE_CALVER, version)
+        for product in manifest["products"].values()
+        for version in product["versions"].values()
+    ):
+        raise ValueError("Stable production requires stable package versions")
 
     release = live_release(event)
     assets = release_assets(event)
-    for name in (PLAN, LOCK):
-        if name not in assets or not asset_matches(assets[name], directory / name):
-            raise ValueError(
-                f"Frozen GitHub asset differs from the tested delivery: {name}"
-            )
-
-    if release["prerelease"]:
-        latest = make_latest(event, plan)
-        for name in sorted(PRODUCTION_ASSETS - {LOCK}):
-            upload_asset(event, directory / name, assets.get(name), replace=True)
-        assets = release_assets(event)
-
-    for name in PRODUCTION_ASSETS | {PLAN}:
-        if name not in assets or not asset_matches(assets[name], directory / name):
-            raise ValueError(f"Uploaded asset failed verification: {name}")
     with TemporaryDirectory() as temporary:
-        for name in sorted(PRODUCT_ZIPS):
-            download_asset(event.repository, assets[name], Path(temporary) / name)
+        root = Path(temporary)
+        payload = root / CANDIDATE
+        download_asset(event.repository, assets[CANDIDATE], payload)
+        with ZipFile(payload) as archive:
+            names = set(archive.namelist())
+            if names - ASSETS or any(
+                archive.read(name) != (directory / name).read_bytes() for name in names
+            ):
+                raise ValueError("Tested assets differ from the frozen delivery")
+        for name in sorted(names):
+            if release["prerelease"]:
+                upload_asset(event, directory / name, assets.get(name))
+        uploaded = release_assets(event)
+        for name in names:
+            if not asset_matches(uploaded[name], directory / name):
+                raise ValueError(
+                    f"GitHub asset differs from the tested delivery: {name}"
+                )
+            download_asset(event.repository, uploaded[name], root / name)
 
+    marker = directory / TESTED
+    marker.write_text(
+        json.dumps(
+            {
+                "release_tag": event.tag,
+                "manifest_sha256": file_digest(directory / MANIFEST),
+                "trial_sha256": file_digest(directory / TRIAL_ASSET)
+                if TRIAL_ASSET in names
+                else None,
+            },
+            sort_keys=True,
+        ),
+        encoding="utf-8",
+    )
     if release["prerelease"]:
+        upload_asset(event, marker, uploaded.get(TESTED))
+    elif not asset_matches(uploaded[TESTED], marker):
+        raise ValueError("Stable release does not match the test record")
+
+    if complete and release["prerelease"]:
+        historical = [
+            manifest
+            for release, manifest, _ in read_deliveries(event)
+            if not release["prerelease"]
+        ]
+        if any(event.revision == old["revision"] for old in historical):
+            raise ValueError("A production revision may belong to only one release")
+        previous = max(
+            historical, key=lambda old: _release_order(old["revision"]), default=None
+        )
+        latest = previous is None or _release_order(event.revision) > _release_order(
+            previous["revision"]
+        )
+        if latest and previous is not None:
+            for name, product in manifest["products"].items():
+                versions = previous.get("products", {}).get(name, previous)["versions"]
+                if any(
+                    _release_order(version) < _release_order(versions[package])
+                    for package, version in product["versions"].items()
+                ):
+                    raise ValueError(
+                        f"Latest delivery would downgrade a package of {name}"
+                    )
         if not live_release(event)["prerelease"]:
             raise ValueError("GitHub release changed during verification")
         github(

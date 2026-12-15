@@ -37,7 +37,7 @@ def test_batch_kiest_proefprofiel_vanuit_andere_map(tmp_path):
     repo = tmp_path / "checkout met spatie"
     repo.mkdir()
     launcher = repo / "test-productie.bat"
-    shutil.copyfile(proefproductie.PROFIEL.parents[1] / launcher.name, launcher)
+    shutil.copyfile(Path(proefproductie.__file__).parents[1] / launcher.name, launcher)
     dev = tmp_path / "dev-env"
     stub = tmp_path / "pixi.cmd"
     stub.write_text(
@@ -60,7 +60,7 @@ def test_batch_kiest_proefprofiel_vanuit_andere_map(tmp_path):
     }
 
     result = subprocess.run(
-        ["cmd", "/d", "/c", str(launcher)],
+        ["cmd", "/d", "/c", str(launcher), "2026.12.3rc1"],
         cwd=tmp_path,
         env=env,
         check=False,
@@ -70,9 +70,7 @@ def test_batch_kiest_proefprofiel_vanuit_andere_map(tmp_path):
 
     assert result.returncode == 37, result.stderr
     assert result.stdout.splitlines() == [
-        "args=run --locked --manifest-path production/pixi.toml python -I "
-        "production/proefproductie.py --bounds 101000 425000 109000 430000 "
-        "--run-id wswo-dordrecht-proef",
+        "args=exec --spec python=3.13 -- python -I production/select_trial.py 2026.12.3rc1",
         f"werkmap={repo}",
         f"datastore={repo / '.datastore'}",
     ]
@@ -108,7 +106,15 @@ def test_rc_proef_stopt_voor_productie_bij_afwijkende_installatie(
     monkeypatch.setattr(
         proefproductie.sys,
         "argv",
-        ["proefproductie.py", "--bounds", *BOUNDS, "--run-id", "rc-proef"],
+        [
+            "proefproductie.py",
+            "--profile",
+            str(profiel),
+            "--bounds",
+            *BOUNDS,
+            "--run-id",
+            "rc-proef",
+        ],
     )
     versies = {"waterlagen": "2027.1.0rc1", "wswo-lagen": "2027.1.1rc2"}
     cli = [scripts / f"{laag}.exe" for laag, *_ in proefproductie._stappen(tmp_path)]
@@ -161,6 +167,9 @@ def test_rc_proef_stopt_voor_productie_bij_afwijkende_installatie(
 
 @pytest.fixture
 def proefmap(tmp_path, monkeypatch):
+    pixi = tmp_path / "pixi.toml"
+    pixi.write_text("[workspace]\n", encoding="utf-8")
+    monkeypatch.setattr(proefproductie, "PROFIEL", pixi)
     profile = tmp_path / ".datastore"
     profile.write_text(
         "DATA_DIR=./data\nPROCESSED_DATA_DIR=./resultaten\n", encoding="utf-8"
@@ -513,3 +522,99 @@ def test_complete_dem_weigert_gewijzigde_bron(proefmap, monkeypatch, capsys, wij
     assert manifest.read_bytes() == origineel
     assert resultaat.read_bytes() == b"behoud dit hoogtemodel"
     assert not (output / "inwoners").exists()
+
+
+@pytest.mark.parametrize("tag", ["2026.12.3rc1", "wswo-lagen-v2026.12.3"])
+def test_selected_release_and_lock_are_bound_to_trial_run(tmp_path, monkeypatch, tag):
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    from production import select_trial
+    from waterlagen._production import validate_run_options
+
+    versions = {
+        "waterlagen": "2026.12.2",
+        "wswo-lagen": tag.removeprefix("wswo-lagen-v"),
+    }
+    profile = (
+        "[pypi-dependencies]\n"
+        + "\n".join(f'{name} = "=={version}"' for name, version in versions.items())
+    ).encode()
+    lock = b"frozen lock"
+    archive = BytesIO()
+    with ZipFile(archive, "w") as file:
+        file.writestr("pixi.toml", profile)
+        file.writestr("pixi.lock", lock)
+        file.writestr(
+            "productiepakket.json",
+            json.dumps(
+                {
+                    "release_tag": tag,
+                    "product": "wswo",
+                    "versions": versions,
+                    "lock_sha256": select_trial._digest(lock),
+                }
+            ),
+        )
+    payload = archive.getvalue()
+    base = f"https://github.com/d2hydro/waterlagen/releases/download/{tag}"
+    responses = {
+        f"https://api.github.com/repos/d2hydro/waterlagen/releases/tags/{tag}": json.dumps(
+            {
+                "id": 27,
+                "tag_name": tag,
+                "draft": False,
+                "prerelease": True,
+                "assets": [
+                    {"name": name, "state": "uploaded"}
+                    for name in (select_trial.TRIAL, select_trial.TESTED)
+                ],
+            }
+        ).encode(),
+        f"{base}/{select_trial.TRIAL}": payload,
+        f"{base}/{select_trial.TESTED}": json.dumps(
+            {
+                "release_tag": tag,
+                "trial_sha256": select_trial._digest(payload),
+            }
+        ).encode(),
+    }
+    monkeypatch.setattr(select_trial, "_read", responses.__getitem__)
+    target = select_trial.prepare_profile(tag, tmp_path)
+    assert target == tmp_path / tag / "pixi.toml"
+    assert target.read_bytes() == profile
+    assert target.with_name("pixi.lock").read_bytes() == lock
+    assert select_trial.prepare_profile(tag, tmp_path) == target
+    run_id = select_trial.trial_run_id(tag)
+    validate_run_options(run_id, resume=False, overwrite=False)
+    assert run_id == f"wswo-dordrecht-{tag.replace('.', '-')}"
+    target.with_name("pixi.lock").write_bytes(b"changed")
+    with pytest.raises(ValueError, match="gewijzigd"):
+        select_trial.prepare_profile(tag, tmp_path)
+
+
+def test_missing_trial_lock_stops_before_pixi_or_calculation(tmp_path, monkeypatch):
+    from production import select_trial
+
+    tag = "2026.12.3rc1"
+    monkeypatch.setattr(
+        select_trial,
+        "_read",
+        lambda url: json.dumps(
+            {
+                "id": 28,
+                "tag_name": tag,
+                "draft": False,
+                "prerelease": True,
+                "assets": [],
+            }
+        ).encode(),
+    )
+    monkeypatch.setattr(
+        select_trial.shutil, "which", lambda _: pytest.fail("Pixi was started")
+    )
+    with pytest.raises(
+        ValueError,
+        match="geen getoetste WSWO-combinatie|Geen getoetste WSWO-combinatie",
+    ):
+        select_trial.run_trial(tag, tmp_path)

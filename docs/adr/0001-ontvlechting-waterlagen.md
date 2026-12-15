@@ -5,6 +5,10 @@ editorial_status: ai
 
 # Drie zelfstandig uit te geven packages in één repository
 
+> Op 15 december 2026 verving [ADR-0003](0003-onafhankelijke-productupdates.md)
+> de afspraken over GitHub Releases, de gedeelde lock en het bijwerken van
+> productiezips. De packagegrenzen blijven gelden.
+
 Besloten op 9 december 2026 voor [Waterlagen #126](https://github.com/d2hydro/waterlagen/issues/126), op basis van revisie `e9893ee`. De WSWO-basislagen en Afwateringseenheden krijgen elk een productpackage. Beide gebruiken dezelfde brondata-package. Elk van de drie krijgt een eigen versie, GitHub Release en PyPI-publicatie en kan later afzonderlijk worden overgedragen. Dit besluit beschrijft de beoogde inrichting.
 
 | Package | Verantwoordelijkheid |

@@ -8,15 +8,22 @@ PACKAGES = ("waterlagen", "wswo-lagen", "afwateringseenheden")
 VERSION = r"\d+\.\d+\.\d+(?:(?:a|b|rc)\d+)?(?:\.post\d+)?(?:\.dev\d+)?"
 STABLE_CALVER = r"[1-9][0-9]{3}\.(?:[1-9]|1[0-2])\.(?:0|[1-9][0-9]*)"
 RC_CALVER = rf"{STABLE_CALVER}rc(?:0|[1-9][0-9]*)"
-RELEASE_VERSION = rf"(?:{RC_CALVER}|{STABLE_CALVER}(?:\.dev(?:0|[1-9][0-9]*))?)"
+RELEASE_VERSION = rf"(?:{RC_CALVER}|{STABLE_CALVER})"
 
 
-def select_package(tag: str) -> tuple[str, str]:
-    """Return the sole package and canonical CalVer version selected by a tag."""
-    match = re.fullmatch(rf"({'|'.join(PACKAGES)})-v({RELEASE_VERSION})", tag)
+def select_release(tag: str) -> tuple[tuple[str, ...], str]:
+    """Return the explicitly selected packages and canonical tag version."""
+    match = re.fullmatch(rf"(?:({'|'.join(PACKAGES)})-v)?({RELEASE_VERSION})", tag)
     if match is None:
-        raise ValueError("Use a package CalVer tag, for example wswo-lagen-v2026.12.2")
-    return match.group(1), match.group(2)
+        raise ValueError(
+            "Use a CalVer tag, for example 2026.12.2 or wswo-lagen-v2026.12.2"
+        )
+    package, version = match.groups()
+    return (PACKAGES if package is None else (package,)), version
+
+
+def release_url(tag: str) -> str:
+    return f"https://github.com/d2hydro/waterlagen/releases/tag/{tag}"
 
 
 def distribution_filenames(package: str, version: str) -> set[str]:

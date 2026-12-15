@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "waterlagen"
-# Local checkout version. A release build takes its version from the package tag.
+# Local checkout version. A release build takes its version from the release tag.
 version = "2026.12.3rc1+local"
 description = "Waterlagen: rasters en features downloaden en bewerken voor toepassing in waterbeheer"
 readme = "README.md"
@@ -14,8 +14,6 @@ authors = [
     { email = "daniel@d2hydro.nl" },
 ]
 license = { text = "MIT" }
-
-urls = { "Source" = "https://github.com/d2hydro/waterlagen", "Documentation" = "https://d2hydro.github.io/waterlagen/" }
 
 requires-python = ">=3.11"
 dependencies = [
@@ -34,6 +32,10 @@ dependencies = [
     "affine",
     "tqdm"
 ]
+[project.urls]
+Source = "https://github.com/d2hydro/waterlagen"
+Documentation = "https://d2hydro.github.io/waterlagen/"
+
 [project.optional-dependencies]
 tests = ["pytest"]
 

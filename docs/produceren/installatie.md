@@ -15,7 +15,7 @@ Kies het product dat u wilt maken. Beide downloads staan ook onder **Assets** bi
 - [WSWO-productiepakket](https://github.com/d2hydro/waterlagen/releases/latest/download/wswo-productie.zip): landgebruik, HydroDEM, inwoners en personenauto’s.
 - [Afwateringseenheden-productiepakket](https://github.com/d2hydro/waterlagen/releases/latest/download/afwateringseenheden-productie.zip).
 
-Pak de zip uit in een eigen map. Beide pakketten bevatten dezelfde Runmaker en dezelfde `pixi.lock`, met afzonderlijke productomgevingen. De eerste installatie vereist internet.
+Pak de zip uit in een eigen map. Beide producten gebruiken de Runmaker. Elk pakket heeft een eigen omgeving en `pixi.lock` met de geteste versies van het product en Waterlagen. De eerste installatie vereist internet. [Releases en overdracht](../bijdragen/releases.md#de-productiezips-leveren)
 
 ## Controleer en start de omgeving
 
@@ -39,9 +39,9 @@ De controle meldt **Imports en rastercontrole OK**. Start de Runmaker ook via `r
 
 ??? info "Productiepakket bijwerken"
 
-    Rond actieve producties af. Start `code_bijwerken.bat` (Windows) of `sh code_bijwerken.sh` (Linux) en bevestig de update. De updater kiest de zip voor uw product uit de nieuwste complete, stabiele productielevering. De gedeelde productierevisie kan wijzigen terwijl de versie van uw eigen Python-package gelijk blijft. Instellingen, broncache en resultaten blijven behouden; gewijzigde softwarebestanden worden vooraf gecontroleerd en een mislukte installatie wordt teruggedraaid.
+    Rond actieve producties af. Start `code_bijwerken.bat` (Windows) of `sh code_bijwerken.sh` (Linux) en bevestig de update. De updater kiest de zip voor uw product uit de nieuwste complete, stabiele productielevering. De updater biedt alleen een installatie aan als de zip van uw product is gewijzigd. Instellingen, broncache en resultaten blijven behouden; gewijzigde softwarebestanden worden vooraf gecontroleerd en een mislukte installatie wordt teruggedraaid.
 
-    Kies desgewenst expliciet de volledige package-releasetag:
+    Kies desgewenst expliciet de volledige releasetag:
 
     ```console
     pixi exec --spec python=3.13 -- python tools/code_bijwerken.py --versie afwateringseenheden-v0.1.1
