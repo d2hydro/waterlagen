@@ -732,6 +732,7 @@ def prepare_ahn(
         if run is not None and recorded is None and required_coverage is None:
             check_snapshot_sources(originals)
             run.record_source("ahn", selection.model_dump(mode="json"))
+            check_snapshot_sources(originals)
         raster_sources = (
             sources
             if pdok
@@ -779,6 +780,7 @@ def prepare_ahn(
         if run is not None and recorded is None:
             check_snapshot_sources(originals)
             run.record_source("ahn", selection.model_dump(mode="json"))
+            check_snapshot_sources(originals)
     if not pdok:
         band = replace(band, unit="m")
     target.parent.mkdir(parents=True, exist_ok=True)
