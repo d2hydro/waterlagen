@@ -319,6 +319,36 @@ def test_latest_uses_disjoint_tiles_and_keeps_masked_cells(
         versions=productie.LATEST_AHN,
         include_version_raster=True,
     )
+    # A separate run must use the same stored metadata for the original
+    # kilometer sheets and for any existing normalized copies.
+    with monkeypatch.context() as guards:
+        open_raster = rasterio.open
+        open_file = Path.open
+
+        def prohibit_raster_opens(path, *args, **kwargs):
+            assert Path(path).suffix != ".tif", f"AHN-tegel opnieuw geopend: {path}"
+            return open_raster(path, *args, **kwargs)
+
+        def prohibit_tiff_reads(path, *args, **kwargs):
+            assert path.suffix != ".tif", (
+                f"AHN-tegel opnieuw als bestand gelezen: {path}"
+            )
+            return open_file(path, *args, **kwargs)
+
+        guards.setattr(rasterio, "open", prohibit_raster_opens)
+        guards.setattr(Path, "open", prohibit_tiff_reads)
+        second = productie.prepare_ahn(
+            store,
+            box(0, 0, 3000, 1000),
+            tmp_path / "second" / "ahn.vrt",
+            SourcePreparation(offline=True),
+            versions=productie.LATEST_AHN,
+            include_version_raster=True,
+        )
+    with rasterio.open(target) as first_raster, rasterio.open(second) as second_raster:
+        assert first_raster.profile == second_raster.profile
+        assert first_raster.scales == second_raster.scales
+    np.testing.assert_array_equal(read_metres(target), read_metres(second))
     version_path = version_strip(target, tmp_path / "strip.tif")
     sources = gpd.read_file(target, layer=LAYER)
     assert {Path(path).name for path in sources.source_path} == {
@@ -759,6 +789,30 @@ def test_same_stat_ahn_change_keeps_old_normalized_tile(tmp_path, monkeypatch):
     assert old_copy != new_copy
     np.testing.assert_allclose(read_metres(old_copy), [1.5])
     np.testing.assert_allclose(read_metres(new_copy), [4.5])
+
+
+def test_changed_normalized_copy_is_rebuilt(tmp_path, monkeypatch):
+    store = DataStore(_env_file=(), data_dir=tmp_path)
+    monkeypatch.setattr(productie.settings, "m_to_cm", True)
+    original = write_tile(
+        tmp_path / "M_01.tif", 0, [1.5], dtype="float32", scale=1, nodata=-9999
+    )
+    other = write_tile(tmp_path / "M_02.tif", 0.5, [600])
+    sources = {original: 4, other: 6}
+    with productie.open_validation_cache(store.ahn_cache()) as validations:
+        normalized = productie._normalize_sources(
+            store, sources, validation_cache=validations
+        )
+    copy = next(iter(normalized))
+    copy.write_bytes(b"invalid")
+
+    with productie.open_validation_cache(store.ahn_cache()) as validations:
+        rebuilt = productie._normalize_sources(
+            store, sources, validation_cache=validations
+        )
+
+    assert rebuilt == normalized
+    np.testing.assert_allclose(read_metres(copy), [1.5])
 
 
 def test_dem_refuses_to_resume_with_the_previous_ahn_selection(tmp_path, monkeypatch):

@@ -128,7 +128,7 @@ def _download_one(sheet: Sheet) -> int:
     converted: Path | None = None
     try:
         converted = _temporary_tile_path(sheet.path)
-        _write_ahn_tile(converted, payload.target_path.read_bytes())
+        _write_ahn_tile(converted, payload.target_path.read_bytes(), m_to_cm=True)
         _validate_sheet(sheet, converted)
         with rasterio.open(converted) as src:
             src.read(1)

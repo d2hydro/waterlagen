@@ -17,7 +17,6 @@ from xml.etree import ElementTree as ET
 import geopandas as gpd
 import numpy as np
 import rasterio
-from rasterio.enums import MaskFlags
 from rasterio.features import rasterize
 from osgeo import gdal
 from rasterio.windows import Window, from_bounds
@@ -32,6 +31,11 @@ from waterlagen._production import ProductionRun
 from waterlagen._run_lock import cache_lock
 from waterlagen._sources import SourcePreparation, cached_software, prepare_cached
 from waterlagen.ahn import AHNService, dekking, get_tiles_features
+from waterlagen.ahn._tile_validation import (
+    TileValidation,
+    TileValidationCache,
+    open_validation_cache,
+)
 from waterlagen.ahn.bronindex import index_path, pin_index
 from waterlagen.ahn.dekking import AHNVersion as AHNVersion
 from waterlagen.ahn.download import (
@@ -42,7 +46,6 @@ from waterlagen.ahn.download import (
 )
 from waterlagen.ahn.gti import (
     LAYER,
-    IndexSheet,
     check_snapshot_sources,
     gti_path,
     mosaic_grid,
@@ -316,25 +319,14 @@ def _write_normalized(
         temporary.unlink(missing_ok=True)
 
 
-def _requires_validity_cleanup(raster: rasterio.io.DatasetReader) -> bool:
-    if raster.nodata is None or not np.isfinite(raster.nodata):
-        return True
-    if set(raster.mask_flag_enums[0]) - {MaskFlags.nodata, MaskFlags.all_valid}:
-        return True
-    if np.issubdtype(raster.dtypes[0], np.floating):
-        for row in range(0, raster.height, 1024):
-            window = Window(0, row, raster.width, min(1024, raster.height - row))
-            if not np.isfinite(raster.read(1, window=window)).all():
-                return True
-    return False
-
-
 def _normalize_sources(
     store: DataStore,
     sources: dict[Path, AHNVersion],
     originals: dict[str, dict[str, object]] | None = None,
     *,
+    validated: dict[Path, TileValidation] | None = None,
     software: SoftwareEnvironment | None = None,
+    validation_cache: TileValidationCache | None = None,
 ) -> dict[Path, AHNVersion]:
     """Give all tiles one height encoding, writing local copies where needed.
 
@@ -348,13 +340,21 @@ def _normalize_sources(
             [], [file for path in sources for file in raster_files(path.resolve())]
         )
     check_snapshot_sources(originals)
-    encodings = {}
-    invalid_values = set()
-    for path in sources:
-        with rasterio.open(path) as raster:
-            encodings[path] = _encoding(raster)
-            if _requires_validity_cleanup(raster):
-                invalid_values.add(path)
+    if validated is None:
+        with open_validation_cache(store.ahn_cache()) as validations:
+            validated = {path: validations.validate(path) for path in sources}
+    encodings = {
+        path: (
+            tile.band.dtype,
+            tile.band.scale,
+            tile.band.offset,
+            None
+            if tile.band.nodata is None or isnan(tile.band.nodata)
+            else tile.band.nodata,
+        )
+        for path, tile in validated.items()
+    }
+    invalid_values = {path for path, tile in validated.items() if tile.needs_cleanup}
     common_encodings = set(encodings.values())
     if len(common_encodings) == 1 and all(
         encoding[3] is not None and np.isfinite(encoding[3])
@@ -376,6 +376,13 @@ def _normalize_sources(
             zip(AHN_RASTER_ROLES.values(), raster_files(path.resolve()), strict=True)
         )
         identities = {str(file): originals[str(file)] for file in inputs.values()}
+        if validation_cache is not None:
+            lookup = json.dumps([4, version, target, identities], sort_keys=True)
+            lookup_key = sha256(lookup.encode()).hexdigest()
+            cached = validation_cache.normalized_path(lookup_key)
+            if cached is not None:
+                normalized[cached] = version
+                continue
         hashes = {
             name: sha256_file(file) if file.is_file() else None
             for name, file in inputs.items()
@@ -410,7 +417,10 @@ def _normalize_sources(
             if software
             else None,
         )
-        normalized[copy.resolve()] = version
+        copy = copy.resolve()
+        if validation_cache is not None:
+            validation_cache.record_normalization(lookup_key, copy)
+        normalized[copy] = version
     check_snapshot_sources(originals)
     return normalized
 
@@ -751,17 +761,59 @@ def prepare_ahn(
         raise ValueError("Geen gepubliceerde AHN-tegels in het benodigde rekengebied")
     sources = {path: generation for path, (generation, _) in selected.items()}
     originals = selection.source_identities()
-    if run is not None and recorded is None and required_coverage is None:
-        check_snapshot_sources(originals)
-        run.record_source("ahn", selection.model_dump(mode="json"))
     check_snapshot_sources(originals)
-    raster_sources = (
-        sources
-        if pdok
-        else _normalize_sources(
-            store, sources, originals, software=preparation.download_software()
+    with open_validation_cache(store.ahn_cache()) as validations:
+        validated = {
+            sheet.path: validations.validate(
+                sheet.path,
+                dekking.kilometer_bounds(sheet.location)
+                if group.product.kilometer
+                else None,
+            )
+            for group in selection.publications
+            for sheet in group.sheets
+        }
+        for source_tile in validated.values():
+            for source_name, identity in source_tile.identities.items():
+                if originals[source_name] != identity:
+                    raise ValueError(f"Vastgelegde AHN-bron wijkt af: {source_name}.")
+        if run is not None and recorded is None and required_coverage is None:
+            check_snapshot_sources(originals)
+            run.record_source("ahn", selection.model_dump(mode="json"))
+            check_snapshot_sources(originals)
+        raster_sources = (
+            sources
+            if pdok
+            else _normalize_sources(
+                store,
+                sources,
+                originals,
+                validated=validated,
+                software=preparation.download_software(),
+                # Publicatieherkomst vereist inhoudsbewijs voor bron en afgeleide kopie.
+                validation_cache=None if selected_files else validations,
+            )
         )
-    )
+        # The mosaic may use derived copies. Capture their identities from the
+        # validation that supplies their metadata, to keep those facts paired.
+        identities = originals.copy()
+        sheets = []
+        for raster_path, (generation, source_sheet) in zip(
+            raster_sources, selected.values(), strict=True
+        ):
+            tile = validated.get(raster_path)
+            if tile is None:
+                tile = validations.validate(raster_path)
+                identities.update(tile.identities)
+            sheets.append(
+                tile.index_sheet(
+                    source_sheet.name,
+                    source_sheet.location,
+                    generation,
+                    download_url=source_sheet.catalog_download_url,
+                    opaque=not pdok,
+                )
+            )
     if run is not None and selected_files:
         # Verbind de genormaliseerde rasters en bijlagen aan hun eigen AHN-kaartblad.
         normalized = {}
@@ -801,31 +853,6 @@ def prepare_ahn(
                     for name in normalized
                 },
             )
-    identities = (
-        snapshot_files(
-            [],
-            [
-                file
-                for path in raster_sources
-                if path not in sources
-                for file in raster_files(path)
-            ],
-        )
-        | originals
-    )
-    sheets = [
-        IndexSheet.from_file(
-            path,
-            sheet.name,
-            sheet.location,
-            generation,
-            download_url=sheet.catalog_download_url,
-            opaque=not pdok,
-        )
-        for path, (generation, sheet) in zip(
-            raster_sources, selected.values(), strict=True
-        )
-    ]
     band = sheets[0].band
     for sheet in sheets:
         if (sheet.band.dtype, sheet.band.scale, sheet.band.offset) != (
@@ -848,6 +875,7 @@ def prepare_ahn(
         if run is not None and recorded is None:
             check_snapshot_sources(originals)
             run.record_source("ahn", selection.model_dump(mode="json"))
+            check_snapshot_sources(originals)
     if not pdok:
         band = replace(band, unit="m")
     target.parent.mkdir(parents=True, exist_ok=True)

@@ -6,7 +6,7 @@ import tempfile
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, nullcontext
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from hashlib import file_digest, sha256
 from pathlib import Path
@@ -39,6 +39,16 @@ from waterlagen._run_lock import cache_lock
 from waterlagen._sources import SourcePreparation
 from waterlagen.ahn import bronindex, dekking, storage as ahn_storage
 from waterlagen.ahn._download_limits import MAX_DOWNLOAD_WORKERS, DownloadBatch
+from waterlagen.ahn._tile_validation import (
+    InvalidGrid,
+    InvalidTile,
+    TileValidation,
+    TileValidationCache,
+    open_validation_cache,
+    tile_identity,
+    validate_tile,
+)
+from waterlagen.ahn.gti import raster_files
 from waterlagen.ahn.api_config import DEFAULT_HTTP_TIMEOUT, AHNService
 from waterlagen.ahn.storage import TileStorage
 from waterlagen.datastore import DataStore
@@ -84,12 +94,14 @@ class _TileDownload:
     url: str
     path: Path
     expected_geometry: BaseGeometry | None
+    managed: bool = False
 
 
 @dataclass(frozen=True)
 class _TileResult:
     retried: bool = False
     failure: _TileFailure | None = None
+    validation: TileValidation | None = None
 
 
 def _validate_retries(retries: int) -> None:
@@ -394,10 +406,10 @@ def _download_with_retries(
     store: DataStore | None,
     origin: SourceOrigin,
     software: SoftwareEnvironment | None,
-) -> tuple[int, Exception | None]:
+) -> tuple[int, Exception | None, TileValidation | None]:
     """Download, convert and validate one tile, replacing it only when valid.
 
-    Return the number of attempts and the final error, if any.
+    Return the attempts, final error or proof for the published TIFF.
     """
     tile_index, url, file_path = tile.name, tile.url, tile.path
     last_error: Exception | None = None
@@ -420,12 +432,21 @@ def _download_with_retries(
             data_bytes = _tif_bytes_from_response(response, tile_index=tile_index)
             m_to_cm = settings.m_to_cm
             _write_ahn_tile(temporary_path, data_bytes, m_to_cm=m_to_cm)
-            if not _is_valid_ahn_tile(temporary_path):
-                raise ValueError(
-                    f"Temporary AHN TIFF validation failed: {temporary_path}"
+            validation = None
+            if tile.managed:
+                validation = validate_tile(
+                    temporary_path,
+                    tile.expected_geometry.bounds
+                    if tile.expected_geometry is not None
+                    else None,
                 )
-            if tile.expected_geometry is not None:
-                _validate_kilometer(temporary_path, tile.expected_geometry)
+            else:
+                if not _is_valid_ahn_tile(temporary_path):
+                    raise ValueError(
+                        f"Temporary AHN TIFF validation failed: {temporary_path}"
+                    )
+                if tile.expected_geometry is not None:
+                    _validate_kilometer(temporary_path, tile.expected_geometry)
             logger.info(
                 "Validated temporary AHN tile %s at %s", tile_index, temporary_path
             )
@@ -440,16 +461,18 @@ def _download_with_retries(
                     conversion=AHN_TIFF_CONVERSION,
                     parameters={"m_to_cm": m_to_cm},
                 )
+            if validation is not None:
+                validation = _moved_validation(validation, file_path)
             logger.info(
                 "Successfully validated AHN tile %s at %s", tile_index, file_path
             )
-            return attempt, None
+            return attempt, None, validation
         except Exception as exc:  # noqa: BLE001 - GDAL/raster validation failures must enter the retry policy
             if isinstance(exc, requests.exceptions.SSLError):
                 raise
             last_error = exc
             if isinstance(exc, (AHNHeightRangeError, InterruptedError)):
-                return attempt, exc
+                return attempt, exc, None
             if attempt < retries:
                 logger.warning(
                     "AHN tile %s, attempt %s/%s from %s to %s failed; retrying: %s",
@@ -482,7 +505,7 @@ def _download_with_retries(
                     )
         if attempt < retries:
             batch.wait_before_retry(delay)
-    return retries, last_error
+    return retries, last_error, None
 
 
 def _published_ahn6_index(
@@ -524,10 +547,24 @@ def _download_tile(
     name, url, path = tile.name, tile.url, tile.path
     invalid_existing_tile = False
     if path.exists():
-        if _is_reusable_ahn_tile(path, tile.expected_geometry):
+        validation = None
+        if tile.managed:
+            try:
+                validation = validate_tile(
+                    path,
+                    tile.expected_geometry.bounds
+                    if tile.expected_geometry is not None
+                    else None,
+                )
+            except (FileNotFoundError, InvalidTile):
+                pass
+            valid = validation is not None
+        else:
+            valid = _is_reusable_ahn_tile(path, tile.expected_geometry)
+        if valid:
             if missing_only:
                 logger.info("Reusing valid AHN tile %s from %s at %s", name, url, path)
-                return _TileResult()
+                return _TileResult(validation=validation)
         else:
             invalid_existing_tile = True
             logger.warning(
@@ -546,11 +583,13 @@ def _download_tile(
                 )
                 return _TileResult(failure=_TileFailure(name, url, reason))
 
-    attempt, error = _download_with_retries(
+    attempt, error, validation = _download_with_retries(
         tile, retries, timeout, batch, store=store, origin=origin, software=software
     )
     if error is None and attempt:
-        return _TileResult(retried=invalid_existing_tile or attempt > 1)
+        return _TileResult(
+            retried=invalid_existing_tile or attempt > 1, validation=validation
+        )
 
     reason = (
         str(error) if error else f"no download attempts configured (retries={retries})"
@@ -575,16 +614,17 @@ def _download_index_tiles(
     missing_only: bool,
     retries: int = DEFAULT_ATTEMPTS,
     timeout: float = DEFAULT_HTTP_TIMEOUT,
+    managed: bool = False,
     store: DataStore | None = None,
     origin: SourceOrigin = SourceOrigin(),
     software: SoftwareEnvironment | None = None,
-) -> None:
+) -> list[TileValidation | None]:
     """Fetch selected tiles and report all tiles that could not be completed."""
     if index.empty:
-        return
-    expected = index.geometry if kilometer else [None] * len(index)
+        return []
+    expected = list(index.geometry) if kilometer else [None] * len(index)
     downloads = [
-        _TileDownload(str(name), url, path, geometry)
+        _TileDownload(str(name), url, path, geometry, managed)
         for name, url, path, geometry in zip(
             index.index, index[url_field], paths, expected, strict=True
         )
@@ -647,6 +687,28 @@ def _download_index_tiles(
         valid_tiles,
         retried_tiles,
     )
+    return [result.validation for result in results]
+
+
+def _moved_validation(tile: TileValidation, target: Path) -> TileValidation | None:
+    """Carry proof across an atomic move of a TIFF without any sidecars."""
+    target = target.resolve()
+    identities = tile_identity(target)
+    source_identity = tile.identities[str(tile.path)] | {"path": str(target)}
+    if (
+        identities[str(target)] != source_identity
+        or any(
+            state.get("exists") is not False
+            for path, state in tile.identities.items()
+            if path != str(tile.path)
+        )
+        or any(
+            identities[str(path)].get("exists") is not False
+            for path in raster_files(target)[1:]
+        )
+    ):
+        return None
+    return replace(tile, path=target, identities=identities)
 
 
 def _find_local_tile(
@@ -655,18 +717,26 @@ def _find_local_tile(
     expected: BaseGeometry | None,
     *,
     offline: bool,
+    validations: TileValidationCache | None,
 ) -> Path | None:
-    wrong_grid: ValueError | None = None
-    for directory in directories:
+    wrong_grid: InvalidGrid | None = None
+    for directory in dict.fromkeys(directories):
         path = directory / f"{name}.tif"
-        if not path.is_file() or not _is_reusable_ahn_tile(path):
+        if validations is None:
+            if _is_reusable_ahn_tile(path, expected):
+                return path
             continue
-        if expected is not None:
-            try:
-                _validate_kilometer(path, expected)
-            except ValueError as error:
+        try:
+            validations.validate(
+                path, expected.bounds if expected is not None else None
+            )
+        except FileNotFoundError:
+            continue
+        except InvalidTile as error:
+            logger.debug("AHN-tegel kan niet worden hergebruikt: %s", error)
+            if expected is not None and isinstance(error, InvalidGrid):
                 wrong_grid = error
-                continue
+            continue
         return path
     if offline and wrong_grid is not None:
         raise ValueError(
@@ -688,11 +758,40 @@ def _prepare_cached_tiles(
     """Resolve selected tiles across caches, then fetch the pending batch."""
     if index.empty:
         return []
+    with ExitStack() as stack:
+        validations = (
+            stack.enter_context(open_validation_cache(storage.store.ahn_cache()))
+            if bronindex.managed(storage)
+            else None
+        )
+        return _resolve_cached_tiles(
+            index,
+            storage,
+            preparation,
+            url_field,
+            kilometer=kilometer,
+            retries=retries,
+            timeout=timeout,
+            validations=validations,
+        )
+
+
+def _resolve_cached_tiles(
+    index: gpd.GeoDataFrame,
+    storage: TileStorage,
+    preparation: SourcePreparation,
+    url_field: str,
+    *,
+    kilometer: bool,
+    retries: int,
+    timeout: float,
+    validations: TileValidationCache | None,
+) -> list[Path]:
     directories = storage.directories()
     primary = storage.primary
-    expected = index.geometry if kilometer else [None] * len(index)
+    expected = list(index.geometry) if kilometer else [None] * len(index)
     urls = list(index[url_field]) if url_field in index else [None] * len(index)
-    managed = bronindex.managed(storage)
+    managed = validations is not None
     active = bronindex.active_paths(storage) if managed else {}
     local_tiles = [
         _find_local_tile(
@@ -702,6 +801,7 @@ def _prepare_cached_tiles(
             str(name),
             geometry,
             offline=preparation.offline,
+            validations=validations,
         )
         for name, geometry in zip(index.index, expected, strict=True)
     ]
@@ -732,6 +832,7 @@ def _prepare_cached_tiles(
     destination = None
     supplement = None
     revisions: dict[int, Path] = {}
+    downloaded: dict[int, TileValidation | None] = {}
     with ExitStack() as staging:
         for position in pending:
             found = local_tiles[position]
@@ -755,7 +856,18 @@ def _prepare_cached_tiles(
             else:
                 if destination is None:
                     destination = storage.download_target(len(pending))
-                paths[position] = destination / name
+                target_path = destination / name
+                if managed and any(
+                    sidecar.exists() for sidecar in raster_files(target_path)[1:]
+                ):
+                    # A clean download must not inherit sidecars from an invalid or missing TIFF.
+                    stage = staging.enter_context(
+                        tempfile.TemporaryDirectory(dir=destination, prefix=".r-")
+                    )
+                    revisions[position] = destination
+                    paths[position] = Path(stage) / name
+                else:
+                    paths[position] = target_path
 
         reused = len(paths) - len(pending)
         if reused:
@@ -767,7 +879,7 @@ def _prepare_cached_tiles(
                 reused,
             )
         if pending:
-            _download_index_tiles(
+            results = _download_index_tiles(
                 index.iloc[pending],
                 [paths[position] for position in pending],
                 url_field,
@@ -775,6 +887,7 @@ def _prepare_cached_tiles(
                 missing_only=managed or not preparation.refresh,
                 retries=retries,
                 timeout=timeout,
+                managed=managed,
                 store=preparation.store,
                 software=preparation.download_software(),
                 origin=SourceOrigin(
@@ -783,6 +896,7 @@ def _prepare_cached_tiles(
                     version=f"AHN{storage.version}",
                 ),
             )
+            downloaded.update(zip(pending, results, strict=True))
         for position, directory in revisions.items():
             path = paths[position]
             with path.open("rb") as stream:
@@ -792,6 +906,7 @@ def _prepare_cached_tiles(
             with cache_lock(target):
                 already_exists = target.is_file()
                 if already_exists:
+                    downloaded[position] = None
                     with target.open("rb") as stream:
                         if file_digest(stream, "sha256").hexdigest() != key:
                             raise ValueError(
@@ -807,15 +922,29 @@ def _prepare_cached_tiles(
                     )
                 if not already_exists:
                     replace_file(path, target)
+                    tile_validation = downloaded[position]
+                    if tile_validation is not None:
+                        downloaded[position] = _moved_validation(
+                            tile_validation, target
+                        )
             paths[position] = target
-    if managed:
+    if validations is not None:
+        for position, validation in downloaded.items():
+            path = paths[position].resolve()
+            if validation is not None:
+                validations.record(validation)
+            else:
+                geometry = expected[position]
+                validations.validate(
+                    path, geometry.bounds if geometry is not None else None
+                )
         bronindex.record_batch(
             storage,
             list(map(str, index.index)),
             paths,
             urls,
             set(pending),
-            _is_reusable_ahn_tile,
+            validations,
         )
     preparation.prepared.update(path.resolve() for path in paths)
     return paths

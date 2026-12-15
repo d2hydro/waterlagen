@@ -30,6 +30,8 @@ editorial_status: ai
 
     Nieuwe downloads worden standaard opgeslagen als Int16-centimeters met schaal 0,01 m. Zet `M_TO_CM=false` in `.env` om nieuwe downloads als Float32-meters op te slaan. Geldige bestaande tegels blijven beschikbaar in hun oorspronkelijke opslagformaat.
 
+    AHN-terreinbladen voor productie worden bij eerste gebruik volledig gecontroleerd. De controle wordt herhaald als het bestand of een bijbehorend masker, metadata- of overzichtsbestand verandert.
+
     In `source_data/ahn/` staan de indexen van de beschikbare terreinbladen, bijvoorbeeld `ahn5_dtm_05_top.gti.gpkg` en `ahn5_dtm_05_km.gti.gpkg`. `ahn_latest_dtm_05.gti.gpkg` toont per locatie de nieuwste gevalideerde kilometertegel in de lokale broncache. Bij een herdownload krijgt de nieuwe revisie een eigen pad, zodat lopende en hervatte producties hun oorspronkelijke blad behouden.
 
     Paden kunnen ook als omgevingsvariabele worden gezet, bijvoorbeeld `AHN_DATA_DIR`. Een relatief pad geldt dan vanaf de werkmap. Met een gekozen datastorebestand gelden alleen de paden uit dat bestand.

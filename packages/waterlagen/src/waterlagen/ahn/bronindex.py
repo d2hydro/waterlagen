@@ -3,7 +3,6 @@
 import json
 import re
 from hashlib import file_digest, sha256
-from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from shutil import copyfile
@@ -17,6 +16,11 @@ from shapely.geometry.base import BaseGeometry
 from waterlagen._run_lock import cache_lock
 from waterlagen._filesystem import replace_file
 from waterlagen.ahn import dekking
+from waterlagen.ahn._tile_validation import (
+    InvalidTile,
+    TileValidationCache,
+    open_validation_cache,
+)
 from waterlagen.ahn.gti import (
     LAYER,
     HeightBand,
@@ -59,6 +63,13 @@ def pin_index(storage: TileStorage) -> Path:
             raise FileNotFoundError(f"AHN-bronindex ontbreekt of is leeg: {current}")
         if changed := [sheet.path for sheet in sheets if not _unchanged(sheet)]:
             raise ValueError(f"AHN-bronbestand ontbreekt of is gewijzigd: {changed[0]}")
+        with open_validation_cache(cache) as validations:
+            for sheet in sheets:
+                expected = sheet.grid.bounds if storage.layout == "km" else None
+                if validations.validate(sheet.path, expected).grid != sheet.grid:
+                    raise ValueError(
+                        f"Ongeldig rastergrid in AHN-bronindex: {sheet.path}"
+                    )
         identities = snapshot_files(sheets, [])
         write_elevation_qml(current)
         with current.open("rb") as stream:
@@ -149,12 +160,33 @@ def _location(name: str, geometry: BaseGeometry, storage: TileStorage) -> str:
     return name
 
 
+def _catalogue_sheet(
+    storage: TileStorage,
+    name: str,
+    path: Path,
+    validations: TileValidationCache,
+    download_url: str | None = None,
+) -> IndexSheet:
+    expected = (
+        dekking.kilometer_bounds(dekking.sheet_location(name))
+        if storage.layout == "km"
+        and re.fullmatch(_product(storage).filename_pattern, name, re.IGNORECASE)
+        else None
+    )
+    tile = validations.validate(path, expected)
+    location = _location(name, box(*tile.grid.bounds), storage)
+    sheet = tile.index_sheet(
+        name, location, storage.version, download_url=download_url, opaque=False
+    )
+    return replace(sheet, band=_METRES, explicit_mask=False)
+
+
 def _local_tiles(
     storage: TileStorage,
-    valid: Callable[[Path, BaseGeometry | None], bool],
+    validations: TileValidationCache,
     selected: set[str] | None = None,
 ) -> dict[str, IndexSheet]:
-    """Seed an index from already validated files when it is first needed."""
+    """Seed an index from local files, fully validating those without proof."""
     product = _product(storage)
     found = {}
     seen = set(selected or ())
@@ -167,21 +199,39 @@ def _local_tiles(
                 product.filename_pattern, name, re.IGNORECASE
             ):
                 continue
-            expected = (
-                box(*dekking.kilometer_bounds(dekking.sheet_location(name)))
-                if product.kilometer
-                else None
-            )
-            if valid(path, expected):
-                sheet = IndexSheet.from_file(
-                    path, name, name, storage.version, opaque=False
-                )
-                location = _location(name, box(*sheet.grid.bounds), storage)
-                found[name] = replace(
-                    sheet, band=_METRES, rd_location=location, explicit_mask=False
-                )
-                seen.add(name)
+            try:
+                found[name] = _catalogue_sheet(storage, name, path, validations)
+            except (FileNotFoundError, InvalidTile):
+                continue
+            seen.add(name)
     return found
+
+
+def _current_tiles(
+    storage: TileStorage,
+    previous: dict[str, IndexSheet],
+    validations: TileValidationCache,
+) -> dict[str, IndexSheet]:
+    """Keep catalogue rows whose approved TIFF and grid still match."""
+    roots = tuple(directory.resolve() for directory in storage.directories())
+    current = {}
+    for name, sheet in previous.items():
+        if not _unchanged(sheet) or not any(
+            sheet.path.is_relative_to(root) for root in roots
+        ):
+            continue
+        try:
+            checked = _catalogue_sheet(
+                storage, name, sheet.path, validations, sheet.download_url
+            )
+        except (FileNotFoundError, InvalidTile):
+            continue
+        if (checked.file_size, checked.modified_ns) == (
+            sheet.file_size,
+            sheet.modified_ns,
+        ):
+            current[name] = checked
+    return current
 
 
 def _write_if_changed(
@@ -203,7 +253,7 @@ def record_batch(
     paths: list[Path],
     urls: list[str | None],
     changed: set[int],
-    valid: Callable[[Path, BaseGeometry | None], bool],
+    validations: TileValidationCache,
 ) -> None:
     """Merge a completed source batch and update the latest valid local leaves."""
     cache = storage.store.ahn_cache()
@@ -211,15 +261,11 @@ def record_batch(
     target = index_path(storage)
     with cache_lock(cache / "ahn-bronindexen"):
         previous = _read(target)
-        roots = tuple(directory.resolve() for directory in storage.directories())
-        current = {
-            name: sheet
-            for name, sheet in (
-                previous or _local_tiles(storage, valid, set(names))
-            ).items()
-            if _unchanged(sheet)
-            and any(sheet.path.is_relative_to(root) for root in roots)
-        }
+        current = (
+            _current_tiles(storage, previous, validations)
+            if previous
+            else _local_tiles(storage, validations, set(names))
+        )
         for position, (name, path, url) in enumerate(
             zip(names, paths, urls, strict=True)
         ):
@@ -233,16 +279,7 @@ def record_batch(
             ):
                 # Another process may have approved a revision during this batch.
                 continue
-            sheet = IndexSheet.from_file(
-                resolved, name, name, storage.version, opaque=False
-            )
-            current[name] = replace(
-                sheet,
-                band=_METRES,
-                rd_location=_location(name, box(*sheet.grid.bounds), storage),
-                download_url=url,
-                explicit_mask=False,
-            )
+            current[name] = _catalogue_sheet(storage, name, resolved, validations, url)
         _write_if_changed(target, previous, current)
         if storage.layout == "km":
             latest = {}
@@ -252,10 +289,11 @@ def record_batch(
                     candidates = current
                 else:
                     path = index_path(other)
-                    candidates = (
-                        _read(path) if path.is_file() else _local_tiles(other, valid)
-                    )
-                    if not path.is_file():
+                    if path.is_file():
+                        previous_other = _read(path)
+                        candidates = _current_tiles(other, previous_other, validations)
+                    else:
+                        candidates = _local_tiles(other, validations)
                         _write_if_changed(path, {}, candidates)
                 for name in sorted(candidates):
                     sheet = candidates[name]
