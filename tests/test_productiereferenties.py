@@ -9,6 +9,8 @@ from pathlib import Path
 from xml.etree import ElementTree
 
 import numpy as np
+import pyarrow.parquet as pq
+import pyogrio
 import pytest
 import rasterio
 import requests
@@ -56,12 +58,110 @@ from wswo_lagen.dem.workflow import main as produce_dem
 from wswo_lagen.functioneel_landgebruik import parallel as landuse_parallel
 from wswo_lagen.functioneel_landgebruik import productie as landuse
 from wswo_lagen.inwoners.productie import main as produce_inwoners
+from wswo_lagen.publication_embedding import (
+    embed_publication_file,
+    read_embedded_metadata,
+    validate_embedded_metadata,
+)
+from wswo_lagen.publication_inventory import LAYER_DIRECTORIES, publication_inventory
+from wswo_lagen.publication_provenance import PublicationProvenance
 from wswo_lagen.quality import verify_quality_for_publication
 from wswo_lagen.production_chain import validate_landuse_output_roles
 from wswo_lagen.publication_provenance import validate_quality_input_links
 
 WSWO_AREA = (111420, 515250, 111560, 515360)
 WSWO_INTERIOR = (111430, 515230, 111570, 515370)
+
+
+def _assert_embedded_publication(run, dataset, tmp_path, expected_files):
+    examples = Path(__file__).parents[1] / "docs/reference/voorbeelden/metadata"
+    layer = LAYER_DIRECTORIES[dataset]
+    rights = PublicationProvenance.model_validate_json(
+        (examples / layer / "PROVENANCE.json").read_bytes()
+    ).rights
+    # Gebruik expliciete UTF-8-tekst in formaatvelden, zonder fictieve bronbesluiten
+    # voor de regionale productie aan te maken.
+    rights = rights.model_copy(update={"title": rights.title + " · proef"})
+    embedded_dir = tmp_path / "embedded-fixtures" / layer
+    assets = publication_inventory(dataset)
+    names = {asset.name for asset in assets if asset.embeds_metadata}
+    assert names == expected_files
+    checked = {
+        run / asset.name
+        for asset in assets
+        if asset.embeds_metadata or asset.name.endswith((".qml", ".aux.xml", ".csv"))
+    }
+    checked |= {run / "run.json", run / "kwaliteit.json"}
+    snapshot = {path: (sha256_file(path), path.stat().st_mtime_ns) for path in checked}
+
+    for spec in assets:
+        if not spec.embeds_metadata:
+            continue
+        source = run / spec.name
+        output = embed_publication_file(source, embedded_dir / spec.name, rights)
+        assert sha256_file(output) != snapshot[source][0]
+        # Open via een losse fysieke kopie zonder QML, PAM of andere nevenbestanden.
+        standalone_dir = tmp_path / "standalone" / layer / spec.name
+        standalone_dir.mkdir(parents=True)
+        alone = standalone_dir / spec.name
+        shutil.copyfile(output, alone)
+        validate_embedded_metadata(alone, rights)
+        record = read_embedded_metadata(alone)
+        assert record.title == rights.title
+        assert record.description == rights.description
+        assert record.version == rights.version
+        assert record.issued == rights.issued
+        assert record.creator == record.publisher == rights.publisher
+        assert record.credits == rights.credits
+        assert {"methodiek", "software"} <= {
+            role for credit in record.credits for role in credit.roles
+        }
+        assert record.license_uri == rights.license.uri
+        assert record.citation == rights.citation
+        assert record.metadata_url == rights.version_uri + "METADATA.jsonld"
+        assert record.rights_url == rights.version_uri + "RIGHTS.txt"
+        assert record.provenance_url == rights.version_uri + "PROVENANCE.json"
+        assert {
+            (item.source, item.supplier, item.version, item.reference_date)
+            for item in record.sources
+        } == {
+            (item.source, item.supplier, item.version, item.reference_date)
+            for item in rights.sources
+        }
+        if alone.suffix == ".tif":
+            with (
+                gdal.config_option("GDAL_PAM_ENABLED", "NO"),
+                gdal.Open(str(source)) as raster,
+            ):
+                rat = raster.GetRasterBand(1).GetDefaultRAT().Clone()
+            validate_raster_attribute_table(alone, rat, embedded=True)
+            assert_raster(alone, source)
+            assert validate_cog(str(alone), check_tiled=True, full_check=True)[0] == []
+            with rasterio.open(alone) as raster:
+                assert raster.tags()["WSWO_PUBLICATION"] == record.model_dump_json()
+        elif alone.suffix == ".gpkg":
+            assert (
+                pyogrio.read_info(alone, layer=0)["dataset_metadata"][
+                    "WSWO_PUBLICATION"
+                ]
+                == record.model_dump_json()
+            )
+        else:
+            assert (
+                pq.read_metadata(alone).metadata[b"WSWO_PUBLICATION"].decode("utf-8")
+                == record.model_dump_json()
+            )
+        assert set(standalone_dir.iterdir()) == {alone}
+        with pytest.raises(FileExistsError):
+            embed_publication_file(source, output, rights)
+        with pytest.raises(ValueError, match="wijkt af"):
+            validate_embedded_metadata(
+                alone, rights.model_copy(update={"version": "2026.12.1"})
+            )
+    assert {path.name for path in embedded_dir.iterdir()} == expected_files
+    assert {
+        path: (sha256_file(path), path.stat().st_mtime_ns) for path in checked
+    } == snapshot
 
 
 @pytest.fixture
@@ -331,6 +431,28 @@ def test_landgebruik_en_hydrodem(reference_dirs, tmp_path, monkeypatch):
         resumed_metadata["software_provenance"]["dependencies"]
         == dem_step["dependencies"]
     )
+    _assert_embedded_publication(
+        landuse_run,
+        "functioneel_landgebruik",
+        tmp_path,
+        {
+            "functioneel_landgebruik.tif",
+            "functioneel_landgebruik_bronnen.tif",
+            "controle.gpkg",
+        },
+    )
+    _assert_embedded_publication(
+        dem_run,
+        "dem",
+        tmp_path,
+        {
+            "dem.tif",
+            "dem_float.tif",
+            "dem_bron.tif",
+            "gebouwhoogten.gpkg",
+            "controle.gpkg",
+        },
+    )
 
 
 def test_inwoners_en_autos(reference_dirs, tmp_path, monkeypatch):
@@ -431,6 +553,18 @@ def test_inwoners_en_autos(reference_dirs, tmp_path, monkeypatch):
         526 * 760 / 480, rel=0, abs=1e-8
     )
     assert cars["personenautos"].sum() == pytest.approx(322, rel=0, abs=1e-8)
+    _assert_embedded_publication(
+        inwoners.parent,
+        "inwoners",
+        tmp_path,
+        {"inwoners.gpkg", "inwoners.parquet", "controle.gpkg"},
+    )
+    _assert_embedded_publication(
+        autos.parent,
+        "autos",
+        tmp_path,
+        {"autos.gpkg", "autos.parquet", "controle.gpkg"},
+    )
 
 
 def test_cached_cbs_requires_original_conversion_evidence(tmp_path, monkeypatch):

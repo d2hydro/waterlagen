@@ -23,6 +23,11 @@ class PublicationFile:
     format: str | None = None
     media_type: str | None = None
 
+    @property
+    def embeds_metadata(self) -> bool:
+        """Geef aan of het geobestand zelfstandige publicatiemetadata bevat."""
+        return self.name.endswith((".tif", ".gpkg", ".parquet"))
+
 
 def _raster(
     name: str, title: str, *, distribution: bool

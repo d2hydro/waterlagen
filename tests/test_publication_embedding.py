@@ -1,0 +1,99 @@
+import shutil
+from pathlib import Path
+
+import geopandas as gpd
+import pyarrow.parquet as pq
+import pytest
+from osgeo import gdal
+from shapely import Point
+
+from waterlagen import _geoparquet
+from wswo_lagen import publication_embedding
+from wswo_lagen.publication_embedding import (
+    embed_publication_file,
+    read_embedded_metadata,
+)
+from wswo_lagen.publication_provenance import PublicationProvenance
+
+
+@pytest.fixture
+def gpkg_and_rights(tmp_path):
+    examples = Path(__file__).parents[1] / "docs/reference/voorbeelden/metadata"
+    rights = PublicationProvenance.model_validate_json(
+        (examples / "inwoners/PROVENANCE.json").read_bytes()
+    ).rights
+    gpkg = tmp_path / "inwoners.gpkg"
+    gpd.GeoDataFrame(
+        {"naam": ["één"], "geometry": [Point(100000, 500000)]}, crs="EPSG:28992"
+    ).to_file(gpkg, layer="inwoners", dataset_metadata={"bestaand": "één"})
+    return gpkg, rights
+
+
+def test_adds_to_existing_geopackage_metadata(gpkg_and_rights, tmp_path):
+    source, rights = gpkg_and_rights
+    original = source.read_bytes()
+    target = tmp_path / "uitgifte" / source.name
+    with pytest.raises(ValueError, match="ontbreekt"):
+        read_embedded_metadata(source)
+    embed_publication_file(source, target, rights)
+    assert read_embedded_metadata(target).version == rights.version
+    with gdal.OpenEx(str(target), gdal.OF_VECTOR) as dataset:
+        assert dataset.GetMetadataItem("bestaand") == "één"
+    assert source.read_bytes() == original
+    with pytest.raises(ValueError, match="bevat al"):
+        embed_publication_file(target, tmp_path / "tweede" / source.name, rights)
+
+
+def test_interrupted_embedding_leaves_no_output(gpkg_and_rights, tmp_path, monkeypatch):
+    source, rights = gpkg_and_rights
+    original = source.read_bytes()
+    target = tmp_path / "uitgifte" / source.name
+
+    def interrupt(origin, staged, payload):
+        shutil.copyfile(origin, staged)
+        raise OSError("Schrijven afgebroken")
+
+    monkeypatch.setattr(publication_embedding, "write_record", interrupt)
+    with pytest.raises(OSError, match="Schrijven afgebroken"):
+        embed_publication_file(source, target, rights)
+    assert not list(target.parent.iterdir())
+    assert source.read_bytes() == original
+
+
+def test_geopackage_with_pending_wal_is_rejected(gpkg_and_rights, tmp_path):
+    source, rights = gpkg_and_rights
+    source.with_suffix(".gpkg-wal").touch()
+    target = tmp_path / "uitgifte" / source.name
+    with pytest.raises(ValueError, match="Sluit de GeoPackage"):
+        embed_publication_file(source, target, rights)
+    assert not target.exists()
+
+
+def test_geoparquet_keeps_row_groups_and_covering(
+    gpkg_and_rights, tmp_path, monkeypatch
+):
+    _, rights = gpkg_and_rights
+    monkeypatch.setattr(_geoparquet, "GEOPARQUET_ROW_GROUP_SIZE", 2)
+    source = tmp_path / "inwoners.parquet"
+    data = gpd.GeoDataFrame(
+        {"vbo": ["c", "a", "b"], "score": [2.4, None, 4.5]},
+        geometry=[Point(1, 2), Point(4, 5), Point(2, 6)],
+        crs="EPSG:28992",
+    )
+    _geoparquet.write_geoparquet_atomically(data, source)
+    target = tmp_path / "uitgifte" / source.name
+    embed_publication_file(source, target, rights)
+    before, after = pq.read_metadata(source), pq.read_metadata(target)
+    assert before.metadata[b"geo"] == after.metadata[b"geo"]
+    assert before.metadata[b"pandas"] == after.metadata[b"pandas"]
+    assert after.num_row_groups == 2
+    assert [
+        after.row_group(index).num_rows for index in range(after.num_row_groups)
+    ] == [2, 1]
+    for index in range(after.num_row_groups):
+        bounds = after.row_group(index).column(3)
+        assert bounds.path_in_schema == "bbox.xmin"
+        assert bounds.statistics == before.row_group(index).column(3).statistics
+    expected = gpd.read_parquet(source)
+    assert gpd.read_parquet(target).equals(expected)
+    assert read_embedded_metadata(target).license_uri == rights.license.uri
