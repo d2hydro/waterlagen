@@ -96,9 +96,7 @@ def main() -> None:
     manifest = json.loads((args.asset_dir / "production-manifest.json").read_bytes())
     updater = (args.asset_dir / "code_bijwerken.py").read_bytes()
     assert hashlib.sha256(updater).hexdigest() == manifest["updater_sha256"]
-    locks = []
-    runmaker_files = None
-    for product in ("wswo", "afwateringseenheden"):
+    for product, entry in manifest["products"].items():
         path = args.asset_dir / f"{product}-productie.zip"
         assert (
             hashlib.sha256(path.read_bytes()).hexdigest()
@@ -106,28 +104,29 @@ def main() -> None:
         )
         project = (args.output_dir / product).resolve()
         with ZipFile(path) as archive:
+            metadata = json.loads(archive.read("productiepakket.json"))
+            assert all(metadata[key] == value for key, value in entry.items())
+            assert metadata["product"] == product
+            assert (
+                hashlib.sha256(archive.read("pixi.lock")).hexdigest()
+                == entry["lock_sha256"]
+            )
+            for name, digest in metadata["files"].items():
+                assert hashlib.sha256(archive.read(name)).hexdigest() == digest
+            if entry["release_tag"] != manifest["release_tag"]:
+                continue
             assert archive.read("tools/code_bijwerken.py") == updater
             launcher = archive.read("run-maken.sh")
             assert launcher.endswith(b"\n") and b"\r" not in launcher
-            current_files = {
-                name: archive.read(name)
-                for name in archive.namelist()
-                if name.startswith("tools/")
-            }
-            if runmaker_files is None:
-                runmaker_files = current_files
-            else:
-                assert runmaker_files == current_files
-            locks.append(archive.read("pixi.lock"))
-            assert locks[-1] == (args.asset_dir / "pixi.lock").read_bytes()
-            assert hashlib.sha256(locks[-1]).hexdigest() == manifest["lock_sha256"]
-            _check_checkout_sources(current_files, REPOSITORY)
+            _check_checkout_sources(
+                {
+                    name: archive.read(name)
+                    for name in archive.namelist()
+                    if name.startswith("tools/")
+                },
+                REPOSITORY,
+            )
             archive.extractall(project)
-        metadata = json.loads((project / "productiepakket.json").read_bytes())
-        assert metadata["revision"] == manifest["revision"]
-        assert metadata["product"] == product
-        for name, digest in metadata["files"].items():
-            assert hashlib.sha256((project / name).read_bytes()).hexdigest() == digest
         subprocess.run(
             [
                 str(pixi),
@@ -151,9 +150,9 @@ def main() -> None:
             product,
         ]
         subprocess.run([*command, "controleer"], env=clean, check=True)
-        expected_versions = {"waterlagen": manifest["versions"]["waterlagen"]}
+        expected_versions = {"waterlagen": entry["versions"]["waterlagen"]}
         package = "wswo-lagen" if product == "wswo" else "afwateringseenheden"
-        expected_versions[package] = manifest["versions"][package]
+        expected_versions[package] = entry["versions"][package]
         version_check = (
             "import json; from importlib.metadata import version; "
             f"expected = json.loads({json.dumps(json.dumps(expected_versions))}); "
@@ -170,7 +169,6 @@ def main() -> None:
                 "-I",
                 str(REPOSITORY / "tests/release_product_probe.py"),
                 product,
-                str(project),
             ],
             env=clean,
             check=True,
@@ -200,10 +198,53 @@ def main() -> None:
             and not args.skip_windows_host
         ):
             probe_windows_host(project)
-    assert locks[0] == locks[1]
-    print(
-        "Both production archives, shared lock, own environments and Runmaker verified"
-    )
+    trial = args.asset_dir / "wswo-proefprofiel.zip"
+    if trial.is_file():
+        project = (args.output_dir / "trial").resolve()
+        with ZipFile(trial) as archive:
+            metadata = json.loads(archive.read("productiepakket.json"))
+            assert metadata["release_tag"] == manifest["release_tag"]
+            assert metadata["product"] == "wswo"
+            assert (
+                hashlib.sha256(archive.read("pixi.lock")).hexdigest()
+                == metadata["lock_sha256"]
+            )
+            archive.extractall(project)
+        command = [
+            str(pixi),
+            "run",
+            "--locked",
+            "--manifest-path",
+            str(project / "pixi.toml"),
+            "--environment",
+            "wswo",
+            "python",
+            "-I",
+        ]
+        if sys.platform == "win32":
+            script = project / "proefproductie.py"
+            shutil.copyfile(REPOSITORY / "production/proefproductie.py", script)
+            subprocess.run(
+                [
+                    *command,
+                    str(REPOSITORY / "tests/check_proefproductie_profile.py"),
+                    "--script",
+                    str(script),
+                ],
+                env=clean,
+                check=True,
+            )
+        else:
+            subprocess.run(
+                [
+                    *command,
+                    str(REPOSITORY / "tests/release_product_probe.py"),
+                    "wswo",
+                ],
+                env=clean,
+                check=True,
+            )
+    print("Production archives and locked WSWO trial verified")
 
 
 if __name__ == "__main__":

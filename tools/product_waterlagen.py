@@ -12,13 +12,9 @@ from packaging.utils import canonicalize_name
 
 from tools.check_waterlagen_compatibility import (
     PRODUCT_ENVIRONMENTS,
-    download_waterlagen_wheel,
-    waterlagen_band,
-    waterlagen_rc,
     waterlagen_requirement,
 )
 from tools.release_metadata import ROOT
-from tools.verify_pypi_release import published_waterlagen_rc
 
 
 def product_waterlagen_dependency(manifest: str) -> Requirement:
@@ -47,28 +43,9 @@ def replace_waterlagen_dependency(manifest: str, pin: str) -> str:
 
 
 def build_product_wheels(packages: list[str], directory: Path) -> None:
-    """Build product wheels against their published RC or the stable checkout wheel."""
-    sources = [ROOT / "packages" / package for package in packages]
-    rc_versions = set()
-    for source in sources:
-        requirement = product_waterlagen_dependency(
-            (source / "pyproject.toml").read_text("utf-8")
-        )
-        rc = waterlagen_rc(requirement)
-        if rc is None and waterlagen_band(requirement) is None:
-            raise ValueError(
-                f"{source.name} needs stable Waterlagen bounds or an RC pin"
-            )
-        rc_versions.add(rc)
-    if len(rc_versions) != 1:
-        raise ValueError("Product wheels need the same Waterlagen RC or stable bounds")
-    (rc_version,) = rc_versions
+    """Build independent wheel probes from the editable workspace sources."""
+    sources = [ROOT / "packages" / name for name in ("waterlagen", *packages)]
     directory.mkdir(parents=True, exist_ok=True)
-    if rc_version is None:
-        sources.append(ROOT / "packages/waterlagen")
-    else:
-        files = published_waterlagen_rc(rc_version)
-        download_waterlagen_wheel(rc_version, files, directory)
     subprocess.run(
         [
             sys.executable,

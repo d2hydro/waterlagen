@@ -3,14 +3,13 @@
 import argparse
 import hashlib
 import json
-import re
 import time
 from pathlib import Path
 from typing import TypedDict
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-from tools.release_metadata import RC_CALVER, distribution_filenames, select_package
+from tools.release_metadata import PACKAGES, distribution_filenames
 
 # Allow for delayed visibility in the public index after a successful upload.
 POST_ATTEMPTS = 31
@@ -25,7 +24,7 @@ class PyPIFile(TypedDict):
     digests: dict[str, str]
 
 
-def _published_metadata(package: str, version: str) -> dict:
+def published_metadata(package: str, version: str) -> dict:
     request = Request(
         f"https://pypi.org/pypi/{package}/{version}/json",
         headers={"Accept": "application/json", "Cache-Control": "no-cache"},
@@ -50,53 +49,49 @@ def _published_metadata(package: str, version: str) -> dict:
 
 
 def _published_hashes(package: str, version: str) -> dict[str, str]:
-    release = _published_metadata(package, version)
+    release = published_metadata(package, version)
     if not release:
         return {}
     try:
-        return {file["filename"]: file["digests"]["sha256"] for file in release["urls"]}
+        info, files = release["info"], release["urls"]
+        if info["name"] != package or info["version"] != version:
+            raise ValueError(f"PyPI metadata does not match {package} {version}")
+        if any(
+            file["yanked"]
+            or file["packagetype"]
+            != ("bdist_wheel" if file["filename"].endswith(".whl") else "sdist")
+            for file in files
+        ):
+            raise ValueError(f"Unexpected PyPI file metadata for {package} {version}")
+        hashes = {file["filename"]: file["digests"]["sha256"] for file in files}
+        if len(hashes) != len(files):
+            raise ValueError(f"Duplicate PyPI files for {package} {version}")
+        return hashes
     except (KeyError, TypeError) as error:
         raise ValueError(
             f"Invalid PyPI file metadata for {package} {version}"
         ) from error
 
 
-def published_waterlagen_rc(version: str) -> list[PyPIFile]:
-    """Require the exact non-yanked Waterlagen RC wheel and sdist on PyPI."""
-    if re.fullmatch(RC_CALVER, version) is None:
-        raise ValueError(f"Expected an exact Waterlagen RC version, got {version!r}")
-    package = "waterlagen"
-    release = _published_metadata(package, version)
-    if not release:
-        raise ValueError(f"Waterlagen {version} is missing on PyPI")
+def verify_release(
+    package: str, version: str, directory: Path, *, after_upload: bool = False
+) -> bool:
+    """Reject conflicting files and report whether both distributions already exist."""
+    tag = f"{package} {version}"
     expected = distribution_filenames(package, version)
-    try:
-        info, files = release["info"], release["urls"]
-        if info["name"] != package or info["version"] != version:
-            raise ValueError(f"PyPI metadata does not match Waterlagen {version}")
-        active = {
-            file["filename"]
-            for file in files
-            if file["yanked"] is False
-            and file["packagetype"]
-            == ("bdist_wheel" if file["filename"].endswith(".whl") else "sdist")
-        }
-        if active != expected or len(files) != len(expected):
-            raise ValueError(
-                f"PyPI must serve the expected non-yanked wheel and sdist for Waterlagen {version}"
-            )
-        return files
-    except (KeyError, TypeError) as error:
-        raise ValueError(
-            f"Invalid PyPI file metadata for Waterlagen {version}"
-        ) from error
-
-
-def verify_release(tag: str, directory: Path, *, after_upload: bool = False) -> None:
-    """Fail on any conflicting file, and after upload require both published hashes."""
-    package, version = select_package(tag)
-    expected = distribution_filenames(package, version)
-    if {path.name for path in directory.iterdir()} != expected:
+    allowed_attestations = (
+        {f"{filename}.publish.attestation" for filename in expected}
+        if after_upload
+        else set()
+    )
+    distributions = {
+        path.name
+        for path in directory.iterdir()
+        if path.name not in allowed_attestations
+        or not path.is_file()
+        or path.is_symlink()
+    }
+    if distributions != expected:
         raise ValueError(
             "PyPI verification requires exactly the wheel and sdist built for the tag"
         )
@@ -120,7 +115,7 @@ def verify_release(tag: str, directory: Path, *, after_upload: bool = False) -> 
             print(
                 f"Verified {len(published)}/{len(expected)} distribution hashes on PyPI for {tag}"
             )
-            return
+            return not missing
         if attempt + 1 < attempts:
             time.sleep(RETRY_SECONDS)
     raise ValueError(
@@ -130,12 +125,18 @@ def verify_release(tag: str, directory: Path, *, after_upload: bool = False) -> 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--tag", required=True)
+    parser.add_argument("--package", choices=PACKAGES, required=True)
+    parser.add_argument("--version", required=True)
     parser.add_argument("--artifact-dir", required=True, type=Path)
     parser.add_argument("--after-upload", action="store_true")
     args = parser.parse_args()
     try:
-        verify_release(args.tag, args.artifact_dir, after_upload=args.after_upload)
+        verify_release(
+            args.package,
+            args.version,
+            args.artifact_dir,
+            after_upload=args.after_upload,
+        )
     except (OSError, ValueError) as error:
         parser.exit(1, f"{error}\n")
 
