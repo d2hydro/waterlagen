@@ -719,12 +719,41 @@ def test_all_releases_share_one_queue_and_only_stable_tags_build_production():
     assert jobs["finalize"]["needs"] == "production-test"
     checkouts = [
         step
-        for job in jobs.values()
+        for name, job in jobs.items()
+        if name != "update-wswo-proefprofiel"
         for step in job["steps"]
         if step.get("uses", "").startswith("actions/checkout@")
     ]
     assert len(checkouts) == 5
     assert all(step["with"]["ref"] == "${{ github.sha }}" for step in checkouts)
+
+
+def test_stable_product_releases_can_propose_a_verified_trial_update():
+    workflow = yaml.load(
+        (ROOT / ".github/workflows/release.yml").read_text("utf-8"),
+        Loader=yaml.BaseLoader,
+    )
+    job = workflow["jobs"]["update-wswo-proefprofiel"]
+    assert job["needs"] == ["build", "verify-pypi"]
+    assert job["runs-on"] == "windows-latest"
+    assert job["permissions"] == {"contents": "write", "pull-requests": "write"}
+    for clause in (
+        "needs.build.result == 'success'",
+        "needs.build.outputs.prerelease == 'false'",
+        "needs.build.outputs.package == 'wswo-lagen' || needs.build.outputs.package == 'afwateringseenheden'",
+        "needs.verify-pypi.result == 'success'",
+        "needs.verify-pypi.result == 'skipped' && needs.build.outputs.complete == 'true'",
+    ):
+        assert clause in job["if"]
+    checkout = job["steps"][0]
+    assert checkout["with"]["ref"] == "main"
+    assert checkout["with"]["persist-credentials"] == "false"
+    check, pr = job["steps"][-2:]
+    assert check["run"] == "python -m tools.update_proefproductie_pins"
+    assert "GH_TOKEN" not in check.get("env", {})
+    assert pr["if"] == "steps.pins.outputs.branch != ''"
+    assert "git add -- production/pixi.toml production/pixi.lock" in pr["run"]
+    assert 'gh pr create --head "$UPDATE_BRANCH" --base main' in pr["run"]
 
 
 def test_pypi_publish_uses_the_validated_package_environment_and_artifact():

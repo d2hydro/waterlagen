@@ -22,6 +22,29 @@ Voeg `--help` toe om de opties van een kaartlaag te zien. Gebruik je een Git-che
 
 [Een gebied of eigen HyDAMO kiezen](cli-opties.md)
 
+## Vier WSWO-lagen testen rond Dordrecht
+
+1. Zorg dat Pixi op Windows beschikbaar is en maak zo nodig een bestand
+   `.datastore` in de hoofdmap van de Git-checkout. Zet hierin bijvoorbeeld
+   `DATA_DIR=./data`. [Opslag kiezen](configuratie.md)
+2. Start `test-productie.bat`. Bovenaan het script staan de RD-grenzen
+   `101000 425000 109000 430000` (40 km²) en de gezamenlijke run-ID. Het script
+   toont de geïnstalleerde PyPI-versies uit `production/pixi.lock` en maakt
+   achtereenvolgens functioneel landgebruik, HydroDEM, inwoners en personenauto’s.
+   HydroDEM gebruikt de landgebruikrun van deze proef. Ontbrekende bronbestanden
+   worden opgehaald en kunnen groter zijn dan het proefgebied.
+3. Start hetzelfde bestand na een onderbreking met dezelfde grenzen en run-ID.
+   Voltooide compatibele stappen worden overgeslagen en een compatibele
+   onderbroken stap gaat verder. Kies een nieuwe run-ID als `.datastore` voor
+   een bestaande stap een ander bronbestand aanwijst of als een vastgelegd
+   bronbestand is gewijzigd of verdwenen. Bij een fout stopt de proef en toont
+   de terminal welke laag is mislukt. Open `productie.log` in de runmap als dat
+   bestand aanwezig is.
+4. Controleer de vier bestanden `run.json` in
+   `processed_data/<laag>/<gebied>/<run-id>/` onder de gekozen gegevensmap.
+   De proef is geslaagd als alle vier voor dezelfde selectie en run-ID
+   `"status": "complete"` hebben.
+
 ## Voortgang, fouten en hervatten
 
 Bekijk `productie.log` bij een fout. Controleer `run.json` voor de eindstatus. Met `--run-id NAAM --resume` hervat u een compatibele run. Met `--run-id NAAM --overwrite` berekent u de uitvoer opnieuw. [Opslag en runmappen](configuratie.md#productiemappen)
