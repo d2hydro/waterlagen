@@ -68,7 +68,6 @@ MANAGED_FILES = (
     "runscript-maken.bat",
     "tools/runscript_maken.py",
     "run-maken.bat",
-    "docs/reference/voorbeelden/brandlagen.toml",
     METADATA,
 )
 MANAGED_DIRECTORIES = ("tools/runscript_maken", "docs/icons")

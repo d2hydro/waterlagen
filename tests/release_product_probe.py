@@ -27,7 +27,7 @@ def main() -> None:
         with chdir(work):
             run = checks["check_production"](work)
             if product == "afwateringseenheden":
-                checks["check_analysis"](run, work)
+                checks["check_area_set"](run, work)
     print(
         f"Production zip {product}: installed Python/CLI, fixed references and reuse verified"
     )

@@ -41,7 +41,7 @@ def test_waterverdeling_maakt_en_controleert_bewerkbaar_beheerbestand(
     data = managed_input(target)
     assert data.scenarios.afvoerfactor_pct.to_dict() == {
         "zomer_droog": 5.0,
-        "zomer": 100.0,
+        "zomer": 16.67,
         "winter": 100.0,
     }
     if action == "voorbeeld":

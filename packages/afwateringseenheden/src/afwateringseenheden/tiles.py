@@ -2,7 +2,7 @@
 
 import json
 import multiprocessing
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, Mapping
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import dataclass, replace
 from math import isclose, isfinite
@@ -46,6 +46,7 @@ from ._duiker_inbranding import _read_burn_counts
 from ._resampling import _validate_dem_resampling
 from .brandlagen import _burn_signature, _prepare_brandlagen, _PreparedBrandlagen
 from .config import DEFAULT_TILE_SIZE_M, BrandlagenConfig
+from .model import VISPASSAGES_LAYER, append_model_data, read_model
 from .pcraster import (
     SUBCATCHMENTS_FILENAME,
     SUBCATCHMENTS_GPKG_FILENAME,
@@ -62,6 +63,8 @@ from .raster import (
     has_target_cells,
     prepare_watersysteem_rasters,
 )
+from .vispassages import recognize_model_vispassages
+from .workflow import _network_run_dir
 
 logger = get_logger(__name__)
 
@@ -602,6 +605,12 @@ def _fill_gaps_from_neighbours(
 def _write_merged_subcatchments(
     output_path: Path,
     subcatchments: gpd.GeoDataFrame,
+    *,
+    watersysteem_path: Path | None = None,
+    coverage: BaseGeometry | None = None,
+    model_metadata: dict | None = None,
+    vispassages: gpd.GeoDataFrame | None = None,
+    culvert_codes: Mapping[str, str] | None = None,
 ) -> None:
     output_path.parent.mkdir(parents=True, exist_ok=True)
     temporary_path = _temporary_path(output_path, suffix=".gpkg")
@@ -619,6 +628,18 @@ def _write_merged_subcatchments(
             raise ValueError(
                 f"Non-polygon geometry in written layer {SUBCATCHMENTS_LAYER}"
             )
+        if model_metadata is not None:
+            if watersysteem_path is None or coverage is None:
+                raise ValueError("A model requires a network and coverage")
+            append_model_data(
+                temporary_path,
+                watersysteem_path,
+                coverage,
+                model_metadata,
+                vispassages=vispassages,
+                culvert_codes=culvert_codes,
+            )
+            read_model(temporary_path)
         temporary_path.replace(output_path)
     except Exception:
         temporary_path.unlink(missing_ok=True)
@@ -689,7 +710,7 @@ def _calculate_tile(job: _TileJob) -> AfwateringseenhedenTileResult:
     )
     dem_path = job.output_dir / "dem_2m.tif"
     waternet_manifest = (
-        job.watersysteem_path.parent
+        _network_run_dir(job.watersysteem_path)
         / "berekening"
         / "waterlopen_duikers"
         / "manifest.json"
@@ -961,7 +982,13 @@ def _merge_with_gap_fill(tile_results, output_area, resolution_m: float):
 
 
 def _write_merged_outputs(
-    merged_path: Path, merged_subcatchments, gap_fill, watersysteem_path: Path
+    merged_path: Path,
+    merged_subcatchments: gpd.GeoDataFrame,
+    gap_fill: _GapFillResult,
+    watersysteem_path: Path,
+    coverage: BaseGeometry,
+    model_metadata: dict | None,
+    culvert_codes: Mapping[str, str] | None = None,
 ):
     """Write control layers and the merged result with segment provenance.
 
@@ -1005,7 +1032,29 @@ def _write_merged_outputs(
                 how="left",
                 validate="many_to_one",
             )
-    _write_merged_subcatchments(merged_path, merged_subcatchments)
+    vispassages = None
+    if model_metadata is not None:
+        selection = recognize_model_vispassages(
+            watersysteem_path,
+            model_metadata,
+            2**0.5 * model_metadata["parameters"]["resolution_m"],
+        )
+        vispassages = selection.routes
+        write_geopackage_layer_atomically(
+            selection.controls,
+            control_path,
+            layer_name=VISPASSAGES_LAYER,
+            preserve_other_layers=True,
+        )
+    _write_merged_subcatchments(
+        merged_path,
+        merged_subcatchments,
+        watersysteem_path=watersysteem_path,
+        coverage=coverage,
+        model_metadata=model_metadata,
+        vispassages=vispassages,
+        culvert_codes=culvert_codes,
+    )
     logger.info(
         "Wrote merged afwateringseenheden with %s feature(s) to %s",
         len(merged_subcatchments),
@@ -1023,6 +1072,8 @@ def calculate_afwateringseenheden_tiles(
     watersysteem_path: Path | None = None,
     output_dir: Path | None = None,
     merged_output_path: Path | None = None,
+    model_metadata: dict | None = None,
+    culvert_codes: Mapping[str, str] | None = None,
     tiles_path: Path | None = None,
     data_store: DataStore | None = None,
     tile_ids: Collection[str] | None = None,
@@ -1066,6 +1117,13 @@ def calculate_afwateringseenheden_tiles(
         Daarnaast komen de lagen ``aanvulling_buurtegels`` en ``niet_toegewezen``
         in ``controle.gpkg``, ook als alle tegels leeg zijn. Zonder dit pad
         krijgt u de samengevoegde vlakken alleen als Python-resultaat.
+    model_metadata : dict, optional
+        Herkomst en rekeninstellingen van de basisrun. Hiermee worden het
+        netwerk en de dekking samen met de afwateringseenheden gepubliceerd.
+    culvert_codes : Mapping[str, str], optional
+        Bekende beheerdercodes per bron-ID van de geselecteerde duikers.
+        Het model bewaart alleen codes bij segmentverwijzingen. Bij weglaten
+        kan een vastgelegd HyDAMO-bestand de codes leveren.
     tiles_path : Path, optional
         GeoPackage met een bestaand tegelrooster. Zonder dit bestand wordt een
         rooster gemaakt met ``tile_size_m``, ``origin_x`` en ``origin_y``.
@@ -1232,8 +1290,21 @@ def calculate_afwateringseenheden_tiles(
     )
     merged_path = None
     if merged_output_path is not None:
+        coverage = union_all(
+            [
+                _tile_geometry(result.tile)
+                for result in tile_results
+                if result.skipped_reason is None
+            ]
+        ).intersection(output_area)
         merged_subcatchments, merged_path = _write_merged_outputs(
-            Path(merged_output_path), merged_subcatchments, gap_fill, watersysteem_path
+            Path(merged_output_path),
+            merged_subcatchments,
+            gap_fill,
+            watersysteem_path,
+            coverage,
+            model_metadata,
+            culvert_codes,
         )
 
     return AfwateringseenhedenTilesResult(

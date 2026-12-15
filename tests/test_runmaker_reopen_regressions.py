@@ -6,7 +6,9 @@ from unittest.mock import Mock
 
 import geopandas as gpd
 import pytest
+from pyproj import Transformer
 from shapely.geometry import Point
+from test_afwateringseenheden_watersysteem import standalone_model as standalone_model
 import test_afwateringseenheden_upstream
 from test_drainage_design import app, drainage_design
 from test_management_input import _write_points
@@ -15,6 +17,46 @@ from afwateringseenheden.management_input import create_management_input
 from waterlagen_run_script import build_batch_script, format_command, read_commands
 
 completed_run = test_afwateringseenheden_upstream.completed_run
+
+
+def test_modelkeuze_hercontroleert_waterverdeling_zonder_uitvoer(
+    request, tmp_path, monkeypatch
+):
+    model = request.getfixturevalue("standalone_model")
+    monkeypatch.setattr(
+        drainage_design, "DataStore", lambda: Mock(processed_data_dir=tmp_path)
+    )
+    monkeypatch.setattr(drainage_design, "recent_basis", lambda root: None)
+    monkeypatch.setattr(drainage_design, "remember_basis", lambda root, path: None)
+    dialogs = Mock(open=Mock(return_value=model))
+    browser = app.RunApplication(tmp_path, dialogs)
+    review = {
+        "points": [
+            {
+                "id": "P1",
+                "code": "P1",
+                "xy": Transformer.from_crs(28992, 4326, always_xy=True).transform(0, 0),
+                "klass": "doorlaat",
+                "functie": "verdelen",
+                "eenheid": "%",
+                "aansl": "",
+                "van": "ontbrekende-waterloop",
+                "naar": "",
+                "vals": {"winter": {"v": 20}},
+            }
+        ],
+        "groups": [],
+        "scenarios": [{"code": "winter", "available": True, "factor": 100}],
+        "analyses": {"sets": []},
+    }
+
+    checks = browser.dispatch(
+        "drainage-design-basis", {"standalone": True, "review": review}
+    )["model_checks"]
+    assert checks["sets"] == []
+    assert len(checks["water"]) == 1
+    assert "ontbrekende-waterloop" in checks["water"][0]
+    assert list(model.parent.iterdir()) == [model]
 
 
 def _open_batch(project: Path, arguments: list) -> tuple:
@@ -91,16 +133,29 @@ def test_heropend_afvoerscript_leest_actuele_punten_en_behoudt_belastingkeuze(
         drainage_design.dispatch(application, "open-script", {})
 
 
-def test_open_legacy_productiescript_geeft_werkelijke_brandlagen_en_rijkswateren(
-    tmp_path, completed_run
-):
-    source = completed_run / "watersysteem.gpkg"
-    config = tmp_path / "brand.toml"
-    config.write_text(
-        f'[[lagen]]\npath = "{source.as_posix()}"\n'
-        'layer = "hydroobject_segment"\nbrandwaarde = -6.5\nprioriteit = 3\n',
-        encoding="utf-8",
+def test_heropend_afvoerscript_behoudt_eigen_rasterfactor(tmp_path):
+    source = create_management_input(
+        tmp_path / "beheer.gpkg", scenarios=("zomer_droog",)
     )
+    application, _ = _open_batch(tmp_path, [])
+    load = {"type": "kaart", "mmd": 0.1, "file": "belasting.tif"}
+    saved = {
+        "code": "zomer_droog",
+        "available": False,
+        "calc": True,
+        "factor": 100,
+        "load": load,
+    }
+    run = {"source": str(source), "scenarios": [saved]}
+
+    result = drainage_design._reopened_distribution(application, run)
+
+    assert result["waterverdeling"]["scenarios"] == [
+        saved | {"original": "zomer_droog"}
+    ]
+
+
+def test_open_legacy_productiescript_geeft_rijkswateren(tmp_path):
     application, _ = _open_batch(
         tmp_path,
         [
@@ -110,27 +165,11 @@ def test_open_legacy_productiescript_geeft_werkelijke_brandlagen_en_rijkswateren
             "--waterbeheercode",
             "38",
             "--met-rijkswateren",
-            "--brandlagen-config",
-            str(config),
         ],
     )
     data = drainage_design.dispatch(application, "open-script", {})
     assert data["production"]["extra_options"] == [
-        {
-            "layer": "afwateringseenheden",
-            "flag": "brandlagen-config",
-            "value": str(config),
-        },
         {"layer": "afwateringseenheden", "flag": "met-rijkswateren", "value": True},
-    ]
-    assert data["brand"]["path"] == str(config)
-    assert data["brand"]["config"]["lagen"] == [
-        {
-            "path": str(source),
-            "layer": "hydroobject_segment",
-            "brandwaarde": -6.5,
-            "prioriteit": 3,
-        },
     ]
 
 

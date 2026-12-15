@@ -1,4 +1,5 @@
 import json
+from shutil import copy2, copytree, ignore_patterns
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -8,6 +9,18 @@ import pytest
 import rasterio
 from afwateringseenheden import Brandlaag, BrandlagenConfig
 from afwateringseenheden import productie as production
+from afwateringseenheden.model import (
+    CONNECTIONS_LAYER,
+    SEGMENTS_LAYER,
+    UNITS_LAYER,
+    append_model_data,
+    read_model,
+)
+from afwateringseenheden.workflow import (
+    CALCULATION_NETWORK,
+    INSPECTION_LAYERS,
+    _network_run_dir,
+)
 from shapely.geometry import LineString, Point, box
 from waterlagen.areas import ProductionArea, area_from_bounds
 from waterlagen.datastore import DataStore
@@ -144,12 +157,16 @@ def test_one_area_product_with_full_tiles_and_selected_authorities(
 
     def calculate_result(*args, **kwargs):
         target = kwargs["merged_output_path"]
+        target.unlink(missing_ok=True)
+        network = kwargs["watersysteem_path"]
+        segment = gpd.read_file(network, layer=SEGMENTS_LAYER).iloc[0]
         areas = gpd.GeoDataFrame(
-            {"segment_key": ["primary-0"]},
+            {"segment_id": [segment.segment_id], "segment_key": [segment.segment_key]},
             geometry=[area.geometry],
             crs=area.crs,
         )
         areas.to_file(target, layer="afvoergebiedaanvoergebied")
+        append_model_data(target, network, area.geometry, kwargs["model_metadata"])
         return SimpleNamespace(merged_path=target, skipped_tile_ids=())
 
     calculate = Mock(side_effect=calculate_result)
@@ -171,7 +188,7 @@ def test_one_area_product_with_full_tiles_and_selected_authorities(
         assert set(pieces.bron_id) == set(sources.primary.bron_id)
         assert pieces.brandgeschikt.all()
         assert network_path.is_file()
-        directory = network_path.parent / "berekening" / "waterlopen_duikers"
+        directory = _network_run_dir(network_path) / "berekening" / "waterlopen_duikers"
         directory.mkdir(parents=True, exist_ok=True)
         (directory / "manifest.json").write_text("{}", encoding="utf-8")
 
@@ -225,6 +242,12 @@ def test_one_area_product_with_full_tiles_and_selected_authorities(
         result.parent / "berekening" / "ahn" / "ahn.vrt"
     )
     assert (result.parent / "brandlagen.gpkg").is_file()
+    model = read_model(result)
+    assert model.parameters["dem_resampling"] == dem_resampling
+    assert model.area_name == name
+    assert model.parameters["max_segment_length_m"] == 500
+    assert model.parameters["resolution_m"] == 2
+    assert set(model.sources) >= {"hydamo", "rijkswateren", "bgt_duikers", "ahn"}
     signals = gpd.read_file(
         result.parent / "signaalkaart.gpkg", layer="duikers_afwateringsgrens"
     )
@@ -535,7 +558,13 @@ def test_pcraster_classificaties_horen_bij_de_analyse(
         geometry=[Point(11, 11)],
         crs=area.crs,
     )
+    unlinked = gpd.GeoDataFrame(
+        {"nen3610id": ["NL.WBHCODE.38.Stuw.2"], "code": ["S2"]},
+        geometry=[Point(10, 4)],
+        crs=area.crs,
+    )
     stuw.to_file(hydamo, layer="stuw")
+    unlinked.to_file(hydamo, layer="stuw", mode="a")
     for layer in ("gemaal", "duikersifonhevel"):
         stuw.iloc[:0].to_file(hydamo, layer=layer)
     hydro.iloc[:0].to_file(rws, layer="hydroobject")
@@ -547,6 +576,7 @@ def test_pcraster_classificaties_horen_bij_de_analyse(
             own, layer="hydroobject"
         )
         stuw.assign(nen3610id="S1").to_file(own, layer="stuw")
+        unlinked.assign(nen3610id="S2").to_file(own, layer="stuw", mode="a")
         for layer in ("gemaal", "duikersifonhevel"):
             stuw.iloc[:0].to_file(own, layer=layer)
         stuw = stuw.assign(nen3610id="NL.WBHCODE.38.Stuw.S1")
@@ -628,11 +658,32 @@ def test_pcraster_classificaties_horen_bij_de_analyse(
     assert_geodataframe_equal(gpd.read_file(output), gpd.read_file(other))
 
     run = output.parent
+    assert set(
+        gpd.list_layers(run / "watersysteem.gpkg").query("geometry_type.notna()")[
+            "name"
+        ]
+    ) == set(INSPECTION_LAYERS)
+    folder = tmp_path / "overdracht"
+    folder.mkdir()
+    copied_model = read_model(copy2(output, folder / output.name))
+    for name in (SEGMENTS_LAYER, CONNECTIONS_LAYER):
+        assert_geodataframe_equal(
+            gpd.read_file(output, layer=name, fid_as_index=True),
+            gpd.read_file(run / CALCULATION_NETWORK, layer=name, fid_as_index=True),
+        )
+    assert copied_model.parameters["waterbeheercode"] == "38"
+    assert copied_model.coverage.equals(box(0, 0, 24, 24))
+    assert [stuw.code for stuw in copied_model.linked_structures("stuw")] == ["S1"]
+    unlinked_output = gpd.read_file(
+        run / "controle.gpkg", layer="ongekoppelde_kunstwerken"
+    )
+    assert unlinked_output.code.tolist() == ["S2"]
     manifest_path = run / "run.json"
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     assert manifest["status"] == "complete"
     assert len(manifest["tegels_zonder_doelcellen"]) == 1
     assert "kunstwerkclassificaties" not in manifest["parameters"]
+    assert "extra_afwateringsdoelen" not in manifest["parameters"]
     snapshot = run / "inlaten-en-doorlaten.gpkg"
     assert not snapshot.exists()
     assert not (other.parent / snapshot.name).exists()
@@ -687,7 +738,12 @@ def test_pcraster_classificaties_horen_bij_de_analyse(
         gpd.read_file(explicit, layer="afvoergebied"),
     )
     assert read_analysis_classifications(CompletedRun(run), None)[1] == blocked
+    network_before_resume = (run / CALCULATION_NETWORK).stat().st_mtime_ns
     assert production.main(store, resume=True, **options) == output
+    assert (run / CALCULATION_NETWORK).stat().st_mtime_ns == network_before_resume
+    assert read_model(output).identity == copied_model.identity
+    if not conflict and not own_delivery:
+        _check_extra_goal_production(store, options, area)
     assert (
         production.main(
             store,
@@ -729,13 +785,93 @@ def test_pcraster_classificaties_horen_bij_de_analyse(
             == blocked
         )
 
+        # Een historische run bewaart alleen de eenheden in het modelbestand.
+        archive = copytree(
+            run,
+            tmp_path / "archief",
+            ignore=ignore_patterns(output.name, "watersysteem.gpkg"),
+        )
+        gpd.read_file(output, layer=UNITS_LAYER).to_file(
+            archive / output.name, layer=UNITS_LAYER, index=False
+        )
+        copy2(run / CALCULATION_NETWORK, archive / "watersysteem.gpkg")
         management_run = analyse_discharge(
             DischargeOptions(
-                other.parent, constant=2, distribution=management, selected="zomer"
+                archive, constant=2, classifications=management, season="zomer"
             )
         )
-        legacy_run = analyse_discharge(DischargeOptions(run, constant=2))
+        legacy_run = analyse_discharge(DischargeOptions(archive, constant=2))
         assert management_run.original_blocked == legacy_run.original_blocked == blocked
+        assert management_run.blocked == legacy_run.blocked == blocked
         assert management_run.result.flows == legacy_run.result.flows
         assert management_run.result.passages == legacy_run.result.passages
         assert management_run.result.balance_rows == legacy_run.result.balance_rows
+
+        summer_run = analyse_discharge(
+            DischargeOptions(run, constant=2, distribution=management, selected="zomer")
+        )
+        default_run = analyse_discharge(DischargeOptions(run, constant=2))
+        assert summer_run.original_blocked == default_run.original_blocked == set()
+        assert summer_run.blocked == default_run.blocked == set()
+        assert summer_run.result.flows == default_run.result.flows
+        assert summer_run.result.passages == default_run.result.passages
+        assert summer_run.result.balance_rows == default_run.result.balance_rows
+        assert summer_run.result.passages[upstream, downstream].value == pytest.approx(
+            2 * 180 / 86_400_000
+        )
+
+
+def _check_extra_goal_production(store, options, area):
+    source = store.source_data_dir / "extra-doelen.gpkg"
+    chosen = gpd.GeoDataFrame(geometry=[Point(7, 11), Point(7, 22)], crs=area.crs)
+    chosen.to_file(source, layer="gemalen")
+    chosen.iloc[[0]].assign(geometry=[Point(15, 11)]).to_file(source, layer="uitlaten")
+    source_bytes = source.read_bytes()
+    extra_options = options | {
+        "run_id": "extra-doelen",
+        "extra_afwateringsdoelen": source,
+        "extra_afwateringsdoelen_laag": "gemalen",
+    }
+    output = production.main(store, **extra_options)
+    model = read_model(output)
+    assert model.parameters["extra_afwateringsdoelen"]["layer"] == "gemalen"
+    assert (
+        model.sources["extra_afwateringsdoelen"]
+        == model.parameters["extra_afwateringsdoelen"]
+    )
+    assert (
+        sum(
+            line.boundary.distance(Point(7, 11)) == 0
+            for line in model.segments.geometry
+        )
+        == 2
+    )
+    assert (
+        sum(
+            line.boundary.distance(Point(15, 11)) == 0
+            for line in model.segments.geometry
+        )
+        == 0
+    )
+    assert model.linked_structures("stuw")[0].code == "S1"
+    controls = gpd.read_file(
+        output.parent / "controle.gpkg", layer="extra_afwateringsdoelen"
+    )
+    assert controls.bron_fid.tolist() == [2]
+    assert controls.geometry.tolist() == [Point(7, 22)]
+    network = output.parent / CALCULATION_NETWORK
+    before_resume = network.stat().st_mtime_ns
+    assert production.main(store, resume=True, **extra_options) == output
+    assert network.stat().st_mtime_ns == before_resume
+    assert source.read_bytes() == source_bytes
+
+    other_layer = extra_options | {"extra_afwateringsdoelen_laag": "uitlaten"}
+    with pytest.raises(ValueError, match="andere instellingen"):
+        production.main(store, resume=True, **other_layer)
+    chosen.assign(geometry=[Point(9, 11), Point(7, 22)]).to_file(
+        source, layer="gemalen"
+    )
+    with pytest.raises(ValueError, match="andere instellingen"):
+        production.main(store, resume=True, **extra_options)
+    assert network.stat().st_mtime_ns == before_resume
+    assert read_model(output).parameters == model.parameters

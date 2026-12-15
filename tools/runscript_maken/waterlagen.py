@@ -107,7 +107,6 @@ class RunSettings:
     workers: int = 8
     resume: bool = False
     refresh_sources: bool = False
-    brandlagen_config: Path | None = None
     extra_options: tuple[OptionValue, ...] = ()
     overwrite: bool = False
     debug: bool = False
@@ -155,16 +154,6 @@ def _validate(options: RunSettings) -> None:
     validate_run_options(
         options.run_id, resume=options.resume, overwrite=options.overwrite
     )
-    if (
-        options.brandlagen_config is not None
-        and "afwateringseenheden" in options.layers
-    ):
-        from afwateringseenheden.config import read_brandlagen_config
-
-        try:
-            read_brandlagen_config(options.brandlagen_config)
-        except (ValueError, TypeError, OSError) as error:
-            raise ValueError(f"Kan de brandlagen-TOML niet lezen: {error}") from error
     if options.workers < 1:
         raise ValueError("Workers moet minstens 1 zijn.")
     if options.refresh_sources and (options.resume or options.overwrite):
@@ -190,21 +179,32 @@ def _validate(options: RunSettings) -> None:
         )
 
 
-def _existing_layers(options: RunSettings) -> tuple[str, ...]:
+def _existing_layers(
+    options: RunSettings, *, runmaker: bool = False
+) -> tuple[str, ...]:
     """Zoek alleen bij de geselecteerde lagen en het gekozen gebied."""
     validate_run_options(options.run_id, resume=False, overwrite=False)
     scope = _scope(options.area_arguments)
     output_root = options.results_directory
-    return tuple(
-        layer
-        for layer in options.layers
-        if (output_root / layer / scope / options.run_id).exists()
-    )
+    existing = []
+    for layer in options.layers:
+        target = output_root / layer / scope / options.run_id
+        if not target.exists():
+            continue
+        if runmaker and layer == "afwateringseenheden":
+            from afwateringseenheden.runmaker_draft import is_runmaker_draft
+
+            if is_runmaker_draft(target):
+                continue
+        existing.append(layer)
+    return tuple(existing)
 
 
-def _window_commands(options: RunSettings, project: Path | None = None) -> list[str]:
+def _window_commands(
+    options: RunSettings, project: Path | None = None, *, runmaker: bool = False
+) -> list[str]:
     """Hervat of vervang bestaande lagen; ontbrekende lagen beginnen nieuw."""
-    existing = _existing_layers(options)
+    existing = _existing_layers(options, runmaker=runmaker)
     output_root = options.results_directory
     scope = _scope(options.area_arguments)
     commands = []
@@ -394,8 +394,6 @@ def _layer_flags(layer: str, options: RunSettings, *, resume: bool) -> list[str 
         arguments.append("--overwrite")
     if options.debug:
         arguments.append("--debug")
-    if layer == "afwateringseenheden" and options.brandlagen_config is not None:
-        arguments.extend(["--brandlagen-config", options.brandlagen_config.resolve()])
     arguments.extend(
         extra_arguments(
             layer,
@@ -508,7 +506,6 @@ def main() -> int:
     parser.add_argument("--overwrite", action="store_true")
     parser.add_argument("--debug", action="store_true")
     parser.add_argument("--refresh-sources", action="store_true")
-    parser.add_argument("--brandlagen-config", type=Path)
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--waterbeheercode")
     group.add_argument("--area", choices=[area.value for area in Area])
@@ -547,7 +544,6 @@ def main() -> int:
                 args.workers,
                 args.resume,
                 args.refresh_sources,
-                args.brandlagen_config,
                 overwrite=args.overwrite,
                 debug=args.debug,
                 output_root=args.output_root,

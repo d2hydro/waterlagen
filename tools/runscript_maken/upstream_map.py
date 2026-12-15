@@ -55,7 +55,6 @@ from afwateringseenheden.upstream_scenario import (
     scenario_preview,
     select_weirs,
 )
-from pyproj import Transformer
 from shapely import get_parts
 from shapely.geometry import Point
 from waterlagen._geopandas import read_file
@@ -411,58 +410,6 @@ class UpstreamMap:
         self.goals[identifier] = frame
         self.goal_token = None
         return {"active": identifier}
-
-    def runmaker_goal(self, pick: dict) -> gpd.GeoDataFrame:
-        """Koppel een Runmaker-klik aan dezelfde doelcellen als de bovenstroomse kaart."""
-        transform = Transformer.from_crs(4326, self.run.network.crs, always_xy=True)
-        point = Point(*transform.transform(*pick["xy"], errcheck=True))
-        segment_id = pick.get("segment_id")
-        obj = None
-        if segment_id is not None:
-            segment = self.run.network.segments.loc[int(segment_id)].geometry
-            point = segment.interpolate(segment.project(point))
-        elif work := pick.get("work"):
-            code, kind = work["code"], work["kind"]
-            if self.objects is not None:
-                matches = self.objects[self.objects.kunstwerkcode.eq(code)]
-                if kind != "kunstwerk":
-                    matches = matches[matches.kunstwerktype.eq(kind)]
-                if not matches.empty:
-                    obj = matches.loc[matches.geometry.distance(point).idxmin()]
-            if obj is None:
-                # Voltooide runs bewaren het bevestigde kunstwerkknooppunt in het netwerk.
-                connections = self.run.network.connections
-                matches = connections[connections.kunstwerk_code.eq(code)]
-                if kind != "kunstwerk":
-                    matches = matches[matches.objecttype.eq(kind)]
-                if not matches.empty:
-                    row = matches.loc[matches.geometry.distance(point).idxmin()]
-                    obj = pd.Series(
-                        {
-                            "kunstwerktype": row.objecttype,
-                            "kunstwerkcode": row.kunstwerk_code,
-                            "waterbeheercode": row.kunstwerk_waterbeheercode,
-                            "nen3610id": None,
-                            "naam": pick["name"],
-                            "geometry": row.geometry,
-                        }
-                    )
-        values = {"x": point.x, "y": point.y, "doel_id": pick["doel_id"]}
-        if segment_id is not None:
-            values["segment_id"] = segment_id
-        proposal = self._propose_goal(values, obj)
-        segments = list(self.goal_candidates)
-        if not segments:
-            raise ValueError(f"{pick['name']}: geen geschikt doel op het waternetwerk.")
-        if not proposal["attached"] and len(segments) > 1:
-            raise ValueError(
-                f"{pick['name']}: klik op de gewenste waterloop naast het kunstwerk."
-            )
-        self.goals = {}
-        selected = self._save_goal(
-            {"token": proposal["token"], "segments": segments, "naam": pick["name"]}
-        )
-        return self.goals.pop(selected["active"])
 
     def _rename_goal(self, values: dict) -> dict:
         name = str(values["naam"]).strip()

@@ -9,6 +9,7 @@ from afwateringseenheden.classificatiebron import (
     MANAGEMENT_POINTS_LAYER,
     lees_classificaties,
 )
+from afwateringseenheden.model import read_model
 from afwateringseenheden.upstream import read_goals, resolve_goals
 from afwateringseenheden.upstream_files import analysis_arguments
 from afwateringseenheden.upstream_network import CompletedRun
@@ -67,9 +68,13 @@ def remember_basis(results_root: Path, path: Path) -> None:
 
 
 def choose_basis_file(
-    dialogs: "NativeDialogs", results_root: Path, previous: Path | None
+    dialogs: "NativeDialogs",
+    results_root: Path,
+    previous: Path | None,
+    *,
+    allow_standalone: bool = False,
 ) -> Path | None:
-    """Kies het kaartbestand en geef de gevalideerde basisrunmap terug."""
+    """Kies het kaartbestand en geef de map van het gekozen model terug."""
     root = results_root / "afwateringseenheden"
     initialdir = previous or root
     if not initialdir.is_dir():
@@ -84,7 +89,13 @@ def choose_basis_file(
     if selected.name.casefold() != BASIS_FILENAME or not selected.is_file():
         raise ValueError(BASIS_FILE_MESSAGE)
     path = selected.parent
-    basis_metadata(path)
+    if not allow_standalone:
+        basis_metadata(path)
+    else:
+        try:
+            basis_metadata(path)
+        except ValueError:
+            read_model(selected)
     return path
 
 

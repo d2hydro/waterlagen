@@ -13,10 +13,15 @@ from afwateringseenheden import (
     read_watersysteem_sources,
     write_watersysteem,
 )
+from afwateringseenheden.discharge_cli import DischargeOptions, analyse_discharge
+from afwateringseenheden.duikers import _culvert_code_map
+from afwateringseenheden.model import SEGMENTS_LAYER, read_model
 from afwateringseenheden.raster import prepare_watersysteem_rasters
 from afwateringseenheden.sources import _source_ids
+from afwateringseenheden.tiles import _write_merged_subcatchments
 from shapely.geometry import LineString, Point, box
 from waterlagen import _geopandas as wgpd
+from waterlagen._production import _file_identity
 
 
 def test_compact_ids_survive_relocation_reindexing_and_selection(sources):
@@ -142,6 +147,121 @@ def test_culvert_sources_independent_of_targets_and_own_replacement(
     assert replaced.culverts.loc[
         replaced.culverts.waterbeheercode.eq("30")
     ].bronbestand.tolist() == [str(own)]
+
+
+def test_model_keeps_culvert_codes_from_selected_sources(tmp_path, sources):
+    hydamo, rws = sources
+    own = write_source(
+        tmp_path / "own.gpkg", ["30"], ["primair"], [LineString([(0, 0), (10, 0)])]
+    )
+    for path, culverts in (
+        (
+            hydamo,
+            [
+                ("30.object", "VEROUDERD", [(2, 0), (8, 0)]),
+                ("38.object", "  G-38  ", [(2, 10), (8, 10)]),
+                ("38.unlinked", "LOS", [(2, 14), (8, 14)]),
+                ("80.object", "ONJUIST", [(20, 22), (20, 28)]),
+            ],
+        ),
+        (own, [("30.object", "D-123", [(2, 0), (8, 0)])]),
+        (rws, [("80.object", "R-456", [(20, 22), (20, 28)])]),
+    ):
+        gpd.GeoDataFrame(
+            {
+                "nen3610id": [
+                    f"NL.WBHCODE.{identifier}" for identifier, _, _ in culverts
+                ],
+                "code": [code for _, code, _ in culverts],
+            },
+            geometry=[LineString(coords) for _, _, coords in culverts],
+            crs=28992,
+        ).to_file(path, layer="duikersifonhevel")
+
+    coverage = box(-1, -1, 25, 45)
+    selected = read_watersysteem_sources(
+        hydamo,
+        rws,
+        spatial_selection=coverage,
+        waterbeheercode="30",
+        met_rijkswateren=True,
+        overige_waterschappen=True,
+        eigen_hydamo=own,
+    )
+    network = prepare_watersysteem(
+        selected.targets,
+        selected.points,
+        hydroobject_primair=selected.primary,
+        duikersifonhevel=selected.culverts,
+    )
+    network_path = write_watersysteem(
+        hydroobject_primair=selected.primary,
+        hydroobject_secundair=selected.secondary,
+        watersysteem=network,
+        output_path=tmp_path / "network.gpkg",
+    )
+    segment = wgpd.read_file(network_path, layer=SEGMENTS_LAYER).iloc[0]
+    units = gpd.GeoDataFrame(
+        {"segment_id": [segment.segment_id], "segment_key": [segment.segment_key]},
+        geometry=[coverage],
+        crs=28992,
+    )
+    hydamo_identity = _file_identity(hydamo)
+    metadata = {
+        "area_name": "Testgebied",
+        "run_id": "basis",
+        "scope": "testgebied",
+        "created": "2026-12-14T00:00:00Z",
+        "software_version": "1.0.0",
+        "source_versions": {},
+        "parameters": {
+            "crs": "EPSG:28992",
+            "resolution_m": 2,
+            "max_segment_length_m": 500,
+        },
+    }
+    options = {"watersysteem_path": network_path, "coverage": coverage}
+    models = []
+    for name, codes, inputs, expected in (
+        (
+            "selected",
+            _culvert_code_map(selected.culverts, "bron_id"),
+            {
+                "hydamo": hydamo_identity,
+                "eigen_hydamo": _file_identity(own),
+                "rijkswateren": _file_identity(rws),
+            },
+            {
+                "duikersifonhevel:30.object": "D-123",
+                "duikersifonhevel:38.object": "G-38",
+                "duikersifonhevel:80.object": "R-456",
+            },
+        ),
+        ("explicit-empty", {}, {"hydamo": hydamo_identity}, {}),
+        ("changed-source", None, {"hydamo": hydamo_identity | {"size": 1}}, {}),
+        (
+            "mixed-source",
+            None,
+            {"hydamo": hydamo_identity, "eigen_hydamo": _file_identity(own)},
+            {},
+        ),
+    ):
+        path = tmp_path / f"{name}.gpkg"
+        _write_merged_subcatchments(
+            path,
+            units,
+            **options,
+            model_metadata=metadata | {"inputs": inputs},
+            culvert_codes=codes,
+        )
+        assert read_model(path).culvert_codes == expected
+        models.append(path)
+
+    with_codes, without_codes = (
+        analyse_discharge(DischargeOptions(path, constant=6)) for path in models[:2]
+    )
+    assert with_codes.result == without_codes.result
+    assert with_codes.blocked == without_codes.blocked
 
 
 def test_eigen_bron_kwalificeert_lokale_codes_per_laag_en_fid(tmp_path, sources):

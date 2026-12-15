@@ -8,12 +8,15 @@ import geopandas as gpd
 from waterlagen_run_script import build_batch_script
 
 from afwateringseenheden.classificatiebron import BASIS_BESTAND, CLASS_LAYER
+from afwateringseenheden.distribution_archive import snapshot_package
 from afwateringseenheden.upstream_scenario import (
     CONTROL_FILE,
     GOALS_FILE,
     SCRIPT_FILE,
     write_control,
 )
+
+WATER_DISTRIBUTION_FILE = "waterverdeling.gpkg"
 
 
 def analysis_arguments(
@@ -27,6 +30,8 @@ def analysis_arguments(
     include_parts: bool = False,
     qgis_project: bool = False,
     command: tuple[str, ...] = ("bovenstrooms",),
+    selection: str | None = None,
+    distribution: Path | None = None,
 ) -> list[str | Path]:
     """Maak de argumenten voor een analyse vanaf kaart of terminal."""
     arguments: list[str | Path] = [
@@ -42,6 +47,10 @@ def analysis_arguments(
         arguments.extend(["--inlaten", classes])
     elif not inherit:
         arguments.append("--zonder-inlaten")
+    if selection is not None:
+        arguments.extend(["--kies-scenario", selection])
+    if distribution is not None:
+        arguments.extend(["--waterverdeling", distribution])
     if include_waterways:
         arguments.append("--met-waterlopen")
     if include_parts:
@@ -73,6 +82,8 @@ def save_scenario_files(
     classes: gpd.GeoDataFrame | None,
     metadata: dict,
     excluded: gpd.GeoDataFrame | None = None,
+    *,
+    distribution: Path | None = None,
 ) -> None:
     """Publiceer de invoer, het runscript en de controlekaart als één geheel."""
     staging = Path(mkdtemp(prefix=".analyse-", dir=directory))
@@ -95,15 +106,17 @@ def save_scenario_files(
             excluded,
             goals=goals,
         )
-        _publish_analysis_files(
-            {
-                directory / GOALS_FILE: prepared_goals,
-                directory / BASIS_BESTAND: prepared_classes,
-                directory / SCRIPT_FILE: prepared_script,
-                directory / CONTROL_FILE: prepared_control,
-            },
-            staging / "reservekopie",
-        )
+        files = {
+            directory / GOALS_FILE: prepared_goals,
+            directory / BASIS_BESTAND: prepared_classes,
+            directory / SCRIPT_FILE: prepared_script,
+            directory / CONTROL_FILE: prepared_control,
+        }
+        if distribution is not None:
+            prepared_distribution = staging / WATER_DISTRIBUTION_FILE
+            snapshot_package(distribution, prepared_distribution)
+            files[directory / WATER_DISTRIBUTION_FILE] = prepared_distribution
+        _publish_analysis_files(files, staging / "reservekopie")
     except _AnalysisRestoreError:
         keep_backups = True
         raise

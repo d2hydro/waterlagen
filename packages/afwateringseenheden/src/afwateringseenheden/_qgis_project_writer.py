@@ -161,12 +161,15 @@ def _add_backgrounds(project: QgsProject, *, opacity: float = 0.65) -> None:
 def _model_waterways(
     project: QgsProject, base: Path, folder: Path, inlet_ids: set[str]
 ) -> None:
-    model = _layer(
+    model = _optional_layer(
+        base / "afwateringseenheden.gpkg", "hydroobject_segment", read_only=True
+    ) or _layer(
         base / "watersysteem.gpkg",
         "hydroobject_segment",
         "Waterlopen in het model",
         read_only=True,
     )
+    model.setName("Waterlopen in het model")
     source_fields = model.fields()
     names = [
         name
@@ -253,6 +256,8 @@ def _connected_points(
     base: Path,
 ) -> Iterator[tuple[QgsGeometry, str, str | None, str, str | None]]:
     connections = _optional_layer(
+        base / "afwateringseenheden.gpkg", "hydroobject_verbinding", read_only=True
+    ) or _optional_layer(
         base / "watersysteem.gpkg", "hydroobject_verbinding", read_only=True
     )
     if connections is None:
