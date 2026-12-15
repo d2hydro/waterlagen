@@ -72,7 +72,16 @@ def verify_production_evidence(
         raise ValueError(
             "Bronbestanden wijken af van het vastgelegde softwarebewijs. Kies een nieuwe run."
         )
-    validate_production_links(software, groups, scope=scope, internal_receipts=True)
+    validated_conversions: dict[tuple[str, ...], str] | None = (
+        {} if trial is not None else None
+    )
+    validate_production_links(
+        software,
+        groups,
+        scope=scope,
+        internal_receipts=True,
+        validated_conversions=validated_conversions,
+    )
     if trial is None:
         validate_software_record(software, stable_only=True)
     verified = verify_software_steps(store, software)
@@ -80,7 +89,10 @@ def verify_production_evidence(
     if trial is not None:
         if run is None:
             raise ValueError("Kies de oorspronkelijke proefrun voor de broncontrole.")
-        findings = check_trial_sources(store, groups, metadata, run)
+        assert validated_conversions is not None
+        findings = check_trial_sources(
+            store, groups, metadata, run, validated_conversions=validated_conversions
+        )
         if source_checks is not None:
             source_checks.extend(findings)
         return {

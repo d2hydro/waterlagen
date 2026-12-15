@@ -164,15 +164,24 @@ def test_tijdelijk_origineel_heeft_een_aparte_controlebevinding(tmp_path):
             )
         }
     }
-    findings = check_trial_sources(store, groups, {}, Path("run"))
+    validated_conversions = {
+        ("cbs_inputs", "cbs", "acquisition"): CBS_STATLINE_CONVERSION
+    }
+    findings = check_trial_sources(
+        store, groups, {}, Path("run"), validated_conversions=validated_conversions
+    )
     assert any("niet opnieuw gehasht" in finding.message for finding in findings)
     original.origin = SourceOrigin(archive_allowed=True)
     with pytest.raises(FileNotFoundError, match="bronbestand ontbreekt"):
-        check_trial_sources(store, groups, {}, Path("run"))
+        check_trial_sources(
+            store, groups, {}, Path("run"), validated_conversions=validated_conversions
+        )
     original.origin = SourceOrigin()
     (received.parent / ".ontvangen.tmp").write_bytes(b"afwijkende bytes")
     with pytest.raises(ValueError, match="afwijkende SHA-256"):
-        check_trial_sources(store, groups, {}, Path("run"))
+        check_trial_sources(
+            store, groups, {}, Path("run"), validated_conversions=validated_conversions
+        )
     assert not (store.source_data_dir / "_source_archive").exists()
 
 

@@ -37,10 +37,12 @@ def check_trial_sources(
     groups: SourceGroups,
     metadata: Mapping[str, object],
     run_directory: Path,
+    *,
+    validated_conversions: Mapping[tuple[str, ...], str],
 ) -> list[PublicationFinding]:
     """Herhash duurzame bestanden en vermeld tijdelijke downloads met alleen ontvangstbewijs.
 
-    De aanroeper controleert eerst de oorspronkelijke bronketen en softwarebewijzen.
+    Gebruik de paden van omzettingen uit de gecontroleerde bronketen en softwarebewijzen.
     """
     paths = _PATHS.validate_python(metadata.get("source_file_paths", {}))
     if "landuse_upstream" in groups:
@@ -69,7 +71,7 @@ def check_trial_sources(
         checked_paths[path] = actual
         checked_digests[actual] = path
 
-    # Gebruik vastgelegde, duurzame vindplaatsen voordat geneste bonnen worden gelezen.
+    # Gebruik vastgelegde, duurzame vindplaatsen voordat ontvangstbewijzen worden gelezen.
     for group, records in groups.items():
         for role, record in records.items():
             path = paths.get(group, {}).get(role)
@@ -81,8 +83,12 @@ def check_trial_sources(
                 ] = path
 
     def check_source(
-        source: SourceFile, label: str, *, conversion: str | int | None = None
+        source: SourceFile,
+        source_path: tuple[str, ...],
+        *,
+        conversion: str | None = None,
     ) -> None:
+        label = "/".join(source_path)
         reference = source.reference
         if reference is not None:
             key = reference.datastore_key, reference.relative_path, reference.sha256
@@ -131,15 +137,13 @@ def check_trial_sources(
                         location=str(path),
                     )
                 )
-        acquisition_conversion = (
-            source.details.get("conversion")
-            if label.endswith("/acquisition") and source.operation == "conversion"
-            else None
-        )
+        acquisition_conversion = validated_conversions.get(source_path)
         for name, parent in source.parents.items():
-            check_source(parent, f"{label}/{name}", conversion=acquisition_conversion)
+            check_source(
+                parent, (*source_path, name), conversion=acquisition_conversion
+            )
 
     for group, records in groups.items():
         for role, record in records.items():
-            check_source(record, f"{group}/{role}")
+            check_source(record, (group, role))
     return findings
