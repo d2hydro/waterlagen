@@ -1,22 +1,486 @@
-"""Exercise the Runmaker scenario delivery on a small, completed drainage network."""
+"""Controleer de uitvoer van een geëxporteerde Runmaker-analyse."""
 
 import json
 import os
+from hashlib import sha256
 from pathlib import Path
 from unittest.mock import Mock
 from xml.etree import ElementTree
 from zipfile import ZipFile
 
 import geopandas as gpd
+import numpy as np
+import pyogrio
+import pytest
+import rasterio
 import test_afwateringseenheden_upstream
 from afwateringseenheden import qgis_project
-from afwateringseenheden.analysis_plan import run_plan
+from afwateringseenheden.analysis_plan import execute_plan
 from afwateringseenheden.management_input import create_management_input
+from rasterio.transform import from_origin
 from shapely.geometry import Point
+from test_afwateringseenheden_watersysteem import standalone_model as standalone_model
+from test_discharge import _raster
 from test_management_input import _write_points
-from test_runscript_browser import app
+from tools.runscript_maken.drainage_design import _commands
+from tools.runscript_maken.drainage_runfile import encode_form, read_form
+from tools.runscript_maken.run_execution import _input_digest, execute, export_run
+from tools.runscript_maken.script import read_commands
 
 completed_run = test_afwateringseenheden_upstream.completed_run
+
+
+@pytest.mark.parametrize(
+    ("mode", "groups"),
+    [
+        ("basis", ["01 Afwateringseenheden", "02 Watersysteem", "Achtergrondkaarten"]),
+        (
+            "sets",
+            [
+                "01 Afwateringseenheden",
+                "Afwateringsgebieden",
+                "02 Watersysteem",
+                "Achtergrondkaarten",
+            ],
+        ),
+        (
+            "afvoer",
+            [
+                "01 Afwateringseenheden",
+                "Stationaire afvoer",
+                "02 Watersysteem",
+                "Achtergrondkaarten",
+            ],
+        ),
+        (
+            "gemengd",
+            [
+                "01 Afwateringseenheden",
+                "Afwateringsgebieden",
+                "Stationaire afvoer",
+                "02 Watersysteem",
+                "Waterverdeling",
+                "Achtergrondkaarten",
+            ],
+        ),
+    ],
+)
+def test_runmaker_project_opent_met_exact_de_gekozen_resultaten(
+    tmp_path, request, mode, groups, pyqgis
+):
+    fixture_model = request.getfixturevalue("standalone_model")
+    basis = fixture_model.with_name("Extern model & netwerk.gpkg")
+    fixture_model.rename(basis)
+    original_model = basis.read_bytes()
+    goals = tmp_path / "doelen.gpkg"
+    gpd.GeoDataFrame(
+        geometry=[Point(-0.25, 0), Point(-0.25, -0.25), Point(20, 20)], crs=28992
+    ).to_file(goals, layer="punten")
+    sets = [
+        {
+            "name": name,
+            "scenario": "alles_open",
+            "source": "puntenbestand",
+            "path": str(goals),
+            "layer": "punten",
+            "withLines": True,
+            "withSub": True,
+        }
+        for name in ("set-a", "set-b")
+    ]
+    scenarios = [
+        {
+            "code": code,
+            "calc": mode in {"afvoer", "gemengd"},
+            "load": {"type": "vast", "mmd": load},
+        }
+        for code, load in (("alles_open", 2), ("winter", 4))
+    ]
+    root = tmp_path / "resultaten"
+    run = {
+        "name": "proef",
+        "basis": str(basis),
+        "scenarios": scenarios,
+        "analyses": {"sets": sets if mode in {"sets", "gemengd"} else []},
+        "points": [],
+        "groups": [],
+        "discharge": {"accept": True, "zip": mode == "gemengd"},
+    }
+    if mode == "gemengd":
+        raster = tmp_path / "belasting.tif"
+        values = np.full((10, 10), 4, dtype="float32")
+        values[0, 0] = -9999
+        with rasterio.open(
+            raster,
+            "w",
+            driver="GTiff",
+            count=1,
+            width=10,
+            height=10,
+            dtype="float32",
+            crs="EPSG:28992",
+            nodata=-9999,
+            transform=from_origin(-5, 5, 1, 1),
+        ) as dataset:
+            dataset.write(values, 1)
+        scenarios[1]["load"] = {"type": "kaart", "file": str(raster)}
+        scenarios[1]["factor"] = 25
+        distribution = create_management_input(
+            tmp_path / "invoer.gpkg", scenarios=("alles_open", "winter")
+        )
+        _write_points(
+            distribution,
+            [
+                {
+                    "code": "S1",
+                    "classificatie": "inlaat",
+                    "functie": "verdelen",
+                    "eenheid": "%",
+                    "winter": 0.0,
+                    "van_waterloop": "a",
+                    "naar_waterloop": "c",
+                    "geometry": Point(0, 0),
+                }
+            ],
+        )
+        sets[1]["scenario"] = "winter"
+        run.update(source=str(distribution), wvSaved=True, points=[{"klass": "inlaat"}])
+    form = {"run": run, "production": {"output_root": str(root)}, "when": "analyse"}
+    content = encode_form(form, snapshot=True)
+    execute(content, sha256(content).hexdigest(), _input_digest(form), Path.cwd())
+    directory = root / "afwateringseenheden/testgebied/proef"
+    project = directory / "proef.qgz"
+    assert list(directory.rglob("*.qgz")) == [project]
+    assert list(basis.parent.iterdir()) == [basis]
+    assert basis.read_bytes() == original_model
+    assert {path.name for path in directory.glob("*.gpkg")} == (
+        {"waterverdeling.gpkg"} if mode == "gemengd" else set()
+    )
+    assert _project_groups(project) == groups
+    env = _project_env(project, RUNMAKER_MODE=mode, RUNMAKER_EXTERNAL=str(basis))
+    qgis_project._run_qgis(
+        qgis_project._qgis_command(env), env, directory, _CHECK_RUN.encode("utf-8")
+    )
+    assert basis.read_bytes() == original_model
+    package = directory / "proef.zip"
+    assert package.is_file() == (mode == "gemengd")
+    if mode != "gemengd":
+        return
+    destination = tmp_path / "ontvanger"
+    with ZipFile(package) as archive:
+        archive.extractall(destination)
+    (copied_model,) = destination.rglob(basis.name)
+    assert copied_model.read_bytes() == original_model
+    raster.unlink()
+    # Een losse runverplaatsing laat de gecontroleerde externe bron op zijn plek.
+    moved = tmp_path / "verplaatste-run"
+    directory.rename(moved)
+    env["RUNMAKER_PROJECT"] = str(moved / project.name)
+    qgis_project._run_qgis(
+        qgis_project._qgis_command(env), env, moved, _CHECK_RUN.encode("utf-8")
+    )
+    basis.parent.rename(tmp_path / "verplaatste-bron")
+    goals.rename(tmp_path / "verplaatste-doelen.gpkg")
+    distribution.rename(tmp_path / "verplaatste-invoer.gpkg")
+    moved.rename(tmp_path / "onbereikbare-run")
+    env.update(RUNMAKER_PROJECT=str(destination / project.name), RUNMAKER_PORTABLE="1")
+    qgis_project._run_qgis(
+        qgis_project._qgis_command(env), env, destination, _CHECK_RUN.encode("utf-8")
+    )
+
+
+def test_basisproductie_levert_herkenbare_kaart_met_beschikbare_basislagen(
+    tmp_path, request, monkeypatch, pyqgis
+):
+    from afwateringseenheden import cli
+
+    model = request.getfixturevalue("standalone_model")
+    root = tmp_path / "resultaten"
+    folder = root / "afwateringseenheden/waterschap_38/run-naamloos"
+    form = {
+        "run": {"name": folder.name, "label": "", "area": {"label": "Aa en Maas"}},
+        "production": {
+            "mode": "authorities",
+            "authorities": ["38"],
+            "layers": ["afwateringseenheden"],
+            "run_id": folder.name,
+            "output_root": str(root),
+        },
+        "when": "nieuw",
+    }
+
+    def complete_basis(*_args, **_kwargs):
+        assert not list(folder.glob("*.qgz"))
+        (folder / model.name).write_bytes(model.read_bytes())
+        (folder / "run.json").write_text(
+            json.dumps({"dataset": "afwateringseenheden", "status": "complete"}),
+            encoding="utf-8",
+        )
+        for file, layer in [
+            ("controle.gpkg", "ongekoppelde_kunstwerken"),
+            ("brandlagen.gpkg", "hydamo_duikers"),
+            ("signaalkaart.gpkg", "duiker_op_grens"),
+            ("watersysteem.gpkg", "hydroobject_primair"),
+        ]:
+            gpd.GeoDataFrame(geometry=[Point(0, 0)], crs=28992).to_file(
+                folder / file, layer=layer
+            )
+
+    monkeypatch.setattr(cli, "cli", complete_basis)
+    content = encode_form(
+        form,
+        metadata={"run_owner": "test-eigen-basis", "run_directory": str(folder)},
+        snapshot=True,
+    )
+    execute(content, sha256(content).hexdigest(), None, Path.cwd())
+    (project,) = folder.glob("Aa en Maas ????-??-?? ??-??-??.qgz")
+    assert _project_groups(project) == [
+        "01 Afwateringseenheden",
+        "02 Watersysteem",
+        "03 Signaalkaart",
+        "Achtergrondkaarten",
+    ]
+    assert not list(folder.glob("*.zip"))
+    with ZipFile(project) as archive:
+        (definition,) = [name for name in archive.namelist() if name.endswith(".qgs")]
+        xml = ElementTree.fromstring(archive.read(definition))
+    sources = {
+        layer.findtext("datasource").split("|")[0]
+        for layer in xml.findall("./projectlayers/maplayer")
+        if layer.findtext("provider") != "wms"
+    }
+    assert sources == {
+        "./afwateringseenheden.gpkg",
+        "./brandlagen.gpkg",
+        "./controle.gpkg",
+        "./signaalkaart.gpkg",
+        "./watersysteem.gpkg",
+    }
+    execute(content, sha256(content).hexdigest(), None, Path.cwd())
+    assert list(folder.glob("*.qgz")) == [project]
+    moved = tmp_path / "verplaatste-basis"
+    folder.rename(moved)
+    env = _project_env(
+        moved / project.name, RUNMAKER_MODE="basis", RUNMAKER_PORTABLE="1"
+    )
+    qgis_project._run_qgis(
+        qgis_project._qgis_command(env), env, moved, _CHECK_RUN.encode("utf-8")
+    )
+
+
+def _project_groups(project):
+    assert project.is_file(), (project.parent / "analyse.log").read_text(
+        encoding="utf-8"
+    )
+    with ZipFile(project) as archive:
+        (definition,) = [name for name in archive.namelist() if name.endswith(".qgs")]
+        xml = ElementTree.fromstring(archive.read(definition))
+    return [
+        node.get("name") for node in xml.findall("./layer-tree-group/layer-tree-group")
+    ]
+
+
+def _project_env(project, **values):
+    env = os.environ.copy()
+    for key in (
+        "PYTHONHOME",
+        "PYTHONPATH",
+        "QGIS_PREFIX_PATH",
+        "QT_PLUGIN_PATH",
+        "GDAL_DATA",
+        "GDAL_DRIVER_PATH",
+        "PROJ_DATA",
+        "PROJ_LIB",
+    ):
+        env.pop(key, None)
+    env.update(
+        QT_QPA_PLATFORM="offscreen",
+        PYTHONUTF8="1",
+        RUNMAKER_PROJECT=str(project),
+        **values,
+    )
+    return env
+
+
+_CHECK_RUN = r"""
+import os
+from pathlib import Path
+
+from qgis.core import Qgis, QgsApplication, QgsExpression, QgsExpressionContext, QgsExpressionContextUtils, QgsPointXY, QgsProject
+
+app = QgsApplication([], False)
+app.initQgis()
+project = QgsProject.instance()
+assert project.read(os.environ["RUNMAKER_PROJECT"])
+root = project.layerTreeRoot()
+layers = [node.layer() for node in root.findLayers()]
+assert all(layer.isValid() for layer in layers), [layer.name() for layer in layers if not layer.isValid()]
+assert project.crs().authid() == "EPSG:28992"
+portable = os.environ.get("RUNMAKER_PORTABLE") == "1"
+for layer in layers:
+    if layer.providerType() == "wms":
+        assert "type=xyz" in layer.source()
+        continue
+    source = Path(layer.source().split("|")[0]).resolve(strict=True)
+    if portable:
+        assert source.is_relative_to(Path.cwd()), source
+    elif layer.name() in {"hydroobject_segment", "Gekoppelde kunstwerken"}:
+        assert source == Path(os.environ["RUNMAKER_EXTERNAL"]), source
+structures, = project.mapLayersByName("Gekoppelde kunstwerken")
+assert {row["kunstwerk_code"] for row in structures.getFeatures()} == {"S1"}
+assert structures.featureCount() == 2  # Twee verbindingen van dezelfde stuw.
+
+def visible_ids(layer):
+    context = QgsExpressionContext()
+    context.appendScopes(QgsExpressionContextUtils.globalProjectLayerScopes(layer))
+    rule, = layer.renderer().rootRule().children()
+    predicate = QgsExpression(rule.filterExpression())
+    matched = set()
+    for row in layer.getFeatures():
+        context.setFeature(row)
+        if predicate.evaluate(context):
+            matched.add(row["doel_id"])
+        assert not predicate.hasEvalError(), predicate.evalErrorString()
+    return matched
+
+mode = os.environ["RUNMAKER_MODE"]
+if mode in {"sets", "gemengd"}:
+    group = root.findGroup("Afwateringsgebieden")
+    selectors, targets = [], []
+    for name in ("set-a", "set-b"):
+        branch = group.findGroup(name)
+        selector, *results = [node.layer() for node in branch.findGroup("Resultaat").findLayers()]
+        selectors.append(selector)
+        targets.append(results)
+        assert len(results) == 3
+        assert all(not visible_ids(layer) for layer in results)
+        checks = [node.layer() for node in branch.findGroup("Controle").findLayers()]
+        control, = [layer for layer in checks if layer.name() == "controle"]
+        missing, = [row for row in control.getFeatures() if row["reden"] == "Geen waterloop binnen 2 m."]
+        assert missing["doel_id"] == "punt-3"
+        features = {row["doel_id"]: row for row in selector.getFeatures()}
+        assert features["punt-1"].geometry().asPoint().x() == 0
+        assert features["punt-1"]["afstand_m"] == 0.25
+        assert features["punt-2"].geometry().asPoint().y() == 0
+        if mode == "gemengd" and name == "set-b":
+            decisions, = [layer for layer in checks if layer.name() == "scenarioregels"]
+            decision, = decisions.getFeatures()
+            assert decision["code"] == "S1"
+            passages, = [layer for layer in checks if layer.name() == "passages"]
+            closed, = passages.getFeatures()
+            assert [closed[key] for key in ("van_segment", "naar_segment", "toestand", "waarde")] == [1, 3, "dicht", 0.0]
+    for index, key in enumerate(("punt-1", "punt-2")):
+        row, = [row for row in selectors[index].getFeatures() if row["doel_id"] == key]
+        selectors[index].selectByIds([row.id()])
+        assert all(visible_ids(layer) == {key} for layer in targets[index])
+        other = {"punt-1"} if index else set()
+        assert all(visible_ids(layer) == other for layer in targets[1-index])
+if mode in {"afvoer", "gemengd"}:
+    group = root.findGroup("Stationaire afvoer")
+    assert {node.name() for node in group.children()} == {"alles_open", "winter"}
+    for branch in group.children():
+        flow, = [node.layer() for node in branch.findLayers() if node.name() == "Totale afvoer (m³/s)"]
+        assert any("q_m3s" in rule.filterExpression() for rule in flow.renderer().rootRule().children())
+        balance, = [node.layer() for node in branch.findLayers() if node.name() == "waterbalans"]
+        assert balance.featureCount() == 1
+if mode == "gemengd":
+    raster, = project.mapLayersByName("Specifieke afvoer (mm/dag) · 25%")
+    assert raster.customProperty("waterlagen/rasterpercentage") == 25
+    assert raster.dataProvider().sample(QgsPointXY(-3.5, 4.5), 1) == (1.0, True)
+    assert not raster.dataProvider().sample(QgsPointXY(-4.5, 4.5), 1)[1]
+print(Qgis.QGIS_VERSION, mode, "uitgepakt" if portable else "QGZ", len(layers), flush=True)
+os._exit(0)
+"""
+
+
+def test_export_maakt_alleen_gekozen_scenarios_en_set(tmp_path, request):
+    basis = request.getfixturevalue("standalone_model")
+    raster = _raster(tmp_path / "belasting.tif", [[8.64] * 2] * 2)
+    state = {
+        "name": "proef",
+        "basis": str(basis),
+        "source": str(tmp_path / "oude-waterverdeling.gpkg"),
+        "points": [],
+        "groups": [],
+        "wvSaved": False,
+        "discharge": {
+            "root": str(tmp_path / "historische-resultatenmap"),
+            "accept": True,
+            "shortestLoopRoute": False,
+            "references": True,
+            "qgis": True,
+            "zip": True,
+        },
+        "analyses": {
+            "sets": [
+                {
+                    "name": "alle_stuwen-winter",
+                    "scenario": "winter",
+                    "source": "alle-stuwen",
+                }
+            ],
+        },
+        "scenarios": [
+            {
+                "code": "winter",
+                "calc": True,
+                "load": {"type": "vast", "mmd": 8.64},
+                "factor": 5,
+            },
+            {
+                "code": "eigen",
+                "calc": True,
+                "load": {"type": "kaart", "file": str(raster)},
+                "factor": 50,
+            },
+            {"code": "zomer", "calc": False},
+        ],
+    }
+    root = tmp_path / "resultaten"
+    form = {"run": state, "production": {"output_root": str(root)}, "when": "analyse"}
+    content = encode_form(form, snapshot=True)
+    script = tmp_path / "rekenen.ps1"
+    export_run(script, tmp_path, content)
+    reopened = read_form(script.with_suffix(".toml"))
+    assert reopened["run"]["scenarios"] == state["scenarios"]
+    steps = [
+        read_commands(command)[0]
+        for command in _commands(Mock(project=tmp_path), reopened)
+    ]
+    assert len(steps) == 3
+    _, winter, own = steps
+    assert "--mm-per-dag" in winter and "--rasterpercentage" not in winter
+    assert own[own.index("--rasterpercentage") + 1] == "50"
+    for words in (winter, own):
+        assert "--waterverdeling" not in words
+        assert "--qgis-project" not in words
+        assert "--zonder-kortste-lusroute" in words
+        assert "--accepteer-waarschuwingen" in words
+
+    before = basis.read_bytes()
+    execute(content, sha256(content).hexdigest(), _input_digest(reopened), Path.cwd())
+    run_directory = root / "afwateringseenheden/testgebied/proef"
+    directory = run_directory / "stationaire_afvoer"
+    assert {path.name for path in directory.iterdir()} == {"winter.gpkg", "eigen.gpkg"}
+    assert {
+        path.name for path in (run_directory / "afwateringsgebieden").iterdir()
+    } == {"alle_stuwen-winter.gpkg"}
+    winter_info = pyogrio.read_dataframe(
+        directory / "winter.gpkg", layer="scenario"
+    ).iloc[0]
+    own_info = pyogrio.read_dataframe(directory / "eigen.gpkg", layer="scenario").iloc[
+        0
+    ]
+    assert winter_info.mm_per_dag == pytest.approx(8.64)
+    assert own_info.rasterpercentage == 50
+    assert not own_info.kortste_lusroute
+    assert own_info.meldingen_bevestigd
+    assert list(basis.parent.iterdir()) == [basis]
+    assert (run_directory / "run.toml").is_file()
+    assert (run_directory / "analyse.log").is_file()
+    assert not (run_directory / "controle.gpkg").exists()
+    assert not (tmp_path / "historische-resultatenmap").exists()
+    assert basis.read_bytes() == before
 
 
 def test_eigen_doelen_blijven_selecteerbaar_in_losse_en_verplaatste_kaart(
@@ -63,70 +527,97 @@ def test_eigen_doelen_blijven_selecteerbaar_in_losse_en_verplaatste_kaart(
         crs=28992,
     ).to_file(goals, layer="invoerpunten")
     output = tmp_path / "resultaten"
-    dialogs = Mock()
-    dialogs.save.return_value = tmp_path / "rekenen.bat"
-    application = app.RunApplication(Path.cwd(), dialogs)
-    state = {
-        "name": "proef",
-        "basis": str(basis_dir),
-        "source": str(distribution),
-        "points": [{"klass": "inlaat"}],
-        "groups": [],
-        "wvSaved": True,
-        "discharge": {
-            "root": str(output),
-            "replay": [],
-            "accept": True,
-            "references": False,
-            "zip": True,
-        },
-        "analyses": {
-            "upstream": True,
-            "upstreamTargets": str(goals),
-            "goalLayer": "invoerpunten",
-            "inlets": "allebei",
-            "withSub": True,
-            "withLines": True,
-        },
-        "scenarios": [
-            {
-                "code": code,
-                "calc": True,
-                "load": {"type": "vast", "mmd": load},
-                "factor": 100,
-            }
-            for code, load in (("laag", 1), ("hoog", 8))
-        ],
-    }
-    application.dispatch(
-        "drainage-design-save", {"run": state, "production": {}, "when": "analyse"}
+    # Oefen de historische levering met expliciet gekozen analyses.
+    point_areas = {}
+    steps = []
+    for inlet_state in ("open", "dicht"):
+        area = (
+            basis_dir
+            / "bovenstrooms"
+            / f"afstroomgebieden-inlaten-{inlet_state}"
+            / "afvoergebied.gpkg"
+        )
+        flags = (
+            ["--zonder-inlaten"]
+            if inlet_state == "open"
+            else [
+                "--inlaten",
+                str(distribution),
+                "--classificatielaag",
+                "inlaten_doorlaten",
+            ]
+        )
+        steps.append(
+            [
+                "bovenstrooms",
+                "--bestaande-run",
+                str(basis_dir),
+                "--waterdoelen",
+                str(goals),
+                "--puntenlaag",
+                "invoerpunten",
+                "--uitvoer",
+                str(area),
+                "--met-deelvlakken",
+                "--met-waterlopen",
+                "--qgis-project",
+                *flags,
+            ],
+        )
+        point_areas[inlet_state] = area
+    cards = []
+    for code, load in (("laag", 1), ("hoog", 8)):
+        steps.append(
+            [
+                "afvoerkaart",
+                "--bestaande-run",
+                str(basis_dir),
+                "--mm-per-dag",
+                str(load),
+                "--waterverdeling",
+                str(distribution),
+                "--kies-scenario",
+                code,
+                "--scenario",
+                code,
+                "--scenariomap",
+                str(output),
+                "--accepteer-waarschuwingen",
+            ]
+        )
+        cards.append(output / code / "afvoerkaart.gpkg")
+    project = output / "proef-scenarios.qgz"
+    package = output / "proef-scenarios.zip"
+    steps.append(
+        [
+            "afvoerkaart-leveren",
+            str(project),
+            *map(str, cards),
+            "--invoer",
+            str(distribution),
+            "--afstroomgebieden-open",
+            str(point_areas["open"]),
+            "--afstroomgebieden-dicht",
+            str(point_areas["dicht"]),
+            "--zip",
+            str(package),
+        ]
     )
-    plan = next(tmp_path.glob("afvoeranalyse-*.json"))
-    tasks = json.loads(plan.read_text(encoding="utf-8"))["stappen"]
-    assert [step[0] for step in tasks] == [
-        "bovenstrooms",
-        "bovenstrooms",
-        "afvoerkaart",
-        "afvoerkaart",
-        "afvoerkaart-leveren",
-    ]
-    run_plan(plan)
-    delivery = tasks[-1]
-    with ZipFile(delivery[1]) as archive:
+    execute_plan(steps, None, [])
+    with ZipFile(project) as archive:
         xml = ElementTree.fromstring(
             archive.read(next(n for n in archive.namelist() if n.endswith(".qgs")))
         )
     groups = {node.get("name") for node in xml.iter("layer-tree-group")}
     assert {"laag", "hoog"} <= groups
-    assert "--inlaten-open" not in delivery
-    assert "--inlaten-dicht" not in delivery
+    assert "--inlaten-open" not in steps[-1]
+    assert "--inlaten-dicht" not in steps[-1]
     assert "Afwateringsgebieden bij eigen punten" in groups
     assert "03 Afvoergebied met inlaten open of dicht" not in groups
 
     results = {}
     for inlet_state in ("open", "dicht"):
-        flag = f"--afstroomgebieden-{inlet_state}"
-        source = Path(delivery[delivery.index(flag) + 1])
+        source = point_areas[inlet_state]
         assert source.is_file()
         areas = gpd.read_file(source, layer="afvoergebied").set_index("doel_id")
         assert set(areas.index) == goal_ids
@@ -141,19 +632,19 @@ def test_eigen_doelen_blijven_selecteerbaar_in_losse_en_verplaatste_kaart(
         != results["dicht"]["extent"]["vrije'plek"]
     )
     env["RUNMAKER_AREAS"] = json.dumps(results)
-    env["RUNMAKER_PROJECT"] = str(delivery[1])
+    env["RUNMAKER_PROJECT"] = str(project)
     qgis_project._run_qgis(
         qgis_project._qgis_command(env), env, tmp_path, _CHECK.encode("utf-8")
     )
 
     destination = tmp_path / "ontvanger"
-    with ZipFile(delivery[delivery.index("--zip") + 1]) as archive:
+    with ZipFile(package) as archive:
         archive.extractall(destination)
     basis_dir.rename(tmp_path / "basis-verplaatst")
     output.rename(tmp_path / "resultaten-verplaatst")
     distribution.rename(tmp_path / "invoer-verplaatst.gpkg")
     goals.rename(tmp_path / "punten-verplaatst.gpkg")
-    env["RUNMAKER_PROJECT"] = str(destination / Path(delivery[1]).name)
+    env["RUNMAKER_PROJECT"] = str(destination / project.name)
     env["RUNMAKER_PORTABLE"] = "1"
     qgis_project._run_qgis(
         qgis_project._qgis_command(env), env, destination, _CHECK.encode("utf-8")
@@ -206,7 +697,7 @@ invalid = [layer.name() for layer in layers if not layer.isValid()]
 assert not invalid, invalid
 if portable:
     for layer in layers:
-        if layer.providerType() == "ogr":
+        if layer.providerType() in {"ogr", "gdal"}:
             assert Path(layer.source().split("|")[0]).resolve().is_relative_to(Path.cwd())
 
 group = project.layerTreeRoot().findGroup("Afwateringsgebieden bij eigen punten")

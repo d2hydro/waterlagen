@@ -32,9 +32,9 @@ Vervang bij het testen het voorbeeldpad door uw testbestand. Gebruik voor tests 
 
 Voor de Run Maker-bedieningstest hebt u Node.js nodig. Installeer de testpakketten met `npm ci --prefix tests/browser` en voer `pixi run pytest tests/test_runscript_dom.py` uit.
 
-De volledige testsuite met dekkingscontrole draait met `pixi run --environment afwateringseenheden test-cov`.
+Draai de volledige testsuite parallel met dekkingscontrole via `pixi run --environment afwateringseenheden test-cov`. Voeg `-n 0` toe om dezelfde taak serieel te draaien.
 
-Bij een pull request naar `main` draaien de offline en online tests zodra de PR klaar is voor beoordeling. Lokaal kiest u met `pytest -m "not online"` of `pytest -m online` dezelfde groepen. De online tests downloaden AHN-, BAG- en BGT-gegevens.
+Bij een pull request naar `main` draaien de offline tests, inclusief de productiereferenties, parallel zodra de PR klaar is voor beoordeling. De online tests downloaden serieel AHN-, BAG- en BGT-gegevens. Lokaal kiest u met `pytest -m "not online"` of `pytest -m online` dezelfde groepen.
 
 Werkt u aan parallel rekenen? Zie [tests en meetresultaten voor afwateringseenheden](afwateringseenheden-scaling.md).
 

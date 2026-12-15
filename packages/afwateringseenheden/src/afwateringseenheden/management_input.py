@@ -22,6 +22,14 @@ POINTS = "inlaten_doorlaten"
 GROUPS = "verdeelgroepen"
 SCENARIOS = "scenario"
 SEASONS = ("zomer_droog", "zomer", "winter")
+RUN_SCENARIOS = {
+    "alles_open": ("Alles open", 6.0, 100.0),
+    "inlaten_dicht": ("Inlaten dicht", 6.0, 100.0),
+    "winter": ("Winter", 6.0, 100.0),
+    "zomer": ("Zomer", 1.0, 16.67),
+    "zomer_droog": ("Zomer droog", 0.1, 5.0),
+}
+CUSTOM_SCENARIO_LOAD = (6.0, 100.0)
 METADATA_URI = "https://waterlagen.nl/geopackage/beheer-metadata"
 POINT_FIELDS = (
     "code",
@@ -53,6 +61,12 @@ ROLES = {
     "rijkswaterinlaat": "rijkswaterinlaat",
     "begrenzen": "verdeling",
 }
+
+
+def default_scenario_load(code: str) -> tuple[float, float]:
+    """Geef de vaste waarde in mm/dag en de rasterfactor in procent."""
+    _, constant, factor = RUN_SCENARIOS.get(code, ("", *CUSTOM_SCENARIO_LOAD))
+    return constant, factor
 
 
 def identifier(*parts: str) -> str:
@@ -136,7 +150,7 @@ class ManagementInput:
         raster: Path | None = None,
         replay: bool = False,
     ) -> Scenario:
-        """Kies een scenario en pas zijn factor toe op de belasting van de run."""
+        """Kies een scenario en pas zijn factor uitsluitend toe op het raster."""
         rows = self.scenarios.loc[
             self.scenarios.code.eq(selection) | self.scenarios.scenarioid.eq(selection)
         ]
@@ -145,8 +159,6 @@ class ManagementInput:
             raise ValueError(f"Onbekend scenario {selection!r}. Kies uit {choices}.")
         row = rows.iloc[0]
         label = f"Scenario {row.code}"
-        factor = _numeric(row.afvoerfactor_pct, f"{label}, afvoerfactor_pct")
-        factor = 100.0 if factor is None else factor
         if constant is None and raster is None:
             # De eerdere proefversie met belasting per scenariorij blijft leesbaar.
             constant = _numeric(row.get("mm_per_dag"), f"{label}, mm_per_dag")
@@ -158,9 +170,10 @@ class ManagementInput:
                 f"{label}: kies voor de run precies één --afvoerraster of --mm-per-dag."
             )
         if constant is not None:
-            if not replay:
-                constant *= factor / 100
             return Scenario(row.scenarioid, row.code, row.code, constant, None, 100.0)
+        factor = _numeric(row.afvoerfactor_pct, f"{label}, afvoerfactor_pct")
+        if factor is None:
+            _, factor = default_scenario_load(row.code)
         return Scenario(row.scenarioid, row.code, row.code, None, raster, factor)
 
 
@@ -200,14 +213,16 @@ def create_management_input(
                 )
             db.executemany(
                 "INSERT INTO scenario (scenario, afvoerfactor_pct) VALUES (?, ?)",
-                ((code, 5 if code == "zomer_droog" else 100) for code in scenarios),
+                ((code, default_scenario_load(code)[1]) for code in scenarios),
             )
         path.hardlink_to(staging)
     return path
 
 
-def managed_input(path: Path) -> WaterDistribution | ManagementInput:
-    """Lees een beheerbestand met drie lagen of een historisch pakket."""
+def managed_input(
+    path: Path, *, selection: str | None = None, normalize_scenario_codes: bool = False
+) -> WaterDistribution | ManagementInput:
+    """Lees het beheerbestand en valideer desgewenst alleen de gekozen regels."""
     try:
         layers = {name for name, _ in pyogrio.list_layers(path)}
         scenario_header = (
@@ -216,13 +231,17 @@ def managed_input(path: Path) -> WaterDistribution | ManagementInput:
             else ()
         )
         if layers & {POINTS, GROUPS} or "scenario" in scenario_header:
-            return _read_management_input(path, layers)
-        return read_water_distribution(path)
+            return _read_management_input(
+                path, layers, selection, normalize_scenario_codes
+            )
+        return read_water_distribution(path, selection=selection)
     except (OSError, RuntimeError, DatabaseError) as error:
         raise ValueError(f"Kan het beheerbestand {path} niet lezen. {error}") from error
 
 
-def _read_management_input(path: Path, layers: set[str]) -> ManagementInput:
+def _read_management_input(
+    path: Path, layers: set[str], selection: str | None, normalize_scenario_codes: bool
+) -> ManagementInput:
     required = {SCENARIOS, POINTS, GROUPS}
     if required - layers:
         raise ValueError(
@@ -234,22 +253,46 @@ def _read_management_input(path: Path, layers: set[str]) -> ManagementInput:
             db.execute("SELECT * FROM scenario").fetchall(),
             columns=[row[1] for row in db.execute("PRAGMA table_info(scenario)")],
         )
+        _require_fields(scenarios, SCENARIOS, {"scenario"})
+        scenarios["code"] = scenarios.scenario.map(text)
+        if normalize_scenario_codes:
+            scenarios["code"] = scenarios.code.str.casefold()
+        _unique(scenarios.code, "Scenario")
+        stored_ids = metadata.get("scenarios", {})
+        scenarios["scenarioid"] = [
+            stored_ids.get(str(fid), identifier("scenario", str(fid)))
+            for fid in scenarios.get("fid", scenarios.scenario)
+        ]
+        location_only = selection in {"alles_open", "inlaten_dicht"}
+        if selection is not None:
+            scenarios = scenarios.loc[
+                scenarios.code.eq(selection) | scenarios.scenarioid.eq(selection)
+            ].copy()
+            if len(scenarios) != 1 and not location_only:
+                raise ValueError(f"Onbekend of dubbelzinnig scenario {selection!r}.")
+            if not location_only:
+                code = scenarios.iloc[0].code
+                reason = metadata.get("onvolledige_scenarios", {}).get(code)
+                if reason:
+                    raise ValueError(f"Scenario {code}: {reason}")
         groups = pd.DataFrame.from_records(
             db.execute("SELECT * FROM verdeelgroepen").fetchall(),
             columns=[row[1] for row in db.execute("PRAGMA table_info(verdeelgroepen)")],
         )
+        if normalize_scenario_codes and "scenario" in groups:
+            groups["scenario"] = groups.scenario.map(text).str.casefold()
+        if selection is not None and "scenario" in groups:
+            groups = groups.loc[groups.scenario.map(text).isin(scenarios.code)]
         point_columns = {
             row[1] for row in db.execute("PRAGMA table_info(inlaten_doorlaten)")
         }
-        numeric_fields = (
-            [
-                code
-                for (raw_code,) in db.execute("SELECT scenario FROM scenario")
-                if _scenario_code(code := text(raw_code)) and code in point_columns
-            ]
-            if "scenario" in scenarios
-            else []
-        )
+        if normalize_scenario_codes:
+            point_columns = {column.casefold() for column in point_columns}
+        numeric_fields = [
+            code
+            for code in scenarios.code
+            if not location_only and _scenario_code(code) and code in point_columns
+        ]
         for code in numeric_fields:
             # GDAL kan tekst in een numeriek SQLite-veld al tijdens het lezen omzetten.
             invalid = (
@@ -264,7 +307,18 @@ def _read_management_input(path: Path, layers: set[str]) -> ManagementInput:
                     f"Kunstwerk {invalid[0]}, scenario {code}: vervang {invalid[1]!r} door een numerieke waarde."
                 )
     points = read_file(path, layer=POINTS)
-    _require_fields(scenarios, SCENARIOS, {"scenario"})
+    if normalize_scenario_codes:
+        scenario_columns = set(scenarios.code)
+        scenario_columns.update(
+            f"{code}_{suffix}" for code in scenarios.code for suffix in OVERRIDES
+        )
+        points = points.rename(
+            columns={
+                column: column.casefold()
+                for column in points
+                if column.casefold() in scenario_columns
+            }
+        )
     _require_fields(
         groups, GROUPS, {"groep", "scenario", "aansluiting", "richting", "waarde"}
     )
@@ -283,17 +337,13 @@ def _read_management_input(path: Path, layers: set[str]) -> ManagementInput:
     points["code"] = points.code.map(text)
     _unique(points.code, "Kunstwerkcode", casefold=True)
     points = points.set_index("code", drop=False)
-    scenarios["code"] = scenarios.scenario.map(text)
-    _unique(scenarios.code, "Scenario")
     for field in set(SCENARIO_FIELDS) - set(scenarios):
         scenarios[field] = None
-    stored_ids = metadata.get("scenarios", {})
-    scenarios["scenarioid"] = [
-        stored_ids.get(str(fid), identifier("scenario", str(fid)))
-        for fid in scenarios.get("fid", scenarios.scenario)
-    ]
     scenarios["naam"] = scenarios.code
     scenarios = scenarios.set_index("code", drop=False)
+    if location_only:
+        _restore_point_metadata(points, metadata.get("punten", {}), {})
+        return ManagementInput(points, scenarios, (), (), {})
     for code in scenarios.index:
         if not _scenario_code(code) or any(
             f"{other}_{suffix}" == code
@@ -316,6 +366,9 @@ def _read_management_input(path: Path, layers: set[str]) -> ManagementInput:
             scenarios.get("fid", scenarios.scenario), scenarios.code, strict=True
         )
     }
+    if normalize_scenario_codes:
+        renamed.update(zip(scenarios.scenario.map(text), scenarios.code, strict=True))
+    renamed.update({code: code for code in scenarios.index if code not in renamed})
     review_reasons = _restore_point_metadata(
         points, metadata.get("punten", {}), renamed
     )
@@ -359,8 +412,8 @@ def _restore_point_metadata(
             if not text(points.at[code, field]):
                 points.at[code, field] = saved.get(field)
         for original_name, overrides in saved.get("overrides", {}).items():
-            scenario = renamed.get(original_name, original_name)
-            if scenario not in points:
+            scenario = renamed.get(original_name)
+            if scenario is None or scenario not in points:
                 continue
             actual = points.at[code, scenario]
             original = overrides.get("waarde")

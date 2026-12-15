@@ -4,6 +4,7 @@ import json
 import sqlite3
 from collections import Counter
 from contextlib import closing
+from math import isfinite
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -20,6 +21,7 @@ from afwateringseenheden.management_input import (
     _read_metadata,
     _scenario_code,
     create_management_input,
+    default_scenario_load,
     managed_input,
     text,
     write_management_metadata,
@@ -28,8 +30,8 @@ from osgeo import ogr
 from pyproj import Transformer
 
 
-def read_input(path: Path) -> dict:
-    data = managed_input(path)
+def read_input(path: Path, *, normalize_scenario_codes: bool = False) -> dict:
+    data = managed_input(path, normalize_scenario_codes=normalize_scenario_codes)
     if not isinstance(data, ManagementInput):
         raise ValueError(
             "Kies een GeoPackage met scenario, inlaten_doorlaten en verdeelgroepen."
@@ -39,7 +41,7 @@ def read_input(path: Path) -> dict:
         {
             "code": row.code,
             "original": row.code,
-            "factor": 100
+            "factor": default_scenario_load(row.code)[1]
             if pd.isna(row.afvoerfactor_pct)
             else float(row.afvoerfactor_pct),
             "calc": False,
@@ -47,7 +49,7 @@ def read_input(path: Path) -> dict:
                 "type": "vast",
                 "mmd": float(row.get("mm_per_dag") or 0)
                 if pd.notna(row.get("mm_per_dag"))
-                else 2,
+                else default_scenario_load(row.code)[0],
                 "raster": "eigen",
             },
         }
@@ -75,6 +77,7 @@ def read_input(path: Path) -> dict:
                 "naar": text(row.naar_waterloop),
                 "waterloop": text(row.waterloop),
                 "workType": text(row.kunstwerktype),
+                "opmerkingen": text(row.opmerkingen),
                 "xy": to_map(row.geometry.x, row.geometry.y),
                 "vals": {
                     s: {
@@ -82,7 +85,12 @@ def read_input(path: Path) -> dict:
                         "status": text(row.get(f"{s}_status")),
                         **{
                             field: text(row.get(f"{s}_{field}")).replace("m³/s", "m3/s")
-                            for field in ("functie", "eenheid")
+                            for field in (
+                                "functie",
+                                "eenheid",
+                                "van_waterloop",
+                                "naar_waterloop",
+                            )
                             if text(row.get(f"{s}_{field}"))
                         },
                     }
@@ -152,6 +160,14 @@ def read_input(path: Path) -> dict:
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
         drafts = _read_metadata(db).get("inactieve_verdeelregels", {})
     for name, draft in drafts.items():
+        if normalize_scenario_codes:
+            draft = draft | {
+                field: {
+                    code.casefold(): value
+                    for code, value in draft.get(field, {}).items()
+                }
+                for field in ("rules", "skip")
+            }
         inactive = {
             s: rule for s, rule in draft["rules"].items() if s in data.scenarios.index
         }
@@ -235,7 +251,11 @@ def _rename_scenario_fields(layer, renames):
 
 
 def save_input(
-    target: Path, run: dict, *, expected_checksum: str | None = None
+    target: Path,
+    run: dict,
+    *,
+    expected_checksum: str | None = None,
+    draft: bool = False,
 ) -> None:
     """Valideer vóór publicatie en werk een eigen bestand alleen bij als het gelijk is gebleven."""
     if target.suffix.lower() != ".gpkg" or (
@@ -381,7 +401,7 @@ def save_input(
                     if layer.CreateField(ogr.FieldDefn(column, ogr.OFTString)) != 0:
                         raise ValueError(f"Kan scenarioveld {column} niet maken.")
             for p, normalize_rules, function, unit in point_settings:
-                old = p.get("original")
+                old = p.get("original") if source else None
                 if old and old not in ids:
                     raise ValueError(f"{old} ontbreekt in het bronbestand.")
                 f = (
@@ -404,6 +424,7 @@ def save_input(
                     "naar_waterloop": p["naar"],
                     **({"waterloop": p["waterloop"]} if "waterloop" in p else {}),
                     **({"kunstwerktype": p["workType"]} if "workType" in p else {}),
+                    **({"opmerkingen": p["opmerkingen"]} if "opmerkingen" in p else {}),
                 }.items():
                     current = text(f.GetField(key)) if old else None
                     if key == "eenheid" and current is not None:
@@ -419,15 +440,22 @@ def save_input(
                         f.SetField(s, float(cell["v"]))
                     override = saved.setdefault("overrides", {}).setdefault(s, {})
                     override.update(waarde=cell.get("v"), status=cell.get("status", ""))
-                    for field, base in (("functie", function), ("eenheid", unit)):
+                    for field, base in (
+                        ("functie", function),
+                        ("eenheid", unit),
+                        ("van_waterloop", p["van"]),
+                        ("naar_waterloop", p["naar"]),
+                    ):
                         column = f"{s}_{field}"
                         value = cell.get(field)
                         if field == "eenheid":
                             base = base.replace("³", "3")
                             value = value.replace("³", "3") if value else value
                         active = cell.get("v") is not None or cell.get("status")
-                        if normalize_rules and (
-                            not active or not value or value == base
+                        if (
+                            field in {"functie", "eenheid"}
+                            and normalize_rules
+                            and (not active or not value or value == base)
                         ):
                             override.pop(field, None)
                             if layer.FindFieldIndex(column, True) >= 0:
@@ -466,15 +494,19 @@ def save_input(
             )
             for s in scenarios:
                 old = previous_by_code[s["code"]]
+                factor = s.get("factor", default_scenario_load(s["code"])[1])
+                if factor is not None and (not isfinite(factor) or factor < 0):
+                    # Een ongeldige conceptwaarde hoort alleen in run.toml.
+                    factor = None
                 if old in original_scenarios:
                     db.execute(
                         "UPDATE scenario SET scenario=?, afvoerfactor_pct=? WHERE fid=?",
-                        (s["code"], s["factor"], original_scenarios[old]),
+                        (s["code"], factor, original_scenarios[old]),
                     )
                 else:
                     db.execute(
                         "INSERT INTO scenario(scenario,afvoerfactor_pct) VALUES(?,?)",
-                        (s["code"], s["factor"]),
+                        (s["code"], factor),
                     )
             columns = {
                 row[1] for row in db.execute("PRAGMA table_info(verdeelgroepen)")
@@ -488,6 +520,7 @@ def save_input(
             meta["groepen"] = {}
             meta["aansluitingen"] = {}
             meta["inactieve_verdeelregels"] = {}
+            incomplete = {}
             for g in run["groups"]:
                 inactive = {
                     s: rule
@@ -512,6 +545,16 @@ def save_input(
                 for scenario, section in g["rules"].items():
                     if scenario not in codes or not section["active"]:
                         continue
+                    if draft:
+                        skipped = g.get("skip", {}).get(scenario, [])
+                        if g.get("spot") is False or not all(
+                            any(key not in skipped for key in g[side])
+                            for side in ("ins", "outs")
+                        ):
+                            incomplete[scenario] = (
+                                f"Verdeelpunt {g['name']}: kies een locatie, aanvoer en bestemming."
+                            )
+                            continue
                     for direction, keys in (("In", g["ins"]), ("Uit", g["outs"])):
                         for k in keys:
                             if k in g.get("skip", {}).get(scenario, []):
@@ -546,6 +589,8 @@ def save_input(
                                     priority,
                                 ),
                             )
+            if incomplete:
+                meta["onvolledige_scenarios"] = incomplete
             if (
                 db.execute(
                     "SELECT 1 FROM sqlite_master WHERE name='gpkg_metadata'"
@@ -558,7 +603,7 @@ def save_input(
                 pass
             else:
                 write_management_metadata(db, meta)
-        managed_input(path)
+        managed_input(path, selection="alles_open" if draft else None)
         publish_input(path, target, expected_checksum)
 
 

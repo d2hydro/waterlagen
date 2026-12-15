@@ -1,6 +1,7 @@
-"""Lees punten uit een GIS-levering en bewaar Waterlagen-invoer."""
+"""Lees locaties en gekozen scenarioregels voor Waterverdeling."""
 
 import csv
+from copy import deepcopy
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -18,6 +19,7 @@ from afwateringseenheden.management_input import (
     text,
 )
 from afwateringseenheden.management_migration import migrate_management_input
+from afwateringseenheden.water_distribution import GROUP, POINT, RELATION, RULE
 from geopandas import GeoDataFrame
 
 from . import drainage_input
@@ -59,7 +61,13 @@ def inspect_input(source: Path) -> dict:
     layers = dict(pyogrio.list_layers(dataset))
     suffix = source.suffix.lower()
     if suffix == ".gpkg" and {POINTS, GROUPS, SCENARIOS}.issubset(layers):
-        return {"format": "waterlagen"}
+        scenarios = pyogrio.read_dataframe(
+            dataset, layer=SCENARIOS, columns=["scenario"]
+        )
+        return {"format": "waterlagen", "columns": scenarios["scenario"].tolist()}
+    if suffix == ".gpkg" and {POINT, GROUP, RELATION, RULE, SCENARIOS}.issubset(layers):
+        scenarios = pyogrio.read_dataframe(dataset, layer=SCENARIOS, columns=["code"])
+        return {"format": "historisch", "columns": scenarios["code"].tolist()}
     if _water_supply(layers, dataset, suffix):
         features = pyogrio.read_info(dataset, layer=SOURCE_LAYER)["features"]
         sample = pyogrio.read_dataframe(
@@ -68,7 +76,7 @@ def inspect_input(source: Path) -> dict:
         return {
             "format": "aa-en-maas",
             "count": features,
-            "seasons": list(SEASONS),
+            "columns": [season.upper() for season in SEASONS],
             "classification_examples": {
                 name: list(dict.fromkeys(text(v) for v in sample[name] if text(v)))[:3]
                 for name in sample.select_dtypes(include=["object", "string"])
@@ -101,8 +109,12 @@ def inspect_input(source: Path) -> dict:
     return {"format": "points", "layers": previews}
 
 
-def _scenario_fields(rows: list[dict], columns) -> dict[str, str]:
-    """Koppel elke gekozen bronkolom aan één geldige scenarionaam."""
+def _scenario_fields(rows: list[dict], columns, scenarios: list[str]) -> dict[str, str]:
+    """Koppel iedere opgegeven runscenariocode aan een bestaande bronkolom."""
+    if len(set(scenarios)) != len(scenarios) or any(
+        not _scenario_code(scenario) for scenario in scenarios
+    ):
+        raise ValueError("Kies unieke, geldige runscenario’s.")
     result = {}
     for row in rows:
         field, scenario = row["field"], row["scenario"]
@@ -110,12 +122,12 @@ def _scenario_fields(rows: list[dict], columns) -> dict[str, str]:
             raise ValueError(
                 f"Kies een bestaande bronkolom voor scenario {scenario!r}."
             )
-        if not _scenario_code(scenario):
+        if scenario not in scenarios or scenario in {"alles_open", "inlaten_dicht"}:
             raise ValueError(
-                f"Ongeldige scenarionaam {scenario!r}. Gebruik kleine letters, cijfers en underscores."
+                f"Scenario {scenario!r} is geen bewerkbaar scenario van deze run."
             )
-        if scenario in result or field in result.values():
-            raise ValueError("Kies elke bronkolom en scenarionaam één keer.")
+        if scenario in result:
+            raise ValueError("Kies voor elk scenario maximaal één bronkolom.")
         result[scenario] = field
     return result
 
@@ -228,44 +240,35 @@ def _point_input(
     return result
 
 
-def import_input(source: Path, target: Path, choices: dict) -> dict:
-    """Sla een nieuwe waterverdeling op met de geselecteerde locaties."""
-    if target.suffix.lower() != ".gpkg" or target.exists():
-        raise ValueError("Kies een nieuwe bestandsnaam met de extensie .gpkg.")
+def _map_management(data: dict, fields: dict[str, str]) -> dict:
+    for point in data["points"]:
+        values = point["vals"]
+        point["vals"] = {
+            scenario: deepcopy(values[field]) for scenario, field in fields.items()
+        }
+    for group in data["groups"]:
+        rules, skip = group["rules"], group.get("skip", {})
+        group["rules"] = {
+            scenario: deepcopy(rules[field])
+            for scenario, field in fields.items()
+            if field in rules
+        }
+        group["skip"] = {
+            scenario: list(skip[field])
+            for scenario, field in fields.items()
+            if field in skip
+        }
+    return {"points": data["points"], "groups": data["groups"]}
+
+
+def import_input(source: Path, choices: dict) -> dict:
+    """Lees een nieuwe waterverdeling zonder de run of de bron te wijzigen."""
     dataset = _dataset(source)
-    if choices["format"] == "aa-en-maas":
-        seasons = choices.get("seasons", list(SEASONS))
-        if (
-            not seasons
-            or len(set(seasons)) != len(seasons)
-            or set(seasons) - set(SEASONS)
-        ):
-            raise ValueError("Selecteer minstens één van de drie bronseizoenen.")
-        with TemporaryDirectory(
-            prefix="waterverdeling-import-", dir=target.parent
-        ) as work:
-            historical = Path(work) / "historisch.gpkg"
-            staged = Path(work) / "waterverdeling.gpkg"
-            _, report = convert_water_supply(
-                source,
-                historical,
-                classification_field=choices.get("kind_field", "RIBASIM"),
-                function_field=choices.get("function_field", "FUNCTIE"),
-            )
-            with report.open(encoding="utf-8-sig", newline="") as stream:
-                evidence = list(csv.DictReader(stream, delimiter=";"))
-            migrate_management_input(
-                historical,
-                staged,
-                {season: season for season in seasons},
-                source_evidence=evidence,
-                auto_link=True,
-            )
-            target.hardlink_to(staged)
-    else:
+    rows, scenarios = choices.get("mapping", []), choices["scenarios"]
+    if choices["format"] == "points":
         points = pyogrio.read_dataframe(dataset, layer=choices["layer"])
         fields = _scenario_fields(
-            choices.get("mapping", []), points.columns.drop(points.geometry.name)
+            rows, points.columns.drop(points.geometry.name), scenarios
         )
         locations = _point_input(
             points,
@@ -277,15 +280,41 @@ def import_input(source: Path, target: Path, choices: dict) -> dict:
             choices.get("unit_field", ""),
             choices.get("function_field", ""),
         )
-        drainage_input.save_input(
-            target,
-            {
-                "scenarios": [
-                    {"code": name, "factor": 5 if name == "zomer_droog" else 100}
-                    for name in fields
-                ],
-                "points": locations,
-                "groups": [],
-            },
+        return {"points": locations, "groups": []}
+
+    preview = inspect_input(source)
+    if preview["format"] != choices["format"]:
+        raise ValueError("Het type bronbestand is gewijzigd. Open de bron opnieuw.")
+    fields = _scenario_fields(rows, preview["columns"], scenarios)
+    if choices["format"] == "waterlagen":
+        data = drainage_input.read_input(source, normalize_scenario_codes=True)
+        return _map_management(
+            data, {name: field.casefold() for name, field in fields.items()}
         )
-    return drainage_input.read_input(target)
+
+    with TemporaryDirectory(prefix="waterverdeling-import-") as work:
+        historical, evidence = source, None
+        selection = {code: code.casefold() for code in preview["columns"]}
+        if choices["format"] == "aa-en-maas":
+            selection = {season: season for season in SEASONS}
+            historical = Path(work) / "historisch.gpkg"
+            _, report = convert_water_supply(
+                source,
+                historical,
+                classification_field=choices.get("kind_field", "RIBASIM"),
+                function_field=choices.get("function_field", "FUNCTIE"),
+            )
+            with report.open(encoding="utf-8-sig", newline="") as stream:
+                evidence = list(csv.DictReader(stream, delimiter=";"))
+        staged = Path(work) / "waterverdeling.gpkg"
+        migrate_management_input(
+            historical,
+            staged,
+            selection,
+            source_evidence=evidence,
+            auto_link=choices["format"] == "aa-en-maas",
+        )
+        return _map_management(
+            drainage_input.read_input(staged),
+            {name: field.casefold() for name, field in fields.items()},
+        )

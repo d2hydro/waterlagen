@@ -4,7 +4,13 @@ import geopandas as gpd
 import pytest
 from afwateringseenheden import SubcatchmentResult
 from afwateringseenheden import tiles as tiles_module
-from shapely.geometry import LineString, Polygon, box
+from afwateringseenheden.model import (
+    CONNECTIONS_LAYER,
+    SEGMENTS_LAYER,
+    VISPASSAGES_LAYER,
+    read_model,
+)
+from shapely.geometry import LineString, Point, Polygon, box
 
 from waterlagen.raster.tiles import Tile
 from waterlagen.settings import settings
@@ -48,10 +54,12 @@ def test_fill_gap_removes_linear_remnants_between_donors(
     assert additions[0].bron_tegel.tolist() == ["a"]
 
 
+@pytest.mark.parametrize("portable", [False, True])
 @pytest.mark.usefixtures("offline_drainage_datastore")
 def test_gap_filling_uses_safe_neighbour_and_preserves_existing_assignment(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    portable: bool,
 ) -> None:
     west = Tile("west", 0, 0, 0, 0, 10, 10)
     east = Tile("east", 1, 0, 10, 0, 20, 10)
@@ -94,7 +102,9 @@ def test_gap_filling_uses_safe_neighbour_and_preserves_existing_assignment(
     network = tmp_path / "network.gpkg"
     gpd.GeoDataFrame(
         {
+            "segment_id": [1, 2, 3],
             "segment_key": ["safe", "boundary", "existing"],
+            "bron_id": ["safe", "boundary", "existing"],
             "waterbeheercode": ["38", "80", "30"],
             "bronbestand": ["source.gpkg"] * 3,
             "bronlaag": ["hydroobject"] * 3,
@@ -102,7 +112,36 @@ def test_gap_filling_uses_safe_neighbour_and_preserves_existing_assignment(
         },
         geometry=[LineString([(0, 0), (1, 1)])] * 3,
         crs=settings.crs,
-    ).to_file(network, layer="hydroobject_segment")
+    ).to_file(network, layer=SEGMENTS_LAYER)
+    model_metadata = None
+    if portable:
+        gpd.GeoDataFrame(
+            {
+                "van_segment": [1],
+                "naar_segment": [3],
+                "objecttype": [None],
+                "kunstwerk_bron_id": [None],
+                "kunstwerk_code": [None],
+                "kunstwerk_naam": [None],
+                "kunstwerk_waterbeheercode": [None],
+            },
+            geometry=[Point(0, 0)],
+            crs=settings.crs,
+        ).to_file(network, layer=CONNECTIONS_LAYER)
+        model_metadata = {
+            "area_name": "Testgebied",
+            "run_id": "basis",
+            "scope": "testgebied",
+            "created": "2026-12-14T00:00:00Z",
+            "software_version": "1.0.0",
+            "inputs": {},
+            "source_versions": {},
+            "parameters": {
+                "crs": str(settings.crs),
+                "resolution_m": 1,
+                "max_segment_length_m": 500,
+            },
+        }
     monkeypatch.setattr(
         tiles_module, "_calculate_tile_timed", lambda job: tile_results[job.tile.column]
     )
@@ -111,6 +150,7 @@ def test_gap_filling_uses_safe_neighbour_and_preserves_existing_assignment(
         burn_depth_m=1,
         output_dir=tmp_path / "tiles",
         merged_output_path=tmp_path / "merged.gpkg",
+        model_metadata=model_metadata,
         watersysteem_path=network,
         tile_size_m=10,
         tile_buffer_m=5,
@@ -129,9 +169,39 @@ def test_gap_filling_uses_safe_neighbour_and_preserves_existing_assignment(
     assert merged.area.sum() == merged.geometry.union_all().area
     assert merged.loc["safe"].waterbeheercode == "38"
     assert merged.loc["existing"].bron_fid == 3
-    assert set(
+    layers = set(
         gpd.list_layers(result.merged_path).query("geometry_type.notna()")["name"]
-    ) == {"afvoergebiedaanvoergebied"}
+    )
+    if portable:
+        assert layers - {VISPASSAGES_LAYER} == {
+            "afvoergebiedaanvoergebied",
+            SEGMENTS_LAYER,
+            CONNECTIONS_LAYER,
+            "modeldekking",
+        }
+        model = read_model(result.merged_path)
+        assert model.vispassages.empty
+        assert model.coverage.equals(domain)
+        assert model.connections[["van_segment", "naar_segment"]].values.tolist() == [
+            [1, 3]
+        ]
+        assert (
+            model.segments.loc[merged.segment_id].segment_key.tolist()
+            == merged.index.tolist()
+        )
+        original = result.merged_path.read_bytes()
+        corrupted = result.merged_subcatchments.assign(segment_id=2)
+        with pytest.raises(ValueError, match="Ongeldige segment_id"):
+            tiles_module._write_merged_subcatchments(
+                result.merged_path,
+                corrupted,
+                watersysteem_path=network,
+                coverage=domain,
+                model_metadata=model_metadata,
+            )
+        assert result.merged_path.read_bytes() == original
+    else:
+        assert layers == {"afvoergebiedaanvoergebied"}
     control_path = tmp_path / "controle.gpkg"
     additions = gpd.read_file(control_path, layer="aanvulling_buurtegels")
     remaining = gpd.read_file(control_path, layer="niet_toegewezen")

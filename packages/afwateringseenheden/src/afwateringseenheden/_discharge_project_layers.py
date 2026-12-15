@@ -49,7 +49,7 @@ from qgis.PyQt.QtCore import QMetaType
 from qgis.PyQt.QtGui import QColor
 
 
-def load(path, table, title=None, *, read_only=False):
+def load(path, table, title=None, *, read_only=True):
     """Read an optional GeoPackage layer, including attribute tables."""
     if path is None or not path.is_file():
         return None
@@ -133,6 +133,11 @@ def _source_value(text):
         "%" if unit == "%" else "m³/s",
         ("maximum" if maximum else "opgegeven"),
     )
+
+
+def _scenario_controls(scenario):
+    path = Path(scenario["area"])
+    return path if scenario.get("single_file") else path.with_name("controle.gpkg")
 
 
 def _latest_snapshot(scenario):
@@ -429,8 +434,7 @@ _SUPPLY_TIP = f"""
 
 def supply_layers(project, attached, prefix, scenario, crs, excluded, report=None):
     """Prepare a shared point layer for the scenario input and results."""
-    area = Path(scenario["area"])
-    control = area.with_name("controle.gpkg")
+    control = _scenario_controls(scenario)
     linked, by_code = _row_links(control)
     loops = {
         row["segment_id"]: row["lusgroep"]
@@ -1141,7 +1145,7 @@ def _upstream_loops(area, control, loop_notices, uncertain_parents):
 def control_layers(project, attached, prefix, scenario, crs, source_issues):
     """Use spatial findings and budget destinations saved by the calculation."""
     area = Path(scenario["area"])
-    control = area.with_name("controle.gpkg")
+    control = _scenario_controls(scenario)
     items = []
     notices = list(records(load(control, "meldingen")))
     unallocated = list(records(load(control, "onverdeelde_afvoer")))
@@ -1460,7 +1464,7 @@ def equal_assumption_layer(project, attached, prefix, scenario, crs, notices):
         equal.append((feature, geometry))
         if key is not None:
             by_junction[key] = feature
-    control = Path(scenario["area"]).with_name("controle.gpkg")
+    control = _scenario_controls(scenario)
     for row, geometry in records(load(control, "verdeeltakken")):
         share = row.get("aandeel_pct")
         if row.get("herkomst") != "gelijke inlaatvraag" or share is None:
@@ -1530,7 +1534,7 @@ def equal_assumption_layer(project, attached, prefix, scenario, crs, notices):
 def group_layers(project, attached, prefix, scenario, crs):
     """Return one group with observed inlets and outlets for each computed division."""
     archive = _latest_snapshot(scenario)
-    control = Path(scenario["area"]).with_name("controle.gpkg")
+    control = _scenario_controls(scenario)
     definitions = {
         row["verdeelgroepid"]: row
         for row, _ in records(load(archive, "verdeelgroep"))

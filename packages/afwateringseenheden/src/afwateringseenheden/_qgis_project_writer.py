@@ -161,12 +161,15 @@ def _add_backgrounds(project: QgsProject, *, opacity: float = 0.65) -> None:
 def _model_waterways(
     project: QgsProject, base: Path, folder: Path, inlet_ids: set[str]
 ) -> None:
-    model = _layer(
+    model = _optional_layer(
+        base / "afwateringseenheden.gpkg", "hydroobject_segment", read_only=True
+    ) or _layer(
         base / "watersysteem.gpkg",
         "hydroobject_segment",
         "Waterlopen in het model",
         read_only=True,
     )
+    model.setName("Waterlopen in het model")
     source_fields = model.fields()
     names = [
         name
@@ -253,6 +256,8 @@ def _connected_points(
     base: Path,
 ) -> Iterator[tuple[QgsGeometry, str, str | None, str, str | None]]:
     connections = _optional_layer(
+        base / "afwateringseenheden.gpkg", "hydroobject_verbinding", read_only=True
+    ) or _optional_layer(
         base / "watersysteem.gpkg", "hydroobject_verbinding", read_only=True
     )
     if connections is None:
@@ -396,9 +401,10 @@ def add_model_structures(
 
 def add_waterloop_aansluitingen(project: QgsProject, base: Path) -> None:
     """Toon de aansluitcontrole van de basisrun op aanvraag."""
-    layer = _optional_layer(
-        base / "controle.gpkg", "waterloop_aansluitingen", read_only=True
-    )
+    control = base / "controle.gpkg"
+    layer = _optional_layer(control, "primaire_aansluitingen", read_only=True)
+    if layer is None:
+        layer = _optional_layer(control, "waterloop_aansluitingen", read_only=True)
     if (
         layer is None
         or next(layer.getFeatures(QgsFeatureRequest().setLimit(1)), None) is None
@@ -416,7 +422,8 @@ def add_waterloop_aansluitingen(project: QgsProject, base: Path) -> None:
             {"name": shape, "color": color, "outline_color": "#ffffff", "size": "3.2"}
         )
         categories.append(QgsRendererCategory(state, marker, title))
-    layer.setRenderer(QgsCategorizedSymbolRenderer("status", categories))
+    status = "status" if "status" in layer.fields().names() else "'te beoordelen'"
+    layer.setRenderer(QgsCategorizedSymbolRenderer(status, categories))
     for field, alias in (
         ("van_segment", "Van segment"),
         ("naar_segment", "Naar segment"),
@@ -425,7 +432,9 @@ def add_waterloop_aansluitingen(project: QgsProject, base: Path) -> None:
         ("kandidaten", "Kandidaten"),
         ("reden", "Reden"),
     ):
-        layer.setFieldAlias(layer.fields().indexFromName(field), alias)
+        index = layer.fields().indexFromName(field)
+        if index >= 0:
+            layer.setFieldAlias(index, alias)
 
     description = """concat("van_segment", if("naar_segment" IS NULL, '', ' → ' || "naar_segment"),
         ' · ', if("afstand_m" < 0.001, '< 0,001', replace(to_string(round("afstand_m", 3)), '.', ',')), ' m')"""
@@ -798,8 +807,8 @@ WEIR_MARKER_SIZES = (5.4, 2.5)
 _STRUCTURE_TYPE = """coalesce(nullif(lower(trim("kunstwerktype")), ''), 'punt')"""
 
 
-def _structure_types(layer: QgsVectorLayer) -> list[str]:
-    index = layer.fields().indexFromName("kunstwerktype")
+def _structure_types(layer: QgsVectorLayer, field: str = "kunstwerktype") -> list[str]:
+    index = layer.fields().indexFromName(field)
     if index < 0:
         return []
     types = {_structure_kind(value) for value in layer.uniqueValues(index)}
@@ -968,14 +977,22 @@ def _style_structure_markers(
     goal: bool = False,
     goals: QgsVectorLayer | None = None,
 ) -> None:
-    types = _structure_types(layer)
+    field = (
+        "objecttype"
+        if "kunstwerktype" not in layer.fields().names()
+        else "kunstwerktype"
+    )
+    types = _structure_types(layer, field)
     if not types:
         layer.setRenderer(
             QgsSingleSymbolRenderer(_structure_marker("punt", inlet=inlet, goal=goal))
         )
         return
 
-    expression = _STRUCTURE_TYPE
+    structure_type = _STRUCTURE_TYPE.replace(
+        '"kunstwerktype"', QgsExpression.quotedColumnRef(field)
+    )
+    expression = structure_type
     categories = {(kind, goal) for kind in types}
     if inlet and goals is not None:
         expression, inlet_categories = _inlet_goal_categories(layer, goals)
@@ -1003,7 +1020,7 @@ def _style_structure_markers(
 
     renderer = QgsCategorizedSymbolRenderer(expression, symbols)
     ordered_types = ", ".join(f"'{kind}'" for kind in priority)
-    priority_expression = f"array_find(array({ordered_types}), {_STRUCTURE_TYPE})"
+    priority_expression = f"array_find(array({ordered_types}), {structure_type})"
     renderer.setOrderBy(
         QgsFeatureRequest.OrderBy(
             [QgsFeatureRequest.OrderByClause(priority_expression)]

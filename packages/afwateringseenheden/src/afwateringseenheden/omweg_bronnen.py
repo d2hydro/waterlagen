@@ -7,8 +7,10 @@ from typing import TYPE_CHECKING
 import geopandas as gpd
 import pandas as pd
 import pyogrio
+from pyproj import CRS
 from shapely.geometry.base import BaseGeometry
 from waterlagen._geopandas import read_file
+from waterlagen.areas import parse_authority_codes
 from waterlagen.datastore import DataStore
 from waterlagen.logger import get_logger
 
@@ -25,24 +27,24 @@ _VISFUNCTIE = "vispasseerbaarheid ondersteunen"
 _BGT_DISTANCE = 25.0
 
 
-def _bgt(run: "CompletedRun") -> gpd.GeoDataFrame | None:
-    inputs = run.metadata.get("inputs", {})
-    recorded = run.metadata.get("omweg_bronnen", {}).get("bgt_kunstwerkdeel")
+def _bgt(
+    metadata: dict, coverage: BaseGeometry, crs: CRS, *, legacy_lookup: bool
+) -> gpd.GeoDataFrame | None:
+    inputs = metadata.get("inputs", {})
+    recorded = metadata.get("omweg_bronnen", {}).get("bgt_kunstwerkdeel")
     recorded_path = (recorded or inputs.get("bgt_kunstwerkdeel") or {}).get("path")
-    culverts = inputs.get("bgt_duikers", {}).get("path")
-    store = DataStore()
-    root = store.source_folder("bgt")
-    code = str(run.metadata["parameters"].get("waterbeheercode") or "")
-    files = [
-        Path(recorded_path) if recorded_path else None,
-        Path(culverts).with_name("bgt_kunstwerkdeel.gpkg") if culverts else None,
-        root / run.metadata.get("scope", "") / "bgt_kunstwerkdeel.gpkg",
-        root / f"waterschap_{code}" / "bgt_kunstwerkdeel.gpkg" if code else None,
-    ]
-    extent = gpd.GeoSeries(
-        [run.coverage.envelope.buffer(_BGT_DISTANCE)], crs=run.network.crs
-    )
-    for path in dict.fromkeys(f for f in files if f is not None):
+    files = [Path(recorded_path)] if recorded_path else []
+    if legacy_lookup:
+        culverts = inputs.get("bgt_duikers", {}).get("path")
+        root = DataStore().source_folder("bgt")
+        code = str(metadata["parameters"].get("waterbeheercode") or "")
+        if culverts:
+            files.append(Path(culverts).with_name("bgt_kunstwerkdeel.gpkg"))
+        files.append(root / metadata.get("scope", "") / "bgt_kunstwerkdeel.gpkg")
+        if code:
+            files.append(root / f"waterschap_{code}" / "bgt_kunstwerkdeel.gpkg")
+    extent = gpd.GeoSeries([coverage.envelope.buffer(_BGT_DISTANCE)], crs=crs)
+    for path in dict.fromkeys(files):
         if not path.is_file():
             continue
         try:
@@ -62,7 +64,9 @@ def _bgt(run: "CompletedRun") -> gpd.GeoDataFrame | None:
     return None
 
 
-def _stuwen(run: "CompletedRun", name: str | None, authority: str | None = None):
+def _stuwen(
+    name: str | None, coverage: BaseGeometry, crs: CRS, authority: str | None = None
+) -> gpd.GeoDataFrame | None:
     if not name or not (path := Path(name)).is_file():
         return None
     try:
@@ -70,14 +74,14 @@ def _stuwen(run: "CompletedRun", name: str | None, authority: str | None = None)
             return None
         info = pyogrio.read_info(path, layer="stuw")
         cols = {"code", "globalid", "nen3610id", "nevenfunctiestuw", "waterbeheercode"}
-        extent = gpd.GeoSeries([run.coverage.envelope], crs=run.network.crs)
+        extent = gpd.GeoSeries([coverage.envelope], crs=crs)
         rows = read_file(
             path,
             layer="stuw",
             columns=sorted(cols.intersection(info["fields"])),
             bbox=tuple(extent.to_crs(info["crs"]).total_bounds),
             fid_as_index=True,
-        ).to_crs(run.network.crs)
+        ).to_crs(crs)
         if authority:
             use_own_hydamo_ids(rows, path, "stuw", authority)
         return rows
@@ -86,29 +90,22 @@ def _stuwen(run: "CompletedRun", name: str | None, authority: str | None = None)
         return None
 
 
-def _visstuwen(run: "CompletedRun") -> tuple[dict[str, str], bool]:
-    own_name = run.metadata["parameters"].get("eigen_hydamo")
-    gkw_name = run.metadata.get("inputs", {}).get("hydamo", {}).get("path")
-    authority = str(run.metadata["parameters"].get("waterbeheercode") or "")
-    active = _stuwen(run, own_name or gkw_name, authority if own_name else None)
-    if active is None or "nen3610id" not in active:
-        return {}, False
-    known = "nevenfunctiestuw" in active
-    evidence = {}
-    if known:
-        for row in active.loc[
-            active.nevenfunctiestuw.astype(str)
-            .str.strip()
-            .str.casefold()
-            .eq(_VISFUNCTIE)
-        ].itertuples():
-            if pd.notna(row.nen3610id):
-                evidence["stuw:" + str(row.nen3610id).removeprefix("NL.WBHCODE.")] = (
-                    f"HyDAMO-stuw {getattr(row, 'code', row.nen3610id)}: {_VISFUNCTIE}."
-                )
-    if not own_name or known:
+def _visstuwen(
+    metadata: dict, coverage: BaseGeometry, crs: CRS, tolerance: float
+) -> tuple[dict[str, str], bool]:
+    parameters = metadata["parameters"]
+    own_name = parameters.get("eigen_hydamo")
+    gkw_name = metadata.get("inputs", {}).get("hydamo", {}).get("path")
+    authorities = (
+        parse_authority_codes(str(parameters["waterbeheercode"])) if own_name else ()
+    )
+    authority = authorities[0] if len(authorities) == 1 else None
+    active = _stuwen(own_name or gkw_name, coverage, crs, authority)
+    evidence, known = _stuw_evidence(active, "HyDAMO" if own_name else "GKW")
+    include_other = own_name and parameters.get("overige_waterschappen")
+    if not own_name or (known and not include_other):
         return evidence, known
-    gkw = _stuwen(run, gkw_name)
+    gkw = _stuwen(gkw_name, coverage, crs)
     if gkw is None or "nevenfunctiestuw" not in gkw:
         return evidence, False
     # The substitute national record must describe the very same local structure.
@@ -117,6 +114,14 @@ def _visstuwen(run: "CompletedRun") -> tuple[dict[str, str], bool]:
     if "waterbeheercode" in gkw:
         explicit = gkw.waterbeheercode.map(_normaliseer_waterbeheercode)
         managers = explicit.fillna(managers)
+    if include_other:
+        other = gkw.loc[managers.notna() & ~managers.isin(authorities)]
+        other_evidence, gkw_known = _stuw_evidence(other, "GKW")
+        evidence.update(other_evidence)
+        if known:
+            return evidence, gkw_known
+    if active is None or "nen3610id" not in active:
+        return evidence, False
     if "nen3610id" not in gkw and ("code" not in gkw or not managers.notna().any()):
         return evidence, False
     for row in active.itertuples():
@@ -127,7 +132,7 @@ def _visstuwen(run: "CompletedRun") -> tuple[dict[str, str], bool]:
         if len(same) != 1 and "code" in gkw and pd.notna(code):
             manager = waterbeheercode_from_nen3610id(row.nen3610id) or authority
             nearby = gkw.loc[managers.eq(manager) & gkw.code.astype(str).eq(str(code))]
-            same = nearby.loc[nearby.geometry.distance(row.geometry).le(run.tolerance)]
+            same = nearby.loc[nearby.geometry.distance(row.geometry).le(tolerance)]
             globalid = getattr(row, "globalid", None)
             if len(same) > 1 and pd.notna(globalid) and globalid and "globalid" in same:
                 same = same.loc[same.globalid.eq(globalid)]
@@ -136,10 +141,28 @@ def _visstuwen(run: "CompletedRun") -> tuple[dict[str, str], bool]:
         ref = same.iloc[0]
         if (
             str(ref.nevenfunctiestuw).strip().casefold() == _VISFUNCTIE
-            and ref.geometry.distance(row.geometry) <= run.tolerance
+            and ref.geometry.distance(row.geometry) <= tolerance
         ):
             evidence["stuw:" + str(row.nen3610id).removeprefix("NL.WBHCODE.")] = (
                 f"GKW-stuw {code if pd.notna(code) else row.nen3610id}: {_VISFUNCTIE}."
+            )
+    return evidence, True
+
+
+def _stuw_evidence(
+    rows: gpd.GeoDataFrame | None, source: str
+) -> tuple[dict[str, str], bool]:
+    if rows is None or not {"nen3610id", "nevenfunctiestuw"} <= set(rows):
+        return {}, False
+    evidence = {}
+    for row in rows.loc[
+        rows.nevenfunctiestuw.astype(str).str.strip().str.casefold().eq(_VISFUNCTIE)
+    ].itertuples():
+        if pd.notna(row.nen3610id):
+            code = getattr(row, "code", None)
+            identifier = row.nen3610id
+            evidence["stuw:" + str(identifier).removeprefix("NL.WBHCODE.")] = (
+                f"{source}-stuw {code if pd.notna(code) else identifier}: {_VISFUNCTIE}."
             )
     return evidence, True
 
@@ -154,8 +177,28 @@ class OmwegBronnen:
 
     @classmethod
     def from_run(cls, run: "CompletedRun") -> "OmwegBronnen":
-        stuwen, available = _visstuwen(run)
-        return cls(_bgt(run), stuwen, available)
+        return cls.from_sources(
+            run.metadata,
+            run.coverage,
+            run.network.crs,
+            run.tolerance,
+            legacy_lookup=True,
+        )
+
+    @classmethod
+    def from_sources(
+        cls,
+        metadata: dict,
+        coverage: BaseGeometry,
+        crs: CRS,
+        tolerance: float,
+        *,
+        legacy_lookup: bool = False,
+    ) -> "OmwegBronnen":
+        """Read the recorded evidence sources for the production area."""
+        stuwen, available = _visstuwen(metadata, coverage, crs, tolerance)
+        bgt = _bgt(metadata, coverage, crs, legacy_lookup=legacy_lookup)
+        return cls(bgt, stuwen, available)
 
     def evidence(
         self, run: "CompletedRun", route: Route, geometry: BaseGeometry
@@ -164,13 +207,23 @@ class OmwegBronnen:
         for key, reason in self.visstuwen.items():
             if edges & run.omweg_netwerk.structures.get(key, set()):
                 return "HyDAMO/GKW", reason
+        return self.bgt_evidence(run.network.segments, route, geometry)
+
+    def bgt_evidence(
+        self,
+        network: gpd.GeoDataFrame,
+        route: Route,
+        geometry: BaseGeometry,
+        *,
+        shared_segments: frozenset[int] = frozenset(),
+    ) -> tuple[str, str]:
+        """Match BGT evidence only when the route uniquely contains the nearest waterline."""
         if self.bgt is not None:
             nearby = self.bgt.iloc[
                 self.bgt.sindex.query(
                     geometry, predicate="dwithin", distance=_BGT_DISTANCE
                 )
             ]
-            network = run.network.segments
             for row in nearby.itertuples():
                 dist = row.geometry.distance(geometry)
                 alternatives = network.iloc[
@@ -178,10 +231,14 @@ class OmwegBronnen:
                         row.geometry, predicate="dwithin", distance=dist + 1e-6
                     )
                 ]
-                if not set(alternatives.segment_id) - set(route.segments):
+                if (
+                    set(alternatives.segment_id)
+                    <= set(route.segments) - shared_segments
+                ):
+                    identifier = row.id if pd.notna(row.id) else f"FID {row.Index}"
                     return (
                         "BGT",
-                        f"Vispassage {row.id or ''} op {dist:.2f} m van deze omweg.",
+                        f"Vispassage {identifier} op {dist:.2f} m van deze omweg.",
                     )
         unavailable = []
         if self.bgt is None:

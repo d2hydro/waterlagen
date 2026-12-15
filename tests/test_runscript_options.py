@@ -18,12 +18,6 @@ options = importlib.import_module("runscript_tool_tests.waterlagen_options")
     [
         ("afwateringseenheden", "eigen-hydamo", ".txt", "type .gpkg"),
         ("afwateringseenheden", "eigen-hydamo", ".gpkg", "GeoPackage niet openen"),
-        (
-            "afwateringseenheden",
-            "brandlagen-config",
-            ".toml",
-            "Ongeldige brandlagen-TOML",
-        ),
         ("functioneel_landgebruik", "mapping-csv", ".csv", "Ongeldige codetabel"),
         ("dem", "ahn-vrt", ".vrt", "DTM-VRT niet openen"),
     ],
@@ -175,6 +169,8 @@ def test_all_layer_cli_options_are_available_and_commands_parse(
             value = "kunstwerken"
         elif option.flag == "classificatieveld":
             value = "functie"
+        elif option.flag == "extra-afwateringsdoelen-laag":
+            value = "gemalen"
         elif option.kind in {"file", "toml", "directory"}:
             value = str(make_input(tmp_path, option))
         else:

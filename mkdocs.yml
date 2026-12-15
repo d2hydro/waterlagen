@@ -86,6 +86,7 @@ nav:
       - Afspraken: bijdragen/conventions.md
       - Releases en overdracht: bijdragen/releases.md
       - Architectuurbesluit over de packages: adr/0001-ontvlechting-waterlagen.md
+      - Afwateringseenheden als zelfstandig rekenmodel: adr/0002-zelfstandige-afwateringseenheden.md
 
 plugins:
   - search

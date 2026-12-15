@@ -21,6 +21,7 @@ from waterlagen.ahn.migratie import migrate_vrt
 from wswo_lagen.dem import DemConfig, bouw_dem_tiles
 from wswo_lagen.dem import productie as dem
 from wswo_lagen.dem.gebouwen import calculate_building_elevations
+from wswo_lagen.dem.exports import nap_label_path
 from wswo_lagen.dem.productie import _tile_paths
 from wswo_lagen.functioneel_landgebruik import landgebruik_berekenen as landuse
 from wswo_lagen.functioneel_landgebruik.gebouwen import (
@@ -30,6 +31,7 @@ from wswo_lagen.functioneel_landgebruik.gebouwen import (
 )
 from wswo_lagen.functioneel_landgebruik.paths import source_path
 from waterlagen.raster.config import RasterOutputConfig
+from waterlagen.raster.gti import MosaicTile, create_gti_file
 from waterlagen.raster.vrt import create_cog_file, create_vrt_file
 from waterlagen.settings import settings
 
@@ -170,7 +172,8 @@ def test_dem_pipeline_provenance_precedence_cogs_and_resume(
     assert np.all(provenance[4, 31:34] == 20)
     for name in ("dem", "dem_bron"):
         np.testing.assert_array_equal(
-            read(result.parent / f"{name}.vrt"), read(result.parent / f"{name}.tif")
+            read(result.parent / f"{name}.gti.gpkg"),
+            read(result.parent / f"{name}.tif"),
         )
     heights = wgpd.read_file(result.parent / "gebouwhoogten.gpkg")
     assert heights.loc[heights.gebouw_id == 1, "hoogte_m"].iloc[0] == pytest.approx(
@@ -303,8 +306,8 @@ def test_dem_product_check_rejects_inconsistent_nodata_masks(tmp_path):
     provenance = np.array([[20, 50], [50, 50]], dtype="uint8")
     for product, values in (("dem", height), ("dem_bron", provenance)):
         tile = write_ahn(tmp_path / f"{product}_tile.tif", values, nodata=0)
-        vrt = create_vrt_file(tmp_path / f"{product}.vrt", files=[tile])
-        create_cog_file(vrt, tmp_path / f"{product}.tif")
+        index = create_gti_file(tmp_path / f"{product}.gti.gpkg", [MosaicTile(tile)])
+        create_cog_file(index, tmp_path / f"{product}.tif")
 
     with pytest.raises(ValueError, match="NoData-maskers wijken af"):
         _verify_products(tmp_path, box(0, 0, 2, 2))
@@ -377,7 +380,7 @@ def test_dem_gti_provenance_and_legacy_export_upgrade(
     from waterlagen.raster.vrt import validate_raster_attribute_table
 
     validate_raster_attribute_table(sidecar_only, embedded)
-    np.testing.assert_array_equal(read(target / "dem_bron.vrt"), provenance)
+    np.testing.assert_array_equal(read(target / "dem_bron.gti.gpkg"), provenance)
 
     # Restore pre-upgrade provenance on otherwise valid tile and height checkpoints.
     legacy_tiles = []
@@ -520,7 +523,7 @@ def test_dem_donor_only_in_neighbouring_tile(tmp_path, landuse_inputs):
         output, ahn_vrt_path=ahn, landuse_tiles=landuse_inputs, config=config
     )
     assert (output / "dem.tif").exists()
-    assert (output / "dem.vrt").exists()
+    assert (output / "dem.gti.gpkg").exists()
     assert (output / "dem_complete.json").exists()
     assert (output / "nodata.gpkg").is_file()
     # Upper left core has no donor itself; the right neighbour supplies its edge.
@@ -586,7 +589,7 @@ def test_hydrodem_metadata_and_values(tmp_path, landuse_inputs, monkeypatch):
     ahn = write_ahn(tmp_path / "ahn.tif", data, scale=0.01)
     output = tmp_path / "dem"
     bouw_dem_tiles(output, ahn_vrt_path=ahn, landuse_tiles=landuse_inputs)
-    for name in ("dem.vrt", "dem.tif", "dem_float.tif"):
+    for name in ("dem.gti.gpkg", "dem.tif", "dem_float.tif"):
         with rasterio.open(output / name) as result:
             assert result.crs.to_epsg() == 7415
             assert result.units == ("m",)
@@ -653,7 +656,7 @@ def test_hydrodem_republishes_height_style_and_repairs_pam(
     input_manifest = target / "dem_inputs.json"
     before_inputs = input_manifest.read_bytes()
     preserved = [
-        target / "dem.vrt",
+        target / "dem.gti.gpkg",
         target / "dem_bron.tif",
         target / "dem_float.tif",
         target / "gebouwhoogten.gpkg",
@@ -1247,7 +1250,7 @@ def test_dem_rejects_changed_original_ahn_with_existing_mosaics(
     )
     result = workflow.main(**options)
     input_gti = result.parent / "input" / "ahn.gti.gpkg"
-    version_vrt = result.parent / "dem_bron.vrt"
+    version_vrt = result.parent / "dem_bron.gti.gpkg"
     assert input_gti.is_file() and version_vrt.is_file()
     if legacy:
         # Reproduce the input artifacts and checkpoint of the previous release.
@@ -1964,7 +1967,7 @@ def test_checked_fixed_script_can_be_resaved_after_a_new_buffer_gap(
         edge = rasterio.windows.Window(column, row, 2, 1)
         assert raster.read_masks(1, window=edge, boundless=True).tolist() == [[255, 0]]
     assert set(gpd.read_file(index, layer="bladen").name) == {"M_01", "M_02"}
-    with rasterio.open(run / "dem_bron.vrt") as raster:
+    with rasterio.open(run / "dem_bron.gti.gpkg") as raster:
         last_row, last_column = raster.index(39.75, 63.75)
         assert raster.read(1)[last_row, last_column : last_column + 2].tolist() == [
             4,
@@ -2061,14 +2064,16 @@ def test_dem_source_rejection_keeps_only_verified_work(
     heights = output / "gebouwhoogten.gpkg"
     products = [
         *core.files,
+        nap_label_path(core.terrain),
+        nap_label_path(core.buildings),
         core.terrain.with_name("status.json"),
         core.terrain.with_name("diagnostics.json"),
         *(
             output / name
             for name in (
-                "dem.vrt",
+                "dem.gti.gpkg",
                 "dem.tif",
-                "dem_bron.vrt",
+                "dem_bron.gti.gpkg",
                 "dem_bron.tif",
                 "dem_bron.tif.aux.xml",
                 "dem_float.tif",

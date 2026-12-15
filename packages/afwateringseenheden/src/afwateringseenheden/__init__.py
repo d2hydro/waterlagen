@@ -1,7 +1,7 @@
 """Tools for preparing vector input for afwateringseenheden."""
 
 from .brandlagen import read_brandlagen
-from .config import Brandlaag, BrandlagenConfig, read_brandlagen_config
+from .config import Brandlaag, BrandlagenConfig
 from .lines import (
     WatersysteemResult,
     split_hydroobjecten_at_points,
@@ -42,7 +42,6 @@ __all__ = [
     "prepare_watersysteem",
     "prepare_watersysteem_rasters",
     "read_brandlagen",
-    "read_brandlagen_config",
     "read_duikersifonhevel",
     "read_hydroobjecten",
     "read_puntobjecten",

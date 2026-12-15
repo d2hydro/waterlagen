@@ -3,20 +3,23 @@
 import argparse
 import json
 import os
-import re
 import shutil
 import sqlite3
 from collections import defaultdict
+from collections.abc import Mapping
 from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from xml.etree import ElementTree
-from xml.sax.saxutils import escape
 from zipfile import ZIP_DEFLATED, ZipFile
 
 from .discharge_project_data import saved_raster
-from .distribution_archive import raster_file_pairs, verify_raster_georeference
-from .qgis_project import create_discharge_overview
+from .distribution_archive import (
+    copy_with_checksum,
+    raster_file_pairs,
+    verify_raster_georeference,
+)
+from .qgis_project import create_discharge_overview, write_project_sources
 
 _GEOTIFF_EXTENSIONS = {".tif", ".tiff"}
 
@@ -84,8 +87,13 @@ def _copy_layers(source: Path, target: Path, tables: dict[str, set[str]]) -> Non
         src = None
 
 
-def package_project(project: Path, destination: Path) -> Path:
-    """Verpak een Waterlagen-overzicht met de lokale bronnen die het gebruikt."""
+def package_project(
+    project: Path,
+    destination: Path,
+    *,
+    source_checksums: Mapping[Path, str] | None = None,
+) -> Path:
+    """Verpak een kaart met de gebruikte bronnen en kopieer gebonden bronnen exact."""
     from osgeo import gdal
 
     project = project.resolve(strict=True)
@@ -95,7 +103,7 @@ def package_project(project: Path, destination: Path) -> Path:
     if project.suffix.lower() != ".qgz" or destination.suffix.lower() != ".zip":
         raise ValueError("Kies een QGZ-project en een ZIP-bestand.")
     with (
-        TemporaryDirectory(dir=destination.parent) as directory,
+        TemporaryDirectory(prefix="waterlagen-zip-") as directory,
         ZipFile(project) as original,
     ):
         work = Path(directory)
@@ -150,38 +158,30 @@ def package_project(project: Path, destination: Path) -> Path:
             elif provider != "gdal" or source.suffix.lower() not in _GEOTIFF_EXTENSIONS:
                 raise ValueError(f"Kaartbron niet ondersteund: {uri}")
             new_uri = "|".join([rel, *options])
-            replacements[escape(uri)] = escape(new_uri)
+            replacements[uri] = new_uri
         for source, rel in paths.items():
             target = pack / rel
             target.parent.mkdir(parents=True)
-            _copy_layers(source, target, sources[source])
-        if replacements:
-            # Werk zowel datasource als de source-attributen in de lagenboom bij.
-            pattern = "|".join(
-                map(re.escape, sorted(replacements, key=len, reverse=True))
-            )
-            xml = re.sub(
-                r'(?<=[">])(?:' + pattern + r')(?=["<])',
-                lambda m: replacements[m[0]],
-                xml,
-            )
-        with ZipFile(pack / project.name, "w", ZIP_DEFLATED) as portable:
-            for entry in original.infolist():
-                portable.writestr(
-                    entry,
-                    xml.encode()
-                    if entry.filename == definition
-                    else original.read(entry),
-                )
-        candidate = work / "kaart.zip"
-        with ZipFile(candidate, "w", ZIP_DEFLATED, compresslevel=5) as zipfile:
-            for item in sorted(pack.rglob("*")):
-                if item.is_file():
-                    zipfile.write(item, item.relative_to(pack))
-        if os.name == "nt":
-            candidate.rename(destination)
-        else:
-            os.link(candidate, destination)
+            expected = (source_checksums or {}).get(source)
+            if expected is None:
+                _copy_layers(source, target, sources[source])
+            elif copy_with_checksum(source, target) != expected:
+                raise ValueError(f"De kaartbron is gewijzigd: {source}")
+        write_project_sources(
+            original, definition, xml, replacements, pack / project.name
+        )
+        # GDAL bouwt de kaartdata op een kort werkpad. Publiceer de ZIP daarna
+        # exclusief vanaf het doelvolume, ook als de run op een andere schijf staat.
+        with TemporaryDirectory(dir=destination.parent) as staging:
+            candidate = Path(staging) / "kaart.zip"
+            with ZipFile(candidate, "w", ZIP_DEFLATED, compresslevel=5) as zipfile:
+                for item in sorted(pack.rglob("*")):
+                    if item.is_file():
+                        zipfile.write(item, item.relative_to(pack))
+            if os.name == "nt":
+                candidate.rename(destination)
+            else:
+                os.link(candidate, destination)
     return destination
 
 

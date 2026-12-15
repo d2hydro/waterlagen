@@ -532,7 +532,7 @@ for (const [index, [key, name]] of layers.entries()) {
   for (const option of data.options[key] || []) {
     const label = document.createElement("label");
     label.className = option.kind === "boolean" ? "boolean" : "field";
-    if (["file", "directory", "toml", "text", "boolean"].includes(option.kind)) {
+    if (["file", "directory", "text", "boolean"].includes(option.kind)) {
       label.classList.add("option-wide");
     }
     const caption = document.createElement("span");
@@ -632,6 +632,9 @@ for (const [index, [key, name]] of layers.entries()) {
   }
   if (key === "afwateringseenheden") {
     addOptionGroup(fields, "HyDAMO en Rijkswateren", ["eigen-hydamo", "met-rijkswateren", "rijkswateren-url"]);
+    addOptionGroup(fields, "Extra afwateringsdoelen", [
+      "extra-afwateringsdoelen", "extra-afwateringsdoelen-laag",
+    ]);
     addOptionGroup(fields, "Afstroming en duikers", [
       "dem-resampling", "duiker-tolerance", "waterloop-snapafstand", "max-aansluitlengte",
       "max-complex-routelengte", "overige-waterschappen",
@@ -1495,14 +1498,14 @@ async function saveDrawnArea() {
 }
 
 function addOptionActions(label, input, option, layer) {
-  if (!["file", "directory", "toml"].includes(option.kind)) {
+  if (!["file", "directory"].includes(option.kind)) {
     return;
   }
   const actions = document.createElement("div");
   actions.className = "option-actions file-control";
   const choose = document.createElement("button");
   choose.type = "button";
-  const actionName = option.kind === "directory" ? "Map openen" : option.kind === "toml" ? "TOML laden" : "Bestand openen";
+  const actionName = option.kind === "directory" ? "Map openen" : "Bestand openen";
   addFileIcon(choose, actionName + ": " + option.label);
   const feedback = document.createElement("div");
   feedback.className = "file-error";
@@ -1537,9 +1540,6 @@ function addOptionActions(label, input, option, layer) {
         scheduleLandusePreview();
       }
     });
-  if (option.kind === "toml") {
-    addBrandlagenControls(label, input, choose, actions);
-  }
   if (layer === "dem" && option.flag === "landuse-run") {
     input.placeholder = "Automatisch";
     const status = document.createElement("div");
@@ -1725,75 +1725,6 @@ async function updateLandusePreview() {
       updateLandusePreview();
     }
   }
-}
-
-function addBrandlagenControls(label, input, choose, actions) {
-  const group = document.createElement("div");
-  group.className = "brandlagen-group option-wide";
-  const toggle = document.createElement("button");
-  toggle.type = "button";
-  toggle.className = "brandlagen-toggle";
-  toggle.textContent = "Brandlagen instellen";
-  toggle.setAttribute("aria-expanded", "false");
-  const content = document.createElement("div");
-  content.id = `rm-brandlagen-${input.dataset.layer}`;
-  content.className = "brandlagen-content";
-  content.hidden = true;
-  toggle.setAttribute("aria-controls", content.id);
-  toggle.onclick = () => {
-    content.hidden = !content.hidden;
-    toggle.setAttribute("aria-expanded", String(!content.hidden));
-  };
-  label.replaceWith(group);
-  const create = document.createElement("button");
-  create.type = "button";
-  create.textContent = "Nieuw maken";
-  const createActions = document.createElement("div");
-  createActions.className = "brandlagen-choices";
-  createActions.append(create, choose);
-  label.querySelector("span").remove();
-  input.setAttribute("aria-label", "Brandlagenbestand (.toml)");
-  actions.classList.remove("file-control");
-  actions.classList.add("brandlagen-file");
-  choose.className = "";
-  choose.removeAttribute("aria-label");
-  choose.textContent = "TOML kiezen";
-  input.placeholder = "Geen extra brandlagen gekozen";
-  const edit = document.createElement("button");
-  edit.type = "button";
-  edit.textContent = "Bewerken";
-  edit.setAttribute("aria-label", "Gekozen brandlagen bewerken");
-  const selectedFile = document.createElement("div");
-  selectedFile.className = "brandlagen-selected";
-  const update = () => {
-    const selected = Boolean(input.value.trim());
-    selectedFile.hidden = !selected;
-    edit.hidden = !selected;
-  };
-  input.addEventListener("input", update);
-  input.addEventListener("change", update);
-  const openEditor = (button, path) => act(button, async () => {
-    const result = await api("brand_edit", { path });
-    if (result.path) {
-      input.value = result.path;
-      input.dispatchEvent(new Event("input"));
-      input.dispatchEvent(new Event("change"));
-    }
-  });
-  create.onclick = () => openEditor(create, "");
-  edit.onclick = () => openEditor(edit, input.value);
-  const browse = choose.onclick;
-  choose.onclick = async () => {
-    await browse();
-    update();
-  };
-  const editorActions = document.createElement("div");
-  editorActions.className = "option-actions";
-  editorActions.append(edit);
-  selectedFile.append(label, editorActions);
-  content.append(createActions, selectedFile);
-  group.append(toggle, content);
-  update();
 }
 
 async function loadRun() {

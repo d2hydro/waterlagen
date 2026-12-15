@@ -11,6 +11,7 @@ from waterlagen._crs import same_crs
 from waterlagen._filesystem import replace_file
 from waterlagen._production import _file_identity
 from waterlagen.logger import get_logger
+from waterlagen.raster.gti import GTI_SUFFIX, index_identity
 
 logger = get_logger(__name__)
 
@@ -308,12 +309,12 @@ def create_cog_file(
     regenerate_overviews: bool = False,
     raster_attribute_table: gdal.RasterAttributeTable | None = None,
 ) -> Path:
-    """Create a Cloud Optimized GeoTIFF directly from a VRT file.
+    """Create a Cloud Optimized GeoTIFF directly from a VRT or GTI mosaic.
 
     Parameters
     ----------
     vrt_file, cog_file : pathlib.Path
-        Input VRT and output COG.
+        Input mosaic (``.vrt`` or ``.gti.gpkg``) and output COG.
     overwrite : bool
         Replace an existing COG only after successful validation.
     show_progress : bool
@@ -356,7 +357,10 @@ def create_cog_file(
     checkpoint = tmp_file.with_name(tmp_file.name + ".ready.json")
     vrt_dataset = _open_gdal_dataset(vrt_file)
     export_identity = {
-        "input": _file_identity(vrt_file),
+        # A rewritten but unchanged GTI keeps its identity, as a VRT does.
+        "input": index_identity(vrt_file)
+        if vrt_file.name.endswith(GTI_SUFFIX)
+        else _file_identity(vrt_file),
         "overview_resampling": overview_resampling,
         "floating_point_predictor": floating_point_predictor,
         "regenerate_overviews": regenerate_overviews,

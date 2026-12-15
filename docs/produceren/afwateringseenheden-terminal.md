@@ -4,71 +4,85 @@ editorial_status: ai
 
 # Afwateringseenheden uitvoeren in de terminal
 
-Voer één run uit voor waterschap 38. Gebruik een bestaand [datastoreprofiel](configuratie.md) om dezelfde broncache te gebruiken.
-
-Installeer beide wheels (`waterlagen` en `afwateringseenheden`) in een omgeving
-met GDAL en PCRaster uit conda-forge. Gebruik een bestaand `.datastore`-profiel
-om dezelfde broncache en resultaatmappen te gebruiken.
-
-```text
-afwateringseenheden --datastore .datastore --area waterschap_38 --run-id eerste-run
-bovenstrooms --bestaande-run "data/processed_data/afwateringseenheden/waterschap_38/eerste-run" --waterdoelen alle-stuwen
-```
-
-Vervang het pad bij `--bestaande-run` als het profiel een andere resultaatmap
-gebruikt. Een voltooide basisrun met het volledige netwerk en de tegelrasters
-kan direct worden geopend voor analyse. Zie de [Python-API](../reference/afwateringseenheden.md)
-voor productie en analyse vanuit Python.
-
-
-
-## Dezelfde analyse in de terminal uitvoeren
+Bereken een basis voor waterschap 38 vanuit de projectmap. Gebruik een
+[datastoreprofiel](configuratie.md) met de gewenste broncache en resultaatmap.
 
 ```powershell
-pixi run --locked --environment afwateringseenheden bovenstrooms --bestaande-run "data/processed_data/afwateringseenheden/waterschap_38/aa-en-maas-metbgtduikers" --waterdoelen alle-stuwen
+pixi run --locked --environment afwateringseenheden afwateringseenheden --waterbeheercode 38 --run-id proef
 ```
 
-Kies met `--waterdoelen alle-stuwen` de beschikbare stuwen uit de basisrun. Geef voor eigen punten een GeoPackage op. Kies bij meerdere puntenlagen de laag met `--puntenlaag LAAGNAAM`. Waterlagen nummert punten zonder kolom `doel_id`. Ligt een punt naast een waterloop of op een splitsing, geef dan het `segment_id` uit de basisrun op. Zet `heel_segment` op `true` om de benedenstroomse doelcel en het hele segment te gebruiken.
+Het model ligt onder `processed_data/afwateringseenheden/waterschap_38/proef/`.
+Een eigen resultatenroot vervangt `processed_data`. Gebruik met de geïnstalleerde
+wheels (`waterlagen` en `afwateringseenheden` in een omgeving met GDAL en
+PCRaster) dezelfde opdrachten vanaf de programmanaam, bijvoorbeeld `bovenstrooms`.
+Zie de [Python-API](../reference/afwateringseenheden.md) voor gebruik vanuit Python.
 
-??? info "Opties voor doelen, uitvoer en inlaten"
+Gebruik `--extra-afwateringsdoelen BESTAND` om primaire waterlopen vóór de
+basisberekening te splitsen. Geef `--extra-afwateringsdoelen-laag LAAG` op als
+het bestand meerdere lagen bevat. Kies brandlagen bij **Extra waterlopen en
+duikers** in de Runmaker. Voer die configuratie uit via de [Runmaker of het
+runscript](afwateringseenheden.md#uitvoeren-buiten-de-runmaker).
 
-    Zonder `--uitvoer` verschijnt het resultaat in de eerstvolgende vrije map onder `<basisrun>/bovenstrooms/`, bijvoorbeeld `scenario-1/afvoergebied.gpkg`. Met `--uitvoer` kunt u een herkenbare scenariomap en bestandsnaam kiezen, bijvoorbeeld `<basisrun>/bovenstrooms/alle-stuwen/afvoergebied.gpkg`. Met `--met-waterlopen` en `--met-deelvlakken` voegt u naar keuze de bijdragende waterlopen en vlakdelen toe.
+## Afwateringsgebieden in de terminal berekenen
 
-    Zonder eigen bestand worden de classificaties uit een oudere basisrun gebruikt als die aanwezig zijn. Voeg `--zonder-inlaten` toe om die inlaten over te slaan. Geef met `--inlaten waterverdeling.gpkg` een eigen GeoPackage op. De analyse leest de puntenlaag `inlaten_doorlaten` uit een beheerbestand, of `kunstwerkclassificaties` uit een apart classificatiebestand, met het veld `classificatie` gelezen. Bij andere namen geeft u de laag of het veld op, bijvoorbeeld `--inlaten levering.gpkg --classificatielaag kunstwerken --classificatieveld functie`. Het veld bevat `Inlaat`, `Doorlaat` of `Uitlaat`. Zonder vastgelegd kunstwerk-ID wordt het dichtstbijzijnde passende HyDAMO-kunstwerk gekozen. Bij gelijke afstand zonder eenduidige match blijft de koppeling ter beoordeling. Liggen bij een gekoppeld kunstwerk meerdere knooppunten binnen de zoekafstand, dan kiest de berekening het dichtstbijzijnde knooppunt bij de locatie op het kunstwerk. Bij gelijke afstand tussen knooppunten blijft het punt ter beoordeling.
+Geef bij `--bestaande-run` het zelfstandige modelbestand of de map met
+`afwateringseenheden.gpkg` op. Voor alle gekoppelde stuwen en **Alles open**
+volstaat dit commando.
 
-    Een analyse gebruikt de opgeslagen koppelingen van de basisrun. Als een oude beoordeling een aantoonbare tegenspraak bij dezelfde doorgang bevat, krijgen de betrokken punten bij het openen de status **Te beoordelen**. Gebruik **Bestand openen…** of geef het oorspronkelijke GeoPackage mee met `--inlaten` om de koppelingen opnieuw te bepalen.
+```powershell
+pixi run --locked --environment afwateringseenheden bovenstrooms --bestaande-run afwateringseenheden.gpkg --waterdoelen alle-stuwen
+```
 
-??? info "Uitvoer van afstroomgebieden in QGIS"
+Geef voor eigen doelen het pad naar een GeoPackage als `--waterdoelen`. Kies de
+laag met `--puntenlaag` als het bestand meer dan één laag bevat. Bij
+`--waterverdeling` is `--kies-scenario` verplicht. Zet oude kaartpunten eerst
+in een eigen puntenlaag. Een oud vlakbestand zonder netwerk vraagt een nieuwe
+basisberekening.
 
-    1. Voeg `--qgis-project` toe aan het commando `bovenstrooms`. Het project `afvoergebied.qgz` verschijnt naast de GeoPackages. Lees `analyse.log` als de QGZ ontbreekt.
-    2. Open **Afwateringsgebieden** in QGIS. Selecteer **Afwateringsdoelen**, activeer **Toon afvoergebied** met het gereedschap voor objectacties en klik op een doel. Het vlak verschijnt met de doelcode in de laagnaam.
-    3. Zet **Afwateringseenheden (hele gebied)** aan om de basiskaart te zien. Zoom in op **Waterlopen in het model** om de stroomrichting af te lezen.
-    4. Open **Inlaten ter controle** onder **Toegepaste inlaten**. Lees **Beoordelingsreden** bij een punt om te zien waarom de passage open bleef. Vergelijk zo nodig de opgave in **Oorspronkelijke levering inlaten en doorlaten**.
-    5. Houd bij overdracht de mappenstructuur van de basisrun en het scenario aan. De QGZ verwijst naar `afwateringseenheden.gpkg`, `afvoergebied.gpkg` en `modelwaterlopen.gpkg`.
+```powershell
+pixi run --locked --environment afwateringseenheden bovenstrooms --bestaande-run ".\basisrun" --waterdoelen ".\Eigen doelen.gpkg" --puntenlaag gemalen --kies-scenario winter --waterverdeling waterverdeling.gpkg --setnaam gemalen-winter --met-waterlopen --met-deelvlakken
+```
 
-    | Laag | Betekenis |
-    | --- | --- |
-    | `afvoergebied` | Potentieel bovenstrooms afvoergebied per doel, met kunstwerkcode en HyDAMO-ID als het doel een kunstwerk is. |
-    | `doelen` | Gekozen doelpunten met dezelfde kenmerken en `doel_id` als het bijbehorende vlak. |
-    | `toegepaste_inlaten` | Inlaten die in het scenario een of meer doorgangen sluiten. |
-    | `waterlopen` | Waterloopdelen die via een toegestane route aan het doel bijdragen. |
-    | `bijdragen` | De deelvlakken met hun bronsegment bij `--met-deelvlakken`. |
-    | `dekkingsgrens` | Locaties waar een bijdragende route de beschikbare dekking raakt. Controleer daar of het gebied mogelijk onvolledig is. |
-
-    Filter de laag `afvoergebied` in QGIS op `"kunstwerkcode" = '108TDE'` om het vlak van die stuw te bekijken. In `controle.gpkg` toont `rasterpunten_bij_doelen` de rastercelmiddens die voor de doelen zijn gebruikt. De invoerkeuzes voor alle kunstwerken staan in `inlaten-en-doorlaten.gpkg`.
-
+Open het resultaat onder `afwateringsgebieden/<setnaam>.gpkg` naast het model.
+Zonder `--setnaam` wordt de naam afgeleid van de doelbron en het scenario, bijvoorbeeld
+`alle_stuwen-alles_open`. Met `--uitvoer` kies je een ander nieuw GeoPackage.
+De twee extra kaartlagen staan standaard uit. Bekijk de controlelaag voor
+punten zonder koppeling en meldingen over beperkte modeldekking.
 
 ## Afvoerkaarten in de terminal berekenen
 
-Voer één beheerscenario uit voor een afgeronde basisrun.
-
-Meldt een oud analysescript dat de resultatenmap bezet is? Controleer of de berekening is gestopt. Verwijder dan de lege map `.runmaker-afvoerkaart.lock` en start opnieuw. Nieuwe scripts geven het slot na een onderbreking automatisch vrij.
+Geef bij `--bestaande-run` het zelfstandige modelbestand of de map met
+`afwateringseenheden.gpkg` op. Zonder scenariokeuze geldt **Alles open**.
 
 ```powershell
-pixi run --locked --environment afwateringseenheden afvoerkaart --bestaande-run .\basisrun --waterverdeling waterverdeling.gpkg --kies-scenario zomer_droog --afvoerraster afvoer.tif --scenario controle-droog
+pixi run --locked --environment afwateringseenheden afvoerkaart --bestaande-run afwateringseenheden.gpkg --mm-per-dag 8.64
 ```
 
-??? info "Afvoerkaarten vergelijken en overdragen"
+Kies desgewenst een scenario met `--kies-scenario`. Gebruik `--waterverdeling`
+om de expliciete [scenarioregels](waterverdeling.md#scenarioregels-voor-beide-analyses)
+mee te geven en kies de scenariocode of het blijvende scenario-ID.
+**Inlaten dicht** vereist een waterverdeling met minstens één inlaat. Gebruik
+voor het zelfstandige model de scenarioregels voor inlaten en verdeelpunten.
+
+```powershell
+pixi run --locked --environment afwateringseenheden afvoerkaart --bestaande-run .\basisrun --kies-scenario zomer_droog --waterverdeling waterverdeling.gpkg --afvoerraster afvoer.tif --rasterpercentage 50
+```
+
+Kies één belasting met `--mm-per-dag` of `--afvoerraster`. Deze keuze gaat
+voor de belasting uit het beheerbestand. Zonder opgegeven belasting wordt bij
+een gekozen scenario de belasting uit het beheerbestand of de beschikbare
+[scenariostandaard](afvoerkaarten.md) gebruikt. Gebruik `--rasterpercentage`
+alleen samen met `--afvoerraster`. Het opgegeven percentage gaat voor de
+beheerwaarde `afvoerfactor_pct` en de standaardfactor van het scenario.
+
+Open `stationaire_afvoer/<scenario>.gpkg` naast het model. Kies met
+`--uitvoer` zo nodig het pad naar een nieuw GeoPackage. Gebruik deze optie
+afzonderlijk van `--scenario`, `--scenariomap` en `--qgis-project`. Bestaande
+resultaten worden beschermd. Gebruik `--zonder-kortste-lusroute` om die routekeuze uit
+te zetten. Bevestig waarschuwingen in de terminal of vooraf met
+`--accepteer-waarschuwingen`.
+
+??? info "Historische afvoerkaarten vergelijken en overdragen"
 
     Gebruik voor de Aa en Maas-klanteditie hetzelfde afvoerraster voor beide runs. Kies voor **maatgevend** de basis zonder inlaatblokkades, 100% rasterafvoer en alleen de groepsregels. Kies voor **zomer** de basis met inlaten, 5% rasterafvoer en de zomeropgaven. Stel bij Grote Pand in beide scenario’s kanaalaflaat 201K in op maximaal 0,5 m³/s met prioriteit 1. Schabbert heeft prioriteit 2 en krijgt maximaal 16 m³/s bij maatgevend en 12 m³/s in de zomer. Kies RWS als restbestemming. Laat **Bij een onbesliste lus de kortste route gebruiken** aan. Dit is de standaard.
 
@@ -89,7 +103,9 @@ pixi run --locked --environment afwateringseenheden afvoerkaart --bestaande-run 
 
 ??? info "Eerdere uitvoering herhalen of migreren"
 
-    Kies **Scenario’s → Meer opties → Eerdere afvoerkaart opnieuw maken**. In de terminal gebruik je het bewaarde `run.bat` of `pixi run --locked --environment afwateringseenheden afvoerkaart --opnieuw .\basisrun\afvoerkaart\controle-droog`. Een herhaling gebruikt de vastgelegde invoer en maakt een nieuwe uitvoermap. De herhaling controleert de inhoud van de oorspronkelijke basisbestanden en de vastgelegde rekenversie. Bij een afwijking vermeldt de melding het betreffende bestand.
+    Gebruik `pixi run --locked --environment afwateringseenheden afvoerkaart --opnieuw .\basisrun\afvoerkaart\controle-droog` voor een historische scenariomap. Een herhaling gebruikt de vastgelegde invoer en maakt een nieuwe uitvoermap. Bij een afwijking van de basisbestanden of vastgelegde rekenversie vermeldt de melding het betreffende bestand.
+
+    `--scenario` en `--scenariomap` kiezen de naam en locatie van een historische levering. `--qgis-project` vereist een volledige basisrun. Gebruik deze opties afzonderlijk van `--uitvoer`.
 
     Historische beheerbestanden met vijf tabellen blijven leesbaar met hun eigen scenarionamen en belasting. Maak voor verder beheer een nieuw bestand en kies welke scenario’s je wilt meenemen. Dit voorbeeld zet de oude hoogwaternamen om naar de oorspronkelijke seizoensnamen.
 

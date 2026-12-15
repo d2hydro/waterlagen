@@ -29,27 +29,44 @@ from .duikers import (
     _prepare_culverts,
     _validate_culvert_options,
 )
+from .endpoint_gaps import (
+    ENDPOINT_GAP_CONTROLS,
+    PRIMARY_ENDPOINT_GAP_M,
+    repair_primary_endpoint_gaps,
+    validate_snapafstand,
+)
+from .extra_goals import EXTRA_GOALS, split_at_extra_goals
 from .lines import (
-    ENDPOINT_GAP_M,
     WatersysteemResult,
     _ensure_bron_id,
     _prepare_hydroobjecten,
+    _prepare_puntobjecten,
     create_hydroobject_verbindingen,
     split_hydroobjecten_at_points,
     split_hydroobjecten_by_length,
 )
-from .waterloop_aansluitingen import CONTROL_LAYER, connect_waterloop_ends
 
 logger = get_logger(__name__)
 
 DEFAULT_OUTPUT_FILENAME = "watersysteem.gpkg"
-OUTPUT_LAYERS = (
+CALCULATION_NETWORK = Path("berekening/watersysteem/rekennetwerk.gpkg")
+INSPECTION_LAYERS = (
     "hydroobject_primair",
     "hydroobject_secundair",
     "hydroobject_secundair_niet_verbonden",
+)
+OUTPUT_LAYERS = (
+    *INSPECTION_LAYERS,
     "hydroobject_segment",
     "hydroobject_verbinding",
 )
+
+
+def _network_run_dir(path: Path) -> Path:
+    """Find the run directory for either the production snapshot or a standalone input."""
+    if path.parts[-len(CALCULATION_NETWORK.parts) :] == CALCULATION_NETWORK.parts:
+        return path.parents[2]
+    return path.parent
 
 
 def prepare_watersysteem(
@@ -66,6 +83,7 @@ def prepare_watersysteem(
     max_complex_routelengte: float = 100.0,
     puntobjecten_context: gpd.GeoDataFrame | None = None,
     waterloop_snapafstand: float | None = None,
+    extra_afwateringsdoelen: gpd.GeoDataFrame | None = None,
 ) -> WatersysteemResult:
     """Prepare primary hydroobjecten and final segment connections.
 
@@ -117,22 +135,29 @@ def prepare_watersysteem(
     puntobjecten_context : geopandas.GeoDataFrame, optional
         Full point context for complex recognition; defaults to puntobjecten.
     waterloop_snapafstand : float, optional
-        Afstand in meters voor vrije aansluitingen. None behoudt de oude aanpak.
+        Maximum end-to-start gap in metres, default 2. Zero disables gap repair.
+    extra_afwateringsdoelen : geopandas.GeoDataFrame, optional
+        Points that split the nearest prepared primary segment within 2 m.
+        Unmatched or ambiguous points are returned as controls.
 
     Returns
     -------
     WatersysteemResult
         ``hydroobject_segmenten`` contains stable ``bron_id`` and
         ``segment_key`` values. ``hydroobject_verbinding`` contains deterministic
-        directed relations between final segment IDs, their source ``bron_id``
-        values, and relevant point attributes.
+        directed relations between final segments, including unique free
+        end-to-start gaps. ``endpoint_gap_controls`` records repaired gaps and
+        candidates with competing attachments or a possible structure passage.
     """
     if tolerance < 0:
         raise ValueError("tolerance must not be negative")
     if max_length <= 0:
         raise ValueError("max_length must be greater than zero")
 
+    if waterloop_snapafstand is None:
+        waterloop_snapafstand = PRIMARY_ENDPOINT_GAP_M
     validate_complex_length(max_complex_routelengte)
+    validate_snapafstand(waterloop_snapafstand)
     _validate_culvert_options(duiker_tolerance, max_aansluitlengte)
     culverts = None
     lines = hydroobjecten
@@ -204,19 +229,19 @@ def prepare_watersysteem(
         json.dumps(
             {
                 "policy": COMPLEX_POLICY,
-                "schema_style": 2,
-                "endpoint_gap_m": ENDPOINT_GAP_M,
-                **(
-                    {"waterloop_snapafstand": waterloop_snapafstand}
-                    if waterloop_snapafstand is not None
-                    else {}
-                ),
+                "schema_style": 3,
+                "endpoint_gap_m": waterloop_snapafstand,
                 "maximum": max_complex_routelengte,
                 "primary": _frame_identity(context),
                 "points": _frame_identity(context_points),
                 "targets": _frame_identity(hydroobjecten),
                 "segments": _frame_identity(physical_pieces),
                 "max_length": max_length,
+                **(
+                    {EXTRA_GOALS: _frame_identity(extra_afwateringsdoelen)}
+                    if extra_afwateringsdoelen is not None
+                    else {}
+                ),
             },
             sort_keys=True,
         ).encode()
@@ -229,17 +254,22 @@ def prepare_watersysteem(
         segmenten,
         puntobjecten,
         tolerance=tolerance,
-        recover_legacy_gaps=waterloop_snapafstand is None,
+        connect_legacy_gaps=False,
     )
-    aansluitingen = None
-    if waterloop_snapafstand is not None:
-        verbindingen, aansluitingen = connect_waterloop_ends(
-            segmenten,
-            verbindingen,
-            context_points,
-            waterloop_snapafstand,
-            structure_tolerance=tolerance,
+    extra_goal_controls = None
+    if extra_afwateringsdoelen is not None:
+        segmenten, verbindingen, extra_goal_controls = split_at_extra_goals(
+            segmenten, verbindingen, extra_afwateringsdoelen
         )
+    verbindingen, endpoint_gap_controls = repair_primary_endpoint_gaps(
+        segmenten,
+        verbindingen,
+        context_points,
+        distance_m=waterloop_snapafstand,
+        tolerance=tolerance,
+        unmatched_culverts=culverts.controls if culverts is not None else None,
+        culvert_tolerance=duiker_tolerance,
+    )
     logger.info(
         "Prepared watersysteem from %s primary hydroobjecten to %s primary segments and %s connections",
         len(hydroobjecten),
@@ -253,7 +283,8 @@ def prepare_watersysteem(
         hydroobject_primair_delen=primary_pieces,
         duiker_controle=culverts.controls if culverts is not None else None,
         preparation_signature=preparation_signature,
-        waterloop_aansluitingen=aansluitingen,
+        extra_goal_controls=extra_goal_controls,
+        endpoint_gap_controls=endpoint_gap_controls,
         duiker_signature=hashlib.sha256(
             json.dumps(
                 {
@@ -300,7 +331,9 @@ def _temporary_output_path(output_path: Path) -> Path:
     return temporary_path
 
 
-def _validate_watersysteem_output(path: Path) -> None:
+def _validate_watersysteem_output(
+    path: Path, required_layers: tuple[str, ...] = OUTPUT_LAYERS
+) -> None:
     """Validate the required layers and their project CRS before replacement."""
     validate_geopackage(path)
     with closing(sqlite3.connect(path)) as connection:
@@ -312,7 +345,6 @@ def _validate_watersysteem_output(path: Path) -> None:
             "Technical culvert metadata belongs in berekening/watersysteem/, not this GeoPackage"
         )
     layers = {info.layer: info for info in read_layer_crs_info(path)}
-    required_layers = OUTPUT_LAYERS
     missing_layers = set(required_layers) - set(layers)
     if missing_layers:
         raise ValueError(
@@ -622,7 +654,11 @@ def _connection_segment_ids(
             "kunstwerk_code",
             "kunstwerk_naam",
             "kunstwerk_waterbeheercode",
-            *(["verbindingstype"] if "verbindingstype" in result else []),
+            *(
+                field
+                for field in ("van_eindzijde", "naar_eindzijde")
+                if field in result
+            ),
             "geometry",
         ]
     ]
@@ -682,13 +718,33 @@ def _write_inspection_layer(
     if features is None:
         if not path.exists() or layer not in set(gpd.list_layers(path)["name"]):
             return
-        features = read_file(path, layer=layer).iloc[:0].copy()
+        existing = read_file(path, layer=layer)
+        if existing.empty:
+            return
+        features = existing.iloc[:0].copy()
     logger.info(
         "Writing inspection layer %s with %s features to %s", layer, len(features), path
     )
     write_geopackage_layer_atomically(
         features, path, layer_name=layer, preserve_other_layers=True
     )
+
+
+def _number_endpoint_gap_controls(
+    network: WatersysteemResult,
+) -> gpd.GeoDataFrame | None:
+    """Use the same segment numbers in candidate controls and the published model."""
+    controls = network.endpoint_gap_controls
+    if controls is None or controls.empty:
+        return None
+    keys = network.hydroobject_segmenten.segment_key
+    identifiers = dict(zip(keys, range(1, len(keys) + 1), strict=True))
+    result = controls.copy()
+    for direction in ("van", "naar"):
+        result[f"{direction}_segment"] = (
+            result.pop(f"{direction}_segment_key").map(identifiers).astype("int64")
+        )
+    return result
 
 
 def write_watersysteem(
@@ -715,6 +771,7 @@ def write_watersysteem(
     Source keys remain in the segment layer; connections omit duplicated keys.
     Optional structure attributes include ``kunstwerk_waterbeheercode``. Connections
     without a linked point object have null point attributes.
+    Prepared connections record which segment ends are linked.
 
     Parameters
     ----------
@@ -749,11 +806,11 @@ def write_watersysteem(
         never included in burning or secondary connectivity.
     controle_path : pathlib.Path, optional
         Inspection GeoPackage, default ``output_path.parent/controle.gpkg``.
-        Its ``duikersifonhevel`` layer is refreshed, including when empty or
-        resuming; other inspection layers are preserved. Also stores source
-        lines without a category. Removed inputs clear old inspection rows. Technical primary
-        source and split layers are kept in ``berekening/watersysteem/watersysteem.gpkg`` beside
-        the output. Missing inspection files are rebuilt even on reuse.
+        Refreshes culvert, extra goal and primary endpoint gap findings,
+        including on resume, and stores source lines without a category.
+        Removed inputs clear old inspection rows. Technical primary source
+        and split layers are kept in ``berekening/watersysteem/watersysteem.gpkg``.
+        Missing inspection files are rebuilt even on reuse.
         Culvert snapshots are reused only with matching input metadata.
         Preparation metadata is stored in ``berekening/watersysteem/<output filename>.json``,
         tied to the output checksum. Missing or mismatching metadata causes
@@ -768,10 +825,10 @@ def write_watersysteem(
     output_path = Path(
         output_path or data_store.afwateringseenheden_path / DEFAULT_OUTPUT_FILENAME
     )
-    controle_path = Path(controle_path or output_path.parent / "controle.gpkg")
-    metadata_path = (
-        output_path.parent / "berekening" / "watersysteem" / f"{output_path.name}.json"
-    )
+    run_dir = _network_run_dir(output_path)
+    controle_path = Path(controle_path or run_dir / "controle.gpkg")
+    internal_path = run_dir / "berekening" / "watersysteem" / "watersysteem.gpkg"
+    metadata_path = internal_path.with_name(f"{output_path.name}.json")
     signature = None
     if watersysteem.duiker_signature is not None:
         if (
@@ -827,11 +884,10 @@ def write_watersysteem(
                 sort_keys=True,
             ).encode()
         ).hexdigest()
-    internal_path = (
-        output_path.parent / "berekening" / "watersysteem" / "watersysteem.gpkg"
-    )
+    endpoint_gap_controls = _number_endpoint_gap_controls(watersysteem)
     for features, path, layer in (
         (watersysteem.duiker_controle, controle_path, "duikersifonhevel"),
+        (watersysteem.extra_goal_controls, controle_path, EXTRA_GOALS),
         (hydroobject_zonder_categorie, controle_path, "hydroobject_zonder_categorie"),
         (
             watersysteem.hydroobject_primair_bron,
@@ -860,7 +916,7 @@ def write_watersysteem(
             )
         else:
             _write_inspection_layer(
-                watersysteem.waterloop_aansluitingen, controle_path, CONTROL_LAYER
+                endpoint_gap_controls, controle_path, ENDPOINT_GAP_CONTROLS
             )
             logger.info("Reusing existing validated watersysteem at %s", output_path)
             return output_path
@@ -926,12 +982,39 @@ def write_watersysteem(
     except Exception:
         temporary_path.unlink(missing_ok=True)
         raise
-    _write_inspection_layer(
-        watersysteem.waterloop_aansluitingen, controle_path, CONTROL_LAYER
-    )
+    _write_inspection_layer(endpoint_gap_controls, controle_path, ENDPOINT_GAP_CONTROLS)
     logger.info(
         "Wrote watersysteem layers %s to %s",
         OUTPUT_LAYERS,
         output_path,
     )
     return output_path
+
+
+def _publish_watersysteem(network_path: Path, output_path: Path) -> None:
+    """Publish only the three inspection layers from the preparation snapshot."""
+    temporary_path = _temporary_output_path(output_path)
+    try:
+        for index, name in enumerate(INSPECTION_LAYERS):
+            write_geopackage_layer(
+                read_file(network_path, layer=name),
+                temporary_path,
+                layer_name=name,
+                mode="a" if index else "w",
+            )
+        _validate_watersysteem_output(temporary_path, INSPECTION_LAYERS)
+        temporary_path.replace(output_path)
+    except Exception:
+        temporary_path.unlink(missing_ok=True)
+        raise
+
+
+def _write_unlinked_structures(
+    points: gpd.GeoDataFrame, network: WatersysteemResult, control_path: Path
+) -> None:
+    """Report source structures without a connection in the prepared network."""
+    points = _prepare_puntobjecten(points)
+    linked = network.hydroobject_verbinding.punt_bron_id.dropna()
+    unlinked = points.loc[~points.bron_id.isin(linked)].copy()
+    unlinked["reden"] = "Geen gekoppelde netwerkverbinding"
+    _write_inspection_layer(unlinked, control_path, "ongekoppelde_kunstwerken")

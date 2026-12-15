@@ -255,8 +255,10 @@ class WaterDistribution:
         )
 
 
-def read_water_distribution(path: Path) -> WaterDistribution:
-    """Valideer sleutels, relaties en scenarioafspraken in het beheerbestand."""
+def read_water_distribution(
+    path: Path, *, selection: str | None = None
+) -> WaterDistribution:
+    """Valideer het beheerbestand en desgewenst alleen de gekozen regels."""
     frames = {}
     try:
         for layer, fields in _TABLES.items():
@@ -292,6 +294,21 @@ def read_water_distribution(path: Path) -> WaterDistribution:
     points, groups, relations = frames[POINT], frames[GROUP], frames[RELATION]
     scenarios, rules = frames[SCENARIO], frames[RULE]
     scenarios = _index(scenarios, "code")
+    if selection in {"alles_open", "inlaten_dicht"}:
+        rules = rules.iloc[:0]
+        relations = relations.iloc[:0]
+    elif selection is not None:
+        chosen = scenarios.loc[
+            scenarios.code.eq(selection) | scenarios.scenarioid.eq(selection)
+        ]
+        if len(chosen) != 1:
+            raise ValueError(
+                f"Scenariokeuze {selection!r} is ongeldig of dubbelzinnig."
+            )
+        rules = rules.loc[rules.scenarioid.isin(chosen.scenarioid)]
+        relations = relations.loc[
+            relations.verdeelrelatieid.isin(rules.verdeelrelatieid)
+        ]
     if points.crs != groups.crs or points.crs != relations.crs:
         raise ValueError("De drie kaartlagen vereisen hetzelfde CRS.")
     for row in relations.itertuples():
@@ -420,6 +437,7 @@ class ManagedRouting:
     virtual_passages: set[Passage]
     external_at_start: dict[int, float]
     group_intakes: dict[int, int]
+    explicit_zero_passages: set[Passage]
 
 
 def _network_end(
@@ -550,7 +568,6 @@ def apply_water_distribution(
     routing_rules: dict[Passage, Rule],
     *,
     local_flows: dict[int, Flow] | None = None,
-    has_rijkswater: bool = False,
     tolerance: float = 0.0,
 ) -> ManagedRouting:
     """Vervang regionale uitgangen door actieve relaties en leg grensafgifte vast."""
@@ -582,6 +599,7 @@ def apply_water_distribution(
     diversions: set[int] = set()
     group_intakes: dict[int, int] = {}
     virtual_edges: set[Passage] = set()
+    explicit_zero_passages: set[Passage] = set()
     physical_controls: dict[Passage, tuple[str, Rule, str]] = {}
     physical_links: dict[Passage, dict] = {}
     external_supply: dict[Passage, float] = {}
@@ -605,14 +623,9 @@ def apply_water_distribution(
         point_id = _text(row.verdeelpuntid)
         role = _text(points.at[point_id, "bronrol"])
         connection = _text(points.at[point_id, "aansluiting"])
-        external = (
-            role == "externe bron" or role == "rijkswaterinlaat" and not has_rijkswater
-        )
+        external = role == "externe bron"
         category = _text(points.at[point_id, "soortverdeelpunt"]).casefold()
-        is_intake = (
-            role == "inname" or category == "inlaat" and role in {"", "verdeling"}
-        )
-        if is_intake and connection in {"", "begin"}:
+        if external and connection == "begin":
             if starts is None:
                 starts = get_point(network.segments.geometry, 0)
             link = _begin_intake_link(
@@ -624,14 +637,15 @@ def apply_water_distribution(
             continue
         expected_connection = "bron" if external else "passage"
         reason = ""
-        if role == "rijkswaterinlaat" and has_rijkswater and connection == "bron":
-            reason = "Rijkswater ligt in de basisrun. Kies een bevestigde fysieke passage voor de aanvoer."
-        elif external and connection != expected_connection:
+        if external and connection != expected_connection:
             reason = (
                 "Bevestig de externe herkomst, beschikbare aanvoer en gerichte passage."
             )
-        elif not connection:
-            reason = "Er ontbreekt een bevestigde gerichte passage."
+        elif connection != expected_connection:
+            reason = (
+                "Er ontbreekt een bevestigde gerichte passage. Geef aanvoer van "
+                "buiten het netwerk expliciet op als m³/s extern."
+            )
         if reason:
             links.append(
                 {
@@ -666,6 +680,8 @@ def apply_water_distribution(
             naar_segment=target,
             uit_bron_id=_text(network.segments.at[target, "bron_id"]),
         )
+        if rule.kind == "debiet" and state != "dicht" and not external:
+            links[-1]["vraag_m3s"] = rule.value
         if edge in physical_controls or edge in external_supply:
             raise ValueError(f"Meerdere regels voor passage {source} → {target}.")
         if external:
@@ -682,12 +698,7 @@ def apply_water_distribution(
                 q_aanvoer_extern_m3s=supply,
                 bronaanname="Bevestigde externe herkomst en voldoende aanbod.",
             )
-            if role == "externe bron":
-                # Effluent en pompaanvoer voegen water toe op een open waterloop.
-                continue
-            # De RWS-inlaat voedt deze passage van buiten het netwerk.
-            # Regionale afvoer hoort bovenstrooms een eigen route te houden.
-            state, rule = "dicht", Rule("debiet", 0.0)
+            continue
         physical_controls[edge] = point_id, rule, state
         physical_links[edge] = links[-1]
         continue
@@ -695,9 +706,9 @@ def apply_water_distribution(
     linked_boundaries = set()
     for relation in relations.itertuples():
         relation_id = _text(relation.verdeelrelatieid)
-        rule_id, state, input_kind, relation_rule = relation_rules.get(
-            relation_id, (None, "niet actief", None, None)
-        )
+        if relation_id not in relation_rules:
+            continue
+        rule_id, state, input_kind, relation_rule = relation_rules[relation_id]
         source_point = _text(relation.vanverdeelpuntid)
         target_point = _text(relation.naarverdeelpuntid)
         group_id = _text(relation.verdeelgroepid)
@@ -775,6 +786,8 @@ def apply_water_distribution(
                 )
             virtual_edges.add(relation_edge)
             routing_rules[relation_edge] = relation_rule
+            if _explicit_zero(relation_rule):
+                explicit_zero_passages.add(relation_edge)
             if boundary:
                 boundaries[relation_edge] = (
                     "afgifte_rws" if boundary == "rws" else "afgifte_grens"
@@ -958,12 +971,11 @@ def apply_water_distribution(
                     "Een deel van de gelijke verdeling vervalt door een andere actieve afspraak."
                 )
 
-    for edge in external_supply.keys() - physical_controls.keys():
-        if edge[0] not in diversions:
-            blocked.discard(edge)
     split_intakes = {link.intake for link in intake_links if link.at_split}
     for edge, (_, rule, state) in point_rules.items():
         controlled.add(edge[0])
+        if _explicit_zero(rule):
+            explicit_zero_passages.add(edge)
         if state == "dicht":
             blocked.add(edge)
         else:
@@ -1001,4 +1013,9 @@ def apply_water_distribution(
         virtual_edges,
         external_at_start,
         group_intakes,
+        explicit_zero_passages,
     )
+
+
+def _explicit_zero(rule: Rule) -> bool:
+    return rule.maximum == 0 or (rule.kind != "rest" and rule.value == 0)

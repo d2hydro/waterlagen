@@ -3,6 +3,7 @@
 import json
 import math
 from collections import defaultdict, deque
+from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
 
@@ -13,13 +14,32 @@ from shapely.geometry import LineString, Point
 from shapely.ops import substring
 from waterlagen._geopandas import read_file
 
+from .endpoint_gaps import LEGACY_GAP_CONNECTION
 from .lines import (
     StructurePassages,
     connect_near_endpoints,
     restore_exact_structure_nodes,
 )
+from .model import (
+    CONNECTIONS_LAYER,
+    DrainageModel,
+    MODEL_FILENAME,
+    SEGMENTS_LAYER,
+    connected_segment_groups,
+    read_model,
+    run_network_path,
+)
 from .raster import DEM_FILENAME, has_target_cells
-from .waterloop_aansluitingen import GAP_CONNECTION
+
+
+@dataclass(frozen=True)
+class DrainageNode:
+    """Identify a connected group, even when other groups share its coordinates."""
+
+    x: float
+    y: float
+    member: int
+    incoming: tuple[int, ...]
 
 
 class DrainageNetwork:
@@ -31,20 +51,25 @@ class DrainageNetwork:
         connections: gpd.GeoDataFrame,
         *,
         recover_legacy_gaps: bool = True,
+        keep_endpoint_nodes: bool = False,
     ) -> None:
         self.segments = segments.set_index(
             "segment_id", drop=False, verify_integrity=True
         )
         self.raster_ids = dict(zip(segments.segment_id, segments.index, strict=True))
         self.old_structure_passages: StructurePassages = {}
-        connections = restore_exact_structure_nodes(
-            segments,
-            connections,
-            numbered=True,
-            old_passages=self.old_structure_passages,
-        )
-        if recover_legacy_gaps:
-            connections = connect_near_endpoints(segments, connections, numbered=True)
+        has_end_sides = "van_eindzijde" in connections
+        if not has_end_sides:
+            connections = restore_exact_structure_nodes(
+                segments,
+                connections,
+                numbered=True,
+                old_passages=self.old_structure_passages,
+            )
+            if recover_legacy_gaps:
+                connections = connect_near_endpoints(
+                    segments, connections, numbered=True
+                )
         self.connections = connections
         if (
             not segments.crs
@@ -61,45 +86,34 @@ class DrainageNetwork:
         ] = {}
         self.incoming_at_end: dict[tuple[float, float, int], frozenset[int]] = {}
         self.divide_ends: set[tuple[float, float, int]] = set()
+        self.endpoint_nodes: dict[tuple[int, str], set[DrainageNode]] = defaultdict(set)
         starts = get_coordinates(get_point(segments.geometry, 0)).tolist()
         ends = get_coordinates(get_point(segments.geometry, -1)).tolist()
         endpoints = dict(
             zip(segments.segment_id, zip(starts, ends, strict=True), strict=True)
         )
         by_node: dict[tuple[float, float], list[tuple[int, int]]] = defaultdict(list)
-        gap_links = (
-            connections.verbindingstype.eq(GAP_CONNECTION).fillna(False)
-            if "verbindingstype" in connections
-            else (False,) * len(connections)
-        )
-        for x, y, a, b, is_gap in zip(
-            connections.geometry.x,
-            connections.geometry.y,
-            connections.van_segment,
-            connections.naar_segment,
-            gap_links,
-            strict=True,
-        ):
-            if is_gap:
-                self.parents[b].add(a)
-                for segment in (a, b):
-                    self.incoming_at_end[x, y, segment] = frozenset({a})
-                    self.passages_at_end[x, y, segment] = frozenset({(a, b)})
-            else:
-                by_node[x, y].append((a, b))
+        recorded_sides: dict[tuple[float, float, int], set[str]] = defaultdict(set)
+        for row in connections.itertuples(index=False):
+            xy = row.geometry.x, row.geometry.y
+            by_node[xy].append((row.van_segment, row.naar_segment))
+            if has_end_sides:
+                recorded_sides[*xy, row.van_segment].add(row.van_eindzijde)
+                recorded_sides[*xy, row.naar_segment].add(row.naar_eindzijde)
+            elif getattr(row, "verbindingstype", None) == LEGACY_GAP_CONNECTION:
+                recorded_sides[*xy, row.van_segment].add("eind")
+                recorded_sides[*xy, row.naar_segment].add("begin")
         # Separate disconnected groups at the same XY (e.g. culvert cuts).
         for xy, pairs in by_node.items():
-            groups: list[set[int]] = []
-            for a, b in pairs:
-                group = {int(a), int(b)}
-                for other in groups.copy():
-                    if group & other:
-                        group.update(other)
-                        groups.remove(other)
-                groups.append(group)
-            for group in groups:
+            for group in connected_segment_groups(pairs):
                 incoming, outgoing = [], []
                 for identifier in group:
+                    if sides := recorded_sides.get((*xy, identifier)):
+                        if sides & {"eind", "beide"}:
+                            incoming.append(identifier)
+                        if sides & {"begin", "beide"}:
+                            outgoing.append(identifier)
+                        continue
                     start, end = endpoints[identifier]
                     distance_start = math.dist(start, xy)
                     distance_end = math.dist(end, xy)
@@ -113,6 +127,12 @@ class DrainageNetwork:
                 for a, b in passages:
                     self.parents[b].add(a)
                 incoming_here = frozenset(incoming)
+                if keep_endpoint_nodes:
+                    node = DrainageNode(*xy, min(group), tuple(sorted(incoming)))
+                    for segment in incoming:
+                        self.endpoint_nodes[segment, "eind"].add(node)
+                    for segment in outgoing:
+                        self.endpoint_nodes[segment, "begin"].add(node)
                 for segment in group:
                     end = (*xy, segment)
                     self.incoming_at_end[end] = incoming_here
@@ -121,16 +141,22 @@ class DrainageNetwork:
                         self.divide_ends.add((*xy, segment))
 
     def select(
-        self, targets: list[int], blocked: set[tuple[int, int]]
+        self,
+        targets: list[int],
+        blocked: set[tuple[int, int]],
+        *,
+        parents: dict[int, set[int]] | None = None,
     ) -> dict[int, int | None]:
         """Map every reachable segment to a next step toward a target."""
         if not targets or any(i not in self.segments.index for i in targets):
             raise ValueError("Kies een geldig doelsegment uit deze run.")
         next_step: dict[int, int | None] = dict.fromkeys(targets)
         pending = deque(targets)
+        if parents is None:
+            parents = self.parents
         while pending:
             downstream = pending.popleft()
-            for upstream in sorted(self.parents.get(downstream, ())):
+            for upstream in sorted(parents.get(downstream, ())):
                 if upstream not in next_step and (upstream, downstream) not in blocked:
                     next_step[upstream] = downstream
                     pending.append(upstream)
@@ -166,9 +192,34 @@ def network_selection(metadata: dict) -> str:
 class CompletedRun:
     """Read the vector network and raster catalogue belonging to one production."""
 
-    def __init__(self, path: Path, *, allow_running: bool = False) -> None:
+    def __init__(
+        self,
+        path: Path,
+        *,
+        allow_running: bool = False,
+        vector_only: bool = False,
+        keep_endpoint_nodes: bool = False,
+    ) -> None:
         self.path = path.resolve()
-        if path.is_file() and path.suffix.lower() == ".gpkg":
+        self.model: DrainageModel | None
+        self.metadata: dict
+        if path.suffix.lower() == ".gpkg" and (vector_only or path.is_file()):
+            if vector_only:
+                self.model = read_model(self.path)
+                self.metadata = {"parameters": self.model.parameters}
+                self.identity = self.model.identity
+                self.units_path = self.model.path
+                self.network = DrainageNetwork(
+                    self.model.segments,
+                    self.model.connections,
+                    recover_legacy_gaps="waterloop_snapafstand"
+                    not in self.model.parameters,
+                    keep_endpoint_nodes=keep_endpoint_nodes,
+                )
+                self.coverage = self.model.coverage
+                self.resolution = float(self.model.parameters["resolution_m"])
+                self.tolerance = math.sqrt(2) * self.resolution
+                return
             raise ValueError(
                 "Je hebt een GeoPackage gekozen. Kies hier de runmap met run.json. "
                 "Een bestand met inlaten en doorlaten open je bij ‘Inlaten en doorlaten’."
@@ -195,39 +246,29 @@ class CompletedRun:
         self.identity = "|".join(
             self.metadata.get(k, "") for k in ("scope", "run_id", "created")
         )
-        gpkg = path / "watersysteem.gpkg"
+        gpkg = run_network_path(path)
         if not gpkg.is_file():
             raise ValueError(f"Het watersysteem ontbreekt: {gpkg}")
-        try:
-            segments = read_file(
-                gpkg,
-                layer="hydroobject_segment",
-                fid_as_index=True,
-                columns=[
-                    "segment_id",
-                    "bron_id",
-                    "afwateringsdoel",
-                    "duiker_knip_start",
-                    "duiker_knip_eind",
-                    "duiker_ids",
-                    "aansluit_duiker_ids",
-                    "brandcategorie",
-                    "categorieoppwaterlichaam",
-                    "code",
-                ],
-            )
-            connections = read_file(gpkg, layer="hydroobject_verbinding")
-        except (OSError, RuntimeError) as error:
-            raise ValueError(
-                f"Kan het watersysteem niet lezen: {gpkg}. {error}"
-            ) from error
+        self.model = read_model(gpkg) if gpkg.name == MODEL_FILENAME else None
+        if self.model is not None:
+            segments = self.model.segments
+            connections = self.model.connections
+        else:
+            try:
+                segments = read_file(gpkg, layer=SEGMENTS_LAYER, fid_as_index=True)
+                connections = read_file(gpkg, layer=CONNECTIONS_LAYER)
+            except (OSError, RuntimeError) as error:
+                raise ValueError(
+                    f"Kan het watersysteem niet lezen: {gpkg}. {error}"
+                ) from error
         self.network = DrainageNetwork(
             segments,
             connections,
             recover_legacy_gaps="waterloop_snapafstand"
             not in self.metadata.get("parameters", {}),
+            keep_endpoint_nodes=keep_endpoint_nodes,
         )
-        self.units_path = path / "afwateringseenheden.gpkg"
+        self.units_path = path / MODEL_FILENAME
         if not self.units_path.is_file():
             raise ValueError(f"Ontbreekt: {self.units_path}")
         self.tile_dir = path / "berekening" / "tegels"

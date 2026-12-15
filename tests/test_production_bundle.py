@@ -131,6 +131,9 @@ def test_bundle_is_standalone_and_contains_only_public_inputs(
             "tools/runscript_maken/upstream_map.py",
             "tools/runscript_maken/web/drainage_design.html",
             "tools/runscript_maken/drainage_design.py",
+            "tools/runscript_maken/drainage_reuse.py",
+            "tools/runscript_maken/drainage_runfile.py",
+            "tools/runscript_maken/run_execution.py",
             "tools/runscript_maken/windows_dataset_dialog.py",
             "tools/runscript_maken/drainage_import.py",
             "tools/runscript_maken/web/file_icon.js",
@@ -139,8 +142,6 @@ def test_bundle_is_standalone_and_contains_only_public_inputs(
             "tools/runscript_maken/web/upstream.js",
             "tools/runscript_maken/web/workspace_tabs.js",
         } <= members
-        template = "docs/reference/voorbeelden/brandlagen.toml"
-        assert archive.read(template) == (repository / template).read_bytes()
         assert archive.read(".datastore") == b"DATA_DIR=./data\n"
         metadata = json.loads(archive.read("productiepakket.json"))
         assert metadata["version"] == tag.removeprefix("v")

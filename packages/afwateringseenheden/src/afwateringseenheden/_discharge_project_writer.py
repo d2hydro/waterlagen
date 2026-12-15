@@ -519,12 +519,23 @@ def _add_effective_raster(project, discharge, scenario):
 
 
 def _add_input(
-    project, distribution, scenarios, class_source, known_functions, first_number
+    project,
+    distribution,
+    scenarios,
+    class_source,
+    known_functions,
+    first_number,
+    *,
+    group_title=None,
+    include_optional_rasters=True,
+    read_only=False,
 ):
     if distribution is None:
         return 0
     root = project.layerTreeRoot()
-    group = root.addGroup(f"{first_number:02d} Invoer voor waterverdeling")
+    group = root.addGroup(
+        group_title or f"{first_number:02d} Invoer voor waterverdeling"
+    )
     group.setExpanded(False)
     names = [
         (row["scenario"], row["scenario"])
@@ -565,7 +576,7 @@ def _add_input(
             },
         ),
     ):
-        layer = load(distribution, table, title)
+        layer = load(distribution, table, title, read_only=read_only)
         if layer is None:
             continue
         if table == "inlaten_doorlaten":
@@ -619,7 +630,7 @@ def _add_input(
             identity = entry.get("raster_identity") or path
             raster_inputs.setdefault(identity, []).append((entry["name"], path))
     optional = not any(entry.get("raster") for entry in scenarios)
-    if optional:
+    if optional and include_optional_rasters:
         for record, _ in records(load(distribution, "scenario")):
             if path := record.get("rasterpad"):
                 filename = (distribution.parent / path).resolve().as_posix()
@@ -738,7 +749,11 @@ def _base(project, attached, base, closed, excluded, number):
     root = project.layerTreeRoot()
     system = root.addGroup(f"{number:02d} Watersysteem")
     system.setExpanded(False)
-    ways = load(base / "watersysteem.gpkg", "hydroobject_segment", read_only=True)
+    ways = load(
+        base / "afwateringseenheden.gpkg", "hydroobject_segment", read_only=True
+    )
+    if ways is None:
+        ways = load(base / "watersysteem.gpkg", "hydroobject_segment", read_only=True)
     structures = None
     if ways is not None:
         ways.setReadOnly(True)

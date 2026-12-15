@@ -3,31 +3,30 @@
 import json
 import os
 import subprocess
-from dataclasses import replace
 from pathlib import Path
 from threading import Lock
 from uuid import uuid4
 
 from afwateringseenheden.discharge_cli import (
-    AREA_FILE,
     DischargeAnalysis,
     DischargeOptions,
     analyse_discharge,
-    read_discharge_scenario,
-    write_discharge_scenario,
+    write_stationary_discharge,
 )
 from afwateringseenheden.discharge_supply import validate_discharge_raster
 from afwateringseenheden.management_input import (
     ManagementInput,
-    create_management_input,
     managed_input,
 )
+from afwateringseenheden.model import read_model
 from afwateringseenheden.upstream_network import network_selection
 
 from .native_dialogs import NativeDialogs
 
 
 def _network_label(path: Path) -> str:
+    if path.is_file():
+        return network_selection({"parameters": read_model(path).parameters})
     metadata = json.loads((path / "run.json").read_text(encoding="utf-8-sig"))
     if (
         metadata.get("dataset") != "afwateringseenheden"
@@ -52,8 +51,7 @@ def _constant(values: dict) -> float:
 class DischargeWorkspace:
     """Houd de berekening vast tot de gebruiker de meldingen heeft beoordeeld."""
 
-    def __init__(self, project: Path, dialogs: NativeDialogs) -> None:
-        self.project = project
+    def __init__(self, dialogs: NativeDialogs) -> None:
         self.dialogs = dialogs
         self._lock = Lock()
         self.pending: tuple[str, DischargeAnalysis] | None = None
@@ -74,17 +72,6 @@ class DischargeWorkspace:
     def _dispatch(self, action: str, values: dict) -> dict:
         if action == "choose":
             return self._choose(values["kind"])
-        if action == "new-distribution":
-            path = self.dialogs.save(
-                "Maak een leeg beheerbestand",
-                ".gpkg",
-                "waterverdeling.gpkg",
-                confirmoverwrite=False,
-            )
-            if path is None:
-                return {}
-            created = create_management_input(path)
-            return {"path": str(created)} | self._distribution_selection(created)
         if action == "prepare":
             self.pending = None
             options = self._options(values)
@@ -103,66 +90,36 @@ class DischargeWorkspace:
             if action == "cancel":
                 self.pending = None
                 return {}
-            self.result = write_discharge_scenario(
-                analysis, self.project, confirmed=values.get("confirmed") is True
+            self.result = write_stationary_discharge(
+                analysis, confirmed=values.get("confirmed") is True
             )
             self.pending = None
             return self._result()
         if action == "open-result":
             if self.result is None:
                 raise ValueError("Open of bereken eerst een afvoerkaartscenario.")
-            project = self.result / "afvoerkaart.qgz"
-            target = project if project.is_file() else self.result
             if os.name == "nt":
-                os.startfile(target)
+                os.startfile(self.result)
             else:
-                subprocess.Popen(["xdg-open", str(target)])
+                subprocess.Popen(["xdg-open", str(self.result)])
             return {}
         raise ValueError("Onbekende actie voor de stationaire afvoerkaart.")
 
     def _choose(self, kind: str) -> dict:
         if kind == "basis":
-            path = self.dialogs.directory("Kies een voltooide afwateringseenhedenrun")
+            path = self.dialogs.open("Kies het zelfstandige model", "*.gpkg")
             if path is not None:
                 return {"path": str(path), "networkSelection": _network_label(path)}
-        elif kind == "scenario":
-            path = self.dialogs.directory("Open een opgeslagen afvoerkaartscenario")
-            if path is None:
-                return {}
-            options = read_discharge_scenario(path)
-            self.result = path
-            return (
-                self._result()
-                | {
-                    "scenario": str(path),
-                    "basis": str(options.basisrun),
-                    "networkSelection": _network_label(options.basisrun),
-                    "raster": str(options.raster or ""),
-                    "percentage": options.raster_percentage,
-                    "distribution": str(options.distribution or ""),
-                    "selected": options.selected,
-                    "constant": options.constant,
-                    "season": options.season,
-                    "rules": str(options.rule_source or ""),
-                    "classes": str(options.classifications or ""),
-                    "name": options.name,
-                    "qgis": options.qgis_project,
-                }
-                | self._distribution_selection(options.distribution)
-            )
         elif kind == "distribution":
             path = self.dialogs.open("Kies een beheerbestand", "*.gpkg")
             if path is not None:
                 return {"path": str(path)} | self._distribution_selection(path)
-        else:
-            title, filters = {
-                "raster": ("Kies een raster in mm/dag", "*.tif *.tiff"),
-                "rules": ("Kies verdeelpunten", "*.gpkg *.zip"),
-                "classes": ("Kies een bestand met inlaten en doorlaten", "*.gpkg"),
-            }[kind]
-            path = self.dialogs.open(title, filters)
-            if kind == "raster" and path is not None:
+        elif kind == "raster":
+            path = self.dialogs.open("Kies een raster in mm/dag", "*.tif *.tiff")
+            if path is not None:
                 validate_discharge_raster(path)
+        else:
+            raise ValueError("Onbekend type invoer.")
         return {"path": str(path)} if path is not None else {}
 
     @staticmethod
@@ -191,29 +148,11 @@ class DischargeWorkspace:
         basis = _path(values, "basis")
         if basis is None:
             raise ValueError("Kies eerst een voltooide afwateringseenhedenrun.")
-        reopened = _path(values, "scenario")
-        options = (
-            read_discharge_scenario(reopened)
-            if reopened is not None
-            else DischargeOptions(basis)
-        )
-        name = str(values.get("name", "")).strip() or None
-        qgis = values.get("qgis") is True
         if values.get("mode") == "distribution":
             package = _path(values, "distribution")
             selection = str(values.get("selected") or "").strip()
             if package is None or not selection:
                 raise ValueError("Kies een beheerbestand en een beheerscenario.")
-            if options.distribution is not None:
-                if (package, selection, basis) != (
-                    options.distribution,
-                    options.selected,
-                    options.basisrun,
-                ):
-                    raise ValueError(
-                        "Open het beheerbestand opnieuw om andere invoer te kiezen."
-                    )
-                return replace(options, name=name, qgis_project=qgis)
             raster = constant = None
             if self._distribution_selection(package)["requiresSupply"]:
                 if values.get("supply") == "raster":
@@ -232,8 +171,9 @@ class DischargeWorkspace:
                 raster=raster,
                 distribution=package,
                 selected=selection,
-                name=name,
-                qgis_project=qgis,
+                managed_raster_percentage=float(values["percentage"])
+                if raster is not None and values.get("percentage")
+                else None,
             )
         if values.get("mode") == "raster":
             raster = _path(values, "raster")
@@ -243,23 +183,19 @@ class DischargeWorkspace:
         else:
             raster = None
             constant = _constant(values)
-        return replace(
-            options,
-            basisrun=basis,
+        return DischargeOptions(
+            basis,
             constant=constant,
             raster=raster,
-            raster_percentage=float(values.get("percentage", 100)) if raster else 100.0,
-            season=values.get("season") or None,
-            classifications=_path(values, "classes"),
-            rule_source=_path(values, "rules"),
-            name=name,
-            qgis_project=qgis,
+            selected="alles_open",
+            managed_raster_percentage=float(values.get("percentage") or 100)
+            if raster is not None
+            else None,
         )
 
     def _result(self) -> dict:
         assert self.result is not None
         return {
-            "directory": str(self.result),
-            "output": str(self.result / AREA_FILE),
-            "qgisProject": (self.result / "afvoerkaart.qgz").is_file(),
+            "directory": str(self.result.parent),
+            "output": str(self.result),
         }

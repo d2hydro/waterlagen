@@ -407,8 +407,8 @@ def comparison_result(source_path, selector, state):
 
 def point_area_layers(path):
     """Toon de opgeslagen resultaten voor het gekozen eigen doel."""
-    selector = load(path, "doelen", "Selecteer een afwateringsdoel")
-    area = load(path, "afvoergebied", "Afvoergebied bij gekozen doel")
+    selector = load(path, "doelen", "Selecteer een afwateringsdoel", read_only=True)
+    area = load(path, "afvoergebied", "Afvoergebied bij gekozen doel", read_only=True)
     for layer in (selector, area):
         if layer is None or "doel_id" not in layer.fields().names():
             raise ValueError(
@@ -465,7 +465,9 @@ def point_area_layers(path):
             ),
         ),
     ):
-        result = layer if layer is not None else load(path, table, title)
+        result = (
+            layer if layer is not None else load(path, table, title, read_only=True)
+        )
         if result is None:
             continue
         if "doel_id" not in result.fields().names():

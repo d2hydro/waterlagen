@@ -7,15 +7,15 @@ editorial_status: ai
 ## Extra duikers en waterlopen inbranden
 
 1. Open **Extra waterlopen en duikers**.
-2. Vink **BGT – duikers** aan of open een bestaande TOML. Selecteer een eigen GeoPackage en laag via **Eigen laag uit GeoPackage…**.
+2. Vink bijvoorbeeld **BGT – duikers** aan. Selecteer een eigen GeoPackage en laag via **Eigen laag uit GeoPackage…**.
 3. Controleer de brandwaarde en prioriteit. Een negatieve waarde verlaagt het terrein. De hoogste prioriteit wint bij overlap.
-4. Klik op **Gereed**. Gebruik **Brandlagen bewaren** om de instellingen in een andere map op te slaan. De TOML blijft verwijzen naar de gekozen duikerlaag.
+4. Kies **Opslaan** om de instellingen in `run.toml` te bewaren. Met **Terug naar overzicht** ga je terug naar de onderdelen van de run.
 
-[Voorbeeld-TOML](../reference/voorbeelden/brandlagen.toml) · [Werking van brandlagen](../bewerkte-lagen/afwateringseenheden.md#optionele-brandlagen)
+[Werking van brandlagen](../bewerkte-lagen/afwateringseenheden.md#optionele-brandlagen)
 
 ## Hoofdbestand of hoogtebron kiezen
 
-Open **Waternetwerk** voor een eigen HyDAMO-levering. Open **Bronnen en rekeninstellingen** om de rastermethode, koppelafstand voor duikers of het aantal workers te wijzigen.
+Open **Waternetwerk** voor een eigen HyDAMO-levering. Open **Bronnen en rekeninstellingen** om de [hoogtebron](afwateringseenheden.md#hoogtebron), rastermethode, koppelafstand voor duikers of het aantal workers te wijzigen.
 
 ??? info "De hoogte per rekencel kiezen"
 
@@ -45,13 +45,13 @@ Open **Waternetwerk** voor een eigen HyDAMO-levering. Open **Bronnen en rekenins
 
 ## Waterlopen verbinden
 
-1. Open **Bronnen en rekeninstellingen → Geavanceerd**. Vul bij **Waterlopen verbinden tot (m)** de maximale afstand in. Een nieuwe basisrun gebruikt standaard 1 m. Kies 0 voor alleen exacte aansluitingen.
-2. Open **Controle basisrun → Aansluitingen waterlopen** in QGIS, of laad `waterloop_aansluitingen` uit `controle.gpkg`. Een groen punt markeert een gelegde verbinding. Een oranje punt toont een mogelijke aansluiting die je moet beoordelen.
+1. Open **Bronnen en rekeninstellingen → Geavanceerd**. Vul bij **Waterlopen verbinden tot (m)** de maximale afstand in. Een nieuwe basisrun gebruikt standaard 2 m. Kies 0 om vrije uiteinden met een onderbreking ongemoeid te laten. Aansluitingen via kunstwerken blijven gelden.
+2. Open **Controle basisrun → Aansluitingen waterlopen** in QGIS, of laad `primaire_aansluitingen` uit `controle.gpkg`. Een groen punt markeert een gelegde verbinding. Een oranje punt toont een mogelijke aansluiting die je moet beoordelen.
 
 Klik op een punt om de segmenten, afstand en reden te zien. Verander je de snapafstand? Kies dan een nieuwe runnaam.
 
 ```console
-pixi run --locked --environment afwateringseenheden afwateringseenheden --area waterschap_38 --run-id snap-2m --waterloop-snapafstand 2
+pixi run --locked --environment afwateringseenheden afwateringseenheden --area waterschap_38 --run-id snap-1m --waterloop-snapafstand 1
 ```
 
 ??? info "Eisen aan een eigen HYDAMO-levering"
@@ -72,4 +72,18 @@ pixi run --locked --environment afwateringseenheden afwateringseenheden --area w
 
     Met `--max-complex-routelengte` worden parallelle routes met elk een kunstwerk uitgesloten als afwateringsdoel, mits iedere volledige route maximaal 100 m lang is (instelbaar, 0 schakelt de regel uit).
 
-    In de laag `watersysteem.gpkg:hydroobject_segment` zijn afwateringsdoelen blauw en uitgesloten segmenten oranje. Bij complexen met duikers, sifons of hevels worden de interne hydroobjecten ook niet ingebrand. Bij uitsluitend stuwen of gemalen blijft de inbranding behouden. Aansluitende waterlopen buiten de lus blijven ongemoeid.
+    In de laag `afwateringseenheden.gpkg:hydroobject_segment` zijn afwateringsdoelen blauw en uitgesloten segmenten oranje. Bij complexen met duikers, sifons of hevels worden de interne hydroobjecten ook niet ingebrand. Bij uitsluitend stuwen of gemalen blijft de inbranding behouden. Aansluitende waterlopen buiten de lus blijven ongemoeid.
+
+## Extra afwateringsdoelen kiezen
+
+1. Open **Afwateringseenheden → Waternetwerk → Extra afwateringsdoelen** en kies een GeoPackage. Kies bij meerdere lagen de gewenste puntenlaag. Zorg dat ieder punt een geldige geometrie heeft en dat de laag een coördinatenstelsel heeft.
+2. Bewaar de run om bestand en laag vast te leggen in `run.toml`.
+3. Bekijk na de berekening eventuele niet-gekoppelde punten in de laag `extra_afwateringsdoelen` van `controle.gpkg`. Gebruik bij een gewijzigde puntenlaag of geometrie een nieuwe basisberekening.
+
+Geef de puntenlaag in de terminal mee met `--extra-afwateringsdoelen` en `--extra-afwateringsdoelen-laag`. Laat de tweede optie weg als het GeoPackage één laag bevat.
+
+```powershell
+pixi run --locked --environment afwateringseenheden afwateringseenheden --waterbeheercode 38 --run-id extra-doelen --extra-afwateringsdoelen "doelen.gpkg" --extra-afwateringsdoelen-laag "gemalen"
+```
+
+[Werking van het splitsen](../bewerkte-lagen/afwateringseenheden.md#voorbewerken-watersysteem-uit-hydamo-en-rijkswateren)

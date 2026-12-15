@@ -7,10 +7,7 @@ from math import fsum
 
 import geopandas as gpd
 import pandas as pd
-import pyogrio
-from shapely import union_all
 from shapely.geometry import Point
-from shapely.geometry.base import BaseGeometry
 
 from .classificatiebron import normaliseer_klassen
 from .discharge_input import (
@@ -34,14 +31,8 @@ from .specific_discharge import Flow, Passage, Rule
 from .upstream_classes import assess
 from .upstream_network import CompletedRun, DrainageNetwork
 
-# Rijkswaterstaat beheert de rijkswateren. Een inlaat binnen deze afstand
-# neemt water uit een rijkswater; in Aa en Maas ligt de grens tussen 137 m
-# (257IA) en 239 m (205KNN).
-RIJKSWATER_BEHEERDER = "80"
-RIJKSWATER_GRENS_M = 150.0
-# Inlaatfuncties voor water van buiten het netwerk: effluent van een RWZI of
-# een pomp. Zo'n punt voegt water toe en sluit de waterloop niet af.
-EXTERNE_BRONFUNCTIES = {"rwzi", "overige"}
+# Expliciete invoer van buiten het netwerk, inclusief de historische RWZI-code.
+EXTERNE_BRONFUNCTIES = {"externe aanvoer", "rwzi"}
 AT_STRUCTURE = "Seizoensdebiet op de kunstwerkpassage toegepast."
 
 
@@ -60,8 +51,7 @@ class PreparedRules:
     # Restanten bij geregelde inlaten, met en zonder bovenstroomse splitsing.
     intake_remainders: set[int] = field(default_factory=set)
     intake_without_split: set[int] = field(default_factory=set)
-    # Water van buiten het netwerk per kunstwerkpassage: inname uit een
-    # rijkswater zonder netwerk, of effluent van een RWZI of pomp.
+    # Expliciet opgegeven water van buiten het netwerk per kunstwerkpassage.
     external_supply: dict[Passage, float] = field(default_factory=dict)
 
 
@@ -104,7 +94,6 @@ class IntakeLink:
     intake: Passage
     rule: Rule
     demand: Rule
-    from_rijkswater: bool = False
     review_splits: tuple[Passage, ...] = ()
 
     arms: tuple[IntakeArm, ...] = ()
@@ -118,21 +107,6 @@ class IntakeLink:
     @property
     def at_split(self) -> bool:
         return self.splits != (self.intake,)
-
-
-def rijkswateren_buiten_netwerk(run: CompletedRun) -> BaseGeometry | None:
-    """Geef de rijkswateren als de run ze kent maar niet in het netwerk opneemt."""
-    if run.metadata["parameters"].get("met_rijkswateren"):
-        return None
-    path = run.path / "watersysteem.gpkg"
-    layer = "hydroobject_primair"
-    if not path.is_file() or layer not in pyogrio.list_layers(path)[:, 0]:
-        return None
-    lines = pyogrio.read_dataframe(path, layer=layer, columns=["waterbeheercode"])
-    state = lines.waterbeheercode.astype("string").str.strip().eq(RIJKSWATER_BEHEERDER)
-    if not state.any():
-        return None
-    return union_all(lines.geometry[state.fillna(False)].to_crs(run.network.crs).values)
 
 
 def _text(row: pd.Series, name: str) -> str:
@@ -465,7 +439,7 @@ def _automatic(
 def _external_source(
     result: PreparedRules, point_id: str, passages: list[Passage], rule: Rule | None
 ) -> Placement:
-    """Laat een RWZI of pomp water toevoegen zonder de waterloop af te sluiten."""
+    """Voeg expliciet opgegeven water toe en houd de waterloop open."""
     result.open_intakes.update(passages)
     result.intake_passages[point_id] = passages[0]
     value = rule.value if rule is not None and rule.kind != "percentage" else 0.0
@@ -484,16 +458,11 @@ def _intake_link(
     intake: Passage,
     rule: Rule,
     local_flows: dict[int, Flow],
-    *,
-    from_rijkswater: bool,
 ) -> IntakeLink:
     """Bepaal hoeveel water de splitsing naar de inlaattak moet sturen."""
     at_split = placement.mode == "splitsing"
     splits = placement.splits if at_split else (intake,)
-    if from_rijkswater:
-        # Het rijkswater levert de inname; afwatering gaat naar de andere tak.
-        demand = Rule("debiet", 0.0)
-    elif rule.kind == "percentage" or not at_split:
+    if rule.kind == "percentage" or not at_split:
         demand = rule
     else:
         # Water dat zonder splitsing het kunstwerk bereikt, telt al mee.
@@ -520,7 +489,6 @@ def _intake_link(
         intake,
         rule,
         demand,
-        from_rijkswater,
         review_splits,
         tuple(arms),
         placement.reason if review_splits else "",
@@ -535,27 +503,9 @@ def _intake_reason(link: IntakeLink, placement: Placement) -> str:
         if len(link.splits) == 1
         else f"bij {len(link.splits)} bovenstroomse splitsingen"
     )
-    if not link.at_split and link.from_rijkswater:
-        why = placement.reason.removeprefix(AT_STRUCTURE).strip()
-        source = f"Afwatering van bovenstrooms kan niet om. {why}"
-    elif not link.at_split:
-        source = placement.reason
-    elif link.from_rijkswater:
-        source = f"Afwatering gaat {where} naar de andere tak."
-    else:
-        source = f"Bronregel {link.rule.value:g} {unit} {where} toegepast."
-    return _with_external_supply(link, source)
-
-
-def _with_external_supply(link: IntakeLink, source: str) -> str:
-    if not link.from_rijkswater:
-        return source
-    if link.rule.value == 0:
-        return f"Inlaat uit rijkswater dicht. {source}"
-    return (
-        f"Inname uit rijkswater: {link.rule.value:g} m³/s aangevoerd zonder "
-        f"controle op beschikbaarheid. {source}"
-    )
+    if not link.at_split:
+        return placement.reason
+    return f"Bronregel {link.rule.value:g} {unit} {where} toegepast."
 
 
 def _shared_splits(
@@ -666,7 +616,6 @@ def prepare_intake_links(
                 edge,
                 rule,
                 local_flows,
-                from_rijkswater=False,
             )
         )
     return links, _shared_splits(links, open_graph)
@@ -725,7 +674,6 @@ def prepare_rules(
     *,
     local_flows: dict[int, Flow] | None = None,
     closed_bypasses: set[Passage] | None = None,
-    rijkswateren: BaseGeometry | None = None,
 ) -> PreparedRules:
     """Koppel seizoensregels aan de splitsingen en bijbehorende kunstwerkpassages.
 
@@ -734,10 +682,6 @@ def prepare_rules(
     kunstwerk bereikt, telt mee voor de regel. Wat daarvan niet door de inlaat
     kan, staat in ``intake_remainders``.
 
-    ``rijkswateren`` bevat rijkswateren die niet in het netwerk liggen. Een
-    inlaat daarlangs levert het opgegeven debiet als externe aanvoer, zonder
-    controle op beschikbaarheid. Afwatering van bovenstrooms gaat dan niet
-    door de inlaat.
     """
     base = _normalized(base)
     if "functie" in base:
@@ -825,11 +769,6 @@ def prepare_rules(
                 and role == "verdelen"
                 and rule is not None
             )
-            from_rijkswater = (
-                direct_intake
-                and rijkswateren is not None
-                and row.geometry.distance(rijkswateren) <= RIJKSWATER_GRENS_M
-            )
             external_source = (
                 not manual_rule
                 and category == "Inlaat"
@@ -861,7 +800,7 @@ def prepare_rules(
                         and (
                             rule.kind == "percentage"
                             or direct_intake
-                            and (rule.value == 0 or from_rijkswater)
+                            and rule.value == 0
                         )
                         or distributing_passage
                         and (rule.kind == "percentage" or rule.value == 0)
@@ -892,7 +831,6 @@ def prepare_rules(
                         intake,
                         rule,
                         local_flows or {},
-                        from_rijkswater=from_rijkswater,
                     )
                     if distributing_passage and rule.value == 0:
                         result.closed_distributors.add(intake)
@@ -956,7 +894,6 @@ def prepare_rules(
                 rule is not None
                 and placement.edge
                 and placement.status != "te beoordelen"
-                and not from_rijkswater
                 and (
                     category == "Doorlaat"
                     or direct_intake
@@ -1108,7 +1045,6 @@ def prepare_rules(
                 )
                 reason = f"{subject}: de inlaatregels zijn daar samen niet uitvoerbaar."
                 if len(free) == len(link.splits):
-                    reason = _with_external_supply(link, reason)
                     record.update(
                         koppelstatus="te beoordelen", melding=reason, reden=reason
                     )
@@ -1119,14 +1055,9 @@ def prepare_rules(
                     active_sources = ", ".join(
                         str(source) for source, _ in link.splits if source not in shared
                     )
-                    record["reden"] = _with_external_supply(
-                        link,
-                        f"{reason} De inlaatregel geldt bij segment {active_sources}.",
+                    record["reden"] = (
+                        f"{reason} De inlaatregel geldt bij segment {active_sources}."
                     )
-        if link.from_rijkswater:
-            # De inlaat voert rijkswater aan. Voor afwatering blijft hij dicht.
-            result.external_supply[link.intake] = link.rule.value
-            continue
         # Een nul houdt de inlaat dicht. Anders begrenst een debiet of maximum
         # de doorvoer; een percentage is al bij de splitsing toegepast.
         if link.rule.value > 0:

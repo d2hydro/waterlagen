@@ -73,7 +73,6 @@ class DischargeResult:
 
     resolved_multi_loops: set[int] = field(default_factory=set)
     unused_loop_passages: set[Passage] = field(default_factory=set)
-    external_topups: dict[Passage, float] = field(default_factory=dict)
 
     def account(self, category: str, segment: int, flow: Flow) -> None:
         self.balance_rows.append(
@@ -409,7 +408,6 @@ def route_discharge(
     boundaries: dict[Passage, str] | None = None,
     virtual_passages: set[Passage] | None = None,
     group_intakes: dict[int, int] | None = None,
-    external_targets: dict[Passage, float] | None = None,
     loop_lengths: dict[int, float] | None = None,
 ) -> DischargeResult:
     """Bereken de segmentdebieten en boek alleen bestemmingen in de gebiedsbalans.
@@ -431,7 +429,6 @@ def route_discharge(
         boundaries or {},
         virtual_passages or set(),
         group_intakes or {},
-        external_targets or {},
         loop_lengths,
     )
     intake_segments = (intake_remainders or set()).difference(
@@ -674,7 +671,6 @@ def _route(
     boundaries: dict[Passage, str],
     virtual_passages: set[Passage],
     group_intakes: dict[int, int],
-    external_targets: dict[Passage, float],
     loop_lengths: dict[int, float] | None,
 ) -> DischargeResult:
     outlets = outlets | boundaries.keys()
@@ -698,7 +694,7 @@ def _route(
         regulated
         | managed
         | set(group_intakes)
-        | {node for pair in virtual_passages | set(external_targets) for node in pair}
+        | {node for pair in virtual_passages for node in pair}
     )
     for group in _groups(internal_graph):
         if len(group) > 1 or group[0] in internal_graph[group[0]]:
@@ -878,10 +874,6 @@ def _route(
         )
         for target, branch_flow in branch_incoming.items():
             edge = segment, target
-            if edge in external_targets and not branch_flow.unknown:
-                addition = max(0.0, external_targets[edge] - branch_flow.known)
-                result.external_topups[edge] = addition
-                branch_flow += Flow(addition)
             result.passages[edge] = branch_flow
             if (segment, target) in outlets:
                 result.account(

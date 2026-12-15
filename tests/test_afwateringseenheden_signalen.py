@@ -305,6 +305,13 @@ def test_missing_primary_topology_fails(
         write_duiker_signaalkaart(tmp_path)
 
 
+def test_unreadable_primary_topology_error_remains_visible(make_run, tmp_path):
+    make_run(tmp_path, [LineString([(5, 5), (15, 5)])])
+    (tmp_path / "watersysteem.gpkg").write_bytes(b"geen GeoPackage")
+    with pytest.raises(pyogrio.errors.DataSourceError, match="watersysteem.gpkg"):
+        write_duiker_signaalkaart(tmp_path)
+
+
 @pytest.mark.parametrize("polygon", [False, True])
 def test_crossing_hydamo_at_one_point_does_not_exclude_whole_culvert(
     make_run, tmp_path, polygon

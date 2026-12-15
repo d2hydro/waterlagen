@@ -26,7 +26,7 @@ def _project_tree(project):
 def _edition(completed_run, destination, distribution=None):
     options = discharge_cli.DischargeOptions(
         completed_run,
-        constant=5 * 86400000 / (9 * 0.05),
+        constant=5 * 86_400_000 / 9,
         distribution=distribution,
         selected="zomer_droog" if distribution else None,
     )

@@ -22,6 +22,7 @@ from .brandlagen import _digest, _rasterize_brand_shapes
 from .config import BrandlagenConfig
 from .duikers import _frame_identity
 from .sources import WatersysteemSources
+from .workflow import _network_run_dir
 
 logger = get_logger(__name__)
 WATERNET_POLICY = "hydamo_rws_exact_structure_nodes_v7"
@@ -263,7 +264,12 @@ def _classify_culverts(
 
 def waternet_path(watersysteem: Path, grid: RasterGrid) -> Path:
     key = _digest((tuple(float(v) for v in grid.bounds), float(grid.resolution)))[:20]
-    return watersysteem.parent / "berekening" / "waterlopen_duikers" / f"{key}.tif"
+    return (
+        _network_run_dir(watersysteem)
+        / "berekening"
+        / "waterlopen_duikers"
+        / f"{key}.tif"
+    )
 
 
 def _write_grid(
@@ -405,7 +411,8 @@ def prepare_waternet(
         Writes preparation files; matching source identities, grids and policy
         allow reuse. This function does not download sources.
     """
-    directory = watersysteem.parent / "berekening" / "waterlopen_duikers"
+    run_dir = _network_run_dir(watersysteem)
+    directory = run_dir / "berekening" / "waterlopen_duikers"
     directory.mkdir(parents=True, exist_ok=True)
     manifest = directory / "manifest.json"
     signature = _digest(
@@ -441,7 +448,7 @@ def prepare_waternet(
     culverts = _classify_culverts(sources, optional, grids[0])
     write_geopackage_layer_atomically(
         culverts,
-        watersysteem.parent / "controle.gpkg",
+        run_dir / "controle.gpkg",
         layer_name="duikers_waternet",
         preserve_other_layers=True,
     )
@@ -609,7 +616,10 @@ def read_waternet(
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, dict[int, str], np.ndarray] | None:
     """Read the prepared treatment, provenance and target-exclusion masks."""
     manifest = (
-        watersysteem.parent / "berekening" / "waterlopen_duikers" / "manifest.json"
+        _network_run_dir(watersysteem)
+        / "berekening"
+        / "waterlopen_duikers"
+        / "manifest.json"
     )
     if not manifest.exists():
         return None

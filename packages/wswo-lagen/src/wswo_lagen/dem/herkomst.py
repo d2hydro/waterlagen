@@ -10,7 +10,8 @@ from waterlagen._filesystem import replace_file
 from waterlagen.ahn.productie import rasterize_ahn_generations
 from waterlagen.logger import get_logger
 from waterlagen.raster.legenda import PaletteEntry, build_palette_rat, write_rat_sidecar
-from waterlagen.raster.vrt import create_cog_file, create_vrt_file
+from waterlagen.raster.gti import MosaicTile, create_gti_file
+from waterlagen.raster.vrt import create_cog_file
 
 logger = get_logger(__name__)
 VERSION = "1"
@@ -52,14 +53,23 @@ def original_codes(
     return codes
 
 
+def publish_provenance_index(target: Path, tiles: list[Path]) -> Path:
+    """Publish the provenance tiles as one mosaic in the project CRS, without NAP."""
+    return create_gti_file(target, [MosaicTile(tile) for tile in tiles])
+
+
 def publish_provenance(output: Path, tiles: list[Path]) -> None:
-    """Publish the categorical mosaic and COG with both copies of the RAT."""
-    vrt = create_vrt_file(output / "dem_bron.publish.vrt", files=tiles)
+    """Publish the categorical mosaic and COG with both copies of the RAT.
+
+    The mosaic gets its final name last, so an interrupted publication keeps
+    the previous ``dem_bron.gti.gpkg``.
+    """
+    index = publish_provenance_index(output / "dem_bron.publish.gti.gpkg", tiles)
     cog = output / "dem_bron.publish.tif"
     target_sidecar = output / "dem_bron.tif.aux.xml"
     backup_sidecar = target_sidecar.with_suffix(".xml.previous")
     rat = build_palette_rat(PALETTE)
-    create_cog_file(vrt, cog, overwrite=True, raster_attribute_table=rat)
+    create_cog_file(index, cog, overwrite=True, raster_attribute_table=rat)
     with rasterio.open(cog) as dataset:
         palette = dataset.colormap(1)
         if any(palette.get(code) != color for code, color in COLORMAP.items()):
@@ -76,7 +86,7 @@ def publish_provenance(output: Path, tiles: list[Path]) -> None:
         raise
     backup_sidecar.unlink(missing_ok=True)
     replace_file(sidecar, target_sidecar)
-    replace_file(vrt, output / "dem_bron.vrt")
+    replace_file(index, output / "dem_bron.gti.gpkg")
 
 
 def archive_legacy_products(output: Path) -> None:

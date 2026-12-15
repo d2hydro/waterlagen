@@ -319,17 +319,12 @@
         <form id="discharge-form">
           <fieldset id="discharge-fields" class="settings-group">
             <legend>Scenario-invoer</legend>
-            <button type="button" data-discharge-choose="scenario">Afvoerkaartscenario openen…</button>
             <div class="discharge-file">
-              <label for="discharge-basis">Voltooide afwateringseenhedenrun</label>
+              <label for="discharge-basis">Modelbestand of basisrunmap</label>
               <input id="discharge-basis" name="basis" type="text" required />
               <button type="button" data-discharge-choose="basis">Kiezen…</button>
             </div>
             <p id="discharge-network" hidden></p>
-            <div class="discharge-row">
-              <label for="discharge-name">Scenarionaam</label>
-              <input id="discharge-name" name="name" type="text" />
-            </div>
             <div class="discharge-row">
               <label for="discharge-mode">Specifieke afvoer</label>
               <select id="discharge-mode" name="mode">
@@ -356,7 +351,7 @@
             </div>
             <div id="discharge-percentage-row" class="discharge-row" hidden>
               <label for="discharge-percentage">Percentage van rasterafvoer (%)</label>
-              <input id="discharge-percentage" name="percentage" type="number" min="0" step="any" value="100" required disabled />
+              <input id="discharge-percentage" name="percentage" type="number" min="0" step="any" placeholder="Scenariostandaard" disabled />
             </div>
             <div id="discharge-management" hidden>
               <div class="discharge-file">
@@ -369,27 +364,6 @@
                 <select id="discharge-selection" name="selected"></select>
               </div>
             </div>
-            <button type="button" id="discharge-new-distribution">Leeg beheerbestand maken…</button>
-            <div id="discharge-legacy-season" class="discharge-row">
-              <label for="discharge-season">Seizoen</label>
-              <select id="discharge-season" name="season">
-                <option value="">Geen seizoensregels</option>
-                <option value="zomer">Zomer</option>
-                <option value="droge-zomer">Droge zomer</option>
-                <option value="winter">Winter</option>
-              </select>
-            </div>
-            <div id="discharge-legacy-rules" class="discharge-file">
-              <label for="discharge-rules">Eigen verdeelpunten</label>
-              <input id="discharge-rules" name="rules" type="text" placeholder="Regels uit de basisrun" />
-              <button type="button" data-discharge-choose="rules">Kiezen…</button>
-            </div>
-            <div id="discharge-legacy-classes" class="discharge-file">
-              <label for="discharge-classes">Eigen inlaten en doorlaten</label>
-              <input id="discharge-classes" name="classes" type="text" placeholder="Classificaties uit de basisrun" />
-              <button type="button" data-discharge-choose="classes">Kiezen…</button>
-            </div>
-            <label><input name="qgis" type="checkbox" /> QGIS-project maken</label>
             <div><button class="primary" type="submit">Afvoerkaart berekenen</button></div>
           </fieldset>
         </form>

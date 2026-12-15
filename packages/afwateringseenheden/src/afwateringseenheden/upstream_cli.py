@@ -2,18 +2,22 @@
 
 import argparse
 import os
+import re
 import sys
 from contextlib import ExitStack
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from time import monotonic
 
 from waterlagen_run_script import format_command
 
+from afwateringseenheden.area_sets import calculate_area_set
 from afwateringseenheden.classificatiebron import BASIS_BESTAND
+from afwateringseenheden.model import MODEL_FILENAME, run_network_path
 from afwateringseenheden.upstream import (
+    area_routing,
     calculate_areas,
     logger,
-    read_analysis_classifications,
     read_goals,
     resolve_goals,
 )
@@ -38,9 +42,21 @@ from waterlagen._run_lock import production_lock
 from waterlagen._run_logging import log_context, production_logging, run_log
 
 from .qgis_project import create_qgis_project
-from .upstream_files import analysis_arguments, save_scenario_files, scenario_script
+from .distribution_archive import snapshot_package
+from .upstream_files import (
+    WATER_DISTRIBUTION_FILE,
+    analysis_arguments,
+    save_scenario_files,
+    scenario_script,
+)
 
-_RESERVED_FILES = (CONTROL_FILE, GOALS_FILE, BASIS_BESTAND, SCRIPT_FILE)
+_RESERVED_FILES = (
+    CONTROL_FILE,
+    GOALS_FILE,
+    BASIS_BESTAND,
+    SCRIPT_FILE,
+    WATER_DISTRIBUTION_FILE,
+)
 _REQUIRED_SUFFIX = ".gpkg"
 
 
@@ -50,15 +66,20 @@ def _parser() -> argparse.ArgumentParser:
         "--bestaande-run",
         required=True,
         type=Path,
-        help="Map van een voltooide basisrun",
+        help="Zelfstandig afwateringseenhedenmodel of map van een basisrun",
     )
     parser.add_argument(
         "--waterdoelen",
         required=True,
         metavar="BESTAND|alle-stuwen",
-        help="GeoPackage met punten, of alle beschikbare HyDAMO-stuwen",
+        help="GeoPackage met punten, of alle gekoppelde stuwen",
     )
     parser.add_argument("--puntenlaag", help="Naam van de puntenlaag in het GeoPackage")
+    parser.add_argument("--kies-scenario", help="Code of ID van het gekozen scenario")
+    parser.add_argument("--setnaam", help="Naam voor de afwateringsgebiedenset")
+    parser.add_argument(
+        "--waterverdeling", type=Path, help="GeoPackage met de gekozen regels"
+    )
     inlets = parser.add_mutually_exclusive_group()
     inlets.add_argument(
         "--inlaten",
@@ -83,7 +104,7 @@ def _parser() -> argparse.ArgumentParser:
         "--uitvoer",
         type=Path,
         metavar="BESTAND",
-        help="Nieuw resultaat-GeoPackage (standaard: eerstvolgende scenariomap onder bovenstrooms)",
+        help="Nieuw resultaat-GeoPackage (zelfstandig model: afwateringsgebieden/<setnaam>.gpkg)",
     )
     parser.add_argument(
         "--met-waterlopen",
@@ -145,14 +166,65 @@ def _lock_scenario(
     return info
 
 
+def _run_area_set(args: argparse.Namespace) -> Path:
+    if (
+        args.inlaten is not None
+        or args.zonder_inlaten
+        or args.classificatielaag
+        or args.classificatieveld
+    ):
+        raise ValueError(
+            "Gebruik --waterverdeling en --kies-scenario bij het zelfstandige model."
+        )
+    if args.qgis_project:
+        raise ValueError("Open het GeoPackage van de set rechtstreeks in QGIS.")
+    scenario = args.kies_scenario
+    if scenario is None and args.waterverdeling is not None:
+        raise ValueError("Gebruik --kies-scenario bij --waterverdeling.")
+    scenario = scenario or "alles_open"
+    source_name = (
+        "alle_stuwen" if args.waterdoelen == ALL_WEIRS else Path(args.waterdoelen).stem
+    )
+    default_name = re.sub(r"[^a-z0-9_-]+", "_", f"{source_name}-{scenario}".lower())
+    return calculate_area_set(
+        args.bestaande_run,
+        args.waterdoelen,
+        scenario,
+        args.setnaam or default_name.strip("_-")[:100],
+        layer=args.puntenlaag,
+        distribution=args.waterverdeling,
+        output=args.uitvoer,
+        include_waterways=args.met_waterlopen,
+        include_parts=args.met_deelvlakken,
+    )
+
+
 def _run(
     args: argparse.Namespace,
     *,
     project: Path | None = None,
     command: tuple[str, ...] = ("bovenstrooms",),
 ) -> Path:
+    basis = args.bestaande_run
+    has_model = (
+        basis.is_file()
+        or basis.suffix.casefold() == ".gpkg"
+        or basis.is_dir()
+        and run_network_path(basis).name == MODEL_FILENAME
+    )
+    has_set = getattr(args, "setnaam", None) is not None
+    legacy_options = (
+        basis.is_dir()
+        and getattr(args, "kies_scenario", None) is None
+        and getattr(args, "waterverdeling", None) is None
+        and (args.inlaten is not None or args.zonder_inlaten or args.qgis_project)
+    )
+    if has_set or has_model and not legacy_options:
+        return _run_area_set(args)
     started = monotonic()
-    run = CompletedRun(args.bestaande_run)
+    selection_code = getattr(args, "kies_scenario", None)
+    distribution = getattr(args, "waterverdeling", None)
+    run = CompletedRun(args.bestaande_run, vector_only=selection_code is not None)
     output = args.uitvoer.resolve() if args.uitvoer is not None else None
     with ExitStack() as contexts:
         info = _check_destination(output, run) if output is not None else None
@@ -169,8 +241,15 @@ def _run(
             == output.with_name(BASIS_BESTAND)
             and scenario_classifications(output.parent, info) is not None
         )
-        points, blocked = read_analysis_classifications(
+        if distribution is not None:
+            folder = Path(contexts.enter_context(TemporaryDirectory()))
+            snapshot = folder / WATER_DISTRIBUTION_FILE
+            snapshot_package(distribution, snapshot)
+            distribution = snapshot
+        points, blocked, routing = area_routing(
             run,
+            selection_code,
+            distribution,
             args.inlaten,
             inherit=not args.zonder_inlaten,
             layer=args.classificatielaag,
@@ -185,7 +264,9 @@ def _run(
                 saved_goals = output.with_name(GOALS_FILE)
                 if saved_goals.is_file():
                     previous = read_file(saved_goals, layer="doelen")
-            selection = select_weirs(run, blocked, previous_goals=previous)
+            selection = select_weirs(
+                run, blocked, previous_goals=previous, routing=routing
+            )
             goals, excluded = selection.goals, selection.excluded
             logger.info(
                 "%d HyDAMO-stuwen als waterdoel. %d overgeslagen.",
@@ -199,12 +280,21 @@ def _run(
             goals = read_goals(goal_file, args.puntenlaag)
             if goals.empty:
                 raise ValueError("Geen bruikbare waterdoelen voor deze analyse.")
-        if not goals.empty:
+        if run.path.is_file() and not all_weirs:
+            if (
+                not {"segment_id", "heel_segment"} <= set(goals)
+                or not goals.heel_segment.eq(True).all()
+            ):
+                raise ValueError(
+                    "Gebruik bij een los model doelen die aan volledige segmenten gekoppeld zijn."
+                )
+        if not goals.empty and not run.path.is_file():
             logger.info("Bereid de doelcellen voor.")
             goals = resolve_goals(run, goals)
 
         if output is None:
-            preview = reserve_scenario(run.path / "bovenstrooms")
+            directory = run.path.parent if run.path.is_file() else run.path
+            preview = reserve_scenario(directory / "bovenstrooms")
             output = Path(preview["path"]) / AREA_FILE
             name = preview["name"]
         else:
@@ -223,6 +313,8 @@ def _run(
             met_deelvlakken=args.met_deelvlakken,
             qgis_project=args.qgis_project,
         )
+        if selection_code is not None:
+            metadata["gekozen_scenario"] = selection_code
         if goals.empty:
             if info is None:
                 write_control(output.with_name(CONTROL_FILE), metadata, excluded)
@@ -241,6 +333,10 @@ def _run(
             include_parts=args.met_deelvlakken,
             qgis_project=args.qgis_project,
             command=command,
+            selection=selection_code,
+            distribution=output.with_name(WATER_DISTRIBUTION_FILE)
+            if distribution is not None
+            else None,
         )
         script_directory = project or Path.cwd()
         script = scenario_script(
@@ -249,7 +345,15 @@ def _run(
             goals,
             excluded,
         )
-        save_scenario_files(output.parent, script, goals, points, metadata, excluded)
+        save_scenario_files(
+            output.parent,
+            script,
+            goals,
+            points,
+            metadata,
+            excluded,
+            distribution=distribution,
+        )
         result = calculate_areas(
             run,
             goals,
@@ -260,6 +364,7 @@ def _run(
             include_parts=args.met_deelvlakken,
             started=started,
             scenario_result=True,
+            routing=routing,
         )
         if args.qgis_project:
             logger.info("Maak QGIS-project.")

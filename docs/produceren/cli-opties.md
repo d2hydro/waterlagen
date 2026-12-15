@@ -4,7 +4,7 @@ editorial_status: ai
 
 # Gebied en opties kiezen in de terminal
 
-Kies in een productiezip de omgeving van het product. De Runmaker schrijft dezelfde opdrachten in `run.bat`, inclusief het gekozen datastoreprofiel en de resultatenmap:
+Kies in een productiezip de omgeving van het product. Voor afwateringseenheden kun je [een PowerShell-script met de bijbehorende TOML exporteren](afwateringseenheden.md#uitvoeren-buiten-de-runmaker).
 
 ```console
 pixi run --locked --environment wswo dem --area alkmaar_centrum --run-id proef --datastore profiel.datastore --output-root resultaten --ahn-version latest --workers 1

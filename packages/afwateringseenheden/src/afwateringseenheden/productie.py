@@ -14,6 +14,7 @@ from waterlagen._production import (
     validate_run_target,
 )
 from waterlagen._sources import SourcePreparation, source_options
+from waterlagen.administratieve_gebieden import DEFAULT_BESTUURLIJKE_GEBIEDEN_YEAR
 from waterlagen.ahn.dekking import AHNVersion
 from waterlagen.ahn.gti import verify_snapshot
 from waterlagen.ahn.productie import LATEST_AHN, prepare_ahn
@@ -27,7 +28,7 @@ from waterlagen.areas import (
     resolve_workers,
 )
 from waterlagen.datastore import DataStore
-from waterlagen.hydamo import download_hydamo
+from waterlagen.hydamo import HYDAMO_URL, download_hydamo
 from waterlagen.logger import get_logger
 from waterlagen.rijkswateren.download import RIJKSWATEREN_URL, download_rijkswateren
 from waterlagen.settings import settings
@@ -38,6 +39,8 @@ from afwateringseenheden import (
     write_watersysteem,
 )
 from afwateringseenheden.brand_sources import (
+    _manifest,
+    bgt_kunstwerkdeel_source,
     prepare_bgt_signal_source,
     prepare_brand_sources,
 )
@@ -63,11 +66,19 @@ from ._coverage import _land_area
 from ._resampling import _validate_dem_resampling
 from .brandlagen import _empty_brandlagen
 from .brandlagen_overzicht import _write_brandlagen_overzicht
+from .runmaker_draft import is_runmaker_draft, validate_runmaker_revision
 from .complexen import COMPLEX_POLICY, validate_complex_length
-from .duikers import CULVERT_POLICY, _validate_culvert_options
+from .duikers import CULVERT_POLICY, _culvert_code_map, _validate_culvert_options
+from .endpoint_gaps import PRIMARY_ENDPOINT_GAP_M, validate_snapafstand
+from .extra_goals import EXTRA_GOALS, read_extra_goals
+from .model import MODEL_FILENAME
 from .signalen import BGT_SOURCE, write_duiker_signaalkaart
-from .waterloop_aansluitingen import DEFAULT_WATERLOOP_SNAPAFSTAND, validate_snapafstand
 from .waternet import WATERNET_POLICY, prepare_waternet
+from .workflow import (
+    CALCULATION_NETWORK,
+    _publish_watersysteem,
+    _write_unlinked_structures,
+)
 
 logger = get_logger(__name__)
 _DEFAULT_TILE_BUFFER_M = 2000
@@ -225,6 +236,8 @@ def main(
     overige_waterschappen: bool = False,
     met_rijkswateren: bool = False,
     eigen_hydamo: Path | None = None,
+    extra_afwateringsdoelen: Path | None = None,
+    extra_afwateringsdoelen_laag: str | None = None,
     rijkswateren_url: str = RIJKSWATEREN_URL,
     duiker_tolerance: float = 0.5,
     waterloop_snapafstand: float | None = None,
@@ -235,6 +248,8 @@ def main(
     inlaten_doorlaten: Path | None = None,
     classificatielaag: str | None = None,
     classificatieveld: str | None = None,
+    _runmaker: bool = False,
+    _runmaker_revision: str | None = None,
 ) -> Path:
     """Produce full tiles with separate drainage targets and surrounding burn context.
 
@@ -271,6 +286,10 @@ def main(
     eigen_hydamo : pathlib.Path, optional
         Complete hydroobject/gemaal/stuw/duikersifonhevel replacement for the selected authority.
         Validated before AHN preparation. Requires an authority area.
+    extra_afwateringsdoelen : pathlib.Path, optional
+        GeoPackage with points that split the nearest primary waterway within 2 m.
+    extra_afwateringsdoelen_laag : str, optional
+        Point layer. Required when the GeoPackage contains several layers.
     rijkswateren_url : str, optional
         Published RWS source location. Local sources are reused unless refresh
         is requested. Without an authority code, RWS also supplies targets.
@@ -278,7 +297,7 @@ def main(
         Inclusive maximum endpoint distance to primary lines, default 0.5 m.
     waterloop_snapafstand : float, optional
         Maximale afstand in meters tussen vrije primaire waterloopeinden.
-        Een nieuwe run gebruikt 1 m. Bij hervatten geldt de opgeslagen keuze.
+        Een nieuwe run gebruikt 2 m. Bij hervatten geldt de opgeslagen keuze.
     max_complex_routelengte : float, optional
         Maximum full parallel route length in metres, default 100; zero disables
         complex target exclusion. Burning remains unchanged.
@@ -315,6 +334,15 @@ def main(
     )
     validate_complex_length(max_complex_routelengte)
     _validate_culvert_options(duiker_tolerance, max_aansluitlengte)
+    if extra_afwateringsdoelen is None and extra_afwateringsdoelen_laag is not None:
+        raise ValueError(
+            "--extra-afwateringsdoelen-laag vereist --extra-afwateringsdoelen."
+        )
+    extra_goals = (
+        read_extra_goals(Path(extra_afwateringsdoelen), extra_afwateringsdoelen_laag)
+        if extra_afwateringsdoelen is not None
+        else None
+    )
     if any(
         value is not None
         for value in (inlaten_doorlaten, classificatielaag, classificatieveld)
@@ -322,6 +350,7 @@ def main(
         logger.warning(_CLASSIFICATION_DEPRECATION)
     require_pcraster()
     store = data_store or DataStore()
+    prepared = is_runmaker_draft if _runmaker else None
     validate_run_target(
         store.processed_data_dir,
         "afwateringseenheden",
@@ -329,6 +358,7 @@ def main(
         run_id,
         resume=resume,
         overwrite=overwrite,
+        prepared=prepared,
     )
     preparation = source_options(
         preparation,
@@ -375,7 +405,7 @@ def main(
         waterloop_snapafstand = (
             previous_run.get("parameters", {}).get("waterloop_snapafstand")
             if previous_run
-            else DEFAULT_WATERLOOP_SNAPAFSTAND
+            else PRIMARY_ENDPOINT_GAP_M
         )
     if waterloop_snapafstand is not None:
         validate_snapafstand(waterloop_snapafstand)
@@ -390,7 +420,7 @@ def main(
                 "Ongeldige AHN-versie in run.json. Kies een nieuwe --run-id."
             )
         ahn_version = cast(AHNVersion | Literal["latest"], saved_version)
-    versions = (
+    ahn_versions = (
         LATEST_AHN if ahn_version == "latest" else (cast(AHNVersion, ahn_version),)
     )
     public_sources = prepare_brand_sources(
@@ -420,6 +450,8 @@ def main(
     )
     if waterloop_snapafstand is not None:
         parameters["waterloop_snapafstand"] = waterloop_snapafstand
+    if extra_goals is not None:
+        parameters[EXTRA_GOALS] = extra_goals.identity()
     if requested_public_sources:
         parameters["openbare_brandbronnen"] = requested_public_sources
         parameters["openbare_brandbron_metadata"] = {
@@ -430,6 +462,11 @@ def main(
         parameters,
         reuse=resume or overwrite,
     )
+
+    def validate_owned_input(path: Path) -> None:
+        if _runmaker_revision is not None:
+            validate_runmaker_revision(path, _runmaker_revision)
+
     with production_run(
         store.processed_data_dir,
         "afwateringseenheden",
@@ -439,6 +476,8 @@ def main(
         overwrite=overwrite,
         parameters=run_parameters,
         producer="afwateringseenheden",
+        prepared=prepared,
+        validate_owned_input=validate_owned_input if _runmaker_revision else None,
     ) as run:
         saved_parameters = run.metadata["parameters"]
         save_parameters = "kunstwerkclassificaties" in saved_parameters
@@ -513,7 +552,7 @@ def main(
             context,
             run.path / "berekening" / "ahn" / "ahn.vrt",
             preparation,
-            versions=versions,
+            versions=ahn_versions,
             run=(
                 run
                 if previous_inputs is None
@@ -548,6 +587,18 @@ def main(
         if eigen_hydamo is not None:
             local_sources.add("eigen_hydamo")
         run.record_inputs(inputs, local_sources=local_sources)
+        bgt_structures = bgt_kunstwerkdeel_source(bgt_duikers, context.bounds)
+        bgt_evidence = (
+            {
+                **_file_identity(bgt_structures),
+                "wal": _file_identity(Path(str(bgt_structures) + "-wal")),
+            }
+            if bgt_structures is not None
+            else {"path": None}
+        )
+        run.record_source("bgt_kunstwerkdeel", bgt_evidence)
+        if extra_goals is not None:
+            run.record_local_source(EXTRA_GOALS, extra_goals.path)
         if inlaten_doorlaten is not None:
             run.record_local_source("inlaten_doorlaten", Path(inlaten_doorlaten))
         bgt_selection = read_file(bgt_duikers, layer="bgt_duiker", bbox=context.bounds)
@@ -567,15 +618,54 @@ def main(
             max_complex_routelengte=max_complex_routelengte,
             puntobjecten_context=sources.points_context,
             waterloop_snapafstand=waterloop_snapafstand,
+            extra_afwateringsdoelen=extra_goals.points
+            if extra_goals is not None
+            else None,
         )
         network_path = write_watersysteem(
             hydroobject_primair=sources.primary,
             hydroobject_secundair=sources.secondary,
             hydroobject_zonder_categorie=sources.missing_category,
             watersysteem=network,
-            output_path=run.path / "watersysteem.gpkg",
+            output_path=run.path / CALCULATION_NETWORK,
             overwrite=overwrite,
         )
+        _publish_watersysteem(network_path, run.path / "watersysteem.gpkg")
+        # A delivery may have no publisher version. Keep its file identity in
+        # inputs and record the absence of a published version explicitly.
+        versions: dict[str, object] = {
+            name: None
+            for name, path in inputs.items()
+            if path is not None and not name.endswith("_wal")
+        }
+        versions.update(run.metadata.get("source_provenance", {}))
+        versions["landsgrens"] = {"jaar": DEFAULT_BESTUURLIJKE_GEBIEDEN_YEAR}
+        bgt_manifest = _manifest(bgt_duikers)
+        if bgt_manifest.is_file():
+            versions["bgt_duikers"] = json.loads(
+                bgt_manifest.read_text(encoding="utf-8")
+            )
+        for name, path in public_sources.inputs.items():
+            versions[name] = json.loads(path.read_text(encoding="utf-8"))
+        model_metadata = {
+            **run.metadata,
+            "area_name": selected.value,
+            "source_versions": versions,
+            "inputs": {
+                **run.metadata["inputs"],
+                **(
+                    {EXTRA_GOALS: parameters[EXTRA_GOALS]}
+                    if extra_goals is not None
+                    else {}
+                ),
+                "hydamo": {**run.metadata["inputs"]["hydamo"], "url": HYDAMO_URL},
+                "bgt_kunstwerkdeel": bgt_evidence,
+                "rijkswateren": {
+                    **run.metadata["inputs"]["rijkswateren"],
+                    "url": rijkswateren_url,
+                },
+            },
+        }
         optional = (
             read_file(prepared_brandlagen.path, layer="brandlagen")
             if prepared_brandlagen is not None
@@ -600,7 +690,9 @@ def main(
             landsgrens_path=boundary,
             watersysteem_path=network_path,
             output_dir=run.path / "berekening" / "tegels",
-            merged_output_path=run.path / "afwateringseenheden.gpkg",
+            merged_output_path=run.path / MODEL_FILENAME,
+            model_metadata=model_metadata,
+            culvert_codes=_culvert_code_map(sources.culverts, "bron_id"),
             tile_size_m=tile_size,
             tile_buffer_m=tile_buffer,
             workers=workers,
@@ -610,6 +702,7 @@ def main(
         )
         if result.merged_path is None:
             raise ValueError("Geen afwateringseenheden geproduceerd voor dit gebied")
+        _write_unlinked_structures(sources.points, network, run.path / "controle.gpkg")
         write_duiker_signaalkaart(run.path)
         run.metadata["tegels_zonder_doelcellen"] = list(result.skipped_tile_ids)
         verify_snapshot(ahn)

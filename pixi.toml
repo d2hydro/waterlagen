@@ -53,7 +53,7 @@ scipy = "*"
 [feature.dev.tasks]
 controleer = 'python -c "from waterlagen._environment import main; main()"'
 run-maken = "python tools/runscript_maken.py"
-test-cov = "pytest --cov --cov-report=term-missing"
+test-cov = "pytest -n auto --cov --cov-report=term-missing"
 functioneel_landgebruik = "python scripts/functioneel_landgebruik.py"
 dem = "python scripts/dem.py"
 inwoners = "python scripts/inwoners.py"
