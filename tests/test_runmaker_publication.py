@@ -40,6 +40,7 @@ def test_publicatiestart_zonder_datastore(tmp_path, monkeypatch):
     launcher = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(launcher)
     monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("PIXI_ENVIRONMENT_NAME", raising=False)
     monkeypatch.setattr(sys, "argv", ["runscript_maken.py"])
     monkeypatch.setenv("WATERLAGEN_DATASTORE", str(tmp_path / "verdwenen.datastore"))
     choices = []
@@ -60,7 +61,14 @@ def test_publicatiestart_zonder_datastore(tmp_path, monkeypatch):
     assert opened == [(tmp_path, {"publication": True})]
 
 
+def test_afwateringsomgeving_biedt_geen_publicatie(tmp_path, monkeypatch):
+    monkeypatch.setenv("PIXI_ENVIRONMENT_NAME", "afwateringseenheden")
+    application = RunApplication(tmp_path, None)
+    assert application.dispatch("workspaces", {})["publication"] is False
+
+
 def test_publicatiescherm_in_edge(publication_productions, tmp_path, monkeypatch):
+    monkeypatch.delenv("PIXI_ENVIRONMENT_NAME", raising=False)
     folder = REPO / "tests/browser"
     if sys.platform != "win32" or (node := shutil.which("node")) is None:
         pytest.skip("Deze proef gebruikt Edge en Node.js op Windows")

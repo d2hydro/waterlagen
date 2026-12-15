@@ -3,10 +3,12 @@
 import importlib.util
 import json
 import os
+import stat
 import subprocess
 import sys
 from datetime import date
 from importlib.metadata import distribution
+from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -36,6 +38,7 @@ def check_publication(project: Path) -> None:
     run = data / "processed_data/dem/nederland/run01"
     profile = data / "lvo.datastore"
     config = data / "publicatie.toml"
+    assert profile.is_file() and config.is_file() and (run / "run.json").is_file(), data
     output = data / "publicaties"
     reports = project / "proefgebruiker"
     env = os.environ | {
@@ -44,6 +47,15 @@ def check_publication(project: Path) -> None:
         "PYTHONUTF8": "1",
         "WATERLAGEN_DATASTORE": str(data / "ontbreekt.datastore"),
     }
+    if not env.get("RATTLER_CACHE_DIR"):
+        info = subprocess.run(
+            ["pixi", "info", "--json"],
+            cwd=project,
+            stdout=subprocess.PIPE,
+            encoding="utf-8",
+            check=True,
+        )
+        env["RATTLER_CACHE_DIR"] = json.loads(info.stdout)["cache_dir"]
     prefix = ["pixi", "run", "--locked", "--environment", "wswo"]
 
     def run_command(argv: list[str], *, expected: int = 0) -> str:
@@ -110,9 +122,20 @@ def check_publication(project: Path) -> None:
     assert len(list(corrected.iterdir())) == 16
 
     public = [*prefix, "verifieer-publicatie", str(first)]
-    assert "niet controleerbaar" in run_command(public)
     internal = [*public, "--datastore", str(profile)]
-    assert "Oordeel: geldig" in run_command(internal)
+    modes = {file: stat.S_IMODE(file.stat().st_mode) for file in first.iterdir()}
+    before = {file.name: sha256(file.read_bytes()).hexdigest() for file in modes}
+    try:
+        for file in modes:
+            file.chmod(stat.S_IREAD)
+        assert "niet controleerbaar" in run_command(public)
+        assert "Oordeel: geldig" in run_command(internal)
+        assert {
+            file.name: sha256(file.read_bytes()).hexdigest() for file in first.iterdir()
+        } == before
+    finally:
+        for file, mode in modes.items():
+            file.chmod(mode)
     checks = list(
         (reports / "Waterlagen/publicatiecontroles").glob("*/publicatiecontrole.json")
     )
@@ -139,7 +162,8 @@ def check_publication(project: Path) -> None:
     assert "Oordeel: geldig" in run_command(
         ["cmd", "/d", "/c", str(script)] if sys.platform == "win32" else special
     )
-    assert note in (output / "hydrodem/2026.12.2/README.md").read_text(encoding="utf-8")
+    proven = json.loads((output / "hydrodem/2026.12.2/PROVENANCE.json").read_bytes())
+    assert proven["version_notes"] == note
     assert "optie staat dubbel" in run_command(
         [*internal, "--datastore", str(profile)], expected=2
     )
@@ -270,7 +294,7 @@ def main() -> None:
             timeout=60,
         )
         assert checked.returncode == 0, checked.stdout + checked.stderr
-    else:
+    elif "--check-publication" in sys.argv:
         check_publication(project)
     assert missing not in sys.modules
     print(

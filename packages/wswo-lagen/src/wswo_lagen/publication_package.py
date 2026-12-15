@@ -42,6 +42,7 @@ from wswo_lagen.publication_provenance import (
     read_publication_json,
 )
 from wswo_lagen.publication_quality import (
+    PUBLICATION_READ_OPTIONS,
     verify_package_quality,
     verify_raster_presentation,
 )
@@ -65,10 +66,6 @@ logger = get_logger(__name__)
 
 _SUMS = "SHA256SUMS.txt"
 _SPLIT_SUM = re.compile(r"([0-9a-f]{64})  ([a-zA-Z0-9_.]+)")
-_GDAL_READ_OPTIONS = {
-    "GDAL_PAM_ENABLED": "NO",
-    "GDAL_DISABLE_READDIR_ON_OPEN": "EMPTY_DIR",
-}
 
 
 def _write_checksums(directory: Path, dataset: Dataset) -> None:
@@ -188,7 +185,10 @@ def check_publication_package(
             raise ValueError(
                 "README.md wijkt af van de versie, rechten of kwaliteitsverklaring."
             )
-    with rasterio.Env(**_GDAL_READ_OPTIONS), gdal.config_options(_GDAL_READ_OPTIONS):
+    with (
+        rasterio.Env(**PUBLICATION_READ_OPTIONS),
+        gdal.config_options(PUBLICATION_READ_OPTIONS),
+    ):
         for item in publication_inventory(dataset):
             path = directory / item.name
             if item.embeds_metadata:
@@ -390,8 +390,8 @@ def assemble_publication(
         )
         original = _snapshot(run, dataset)
         with (
-            rasterio.Env(**_GDAL_READ_OPTIONS),
-            gdal.config_options(_GDAL_READ_OPTIONS),
+            rasterio.Env(**PUBLICATION_READ_OPTIONS),
+            gdal.config_options(PUBLICATION_READ_OPTIONS),
         ):
             inputs = prepare_publication_inputs(
                 run,

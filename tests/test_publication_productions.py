@@ -1,4 +1,6 @@
 import json
+import stat
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from pathlib import Path
 from shutil import copyfile, copytree
@@ -19,6 +21,7 @@ from waterlagen._filesystem import sha256_file
 from waterlagen.datastore import DataStore
 from wswo_lagen.dem.workflow import main as produce_dem
 from wswo_lagen.functioneel_landgebruik.productie import main as produce_landuse
+from wswo_lagen import publication_quality
 from wswo_lagen.production_evidence import verify_production_evidence
 from wswo_lagen.publication_embedding import (
     embed_publication_file,
@@ -34,6 +37,83 @@ from wswo_lagen.publication_provenance import prepare_publication_inputs
 from wswo_lagen.publication_quality import verify_raster_presentation
 from wswo_lagen.publication_rights import write_rights_file
 from wswo_lagen.publication_verification import verify_publication
+
+
+def test_pub10_f1_kwaliteitsworker_laat_pakketten_ongewijzigd(
+    publication_productions: PublicationProductions, tmp_path: Path, monkeypatch
+) -> None:
+    production = publication_productions
+    original_probe = pyogrio.get_gdal_config_option
+    observed = original_probe("GDAL_PAM_ENABLED")
+    jobs = []
+    worker = publication_quality._verify_quality_in_subprocess
+
+    def observe_worker(directory, report):
+        jobs.append(report.dataset)
+        worker(directory, report)
+
+    # Aparte GDAL-runtime: de bestaande rasterio/osgeo-scope bereikt pyogrio niet.
+    monkeypatch.setattr(pyogrio, "get_gdal_config_option", lambda key: None)
+    monkeypatch.setattr(
+        publication_quality, "_verify_quality_in_subprocess", observe_worker
+    )
+    monkeypatch.setenv("PYTHONIOENCODING", "ascii")
+    reports = tmp_path / "controles"
+
+    def assemble(dataset):
+        return assemble_publication(
+            production.runs[dataset],
+            production.store,
+            production.config,
+            tmp_path / "publicaties",
+            version="2026.12.0",
+            issued=date(2026, 12, 15),
+            version_notes="Onafhankelijke kwaliteitscontrole met bronvermeldingen.",
+            reports_root=reports,
+        )
+
+    with ThreadPoolExecutor(2) as pool:
+        results = list(pool.map(assemble, ("dem", "functioneel_landgebruik")))
+    packages = []
+    for result, expected_count in zip(results, (16, 13), strict=True):
+        assert result.package is not None, result.report
+        assert len(list(result.package.iterdir())) == expected_count
+        packages.append(result.package)
+
+    modes = {
+        path: stat.S_IMODE(path.stat().st_mode)
+        for package in packages
+        for path in package.iterdir()
+    }
+    before = {path: sha256_file(path) for path in modes}
+    try:
+        for path in modes:
+            path.chmod(stat.S_IREAD)
+        with ThreadPoolExecutor(2) as pool:
+            verified = list(
+                pool.map(
+                    lambda p: verify_publication(p, reports_root=reports), packages
+                )
+            )
+        assert [result.report.verdict for result in verified] == [
+            "geldig",
+            "waarschuwing",
+        ]
+        assert {
+            file: sha256_file(file)
+            for package in packages
+            for file in package.iterdir()
+        } == before
+    finally:
+        for path, mode in modes.items():
+            path.chmod(mode)
+    assert sorted(jobs) == [
+        "dem",
+        "dem",
+        "functioneel_landgebruik",
+        "functioneel_landgebruik",
+    ]
+    assert original_probe("GDAL_PAM_ENABLED") == observed
 
 
 def test_gti_producties_hervatten_verplaatsen_en_publiceren(

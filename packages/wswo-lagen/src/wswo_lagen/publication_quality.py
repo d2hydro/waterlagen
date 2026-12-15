@@ -1,6 +1,9 @@
 """Hermeet de openbare kwaliteitsbewijzen tegen de pakketbestanden."""
 
 import json
+import os
+import subprocess
+import sys
 from collections.abc import Iterator
 from math import isclose, isfinite
 from pathlib import Path
@@ -56,6 +59,11 @@ from wswo_lagen.quality import (
     _verify_measurement,
 )
 from wswo_lagen.raster_quality import _LAYER, _missing
+
+PUBLICATION_READ_OPTIONS = {
+    "GDAL_PAM_ENABLED": "NO",
+    "GDAL_DISABLE_READDIR_ON_OPEN": "EMPTY_DIR",
+}
 
 
 def _pam_container(element: ET.Element, attributes: dict[str, str]) -> bool:
@@ -435,6 +443,15 @@ def _verify_cbs_values(directory: Path, dataset: str, measurement: CBSQuality) -
 
 def verify_package_quality(directory: Path, report: QualityReport) -> None:
     """Vergelijk eindwaarden, kwaliteitsmeting en ruimtelijke controlekaart."""
+    # Een pyogrio-wheel kan een aparte GDAL-runtime gebruiken. De rasterio- en
+    # osgeo-leescontext van de aanroeper bereikt die runtime dan niet.
+    if pyogrio.get_gdal_config_option("GDAL_PAM_ENABLED") not in ("NO", False):
+        _verify_quality_in_subprocess(directory, report)
+    else:
+        _verify_package_quality(directory, report)
+
+
+def _verify_package_quality(directory: Path, report: QualityReport) -> None:
     control = directory / "controle.gpkg"
     if _layer_counts(control) != report.layers:
         raise ValueError("De lagen in de controlekaart wijken af.")
@@ -445,3 +462,53 @@ def verify_package_quality(directory: Path, report: QualityReport) -> None:
         _verify_raster_gaps(directory, report, report.measurement)
     else:
         _verify_cbs_values(directory, report.dataset, report.measurement)
+
+
+def _verify_quality_in_subprocess(directory: Path, report: QualityReport) -> None:
+    result = subprocess.run(
+        [sys.executable, "-m", "wswo_lagen.publication_quality", str(directory)],
+        input=report.model_dump_json(),
+        encoding="utf-8",
+        stdout=subprocess.PIPE,
+        env=os.environ
+        | PUBLICATION_READ_OPTIONS
+        | {"PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"},
+        check=False,
+    )
+    if result.returncode == 0:
+        return
+    try:
+        failure = json.loads(result.stdout)
+        message = failure["message"]
+        missing = failure["missing"]
+    except (ValueError, KeyError, TypeError) as error:
+        raise RuntimeError(
+            f"Kwaliteitscontrole gestopt (exitcode {result.returncode})."
+        ) from error
+    if missing:
+        raise FileNotFoundError(message)
+    raise ValueError(message)
+
+
+def _quality_worker(directory: Path) -> int:
+    try:
+        report = QualityReport.model_validate_json(sys.stdin.read())
+        # Zet de opties expliciet in iedere runtime, uitsluitend in dit kindproces.
+        pyogrio.set_gdal_config_options(PUBLICATION_READ_OPTIONS)
+        with (
+            rasterio.Env(**PUBLICATION_READ_OPTIONS),
+            gdal.config_options(PUBLICATION_READ_OPTIONS),
+        ):
+            _verify_package_quality(directory, report)
+    except Exception as error:  # noqa: BLE001 - forward validation failures to report_check
+        print(
+            json.dumps(
+                {"message": str(error), "missing": isinstance(error, FileNotFoundError)}
+            )
+        )
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(_quality_worker(Path(sys.argv[1])))

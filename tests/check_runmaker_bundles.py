@@ -153,6 +153,7 @@ def main() -> None:
                 str(REPOSITORY / "tests/runmaker_product_probe.py"),
                 str(project),
                 product,
+                *(["--check-publication"] if product == "wswo" else []),
                 *(["--skip-native"] if args.skip_native else []),
             ],
             env=clean_env,
