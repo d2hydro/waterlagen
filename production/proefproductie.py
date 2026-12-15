@@ -40,19 +40,34 @@ def _controleer_omgeving() -> dict[str, str]:
             raise ValueError(
                 f"{package} is buiten het proefprofiel geïnstalleerd: {location}"
             )
-        if pins[package] != f"=={installed.version}":
+        direct_url = json.loads(installed.read_text("direct_url.json") or "{}")
+        if "dir_info" in direct_url or installed.read_text("WHEEL") is None:
+            raise ValueError(f"{package} moet als wheel zijn geïnstalleerd.")
+        if "+" in installed.version or pins[package] != f"=={installed.version}":
             raise ValueError(
                 f"{package} {installed.version} wijkt af van {pins[package]}."
             )
+        wheel_bestanden = {
+            Path(installed.locate_file(file)).resolve()
+            for file in installed.files or ()
+        }
         for module in modules:
             spec = find_spec(module)
             if spec is None or spec.origin is None:
                 raise ValueError(f"Module ontbreekt in het proefprofiel: {module}")
             origin = Path(spec.origin).resolve()
-            if not origin.is_relative_to(location):
+            if not origin.is_relative_to(location) or origin not in wheel_bestanden:
                 raise ValueError(
-                    f"{module} wordt buiten het proefprofiel geladen: {origin}"
+                    f"{module} wordt buiten de gekozen wheel geladen: {origin}"
                 )
+        if package == "wswo-lagen":
+            scripts = Path(sysconfig.get_path("scripts"))
+            for laag in ("functioneel_landgebruik", "dem", "inwoners", "autos"):
+                programma = (scripts / f"{laag}.exe").resolve()
+                if programma not in wheel_bestanden or not programma.is_file():
+                    raise ValueError(
+                        f"Opdracht ontbreekt in de gekozen wheel: {programma}"
+                    )
         print(f"{package} {installed.version} ({location})", flush=True)
         versions[package] = installed.version
     return versions

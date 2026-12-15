@@ -78,6 +78,87 @@ def test_batch_kiest_proefprofiel_vanuit_andere_map(tmp_path):
     ]
 
 
+@pytest.mark.parametrize(
+    ("afwijking", "melding"),
+    [
+        ("versie", "wijkt af van"),
+        ("broncode", "moet als wheel zijn geïnstalleerd"),
+        ("module", "buiten de gekozen wheel"),
+        ("cli", "Opdracht ontbreekt in de gekozen wheel"),
+    ],
+)
+def test_rc_proef_stopt_voor_productie_bij_afwijkende_installatie(
+    tmp_path, monkeypatch, capsys, afwijking, melding
+):
+    profiel = tmp_path / "pixi.toml"
+    profiel.write_text(
+        '[pypi-dependencies]\nwaterlagen = "==2027.1.0rc1"\nwswo-lagen = "==2027.1.1rc2"\n',
+        encoding="utf-8",
+    )
+    omgeving = tmp_path / "omgeving"
+    scripts = omgeving / "Scripts"
+    scripts.mkdir(parents=True)
+    locatie = omgeving / "site-packages"
+    locatie.mkdir()
+    monkeypatch.setattr(proefproductie, "PROFIEL", profiel)
+    monkeypatch.setattr(proefproductie.sys, "prefix", str(omgeving))
+    monkeypatch.setenv("PIXI_PROJECT_MANIFEST", str(profiel))
+    monkeypatch.setenv("CONDA_PREFIX", str(omgeving))
+    monkeypatch.setattr(proefproductie.sysconfig, "get_path", lambda name: str(scripts))
+    monkeypatch.setattr(
+        proefproductie.sys,
+        "argv",
+        ["proefproductie.py", "--bounds", *BOUNDS, "--run-id", "rc-proef"],
+    )
+    versies = {"waterlagen": "2027.1.0rc1", "wswo-lagen": "2027.1.1rc2"}
+    cli = [scripts / f"{laag}.exe" for laag, *_ in proefproductie._stappen(tmp_path)]
+    for programma in cli:
+        programma.touch()
+    modules = {
+        "waterlagen": ("waterlagen/__init__.py", "waterlagen_paths.py"),
+        "wswo-lagen": ("wswo_lagen/__init__.py", "wswo_lagen_entry.py"),
+    }
+
+    def distribution(package):
+        files = [locatie / path for path in modules[package]]
+        if package == "wswo-lagen":
+            files.extend(cli[:-1] if afwijking == "cli" else cli)
+        return SimpleNamespace(
+            version=versies[package] + "+local"
+            if afwijking == "versie"
+            else versies[package],
+            files=files,
+            locate_file=lambda path: path or locatie,
+            read_text=lambda name: (
+                "Wheel-Version: 1.0"
+                if name == "WHEEL"
+                else '{"dir_info": {"editable": true}}'
+                if afwijking == "broncode"
+                else None
+            ),
+        )
+
+    def find_spec(module):
+        pad = next(
+            path
+            for package in modules.values()
+            for path in package
+            if path.split("/")[0].removesuffix(".py") == module
+        )
+        return SimpleNamespace(
+            origin=locatie / ("andere" if afwijking == "module" else "") / pad
+        )
+
+    def produceer(*args):
+        pytest.fail("De proef startte met een afwijkende installatie.")
+
+    monkeypatch.setattr(proefproductie, "distribution", distribution)
+    monkeypatch.setattr(proefproductie, "find_spec", find_spec)
+    monkeypatch.setattr(proefproductie, "_voer_proef_uit", produceer)
+    assert proefproductie.main() == 1
+    assert melding in capsys.readouterr().err
+
+
 @pytest.fixture
 def proefmap(tmp_path, monkeypatch):
     profile = tmp_path / ".datastore"

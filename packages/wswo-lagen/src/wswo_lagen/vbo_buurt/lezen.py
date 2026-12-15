@@ -21,7 +21,7 @@ def require_columns(data: pd.DataFrame, columns: tuple[str, ...]) -> None:
 
 
 def read_bag_vbo(path: Path, *, layer: str) -> gpd.GeoDataFrame:
-    """Read the BAG VBO fields used for distribution, keeping point geometry."""
+    """Read the BAG VBO fields and point geometry in Hilbert order."""
     info = pyogrio.read_info(path, layer=layer)
     available_columns = {str(column) for column in info["fields"]}
     required_columns = {VBO_ID_COLUMN, CBS_BUURTCODE_COLUMN, HILBERT_COLUMN}
@@ -32,7 +32,13 @@ def read_bag_vbo(path: Path, *, layer: str) -> gpd.GeoDataFrame:
     columns = [VBO_ID_COLUMN, CBS_BUURTCODE_COLUMN, HILBERT_COLUMN]
     if PAND_ID_COLUMN in available_columns:
         columns.append(PAND_ID_COLUMN)
-    return read_file(path, layer=layer, columns=columns)
+    features = read_file(path, layer=layer, columns=columns)
+    # Spatial filtering can change row order in a regional GeoPackage.
+    if not features[HILBERT_COLUMN].is_monotonic_increasing:
+        features = features.sort_values(
+            HILBERT_COLUMN, kind="stable", ignore_index=True
+        )
+    return features
 
 
 def read_output_counts(path: Path, *, layer: str) -> tuple[int, int]:

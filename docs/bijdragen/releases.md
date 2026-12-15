@@ -43,7 +43,7 @@ Na de upload controleert de workflow de SHA-256 van beide bestanden op PyPI. Zol
 
 Wswo-lagen en Afwateringseenheden ondersteunen aanvankelijk alleen stabiel Waterlagen `2026.12.2`. Publiceer die Waterlagen-versie eerst. Verruim de inclusieve onder- en bovengrens in het productpackage na geslaagde proeven met alle gepubliceerde stabiele versies in die band. Toets een teruggedateerde Waterlagen-versie binnen een bestaande band vóór publicatie.
 
-Vóór publicatie test de workflow een nieuwe wheel van Wswo-lagen of Afwateringseenheden buiten de checkout met de stabiele Waterlagen-versies in de opgegeven band. De workflow geeft bij een Waterlagen-uitgifte advies op basis van de gepubliceerde productmetadata. Waterlagen wordt onafhankelijk naar PyPI gepubliceerd.
+Vóór publicatie test de workflow een nieuwe wheel van Wswo-lagen of Afwateringseenheden buiten de checkout. Bij stabiele Waterlagen-grenzen test hij de gepubliceerde versies in die band. De workflow geeft bij een Waterlagen-uitgifte advies op basis van de gepubliceerde productmetadata. Waterlagen wordt onafhankelijk naar PyPI gepubliceerd.
 
 Na PyPI-verificatie van een stabiele Wswo-lagen- of Afwateringseenheden-uitgifte
 controleert de workflow ook de [WSWO-proef](../produceren/cli.md#vier-wswo-lagen-testen-rond-dordrecht).
@@ -61,6 +61,14 @@ Klik in de automatisch geopende PR op **Approve workflows to run** om de
 gewone PR-controles te starten. Deze goedkeuring geldt voor workflows die zijn
 gestart door een PR die met `GITHUB_TOKEN` is geopend.
 [GitHub-workflowtriggers](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow#triggering-a-workflow-from-a-workflow)
+
+### Een combinatie van release candidates publiceren
+
+1. Publiceer eerst bijvoorbeeld `waterlagen-v2027.1.0rc1` en wacht tot de wheel op PyPI is geverifieerd.
+2. Zet in de `pyproject.toml` van elk te testen product de dependency op `waterlagen==2027.1.0rc1`. Publiceer vervolgens de product-RC’s, bijvoorbeeld `wswo-lagen-v2027.1.1rc1` en `afwateringseenheden-v2027.1.2rc1`. De releaseworkflow vereist de gekozen Waterlagen-wheel op PyPI en toetst de combinatie met de productproef.
+3. Gebruik de exacte gepubliceerde versies voor de [WSWO-proef met release candidates](../produceren/cli.md#testen-met-release-candidates).
+
+Hanteer voor stabiele productreleases inclusieve stabiele Waterlagen-grenzen. De RC-publicatie levert de wheels en sdists op PyPI en laat het proefprofiel in `main` ongemoeid.
 
 ## Beide productiezips leveren
 
@@ -81,7 +89,7 @@ pixi run --locked -e wswo-wheel python -m pip install build
 pixi run --locked -e wswo-wheel python tests/release_rehearsal.py --output-dir ../release-proef
 ```
 
-Gebruik op Linux een display, bijvoorbeeld `xvfb-run -a` vóór de tweede opdracht. De proef bouwt per package uitsluitend de geselecteerde wheel en sdist. Daarna installeert en toetst zij beide zips, verandert in een tijdelijke packagekopie uitsluitend de Afwateringseenheden-versie en herhaalt de proef. `rehearsal.json` legt platform, duur en uitkomsten vast. CI voert dit op Windows en Linux uit. De bestaande wheelproeven toetsen daarnaast de zelfstandige Python-producties en vaste referentie-uitvoer.
+Gebruik op Linux een display, bijvoorbeeld `xvfb-run -a` vóór de tweede opdracht. De proef toetst beide productiezips voor twee Afwateringseenheden-versies en installeert ook drie lokale RC-wheels samen. Voor de RC’s draaien beide productproeven en op Windows de vier WSWO-opdrachten tot aan de bronvoorbereiding. `rehearsal.json` legt platform, duur en uitkomsten vast. CI voert dit op Windows en Linux uit.
 
 ## Een package overdragen
 

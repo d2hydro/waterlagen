@@ -7,7 +7,8 @@ ROOT = Path(__file__).resolve().parents[1]
 PACKAGES = ("waterlagen", "wswo-lagen", "afwateringseenheden")
 VERSION = r"\d+\.\d+\.\d+(?:(?:a|b|rc)\d+)?(?:\.post\d+)?(?:\.dev\d+)?"
 STABLE_CALVER = r"[1-9][0-9]{3}\.(?:[1-9]|1[0-2])\.(?:0|[1-9][0-9]*)"
-RELEASE_VERSION = rf"{STABLE_CALVER}(?:rc(?:0|[1-9][0-9]*)|\.dev(?:0|[1-9][0-9]*))?"
+RC_CALVER = rf"{STABLE_CALVER}rc(?:0|[1-9][0-9]*)"
+RELEASE_VERSION = rf"(?:{RC_CALVER}|{STABLE_CALVER}(?:\.dev(?:0|[1-9][0-9]*))?)"
 
 
 def select_package(tag: str) -> tuple[str, str]:

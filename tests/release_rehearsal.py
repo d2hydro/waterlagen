@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -15,6 +16,162 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 
+def _probe_release_candidates(output: Path, *, isolation: bool) -> None:
+    from tools.check_waterlagen_compatibility import PRODUCT_ENVIRONMENTS
+    from tools.release_metadata import replace_toml_value
+    from tools.release_package import build_distribution
+    from tools.update_citations import update_citation
+
+    versions = {
+        "waterlagen": "2099.12.2rc1",
+        "wswo-lagen": "2099.12.3rc2",
+        "afwateringseenheden": "2099.12.4rc3",
+    }
+    sources = output / "sources"
+    wheels = output / "wheels"
+    wheels.mkdir(parents=True)
+    for package, version in versions.items():
+        source = sources / "packages" / package
+        shutil.copytree(
+            ROOT / "packages" / package,
+            source,
+            ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+        )
+        if package != "waterlagen":
+            pyproject = source / "pyproject.toml"
+            original = pyproject.read_text("utf-8")
+            pinned, count = re.subn(
+                r'"waterlagen>=[^"]+",',
+                f'"waterlagen=={versions["waterlagen"]}",',
+                original,
+            )
+            assert count == 1, package
+            pyproject.write_text(pinned, encoding="utf-8")
+        update_citation(source, version, 2099)
+        artifacts = output / package
+        build_distribution(
+            f"{package}-v{version}", artifacts, isolation=isolation, repository=sources
+        )
+        wheel = next(artifacts.glob("*.whl"))
+        shutil.copyfile(wheel, wheels / wheel.name)
+
+    project = output / "trial" / "production"
+    project.mkdir(parents=True)
+    profile = project / "pixi.toml"
+    manifest = (ROOT / "production/pixi.toml").read_text("utf-8")
+    if sys.platform != "win32":
+        manifest = manifest.replace('"win-64"', '"linux-64"')
+    manifest = manifest.replace(
+        "[dependencies]\n", '[dependencies]\npcraster = "*"\nscipy = "*"\n'
+    )
+    for package in ("waterlagen", "wswo-lagen"):
+        manifest = replace_toml_value(
+            manifest, "pypi-dependencies", package, f"=={versions[package]}"
+        )
+    profile.write_text(
+        manifest
+        + f'afwateringseenheden = "=={versions["afwateringseenheden"]}"\n\n'
+        + '[pypi-options]\nfind-links = [{path = "../../wheels"}]\n',
+        encoding="utf-8",
+    )
+    options = ["--manifest-path", str(profile)]
+    env = os.environ.copy()
+    if prefix := env.get("CONDA_PREFIX"):
+        # Pixi is nested here. Keep DLLs from the build environment off PATH.
+        active = Path(prefix).resolve()
+        env["PATH"] = os.pathsep.join(
+            part
+            for part in env["PATH"].split(os.pathsep)
+            if not Path(part).resolve().is_relative_to(active)
+        )
+    for name in tuple(env):
+        if name.startswith(
+            ("CONDA_", "PIXI_PROJECT_", "PIXI_WORKSPACE_", "PIXI_ENVIRONMENT_")
+        ):
+            env.pop(name)
+    for name in (
+        "PIXI_IN_SHELL",
+        "GDAL_DATA",
+        "GDAL_DRIVER_PATH",
+        "PROJ_DATA",
+        "PROJ_LIB",
+        "SSL_CERT_DIR",
+        "SSL_CERT_FILE",
+        "PYTHONHOME",
+        "PYTHONPATH",
+    ):
+        env.pop(name, None)
+    subprocess.run(["pixi", "lock", *options], cwd=project, env=env, check=True)
+    python = ["pixi", "run", "--locked", *options, "python", "-I"]
+    version_check = (
+        "from importlib.metadata import version; "
+        f"expected = {versions!r}; "
+        "assert {package: version(package) for package in expected} == expected"
+    )
+    subprocess.run([*python, "-c", version_check], cwd=project, env=env, check=True)
+    for product in PRODUCT_ENVIRONMENTS.values():
+        subprocess.run(
+            [
+                *python,
+                str(ROOT / "tests/release_product_probe.py"),
+                product,
+                str(project),
+            ],
+            cwd=project,
+            env=env,
+            check=True,
+        )
+    if sys.platform == "win32":
+        script = project / "proefproductie.py"
+        shutil.copyfile(ROOT / "production/proefproductie.py", script)
+        _probe_trial_launcher(project.parent, versions, env)
+        subprocess.run(
+            [
+                *python,
+                str(ROOT / "tests/check_proefproductie_profile.py"),
+                "--script",
+                str(script),
+            ],
+            cwd=project,
+            env=env,
+            check=True,
+        )
+
+
+def _probe_trial_launcher(
+    trial: Path, versions: dict[str, str], env: dict[str, str]
+) -> None:
+    batch = trial / "test-productie.bat"
+    source = (ROOT / batch.name).read_text("ascii")
+    run_id = "wswo-dordrecht-rc"
+    batch.write_text(
+        source.replace("PROEF_RUN_ID=wswo-dordrecht-proef", f"PROEF_RUN_ID={run_id}"),
+        encoding="ascii",
+    )
+    (trial / ".datastore").write_text(
+        "PROCESSED_DATA_DIR=./resultaten\n", encoding="ascii"
+    )
+    existing = (
+        trial
+        / "resultaten/functioneel_landgebruik/101000_425000_109000_430000"
+        / run_id
+    )
+    existing.mkdir(parents=True)
+    # Een onverenigbare run bewijst dat de batch de RC's laadt en vóór productie stopt.
+    (existing / "run.json").write_text("{}", encoding="ascii")
+    result = subprocess.run(
+        ["cmd", "/d", "/c", str(batch)],
+        cwd=trial,
+        env=env,
+        text=True,
+        capture_output=True,
+    )
+    assert result.returncode == 1, (result.stdout, result.stderr)
+    for package in ("waterlagen", "wswo-lagen"):
+        assert f"{package} {versions[package]} (" in result.stdout, result.stdout
+    assert "Kies een nieuwe run-ID." in result.stderr, result.stderr
+
+
 def main() -> None:
     import yaml
     from tools.build_product_bundles import ProductVersions, build_bundles
@@ -26,9 +183,13 @@ def main() -> None:
     parser.add_argument("--no-isolation", action="store_true")
     parser.add_argument("--skip-native", action="store_true")
     parser.add_argument("--skip-windows-host", action="store_true")
+    parser.add_argument("--release-candidates-only", action="store_true")
     args = parser.parse_args()
     output = args.output_dir.resolve()
     output.mkdir(parents=True, exist_ok=True)
+    if args.release_candidates_only:
+        _probe_release_candidates(output / "rc", isolation=not args.no_isolation)
+        return
     spec = tomllib.loads((ROOT / "production/versions.toml").read_text("utf-8"))
     started = time.monotonic()
     commit = subprocess.check_output(
@@ -156,6 +317,7 @@ def main() -> None:
                 == second_metadata["versions"]["waterlagen"]
             )
     probe(changed)
+    _probe_release_candidates(output / "rc", isolation=not args.no_isolation)
     report = {
         "platform": sys.platform,
         "seconds": round(time.monotonic() - started, 2),
@@ -163,6 +325,8 @@ def main() -> None:
         "changed_product": {"from": old, "to": new},
         "other_lock_references_unchanged": True,
         "both_revisions_probed": True,
+        "release_candidates_probed": True,
+        "locked_rc_trial_probed": sys.platform == "win32",
         "native_tk_probed": not args.skip_native,
         "windows_host_probed": sys.platform == "win32"
         and not args.skip_native

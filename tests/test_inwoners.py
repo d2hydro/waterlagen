@@ -44,7 +44,8 @@ def _cbs_buurten() -> gpd.GeoDataFrame:
 def _write_sources(tmp_path: Path) -> tuple[Path, Path]:
     bag_vbo_path = tmp_path / "bag_vbo.gpkg"
     cbs_buurt_path = tmp_path / "cbs_buurt.gpkg"
-    _bag_vbo().to_file(
+    # A regional GeoPackage read can return features in spatial index order.
+    _bag_vbo().iloc[[2, 0, 3, 1]].to_file(
         bag_vbo_path,
         layer=BAG_VBO_LAYER,
         driver="GPKG",

@@ -169,18 +169,25 @@ def verify_distributions(
 
 
 def build_distribution(
-    tag: str, output: Path, *, publication: bool = False, isolation: bool = True
+    tag: str,
+    output: Path,
+    *,
+    publication: bool = False,
+    isolation: bool = True,
+    repository: Path | None = None,
 ) -> None:
     """Build the selected package, never its sibling packages."""
+    if repository is None:
+        repository = ROOT
     if output.exists() and any(output.iterdir()):
         raise ValueError("Use an empty publication directory")
     if publication:
         package, version = select_package(tag)
     else:
-        package, version = _select_rehearsal_package(tag, ROOT)
-        validate_citation(ROOT / "packages" / package, version)
+        package, version = _select_rehearsal_package(tag, repository)
+        validate_citation(repository / "packages" / package, version)
 
-    package_dir = ROOT / "packages" / package
+    package_dir = repository / "packages" / package
     stage_version = publication or package == "waterlagen" or is_prerelease(version)
     with tempfile.TemporaryDirectory() as temporary:
         build_root = Path(temporary)

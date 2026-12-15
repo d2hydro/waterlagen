@@ -45,6 +45,20 @@ Voeg `--help` toe om de opties van een kaartlaag te zien. Gebruik je een Git-che
    De proef is geslaagd als alle vier voor dezelfde selectie en run-ID
    `"status": "complete"` hebben.
 
+### Testen met release candidates
+
+1. Kies twee gepubliceerde versies die samen werken. Vervang lokaal de exacte
+   pins onder `[pypi-dependencies]` in `production/pixi.toml`, bijvoorbeeld
+   `waterlagen = "==2027.1.0rc1"` en `wswo-lagen = "==2027.1.1rc1"`.
+2. Leg de gekozen combinatie vast met `pixi lock --manifest-path production/pixi.toml`.
+   Bewaar `production/pixi.toml` en `production/pixi.lock` samen om dezelfde proef te herhalen.
+3. Stel bovenaan `test-productie.bat` een nieuwe `PROEF_RUN_ID` in, bijvoorbeeld
+   `wswo-dordrecht-2027.1.1rc1`. Gebruik de bestaande `.datastore` om de broncache
+   te hergebruiken en start `test-productie.bat` vanuit Windows.
+4. Controleer in elk `run.json` onder `packages` de exacte versies van
+   `producer` (Wswo-lagen) en `source_data` (Waterlagen). De proef stopt
+   vóór productie bij afwijkende versies of een module buiten de gekozen wheel.
+
 ## Voortgang, fouten en hervatten
 
 Bekijk `productie.log` bij een fout. Controleer `run.json` voor de eindstatus. Met `--run-id NAAM --resume` hervat u een compatibele run. Met `--run-id NAAM --overwrite` berekent u de uitvoer opnieuw. [Opslag en runmappen](configuratie.md#productiemappen)

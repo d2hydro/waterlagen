@@ -3,6 +3,27 @@ name: Release rehearsal
 on:
   pull_request:
     branches: [main]
+    paths:
+      - '.github/workflows/release*.yml'
+      - 'pixi.toml'
+      - 'pixi.lock'
+      - 'pyproject.toml'
+      - 'packages/**/pyproject.toml'
+      - 'packages/**/README.md'
+      - 'packages/**/LICENSE*'
+      - 'packages/**/CITATION.cff'
+      - 'packages/*/src/*.py'
+      - 'production/**'
+      - 'envs/**'
+      - 'overrides/**'
+      - 'tools/**'
+      - 'test-productie.bat'
+      - 'tests/release*.py'
+      - 'tests/check_release*.py'
+      - 'tests/check_proefproductie*.py'
+      - 'tests/test_*release*.py'
+      - 'tests/test_*compatibility*.py'
+      - 'tests/test_proefproductie*.py'
   workflow_dispatch:
 
 permissions:
