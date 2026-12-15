@@ -151,7 +151,6 @@ def probe_product(
             *python,
             str(ROOT / "tests/release_product_probe.py"),
             PRODUCT_ENVIRONMENTS[package],
-            str(project),
         ],
         cwd=project,
         env=environment,
