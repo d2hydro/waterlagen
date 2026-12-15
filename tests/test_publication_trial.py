@@ -202,3 +202,54 @@ def test_wheelbewijs_komt_uit_officiele_cache(monkeypatch, trial, tmp_path):
     monkeypatch.setattr(publication_trial_profile, "cache_official_wheel", cache)
     monkeypatch.setattr(publication_trial_profile, "capture_software", capture)
     cache_trial_wheels(store, trial)
+
+
+def test_ontbrekende_bron_buiten_gevalideerde_bon_blokkeert(
+    tmp_path, monkeypatch, trial
+):
+    production = _produce_reference(
+        tmp_path, monkeypatch, include_cbs=True, trial=trial
+    )
+    run = production.runs["autos"]
+    manifest = run / "run.json"
+    data = json.loads(manifest.read_bytes())
+    source = SourceFile.model_validate(data["source_files"]["cbs_inputs"]["cbs"])
+    assert source.reference is not None
+    absent_download = (
+        source.parents["acquisition"].parents["input_1"].model_copy(deep=True)
+    )
+    assert absent_download.reference is not None
+    absent_download.reference.sha256 = "d" * 64
+    absent_download.origin = absent_download.origin.model_copy(
+        update={"archive_allowed": None}
+    )
+    absent_download.problem = None
+    unlinked = SourceFile(
+        operation="conversion",
+        reference=source.reference,
+        details={"conversion": CBS_STATLINE_CONVERSION},
+        parents={"input_1": absent_download},
+    )
+    extra_source = SourceFile(
+        operation="use",
+        reference=source.reference,
+        parents={"extra/acquisition": unlinked},
+    )
+    data["source_files"]["extra"] = {"bron": extra_source.model_dump(mode="json")}
+    data["software_provenance"]["inputs"]["extra/bron"] = source.reference.sha256
+    manifest.write_text(json.dumps(data), encoding="utf-8")
+
+    exitcode = publish_trial_runs(production.store, trial, {"autos": run})
+    root = production.store.processed_data_dir / "proefpublicaties" / trial.tag
+    reports = [
+        json.loads(path.read_bytes())
+        for path in (root / "controles" / "autos").glob("*/publicatiecontrole.json")
+    ]
+    statuses = [(report["operation"], report["verdict"]) for report in reports]
+    absent_findings = [
+        finding["message"]
+        for report in reports
+        for finding in report["findings"]
+        if "extra/acquisition/input_1" in finding["message"]
+    ]
+    assert exitcode != 0, (statuses, absent_findings)
