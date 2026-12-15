@@ -180,7 +180,7 @@ def test_gdal_can_read_from_loopback(host: str) -> None:
     memory_path = "/vsimem/waterlagen-test-loopback.tif"
     with gdal.ExceptionMgr():
         dataset = gdal.GetDriverByName("GTiff").Create(memory_path, 2, 2, 1)
-        dataset = None
+        dataset.Close()
         content = bytes(gdal.VSIGetMemFileBuffer_unsafe(memory_path))
         gdal.Unlink(memory_path)
 

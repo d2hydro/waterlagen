@@ -16,11 +16,12 @@ def main() -> int:
         env["PYTHONPATH"] += os.pathsep + pythonpath
 
     # GDAL's HTTP drivers use libcurl directly. PROJ has its own network switch.
+    loopback_hosts = "localhost,127.0.0.1,127.0.0.0/8,::1"
     env.update(
         GDAL_HTTP_PROXY="127.0.0.1:1",
         GDAL_HTTPS_PROXY="127.0.0.1:1",
-        NO_PROXY="localhost,127.0.0.1,::1",
-        no_proxy="localhost,127.0.0.1,::1",
+        NO_PROXY=loopback_hosts,
+        no_proxy=loopback_hosts,
         PROJ_NETWORK="OFF",
     )
 
