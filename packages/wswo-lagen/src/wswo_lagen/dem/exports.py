@@ -63,7 +63,8 @@ def _label_nap_height(tile: Path, height_crs: CRS) -> Path:
     if not tile.is_file():
         raise ValueError("ontbreekt")
     label = nap_label_path(tile)
-    temporary = tile.with_name(f".{uuid4().hex}.{label.name}")
+    # Shorter than the tile's own temporary name, so long run folders still fit.
+    temporary = tile.with_name(f".{uuid4().hex[:8]}.nap.vrt")
     try:
         with gdal.Translate(
             str(temporary), str(tile), format="VRT", outputSRS=height_crs.to_wkt()

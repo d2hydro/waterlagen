@@ -159,7 +159,9 @@ def publish_index(
     """
     target.parent.mkdir(parents=True, exist_ok=True)
     # Write in the target folder so relative tile locations resolve identically.
-    temporary = target.with_name(f".{uuid4().hex}.{target.name}")
+    # A short name, independent of the target name, keeps the path within the
+    # Windows limit wherever the tiles themselves fit.
+    temporary = target.with_name(f".{uuid4().hex[:8]}.tmp{GTI_SUFFIX}")
     try:
         pyogrio.write_dataframe(
             frame,

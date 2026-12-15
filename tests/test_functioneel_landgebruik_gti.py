@@ -608,3 +608,32 @@ def test_03a_single_tile_cogs_compute_overviews_from_full_resolution(
         _assert_overviews_equal(
             cog, _cog_from_full_resolution(mosaic, tmp_path / "regel" / name)
         )
+
+
+def test_publication_paths_are_not_longer_than_tile_paths(produce, monkeypatch):
+    """GTI-F1: the mosaics fit wherever the tiles fit, as with the VRT route.
+
+    A production tile file is ``tiles/<27-character ID>/<name>``; every index
+    written in the run folder, temporary or staged, must be shorter.
+    """
+    from waterlagen.raster import gti
+
+    tile_path = "tiles/111400_515200_111500_515300/functioneel_landgebruik_bronnen.tif"
+    written = []
+    write = gti.pyogrio.write_dataframe
+
+    def record(frame, path, *args, **kwargs):
+        written.append(Path(path))
+        return write(frame, path, *args, **kwargs)
+
+    monkeypatch.setattr(gti.pyogrio, "write_dataframe", record)
+    run = produce()
+    published = [
+        run / f"{name}{suffix}"
+        for name in NAMES
+        for suffix in (".gti.gpkg", ".publish.gti.gpkg")
+    ]
+    indexes = [path for path in written if path.name.endswith(".gti.gpkg")]
+    relative = [path.relative_to(run).as_posix() for path in [*indexes, *published]]
+    assert len(indexes) == len(NAMES)
+    assert max(len(path) for path in relative) < len(tile_path)

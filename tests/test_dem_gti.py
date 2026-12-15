@@ -655,3 +655,34 @@ def test_02b_single_tile_cogs_follow_the_cog_rule(tmp_path, monkeypatch):
             run / "dem_bron.gti.gpkg", tmp_path / "regel" / "dem_bron.tif"
         ),
     )
+
+
+def test_nap_label_temporary_name_is_shorter_than_the_tile_temporary(
+    floor_below_terrain, monkeypatch
+):
+    """GTI-F1: the label fits wherever the tile itself could be written."""
+    run, options = floor_below_terrain
+    written = []
+    translate = exports.gdal.Translate
+
+    def record(destination, *args, **kwargs):
+        written.append(Path(destination))
+        return translate(destination, *args, **kwargs)
+
+    monkeypatch.setattr(exports.gdal, "Translate", record)
+    paths = _tiles(run, options["landuse_tiles"])
+    for path in [p.terrain for p in paths] + [p.buildings for p in paths]:
+        nap_label_path(path).unlink()
+    exports._create_dem_gti(
+        run / "dem.gti.gpkg",
+        terrain=[p.terrain for p in paths],
+        buildings=[p.buildings for p in paths],
+    )
+    assert len(written) == 2 * len(paths)
+    for temporary in written:
+        tile_temporary = min(
+            (p.terrain.with_suffix(".tmp.tif") for p in paths),
+            key=lambda t: len(t.name),
+        )
+        assert len(temporary.name) < len(tile_temporary.name)
+        assert not temporary.exists()

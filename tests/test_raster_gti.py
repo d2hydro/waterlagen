@@ -500,3 +500,23 @@ def test_validated_cog_of_a_rewritten_unchanged_gti_is_published_without_convers
     identity = gti.index_identity(index)
     _tile(tmp_path / "tiles" / "b.tif", 1, [[5, 6]], **KINDS["int16-hoogte"])
     assert gti.index_identity(index) != identity
+
+
+def test_temporary_index_name_does_not_grow_with_the_target_name(tmp_path, monkeypatch):
+    """GTI-F1: Windows limits paths; the temporary index must stay short."""
+    written = []
+    write = gti.pyogrio.write_dataframe
+
+    def record(frame, path, *args, **kwargs):
+        written.append(Path(path))
+        return write(frame, path, *args, **kwargs)
+
+    monkeypatch.setattr(gti.pyogrio, "write_dataframe", record)
+    _, tiles, _ = _publish_two_tiles(tmp_path)
+    long_name = tmp_path / "functioneel_landgebruik_gebouw_ids.publish.gti.gpkg"
+    create_gti_file(long_name, tiles)
+    names = [path.name for path in written]
+    assert all(name.startswith(".") and name.endswith(".gti.gpkg") for name in names)
+    assert {len(name) for name in names} == {len(".12345678.tmp.gti.gpkg")}
+    assert len(names[-1]) < len(long_name.name)
+    assert not list(tmp_path.glob(".*.gti.gpkg"))
