@@ -29,9 +29,13 @@ from .duikers import (
     _prepare_culverts,
     _validate_culvert_options,
 )
+from .endpoint_gaps import (
+    ENDPOINT_GAP_CONTROLS,
+    PRIMARY_ENDPOINT_GAP_M,
+    repair_primary_endpoint_gaps,
+)
 from .extra_goals import EXTRA_GOALS, split_at_extra_goals
 from .lines import (
-    ENDPOINT_GAP_M,
     WatersysteemResult,
     _ensure_bron_id,
     _prepare_hydroobjecten,
@@ -137,8 +141,9 @@ def prepare_watersysteem(
     WatersysteemResult
         ``hydroobject_segmenten`` contains stable ``bron_id`` and
         ``segment_key`` values. ``hydroobject_verbinding`` contains deterministic
-        directed relations between final segment IDs, their source ``bron_id``
-        values, and relevant point attributes.
+        directed relations between final segments, including unique free
+        end-to-start gaps of at most 2 m. ``endpoint_gap_controls`` lists
+        candidates with competing attachments or a possible structure passage.
     """
     if tolerance < 0:
         raise ValueError("tolerance must not be negative")
@@ -218,7 +223,7 @@ def prepare_watersysteem(
             {
                 "policy": COMPLEX_POLICY,
                 "schema_style": 2,
-                "endpoint_gap_m": ENDPOINT_GAP_M,
+                "endpoint_gap_m": PRIMARY_ENDPOINT_GAP_M,
                 "maximum": max_complex_routelengte,
                 "primary": _frame_identity(context),
                 "points": _frame_identity(context_points),
@@ -242,12 +247,21 @@ def prepare_watersysteem(
         segmenten,
         puntobjecten,
         tolerance=tolerance,
+        connect_legacy_gaps=False,
     )
     extra_goal_controls = None
     if extra_afwateringsdoelen is not None:
         segmenten, verbindingen, extra_goal_controls = split_at_extra_goals(
             segmenten, verbindingen, extra_afwateringsdoelen
         )
+    verbindingen, endpoint_gap_controls = repair_primary_endpoint_gaps(
+        segmenten,
+        verbindingen,
+        puntobjecten,
+        tolerance=tolerance,
+        unmatched_culverts=culverts.controls if culverts is not None else None,
+        culvert_tolerance=duiker_tolerance,
+    )
     logger.info(
         "Prepared watersysteem from %s primary hydroobjecten to %s primary segments and %s connections",
         len(hydroobjecten),
@@ -262,6 +276,7 @@ def prepare_watersysteem(
         duiker_controle=culverts.controls if culverts is not None else None,
         preparation_signature=preparation_signature,
         extra_goal_controls=extra_goal_controls,
+        endpoint_gap_controls=endpoint_gap_controls,
         duiker_signature=hashlib.sha256(
             json.dumps(
                 {
@@ -704,6 +719,23 @@ def _write_inspection_layer(
     )
 
 
+def _number_endpoint_gap_controls(
+    network: WatersysteemResult,
+) -> gpd.GeoDataFrame | None:
+    """Use the same segment numbers in candidate controls and the published model."""
+    controls = network.endpoint_gap_controls
+    if controls is None or controls.empty:
+        return None
+    keys = network.hydroobject_segmenten.segment_key
+    identifiers = dict(zip(keys, range(1, len(keys) + 1), strict=True))
+    result = controls.copy()
+    for direction in ("van", "naar"):
+        result[f"{direction}_segment"] = result.pop(f"{direction}_segment_key").map(
+            identifiers
+        )
+    return result
+
+
 def write_watersysteem(
     *,
     hydroobject_primair: gpd.GeoDataFrame,
@@ -728,7 +760,7 @@ def write_watersysteem(
     Source keys remain in the segment layer; connections omit duplicated keys.
     Optional structure attributes include ``kunstwerk_waterbeheercode``. Connections
     without a linked point object have null point attributes.
-    After adding extra goals, connections record which segment ends are linked.
+    Prepared connections record which segment ends are linked.
 
     Parameters
     ----------
@@ -763,11 +795,11 @@ def write_watersysteem(
         never included in burning or secondary connectivity.
     controle_path : pathlib.Path, optional
         Inspection GeoPackage, default ``output_path.parent/controle.gpkg``.
-        Refreshes the culvert and extra goal findings, including on resume, and
-        stores source lines without a category. Removed inputs clear old
-        inspection rows. Technical primary
-        source and split layers are kept in ``berekening/watersysteem/watersysteem.gpkg`` beside
-        the output. Missing inspection files are rebuilt even on reuse.
+        Refreshes culvert, extra goal and primary endpoint gap findings,
+        including on resume, and stores source lines without a category.
+        Removed inputs clear old inspection rows. Technical primary source
+        and split layers are kept in ``berekening/watersysteem/watersysteem.gpkg``.
+        Missing inspection files are rebuilt even on reuse.
         Culvert snapshots are reused only with matching input metadata.
         Preparation metadata is stored in ``berekening/watersysteem/<output filename>.json``,
         tied to the output checksum. Missing or mismatching metadata causes
@@ -841,6 +873,7 @@ def write_watersysteem(
                 sort_keys=True,
             ).encode()
         ).hexdigest()
+    endpoint_gap_controls = _number_endpoint_gap_controls(watersysteem)
     for features, path, layer in (
         (watersysteem.duiker_controle, controle_path, "duikersifonhevel"),
         (watersysteem.extra_goal_controls, controle_path, EXTRA_GOALS),
@@ -871,6 +904,9 @@ def write_watersysteem(
                 exc,
             )
         else:
+            _write_inspection_layer(
+                endpoint_gap_controls, controle_path, ENDPOINT_GAP_CONTROLS
+            )
             logger.info("Reusing existing validated watersysteem at %s", output_path)
             return output_path
 
@@ -935,6 +971,7 @@ def write_watersysteem(
     except Exception:
         temporary_path.unlink(missing_ok=True)
         raise
+    _write_inspection_layer(endpoint_gap_controls, controle_path, ENDPOINT_GAP_CONTROLS)
     logger.info(
         "Wrote watersysteem layers %s to %s",
         OUTPUT_LAYERS,
