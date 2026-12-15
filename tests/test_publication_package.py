@@ -4,7 +4,7 @@ from dataclasses import replace
 from datetime import date
 from multiprocessing import get_context
 from pathlib import Path
-from shutil import copytree
+from shutil import copyfile, copytree
 from xml.etree import ElementTree
 
 import geopandas as gpd
@@ -527,3 +527,85 @@ def test_pub08_f4_logs_publication_progress(publication_productions, tmp_path, c
         and record.levelno == logging.INFO
     }
     assert len(phase_messages) >= 4
+
+
+def test_pub08_f5_rejects_pam_raster_georeference_mismatch(
+    publication_productions, tmp_path
+):
+    """Houd de ligging met en zonder de meegeleverde PAM-bijlage gelijk."""
+    production = publication_productions
+    dataset = "functioneel_landgebruik"
+    run = tmp_path / "run"
+    copytree(production.runs[dataset], run)
+    raster = run / f"{dataset}.tif"
+    sidecar = raster.with_suffix(".tif.aux.xml")
+    tree = ElementTree.parse(sidecar)
+    root = tree.getroot()
+    transform = root.find("GeoTransform")
+    if transform is None:
+        transform = ElementTree.SubElement(root, "GeoTransform")
+    with gdal.config_option("GDAL_PAM_ENABLED", "NO"), gdal.Open(str(raster)) as ds:
+        left, dx, ry, top, rx, dy = ds.GetGeoTransform()
+    shifted = (left + 10000, dx, ry, top, rx, dy)
+    transform.text = ",".join(map(str, shifted))
+    tree.write(sidecar, encoding="utf-8")
+    with gdal.config_option("GDAL_PAM_ENABLED", "YES"), gdal.Open(str(raster)) as ds:
+        assert ds.GetGeoTransform() == shifted
+
+    result = assemble_publication(
+        run,
+        production.store,
+        production.config,
+        tmp_path / "uitgifte",
+        version="2026.12.0",
+        issued=date(2026, 12, 15),
+        version_notes="Toets van een afwijkende ligging in de rasterbijlage.",
+        reports_root=tmp_path / "rapporten",
+    )
+    if result.package is not None:
+        published = result.package / raster.name
+        with (
+            gdal.config_option("GDAL_PAM_ENABLED", "YES"),
+            gdal.Open(str(published)) as ds,
+        ):
+            assert ds.GetGeoTransform() == shifted
+    assert result.report.verdict == "geblokkeerd", result.report
+    assert result.package is None
+
+
+def test_pub08_f6_does_not_restore_archive_inside_run(
+    publication_productions, tmp_path
+):
+    """Laat bronherstel uitsluitend buiten de afgeronde run plaatsvinden."""
+    production = publication_productions
+    run = tmp_path / "run"
+    copytree(production.runs["inwoners"], run)
+    archive = run / "bronarchief"
+    copytree(production.store.source_archive_dir, archive)
+    metadata = json.loads((run / "run.json").read_bytes())
+    digest = metadata["source_files"]["cbs_inputs"]["bag"]["reference"]["sha256"]
+    local_bag = tmp_path / "bag.gpkg"
+    copyfile(archive / digest[:2] / digest, local_bag)
+    (archive / digest[:2] / digest).unlink()
+    store = production.store.model_copy(
+        update={"source_archive_dir": archive, "bag_file": local_bag}
+    )
+    before = _contents(run)
+
+    result = assemble_publication(
+        run,
+        store,
+        production.config,
+        tmp_path / "uitgifte",
+        version="2026.12.0",
+        issued=date(2026, 12, 15),
+        version_notes="Toets van bronarchiefherstel bij samenstellen.",
+        reports_root=tmp_path / "rapporten",
+    )
+
+    after = _contents(run)
+    assert after == before, (
+        result.report.verdict,
+        sorted(after.keys() - before.keys()),
+        result.report.findings[-1].message,
+    )
