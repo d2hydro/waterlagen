@@ -57,10 +57,14 @@ def register_landuse_dependency(
             f"Landgebruikrun is gewijzigd tijdens de DEM-productie: {dependency.path}"
         )
     expected = metadata.get("output_hashes")
+    relative_paths = {
+        role: path.resolve().relative_to(dependency.path.resolve()).as_posix()
+        for role, path in paths.items()
+    }
     used = {}
     if expected is not None:
-        for path in paths.values():
-            relative = path.resolve().relative_to(dependency.path.resolve()).as_posix()
+        for role, path in paths.items():
+            relative = relative_paths[role]
             used[relative] = sha256_file(path)
             if expected.get(relative) != used[relative]:
                 raise ValueError(
@@ -100,7 +104,10 @@ def register_landuse_dependency(
         paths,
         operation="selection",
         origins={name: derived_origin(inherited.values()) for name in paths},
-        details={name: {"upstream_group": "landuse_upstream"} for name in paths},
+        details={
+            name: {"upstream_group": "landuse_upstream", "upstream_output": relative}
+            for name, relative in relative_paths.items()
+        },
         unknown_conversions=paths.keys() if expected is None or sources is None else (),
     )
 

@@ -7,6 +7,7 @@ from pydantic import TypeAdapter
 from waterlagen.datastore import DataStore
 from waterlagen.software_provenance import SoftwareStep, verify_software_steps
 from waterlagen.source_provenance import SourceFile, prepare_public_source_files
+from wswo_lagen.production_chain import validate_production_links
 
 _SOURCE_GROUPS = TypeAdapter(dict[str, dict[str, SourceFile]])
 
@@ -46,6 +47,7 @@ def verify_production_evidence(
         raise ValueError(
             "Bronbestanden wijken af van het vastgelegde softwarebewijs. Kies een nieuwe run."
         )
+    validate_production_links(software, groups)
     return {
         "software": verified,
         "source_files": prepare_public_source_files(store, groups),

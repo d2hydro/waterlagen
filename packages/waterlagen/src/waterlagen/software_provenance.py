@@ -5,6 +5,7 @@ import json
 import platform
 import sys
 import tomllib
+from collections import Counter
 from collections.abc import Mapping
 from importlib.metadata import version
 from importlib.util import find_spec
@@ -23,6 +24,8 @@ from waterlagen.official_releases import (
     Sha256,
     WheelRelease,
     bundle_reference,
+    validate_bundle_identity,
+    validate_wheel_identity,
     wheel_reference,
 )
 
@@ -283,12 +286,10 @@ def capture_software(
     )
 
 
-def verify_software_steps(
-    store: DataStore,
+def _validated_environments(
     step: SoftwareStep | None,
-) -> dict[str, object]:
-    """Verifieer vastgelegd softwarebewijs zonder de oorspronkelijke runtime of runmap."""
-    verified: set[str] = set()
+) -> list[tuple[str, SoftwareEnvironment]]:
+    environments: dict[str, tuple[str, SoftwareEnvironment]] = {}
 
     def verify(item: SoftwareStep | None, path: str) -> None:
         if item is None:
@@ -303,7 +304,7 @@ def verify_software_steps(
             expected.add("functioneel_landgebruik")
         elif item.name == "functioneel_landgebruik":
             expected.update(("buitendijks_gpkg", "bag_zoekindex"))
-            if not item.parameters.get("local_bgt"):
+            if item.parameters.get("local_bgt") is not True:
                 expected.add("bgt_gpkg")
         if missing := expected - item.dependencies.keys():
             raise ValueError(
@@ -319,7 +320,7 @@ def verify_software_steps(
                 f"{path}: pakketbewijs voor waterlagen en wswo-lagen vereist."
             )
         key = env.model_dump_json()
-        if key not in verified:
+        if key not in environments:
             if not env.packages:
                 raise ValueError(
                     f"{path}: pakketbewijs ontbreekt. Bereken deze stap opnieuw."
@@ -334,49 +335,38 @@ def verify_software_steps(
                         f"{path}, {name} {package.version}: {package.problem or 'wheelbewijs ontbreekt'}. "
                         "Gebruik een aantoonbare release en bereken deze stap opnieuw."
                     )
-                try:
-                    official, wheel = wheel_reference(store, name, package.version)
-                    if (
-                        official != package.release
-                        or _wheel_content(wheel, name) != package.content_sha256
-                    ):
-                        raise ValueError("wheel of bestandsinhoud wijkt af")
-                except (OSError, ValueError, BadZipFile) as error:
-                    raise ValueError(
-                        f"{path}, {name} {package.version}: herstel de officiële wheelreferentie. {error}"
-                    ) from error
+                validate_wheel_identity(package.release, name, package.version)
             if bundle := env.bundle:
-                if bundle.problem:
-                    raise ValueError(
-                        f"{path}: productiezip onbewezen. Installeer de officiële zip. {bundle.problem}"
+                validate_bundle_identity(bundle.tag, bundle.revision)
+                if (
+                    bundle.problem
+                    or not bundle.manifest_sha256
+                    or not bundle.archive_sha256
+                    or not bundle.lock_sha256
+                    or any(
+                        bundle.versions.get(name) != pkg.version
+                        for name, pkg in env.packages.items()
                     )
-                try:
-                    official_bundle, _, manifest_hash = bundle_reference(
-                        store, bundle.tag
-                    )
-                    if (
-                        manifest_hash != bundle.manifest_sha256
-                        or official_bundle.assets["wswo-productie.zip"]
-                        != bundle.archive_sha256
-                        or official_bundle.lock_sha256 != bundle.lock_sha256
-                        or official_bundle.revision != bundle.revision
-                        or official_bundle.commit != bundle.commit
-                        or official_bundle.versions != bundle.versions
-                        or any(
-                            bundle.versions.get(name) != package.version
-                            for name, package in env.packages.items()
-                        )
-                    ):
-                        raise ValueError(
-                            "zip, manifest, revisie, commit of pixi.lock wijkt af"
-                        )
-                except (OSError, ValueError, KeyError) as error:
+                ):
                     raise ValueError(
-                        f"{path}: herstel de officiële productiezipreferentie. {error}"
-                    ) from error
-            verified.add(key)
+                        f"{path}: productiezip onbewezen. Installeer de officiële zip."
+                    )
+            environments[key] = (path, env)
+        if item.dependency_inputs.keys() - item.dependencies.keys():
+            raise ValueError(
+                f"{path}: gebruikte tussenuitvoer verwijst naar een ontbrekende stap."
+            )
         for dependency_name, dependency in item.dependencies.items():
             dependency_path = f"{path}/{dependency_name}"
+            if (
+                item.name == "dem"
+                and dependency_name == "functioneel_landgebruik"
+                and dependency is not None
+                and dependency.name != dependency_name
+            ):
+                raise ValueError(
+                    f"{dependency_path}: softwarebewijs hoort bij een andere tussenstap."
+                )
             verify(dependency, dependency_path)
             if dependency is None:
                 continue
@@ -391,12 +381,12 @@ def verify_software_steps(
                     f"{dependency_path}: de tussenuitvoer wijkt af van de gebruikte invoer."
                 )
             if item.name == "dem" and dependency_name == "functioneel_landgebruik":
-                selected = {
+                selected = Counter(
                     digest
                     for name, digest in item.inputs.items()
                     if name.startswith("landuse_dependency/")
-                }
-                if set(used.values()) != selected:
+                )
+                if Counter(used.values()) != selected:
                     raise ValueError(
                         f"{dependency_path}: de tussenuitvoer hoort niet bij de geselecteerde landgebruikinvoer."
                     )
@@ -406,4 +396,50 @@ def verify_software_steps(
             "Softwarebewijs van de productie ontbreekt. Maak een nieuwe run."
         )
     verify(step, step.name)
+    return list(environments.values())
+
+
+def validate_software_record(step: SoftwareStep) -> None:
+    """Controleer de structuur en hashrelaties van het vastgelegde softwarebewijs."""
+    _validated_environments(step)
+
+
+def verify_software_steps(
+    store: DataStore,
+    step: SoftwareStep | None,
+) -> dict[str, object]:
+    """Verifieer structuur en officiële wheel- en ZIP-referenties offline."""
+    for path, environment in _validated_environments(step):
+        for name, package in environment.packages.items():
+            try:
+                official, wheel = wheel_reference(store, name, package.version)
+                if (
+                    official != package.release
+                    or _wheel_content(wheel, name) != package.content_sha256
+                ):
+                    raise ValueError("wheel of bestandsinhoud wijkt af")
+            except (OSError, ValueError, BadZipFile) as error:
+                raise ValueError(
+                    f"{path}, {name} {package.version}: herstel de officiële wheelreferentie. {error}"
+                ) from error
+        if bundle := environment.bundle:
+            try:
+                official_bundle, _, manifest_hash = bundle_reference(store, bundle.tag)
+                if (
+                    manifest_hash != bundle.manifest_sha256
+                    or official_bundle.assets["wswo-productie.zip"]
+                    != bundle.archive_sha256
+                    or official_bundle.lock_sha256 != bundle.lock_sha256
+                    or official_bundle.revision != bundle.revision
+                    or official_bundle.commit != bundle.commit
+                    or official_bundle.versions != bundle.versions
+                ):
+                    raise ValueError(
+                        "zip, manifest, revisie, commit of pixi.lock wijkt af"
+                    )
+            except (OSError, ValueError, KeyError) as error:
+                raise ValueError(
+                    f"{path}: herstel de officiële productiezipreferentie. {error}"
+                ) from error
+    assert step is not None
     return step.model_dump(mode="json")

@@ -58,11 +58,15 @@ def _wheel_directory(store: DataStore, package: PackageName, version: str) -> Pa
 
 
 def _bundle_directory(store: DataStore, tag: str) -> Path:
+    _check_bundle_tag(tag)
+    return _reference_directory(store) / "bundles" / tag
+
+
+def _check_bundle_tag(tag: str) -> None:
     if not re.fullmatch(
         rf"(waterlagen|wswo-lagen|afwateringseenheden)-v{_CALVER}", tag
     ):
         raise ValueError(f"Ongeldige productiereleasetag: {tag}")
-    return _reference_directory(store) / "bundles" / tag
 
 
 def _wheel_filename(package: PackageName, version: str) -> str:
@@ -73,12 +77,34 @@ def _release_url(tag: str) -> str:
     return f"{_REPOSITORY}/tag/{tag}"
 
 
+def validate_wheel_identity(
+    metadata: WheelRelease, package: PackageName, version: str
+) -> None:
+    """Controleer de identiteit zonder een officiële wheel op te vragen."""
+    if (
+        not re.fullmatch(_PACKAGE_VERSION, version)
+        or metadata.package != package
+        or metadata.version != version
+        or metadata.filename != _wheel_filename(package, version)
+        or metadata.release_url != _release_url(f"{package}-v{version}")
+    ):
+        raise ValueError(f"PyPI-referentie wijkt af voor {package} {version}")
+
+
+def validate_bundle_identity(tag: str, revision: str) -> None:
+    """Controleer de releasetag en bundelrevisie zonder de ZIP te openen."""
+    _check_bundle_tag(tag)
+    if not re.fullmatch(_CALVER, revision):
+        raise ValueError(f"Ongeldig productiemanifest voor {tag}")
+
+
 def bundle_reference(store: DataStore, tag: str) -> tuple[BundleRelease, Path, str]:
     """Open de onafhankelijk bewaarde manifest- en ZIP-referentie offline."""
     directory = _bundle_directory(store, tag)
     manifest_path = directory / "production-manifest.json"
     manifest = BundleRelease.model_validate_json(manifest_path.read_bytes())
-    if manifest.release_tag != tag or not re.fullmatch(_CALVER, manifest.revision):
+    validate_bundle_identity(tag, manifest.revision)
+    if manifest.release_tag != tag:
         raise ValueError(f"Ongeldig productiemanifest voor {tag}")
     archive = directory / _WSWO_ZIP
     if sha256_file(archive) != manifest.assets.get(_WSWO_ZIP):
@@ -96,15 +122,8 @@ def wheel_reference(
     metadata = WheelRelease.model_validate_json(
         (directory / "release.json").read_bytes()
     )
-    filename = _wheel_filename(package, version)
-    if (
-        metadata.package != package
-        or metadata.version != version
-        or metadata.filename != filename
-        or metadata.release_url != _release_url(f"{package}-v{version}")
-    ):
-        raise ValueError(f"PyPI-referentie wijkt af voor {package} {version}")
-    wheel = directory / filename
+    validate_wheel_identity(metadata, package, version)
+    wheel = directory / metadata.filename
     if sha256_file(wheel) != metadata.sha256:
         raise ValueError(
             f"SHA-256 van de officiële wheel wijkt af voor {package} {version}"

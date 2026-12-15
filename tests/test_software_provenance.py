@@ -21,6 +21,7 @@ from waterlagen.software_provenance import (
 )
 from waterlagen.source_provenance import SourceOrigin, evidence_path, read_evidence
 from wswo_lagen.production_evidence import verify_production_evidence
+from wswo_lagen.functioneel_landgebruik.paths import building_paths, source_path
 from wswo_lagen.publication_config import PublicationConfig, load_publication_config
 from wswo_lagen.publication_rights import verify_publication_rights
 
@@ -117,10 +118,23 @@ def test_identical_redownload_can_supply_missing_release_evidence(release_fixtur
 @pytest.fixture
 def mixed_release_dem(release_fixtures):
     store, versions = release_fixtures
-    source = store.source_data_dir / "bron.bin"
-    source.parent.mkdir(parents=True)
-    source.write_bytes(b"vastgelegde bron")
+    store.source_data_dir.mkdir(parents=True)
+    source = store.source_data_dir / "bgt.zip"
+    raster = store.source_data_dir / "liwo.tif"
+    bag = store.source_data_dir / "bag.gpkg"
+    for path in (source, raster, bag):
+        path.write_bytes(path.name.encode())
     target = store.processed_data_dir / "bgt.gpkg"
+    liwo = store.processed_data_dir / "buitendijks_gebied_uit_liwo.gpkg"
+    bag_index = store.processed_data_dir / f"{sha256_file(bag)}.sqlite"
+    origin = SourceOrigin(
+        source="Landgebruik",
+        supplier="Fixture",
+        version="a",
+        license="CC-BY-4.0",
+        rights="Intern archiveren toegestaan",
+        archive_allowed=True,
+    )
     builder = SoftwareStep(
         name="BGT-vlakken voorbereiden",
         software=capture_software(store, "waterlagen"),
@@ -128,12 +142,22 @@ def mixed_release_dem(release_fixtures):
     )
     prepare_cached(
         target,
-        {"gml": source},
+        {"archive": source},
         lambda: target.write_bytes(b"afgeleid"),
         software=builder,
     )
     original_cache = cached_software(target)
     assert original_cache is not None
+    for filename, role, raw, name in (
+        (liwo, "raster", raster, "LIWO-klassen polygoniseren"),
+        (bag_index, "bag", bag, "BAG pand-VBO-index"),
+    ):
+        prepare_cached(
+            filename,
+            {role: raw},
+            lambda: filename.write_bytes(filename.name.encode()),
+            software=builder.model_copy(update={"name": name}),
+        )
     with production_run(
         store.processed_data_dir,
         "functioneel_landgebruik",
@@ -141,13 +165,67 @@ def mixed_release_dem(release_fixtures):
         run_id="a",
         parameters={"resolution_m": 0.5},
         producer="wswo-lagen",
+        track_source_files=True,
         software_store=store,
     ) as landuse:
-        for name in ("bgt_gpkg", "buitendijks_gpkg", "bag_zoekindex"):
-            landuse.record_software_dependency(name, original_cache)
-        tile = landuse.path / "tegel.tif"
+        originals = {}
+        for group, role, path in (
+            ("bgt_gpkg_original", "archive", source),
+            ("buitendijks_gpkg_original", "raster", raster),
+        ):
+            originals[role] = landuse.record_source_files(
+                store,
+                group,
+                {role: path},
+                origins={
+                    role: origin.model_copy(update={"original_filename": path.name})
+                },
+            )[role]
+        used_sources = landuse.record_source_files(
+            store,
+            "landuse_inputs",
+            {"bag_gpkg": bag, "bgt_gpkg": target, "buitendijks_gpkg": liwo},
+            origins={
+                "bag_gpkg": origin.model_copy(
+                    update={"source": "BAG-fixture", "original_filename": bag.name}
+                ),
+            },
+            parents={
+                "bgt_gpkg": {"archive": originals["archive"]},
+                "buitendijks_gpkg": {"raster": originals["raster"]},
+            },
+        )
+        for name, path in (
+            ("bgt_gpkg", target),
+            ("buitendijks_gpkg", liwo),
+            ("bag_zoekindex", bag_index),
+        ):
+            landuse.record_software_dependency(name, cached_software(path))
+        landuse.record_source_files(
+            store,
+            "bag_indexes",
+            {"pand_vbo": bag_index},
+            operation="conversion",
+            parents={"pand_vbo": {"bag": used_sources["bag_gpkg"]}},
+        )
+        tile = landuse.path / "tiles" / "tegel.tif"
+        tile.parent.mkdir()
         tile.write_bytes(b"originele tegel")
-        landuse.record_output_hashes([tile])
+        ids, buildings = building_paths(tile)
+        landuse_outputs = {
+            "tile_index": landuse.path / "tiles.gpkg",
+            "mapping": landuse.path / "landgebruik_met_code.csv",
+            "grid": landuse.path / "grid.gpkg",
+            "landuse_0": tile,
+            "sources_0": source_path(tile),
+            "ids_0": ids,
+            "buildings_0": buildings,
+        }
+        for role, path in landuse_outputs.items():
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if not path.is_file():
+                path.write_bytes(role.encode())
+        landuse.record_output_hashes(landuse_outputs.values())
     landuse_metadata = json.loads(
         (landuse.path / "run.json").read_text(encoding="utf-8")
     )
@@ -155,7 +233,7 @@ def mixed_release_dem(release_fixtures):
     versions.update({"waterlagen": "2026.2.1", "wswo-lagen": "2026.2.2"})
     prepare_cached(
         target,
-        {"gml": source},
+        {"archive": source},
         lambda: pytest.fail("De nieuwe release mag de cache niet herbouwen."),
         software=SoftwareStep(
             name=builder.name, software=capture_software(store, "waterlagen")
@@ -172,26 +250,35 @@ def mixed_release_dem(release_fixtures):
         track_source_files=True,
         software_store=store,
     ) as dem:
+        dem.metadata["source_files"]["landuse_upstream"] = {
+            f"{group}/{name}": proof
+            for group, records in landuse_metadata["source_files"].items()
+            for name, proof in records.items()
+        }
+        outputs = {
+            role: path.relative_to(landuse.path).as_posix()
+            for role, path in landuse_outputs.items()
+        }
         held = dem.record_source_files(
             store,
             "landuse_dependency",
-            {"landuse": tile},
+            landuse_outputs,
             origins={
-                "landuse": SourceOrigin(
-                    source="Landgebruik",
-                    supplier="Fixture",
-                    version="a",
-                    original_filename=tile.name,
-                    license="CC-BY-4.0",
-                    rights="Intern archiveren toegestaan",
-                    archive_allowed=True,
-                )
+                role: origin.model_copy(update={"original_filename": path.name})
+                for role, path in landuse_outputs.items()
             },
-        )["landuse"]
+            details={
+                role: {
+                    "upstream_group": "landuse_upstream",
+                    "upstream_output": output,
+                }
+                for role, output in outputs.items()
+            },
+        )["landuse_0"]
         dem.record_software_dependency(
             "functioneel_landgebruik",
             landuse_step,
-            used={tile.name: held.reference.sha256},
+            used={output: landuse_step.outputs[output] for output in outputs.values()},
         )
     (landuse.path / "run.json").unlink()
     tile.unlink()
@@ -218,7 +305,7 @@ def test_two_releases_keep_original_cache_and_landuse_proof(
         ]
         == "2026.1.1"
     )
-    assert original["outputs"]["tegel.tif"] == held.reference.sha256
+    assert original["outputs"]["tiles/tegel.tif"] == held.reference.sha256
     assert public["software"]["runtime"]["gdal"]
     assert public["software"]["runtime"]["proj"]
     assert public["software"]["runtime"]["python"]
@@ -248,7 +335,7 @@ def test_two_releases_keep_original_cache_and_landuse_proof(
         {
             "source": "Landgebruik",
             "supplier": "Fixture",
-            "sha256": held.reference.sha256,
+            "version": "a",
             "license": layer["license"],
             "recorded_rights": "Intern archiveren toegestaan",
             "uses": {
@@ -258,18 +345,39 @@ def test_two_releases_keep_original_cache_and_landuse_proof(
                     "attribution": ["Vermeld de gebruikte landgebruikrun."],
                 }
             },
-        }
+        },
+        {
+            "source": "BAG-fixture",
+            "supplier": "Fixture",
+            "sha256": original["inputs"]["landuse_inputs/bag_gpkg"],
+            "license": layer["license"],
+            "recorded_rights": "Intern archiveren toegestaan",
+            "uses": {
+                "dem": {
+                    "decision": decision,
+                    "product_license": layer["license"],
+                    "attribution": ["Vermeld de gebruikte BAG-levering."],
+                }
+            },
+        },
     ]
     config = PublicationConfig.model_validate(config_data)
     rights = verify_publication_rights(
         store, metadata, config, version="2026.12.0", issued=date(2026, 12, 15)
     )
-    assert rights.sources[0].sha256 == held.reference.sha256
-    assert rights.sources[0].attribution == ("Vermeld de gebruikte landgebruikrun.",)
+    bag_rights = next(item for item in rights.sources if item.source == "BAG-fixture")
+    assert bag_rights.sha256 == original["inputs"]["landuse_inputs/bag_gpkg"]
+    assert bag_rights.attribution == ("Vermeld de gebruikte BAG-levering.",)
+    assert any(
+        item.attribution == ("Vermeld de gebruikte landgebruikrun.",)
+        for item in rights.sources
+    )
 
     mismatched = json.loads(json.dumps(metadata))
     changed = mismatched["software_provenance"]
-    changed["dependency_inputs"]["functioneel_landgebruik"]["tegel.tif"] = "0" * 64
+    changed["dependency_inputs"]["functioneel_landgebruik"]["tiles/tegel.tif"] = (
+        "0" * 64
+    )
     with pytest.raises(ValueError, match="tussenuitvoer wijkt af"):
         verify_production_evidence(store, mismatched)
     with pytest.raises(ValueError, match="tussenuitvoer wijkt af"):
@@ -310,7 +418,7 @@ def test_production_pins_landuse_intermediate_filename(mixed_release_dem):
     landuse = software["dependencies"]["functioneel_landgebruik"]
     used = software["dependency_inputs"]["functioneel_landgebruik"]
     for files in (landuse["outputs"], used):
-        files["verkeerd-gebouw.gpkg"] = files.pop("tegel.tif")
+        files["verkeerd-gebouw.gpkg"] = files.pop("tiles/tegel.tif")
     with pytest.raises(ValueError):
         verify_production_evidence(store, metadata)
 
