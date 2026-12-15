@@ -1,11 +1,151 @@
 """Probe the Runmaker copied into an unpacked production archive."""
 
 import importlib.util
+import json
 import os
 import subprocess
 import sys
+from datetime import date
+from importlib.metadata import distribution
 from pathlib import Path
 from types import SimpleNamespace
+
+
+def check_publication(project: Path) -> None:
+    """Voer de vier bevestigde voorbeelden uit met geïnstalleerde code."""
+    from tools.runscript_maken.publication import (
+        publicatiecommando,
+        read_publication_commands,
+    )
+    from tools.runscript_maken.script import (
+        build_batch_script,
+        format_command,
+        runfile_commands,
+    )
+    from wswo_lagen import publicatie
+
+    assert Path(publicatie.__file__).is_relative_to(project / ".pixi")
+    entries = {
+        entry.name: entry.value
+        for entry in distribution("wswo-lagen").entry_points
+        if entry.group == "console_scripts"
+    }
+    assert entries["maak-publicatie"] == "wswo_lagen.publicatie_cli:maak_cli"
+    assert entries["verifieer-publicatie"] == "wswo_lagen.publicatie_cli:verifieer_cli"
+    data = project / "WSWO data"
+    run = data / "processed_data/dem/nederland/run01"
+    profile = data / "lvo.datastore"
+    config = data / "publicatie.toml"
+    output = data / "publicaties"
+    reports = project / "proefgebruiker"
+    env = os.environ | {
+        "HOME": str(reports),
+        "USERPROFILE": str(reports),
+        "PYTHONUTF8": "1",
+        "WATERLAGEN_DATASTORE": str(data / "ontbreekt.datastore"),
+    }
+    prefix = ["pixi", "run", "--locked", "--environment", "wswo"]
+
+    def run_command(argv: list[str], *, expected: int = 0) -> str:
+        result = subprocess.run(
+            argv,
+            cwd=project,
+            env=env,
+            input="\n",
+            capture_output=True,
+            encoding="utf-8",
+            timeout=90,
+        )
+        assert result.returncode == expected, result.stdout + result.stderr
+        return result.stdout + result.stderr
+
+    command = [
+        *prefix,
+        "maak-publicatie",
+        "--run",
+        str(run),
+        "--datastore",
+        str(profile),
+        "--config",
+        str(config),
+        "--versie",
+        "2026.12.0",
+        "--toelichting",
+        "Eerste landelijke uitgifte",
+        "--uitvoer",
+        str(output),
+    ]
+    assert "Oordeel: geldig" in run_command(command)
+    first = output / "hydrodem/2026.12.0"
+    first_metadata = (first / "METADATA.jsonld").read_text(encoding="utf-8")
+    assert date.today().isoformat() in first_metadata
+    assert len(list(first.iterdir())) == 16
+
+    explicit = {
+        "opdracht": "maak-publicatie",
+        "run": str(run),
+        "datastore": str(profile),
+        "config": str(config),
+        "versie": "2026.12.1",
+        "datum": "2026-12-14",
+        "toelichting": "Correctie van de legenda",
+        "uitvoer": str(output),
+    }
+    direct = publicatiecommando(project, explicit)
+    assert direct[:6] == [*prefix, "maak-publicatie"]
+    script = data / "run.bat"
+    script.write_text(
+        build_batch_script([format_command(direct)], project), encoding="utf-8"
+    )
+    assert runfile_commands(script) == [direct]
+    reopened = read_publication_commands(runfile_commands(script), project)
+    assert reopened is not None and publicatiecommando(project, reopened) == direct
+    assert reopened["datum"] == "2026-12-14"
+    if sys.platform == "win32":
+        assert "Oordeel: geldig" in run_command(["cmd", "/d", "/c", str(script)])
+    else:
+        assert "Oordeel: geldig" in run_command(direct)
+    corrected = output / "hydrodem/2026.12.1"
+    assert "14-12-2026" in (corrected / "README.md").read_text(encoding="utf-8")
+    assert len(list(corrected.iterdir())) == 16
+
+    public = [*prefix, "verifieer-publicatie", str(first)]
+    assert "niet controleerbaar" in run_command(public)
+    internal = [*public, "--datastore", str(profile)]
+    assert "Oordeel: geldig" in run_command(internal)
+    checks = list(
+        (reports / "Waterlagen/publicatiecontroles").glob("*/publicatiecontrole.json")
+    )
+    assert len(checks) == 4
+    payloads = [json.loads(path.read_bytes()) for path in checks]
+    assert sum(payload["published"] for payload in payloads) == 2
+    assert any(
+        {"bronbestand", "releasebestand"}
+        <= {item["code"] for item in payload["findings"] if item["status"] == "geldig"}
+        for payload in payloads
+        if payload["operation"] == "verificeren"
+    )
+    assert all(path.with_suffix(".html").is_file() for path in checks)
+
+    # Quotes, percent signs and shell delimiters must remain part of the text.
+    note = 'Legenda 100%: "water" & land | controle'
+    special = publicatiecommando(
+        project, explicit | {"versie": "2026.12.2", "toelichting": note}
+    )
+    script.write_text(
+        build_batch_script([format_command(special)], project), encoding="utf-8"
+    )
+    assert runfile_commands(script) == [special]
+    assert "Oordeel: geldig" in run_command(
+        ["cmd", "/d", "/c", str(script)] if sys.platform == "win32" else special
+    )
+    assert note in (output / "hydrodem/2026.12.2/README.md").read_text(encoding="utf-8")
+    assert "optie staat dubbel" in run_command(
+        [*internal, "--datastore", str(profile)], expected=2
+    )
+    print(
+        "Runmaker WSWO: vier publicatievoorbeelden en BAT-argumenten met spaties en scheidingstekens geslaagd"
+    )
 
 
 def main() -> None:
@@ -130,6 +270,8 @@ def main() -> None:
             timeout=60,
         )
         assert checked.returncode == 0, checked.stdout + checked.stderr
+    else:
+        check_publication(project)
     assert missing not in sys.modules
     print(
         f"Runmaker {product}: bootstrap, opgeslagen/directe Pixi-route, heropenen en product-CLI geslaagd"

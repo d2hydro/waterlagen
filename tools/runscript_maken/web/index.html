@@ -7,8 +7,13 @@
     <link rel="icon" href="favicon.png" />
     <link rel="stylesheet" href="style.css" />
     <link rel="stylesheet" href="upstream.css" />
+    <link rel="stylesheet" href="publication.css" />
   </head>
   <body>
+    <nav id="rm-workspaces" aria-label="Runmaker-onderdelen" hidden>
+      <button type="button" id="rm-production-tab" aria-current="page">Basislagen maken</button>
+      <button type="button" id="rm-publication-tab">Publicatie</button>
+    </nav>
     <div id="loading">
       <span class="startup-spinner" aria-hidden="true"></span>
       <span id="rm-startup-message" role="status">Gebiedsgrenzen opzoeken in de datastore…</span>
@@ -393,9 +398,52 @@
         </section>
       </dialog>
     </div>
+    <main id="rm-publication" aria-labelledby="pub-title" hidden>
+      <header class="pub-header">
+        <h1 id="pub-title" tabindex="-1">Publicatie</h1>
+        <button type="button" id="pub-load">Runscript openen…</button>
+      </header>
+      <form id="pub-form">
+        <fieldset class="pub-actions">
+          <legend>Actie</legend>
+          <label><input type="radio" name="opdracht" value="maak-publicatie" checked /> Publicatiepakket maken</label>
+          <label><input type="radio" name="opdracht" value="verifieer-publicatie" /> Publicatiepakket verifiëren</label>
+        </fieldset>
+        <div id="pub-create-fields" class="pub-fields">
+          <div class="pub-path"><label for="pub-run">Afgeronde landelijke run</label><input id="pub-run" name="run" readonly /><button type="button" data-pub-choose="run">Kiezen…</button></div>
+          <p id="pub-layer" class="pub-note" hidden></p>
+          <div class="pub-path"><label for="pub-create-profile">Interne datastore</label><input id="pub-create-profile" name="maak_datastore" readonly /><button type="button" data-pub-choose="datastore">Kiezen…</button></div>
+          <button type="button" id="pub-confirm-profile" hidden>Gebruik het actieve profiel</button>
+          <div class="pub-path"><label for="pub-config">Publicatieconfiguratie</label><input id="pub-config" name="config" readonly /><button type="button" data-pub-choose="config">Kiezen…</button></div>
+          <div class="pub-path"><label for="pub-output">Uitvoermap</label><input id="pub-output" name="uitvoer" readonly /><button type="button" data-pub-choose="uitvoer">Kiezen…</button></div>
+          <div class="pub-release">
+            <label>Publicatiedatum <input type="date" name="datum" /></label>
+            <label>Datasetversie <input type="text" name="versie" placeholder="YYYY.MM.revisie" /></label>
+            <label class="pub-notes">Versietoelichting <input type="text" name="toelichting" /></label>
+          </div>
+          <p id="pub-destination" class="pub-note" hidden></p>
+        </div>
+        <div id="pub-verify-fields" class="pub-fields" hidden>
+          <div class="pub-path"><label for="pub-package">Publicatiemap</label><input id="pub-package" name="pakket" readonly /><button type="button" data-pub-choose="pakket">Kiezen…</button></div>
+          <fieldset class="pub-actions">
+            <legend>Controle</legend>
+            <label><input type="radio" name="controle" value="openbaar" checked /> Openbaar</label>
+            <label><input type="radio" name="controle" value="intern" /> Ook intern</label>
+          </fieldset>
+          <div class="pub-path" id="pub-internal-profile" hidden><label for="pub-verify-profile">Interne datastore</label><input id="pub-verify-profile" name="verifieer_datastore" readonly /><button type="button" data-pub-choose="datastore">Kiezen…</button></div>
+        </div>
+        <ul id="pub-blockers" aria-live="polite" hidden></ul>
+        <div class="pub-footer"><button type="button" id="pub-save" disabled>Alleen opslaan</button><button type="submit" id="pub-start" class="pub-primary" disabled>Opslaan en starten</button></div>
+      </form>
+      <p id="pub-status" role="status"></p>
+      <pre id="pub-progress" aria-label="Voortgang" tabindex="0" hidden></pre>
+      <section id="pub-result" aria-labelledby="pub-result-title" hidden>
+        <h2 id="pub-result-title"></h2>
+        <ul id="pub-findings"></ul>
+        <ul id="pub-reports"></ul>
+      </section>
+    </main>
     <script src="d3.min.js"></script>
-    <script type="module" src="app.js"></script>
-    <script type="module" src="workspace_tabs.js"></script>
-    <script type="module" src="discharge.js"></script>
+    <script type="module" src="publication.js"></script>
   </body>
 </html>

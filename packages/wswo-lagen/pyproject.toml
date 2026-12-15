@@ -37,6 +37,8 @@ functioneel_landgebruik = "wswo_lagen_entry:functioneel_landgebruik"
 dem = "wswo_lagen_entry:dem"
 inwoners = "wswo_lagen_entry:inwoners"
 autos = "wswo_lagen_entry:autos"
+maak-publicatie = "wswo_lagen.publicatie_cli:maak_cli"
+verifieer-publicatie = "wswo_lagen.publicatie_cli:verifieer_cli"
 
 [tool.hatch.build.targets.wheel]
 sources = ["src"]

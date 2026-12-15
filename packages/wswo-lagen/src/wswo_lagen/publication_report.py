@@ -124,6 +124,11 @@ def reserve_reports(root: Path) -> Path:
     return Path(mkdtemp(prefix=f".{stamp}-", dir=root))
 
 
+def publication_reports_root() -> Path:
+    """Geef de persoonlijke map voor publicatiecontroles."""
+    return Path.home() / "Waterlagen/publicatiecontroles"
+
+
 def _render_html(report: PublicationReport) -> str:
     def row(finding: PublicationFinding) -> str:
         cells = (

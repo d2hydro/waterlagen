@@ -27,6 +27,7 @@ from wswo_lagen.publication_report import (
     expose_publication_reports,
     finding_status,
     report_check,
+    publication_reports_root,
     reserve_reports,
     write_publication_reports,
 )
@@ -162,7 +163,7 @@ def verify_publication(
     """
     started = datetime.now(timezone.utc)
     reports, selection = preflight_report_location(
-        reports_root or (Path.home() / "Waterlagen/publicatiecontroles"), directory
+        reports_root or publication_reports_root(), directory
     )
     attempt = reserve_reports(reports)
     findings: list[PublicationFinding] = []

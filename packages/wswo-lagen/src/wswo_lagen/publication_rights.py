@@ -490,6 +490,37 @@ def _resolve_source(
     ), []
 
 
+def publication_config_findings(
+    config: PublicationConfig, dataset: Dataset, version: str
+) -> list[str]:
+    """Toets uitgiftebesluiten die onafhankelijk zijn van het bronbewijs."""
+    findings = _decision_findings(
+        config.publisher.decision, "Productieverantwoordelijkheid LVO"
+    )
+    findings.extend(
+        _publisher_findings(
+            config.publisher,
+            config.base_url,
+            config.credits,
+            _version_uri(config.base_url or "", dataset, version),
+        )
+    )
+    layer = config.datasets.get(dataset)
+    if layer is None:
+        findings.append(f"Publicatieconfiguratie voor {dataset} ontbreekt.")
+        return findings
+    findings.extend(_decision_findings(layer.decision, layer.title))
+    findings.extend(_regulatory_findings(layer))
+    findings.extend(
+        _public_dataset_findings(
+            layer,
+            layer.regulation.applicable_legislation,
+            layer.regulation.hvd_categories,
+        )
+    )
+    return findings
+
+
 def resolve_publication_rights(
     config: PublicationConfig,
     dataset: Dataset,
@@ -522,30 +553,10 @@ def resolve_publication_rights(
     PublicationRightsError
         Een besluit, bronvoorwaarde of uitgiftegegeven ontbreekt of conflicteert.
     """
-    findings = _decision_findings(
-        config.publisher.decision, "Productieverantwoordelijkheid LVO"
-    )
-    findings.extend(
-        _publisher_findings(
-            config.publisher,
-            config.base_url,
-            config.credits,
-            _version_uri(config.base_url or "", dataset, version),
-        )
-    )
+    findings = publication_config_findings(config, dataset, version)
     layer = config.datasets.get(dataset)
     if layer is None:
-        findings.append(f"Publicatieconfiguratie voor {dataset} ontbreekt.")
         raise PublicationRightsError(findings)
-    findings.extend(_decision_findings(layer.decision, layer.title))
-    findings.extend(_regulatory_findings(layer))
-    findings.extend(
-        _public_dataset_findings(
-            layer,
-            layer.regulation.applicable_legislation,
-            layer.regulation.hvd_categories,
-        )
-    )
     claims, source_findings = _source_claims(
         _SOURCE_GROUPS.validate_python(verified_source_files)
     )

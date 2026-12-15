@@ -10,6 +10,27 @@ Geef een datasetversie in de vorm `YYYY.MM.revisie`, een publicatiedatum
 en een korte toelichting bij de uitgifte. De versie staat los van de
 bronjaargangen en softwareversies.
 
+## Met de Runmaker
+
+Kies **Publicatie openen** in het startvenster of open **Publicatie** naast
+**Basislagen maken**. Kies **Publicatiepakket maken**, selecteer de runmap en
+bevestig of kies het interne datastoreprofiel. Controleer het versievoorstel,
+de datum en de bestemming. Vul een toelichting in. **Alleen opslaan** schrijft
+`run.bat`. **Opslaan en starten** voert dezelfde opdracht uit. Met **Runscript
+openen…** laad je de opgeslagen keuzes.
+
+Kies **Publicatiepakket verifiëren** en selecteer de versiemap. De controle is
+standaard **Openbaar**. Kies **Ook intern** en selecteer een datastoreprofiel
+om bron- en releasebestanden te controleren. Het venster toont de meldingen en
+links naar beide rapporten.
+
+## Met Python of de terminal
+
+Gebruik `pixi run maak-publicatie --help` en `pixi run verifieer-publicatie --help`
+in de checkout. Voeg `--locked --environment wswo` na `pixi run` toe in de
+uitgepakte WSWO-productiezip. Na installatie van `wswo-lagen` zijn beide
+opdrachten ook rechtstreeks beschikbaar.
+
 ```python
 from datetime import date
 from pathlib import Path

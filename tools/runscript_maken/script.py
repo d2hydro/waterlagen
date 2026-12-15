@@ -155,6 +155,21 @@ def _read_batch_word(word: str) -> str:
     return value.replace("%%", "%")
 
 
+def runfile_commands(path: Path) -> list[list[str]]:
+    """Lees de letterlijke opdrachten uit een BAT- of PowerShell-runfile."""
+    if path.suffix.lower() not in {".bat", ".ps1"} or path.stat().st_size > 2_000_000:
+        raise ValueError("Kies een runfile (.bat of .ps1) kleiner dan 2 MB.")
+    try:
+        text = path.read_text(encoding="utf-8-sig")
+    except UnicodeError:
+        raise ValueError("Bewaar de runfile als UTF-8 en probeer opnieuw.") from None
+    return (
+        read_batch_commands(text)
+        if path.suffix.lower() == ".bat"
+        else read_commands(text)
+    )
+
+
 def read_batch_commands(text: str) -> list[list[str]]:
     """Lees de commando's uit een BAT-runfile zonder het bestand uit te voeren."""
     wrappers = {

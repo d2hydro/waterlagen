@@ -79,6 +79,8 @@ def render_manifest(
     for layer in ("functioneel_landgebruik", "dem", "inwoners", "autos"):
         command = f'python -c "from wswo_lagen_entry import {layer}; {layer}()"'
         lines.append(f"{layer} = {json.dumps(command)}")
+    for task in ("maak-publicatie", "verifieer-publicatie"):
+        lines.append(f'{task} = "python -m wswo_lagen.publicatie_cli {task}"')
     lines.extend(
         [
             "",
