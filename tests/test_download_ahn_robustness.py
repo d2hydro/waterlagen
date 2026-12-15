@@ -738,9 +738,7 @@ def test_standard_download_uses_datastore_and_mosaics_only_selected_tiles(
     _configure_download(monkeypatch, _tiles("M_01"))
     monkeypatch.setattr(ahn_download, "datastore", store)
     monkeypatch.setattr(
-        ahn_download,
-        "http_get",
-        lambda *a, **k: FakeResponse(_tiff_bytes(resolution=0.5)),
+        ahn_download, "http_get", lambda *a, **k: FakeResponse(_tiff_bytes())
     )
     target = ahn_download.download_ahn(retries=1)
     assert target == store.ahn_vrt()
@@ -773,7 +771,7 @@ def test_default_download_writes_only_the_selected_product(
 
     def get(url, **kwargs):
         calls.append(url)
-        return FakeResponse(_tiff_bytes(resolution=0.5 if cell_size == "05" else 5.0))
+        return FakeResponse(_tiff_bytes())
 
     monkeypatch.setattr(ahn_download, "http_get", get)
     options = dict(

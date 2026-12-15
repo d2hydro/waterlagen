@@ -5,7 +5,7 @@ import sqlite3
 from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from dataclasses import asdict, dataclass
-from math import isclose, isfinite
+from math import isfinite
 from pathlib import Path
 
 import numpy as np
@@ -22,7 +22,7 @@ from waterlagen.raster.grid import RasterGrid
 logger = get_logger(__name__)
 
 # Bump when validation rules or the stored metadata change.
-VALIDATION_VERSION = 1
+VALIDATION_VERSION = 2
 Bounds = tuple[float, float, float, float]
 
 
@@ -73,8 +73,10 @@ class TileValidation:
         )
 
 
-def _check_bounds(path: Path, grid: RasterGrid, expected: Bounds | None) -> None:
-    if expected is not None and grid.bounds != expected:
+def _check_kilometer_grid(
+    path: Path, grid: RasterGrid, expected: Bounds | None
+) -> None:
+    if expected is not None and (grid.resolution != 0.5 or grid.bounds != expected):
         raise InvalidGrid(
             f"AHN-tegel heeft onjuiste RD-kilometergrenzen of rasterindeling: {path}"
         )
@@ -101,13 +103,9 @@ def validate_tile(path: Path, expected: Bounds | None = None) -> TileValidation:
                 or source.count != 1
                 or source.width <= 0
                 or source.height <= 0
-                or (transform.a, transform.b, transform.d, transform.e)
-                != (0.5, 0, 0, -0.5)
-                or not all(
-                    isfinite(cell)
-                    and isclose(cell, round(cell), rel_tol=0, abs_tol=1e-7)
-                    for cell in (transform.c * 2, transform.f * 2)
-                )
+                or not (isfinite(transform.a) and transform.a > 0)
+                or (transform.b, transform.d, transform.e) != (0, 0, -transform.a)
+                or not (isfinite(transform.c) and isfinite(transform.f))
                 or source.crs is None
                 or not (
                     source.crs.to_epsg() == 7415 or same_crs(source.crs, "EPSG:28992")
@@ -138,7 +136,7 @@ def validate_tile(path: Path, expected: Bounds | None = None) -> TileValidation:
             needs_cleanup = (
                 explicit_mask or band.nodata is None or not isfinite(band.nodata)
             )
-            _check_bounds(path, grid, expected)
+            _check_kilometer_grid(path, grid, expected)
             floating = np.issubdtype(band.dtype, np.floating)
             for _, window in source.block_windows(1):
                 values = source.read(1, window=window)
@@ -183,7 +181,7 @@ class TileValidationCache:
                 metadata["explicit_mask"],
                 metadata["needs_cleanup"],
             )
-            _check_bounds(path, tile.grid, expected)
+            _check_kilometer_grid(path, tile.grid, expected)
             return tile
         tile = validate_tile(path, expected)
         self.record(tile)

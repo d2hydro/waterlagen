@@ -279,6 +279,44 @@ def test_wrong_kilometer_bounds_cannot_replace_or_reuse_a_cached_tile(
         productie._prepare_tiles(store, offline, 6, selected, kilometer=True)
 
 
+@pytest.mark.parametrize(("resolution", "shift"), [(1.0, 0), (0.5, 0.5)])
+def test_cached_metadata_without_expected_grid_cannot_approve_wrong_kilometer_grid(
+    tmp_path, tile, resolution, shift
+):
+    store = DataStore(_env_file=(), data_dir=tmp_path)
+    bounds = (12000, 377000, 12016, 377016)
+    selected = gpd.GeoDataFrame(
+        {"dtm_05": ["https://example.invalid/M_01.tif"]},
+        geometry=[box(*bounds)],
+        index=["M_01"],
+        crs=28992,
+    )
+    cached = store.ahn_tiles(6) / "M_01.tif"
+    cached.parent.mkdir(parents=True)
+    with rasterio.open(tile) as source:
+        size = int(16 / resolution)
+        profile = source.profile | {
+            "width": size,
+            "height": size,
+            "transform": from_origin(12000 + shift, 377016, resolution, resolution),
+        }
+    with rasterio.open(cached, "w", **profile) as raster:
+        raster.write(np.ones((size, size), dtype="float32"), 1)
+
+    with _tile_validation.open_validation_cache(store.ahn_cache()) as validations:
+        proof = validations.validate(cached)
+    assert proof.grid.resolution == resolution
+    if not shift:
+        assert proof.grid.bounds == bounds
+
+    with patch.object(_tile_validation, "validate_tile") as validate:
+        with pytest.raises(ValueError, match="offline.*onjuiste RD-kilometergrenzen"):
+            productie._prepare_tiles(
+                store, SourcePreparation(offline=True), 6, selected, kilometer=True
+            )
+        validate.assert_not_called()
+
+
 def test_readonly_inferred_ahn_source_uses_the_default_download_map(
     tmp_path, monkeypatch, tile
 ):
