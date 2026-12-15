@@ -5,7 +5,7 @@ import shutil
 import tempfile
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 from dataclasses import dataclass
 from functools import partial
 from hashlib import file_digest, sha256
@@ -27,6 +27,12 @@ from shapely.geometry.base import BaseGeometry
 
 from waterlagen import datastore, settings
 from waterlagen._crs import same_crs
+from waterlagen._download_conversion import AHN_TIFF_CONVERSION
+from waterlagen._download_evidence import (
+    collect_download,
+    install_download,
+    record_http_input,
+)
 from waterlagen._filesystem import replace_file
 from waterlagen._http import get as http_get
 from waterlagen._run_lock import cache_lock
@@ -35,8 +41,11 @@ from waterlagen.ahn import bronindex, dekking, storage as ahn_storage
 from waterlagen.ahn._download_limits import MAX_DOWNLOAD_WORKERS, DownloadBatch
 from waterlagen.ahn.api_config import DEFAULT_HTTP_TIMEOUT, AHNService
 from waterlagen.ahn.storage import TileStorage
+from waterlagen.datastore import DataStore
 from waterlagen.logger import get_logger
 from waterlagen.raster import vrt as raster_vrt
+from waterlagen.source_provenance import SourceOrigin, relocate_evidence
+from waterlagen.software_provenance import SoftwareEnvironment
 
 logger = get_logger(__name__)
 gdal.UseExceptions()
@@ -197,7 +206,7 @@ def _tif_bytes_from_response(response: Response, *, tile_index: str) -> bytes:
         return zip_file.read(tif_names[0])
 
 
-def _write_ahn_tile(temporary_path: Path, data_bytes: bytes) -> None:
+def _write_ahn_tile(temporary_path: Path, data_bytes: bytes, *, m_to_cm: bool) -> None:
     """Write an AHN response to a temporary TIFF and build its overviews."""
     with MemoryFile(data_bytes) as memfile, memfile.open() as source:
         band = source.read(1, masked=True)
@@ -211,7 +220,7 @@ def _write_ahn_tile(temporary_path: Path, data_bytes: bytes) -> None:
         data[invalid] = np.nan
 
     nodata: float
-    if settings.m_to_cm:
+    if m_to_cm:
         data, nodata = array_float_m_to_cm_int(data, nodata=None)
         scales = (0.01,)
         profile.update(dtype=np.int16, nodata=nodata)
@@ -377,7 +386,14 @@ def create_download_dir(
 
 
 def _download_with_retries(
-    tile: _TileDownload, retries: int, timeout: float, batch: DownloadBatch
+    tile: _TileDownload,
+    retries: int,
+    timeout: float,
+    batch: DownloadBatch,
+    *,
+    store: DataStore | None,
+    origin: SourceOrigin,
+    software: SoftwareEnvironment | None,
 ) -> tuple[int, Exception | None]:
     """Download, convert and validate one tile, replacing it only when valid.
 
@@ -402,7 +418,8 @@ def _download_with_retries(
                 response = http_get(url, timeout=timeout)
                 response.raise_for_status()
             data_bytes = _tif_bytes_from_response(response, tile_index=tile_index)
-            _write_ahn_tile(temporary_path, data_bytes)
+            m_to_cm = settings.m_to_cm
+            _write_ahn_tile(temporary_path, data_bytes, m_to_cm=m_to_cm)
             if not _is_valid_ahn_tile(temporary_path):
                 raise ValueError(
                     f"Temporary AHN TIFF validation failed: {temporary_path}"
@@ -412,7 +429,17 @@ def _download_with_retries(
             logger.info(
                 "Validated temporary AHN tile %s at %s", tile_index, temporary_path
             )
-            temporary_path.replace(file_path)
+            # De volgende poging begint zonder downloadouders van deze poging.
+            with collect_download(store, origin, software):
+                record_http_input(response.content, url=url)
+                install_download(
+                    temporary_path,
+                    file_path,
+                    url=url,
+                    filename=file_path.name,
+                    conversion=AHN_TIFF_CONVERSION,
+                    parameters={"m_to_cm": m_to_cm},
+                )
             logger.info(
                 "Successfully validated AHN tile %s at %s", tile_index, file_path
             )
@@ -489,6 +516,9 @@ def _download_tile(
     retries: int,
     timeout: float,
     batch: DownloadBatch,
+    store: DataStore | None,
+    origin: SourceOrigin,
+    software: SoftwareEnvironment | None,
 ) -> _TileResult:
     """Reuse a valid local tile or download its replacement."""
     name, url, path = tile.name, tile.url, tile.path
@@ -516,7 +546,9 @@ def _download_tile(
                 )
                 return _TileResult(failure=_TileFailure(name, url, reason))
 
-    attempt, error = _download_with_retries(tile, retries, timeout, batch)
+    attempt, error = _download_with_retries(
+        tile, retries, timeout, batch, store=store, origin=origin, software=software
+    )
     if error is None and attempt:
         return _TileResult(retried=invalid_existing_tile or attempt > 1)
 
@@ -543,6 +575,9 @@ def _download_index_tiles(
     missing_only: bool,
     retries: int = DEFAULT_ATTEMPTS,
     timeout: float = DEFAULT_HTTP_TIMEOUT,
+    store: DataStore | None = None,
+    origin: SourceOrigin = SourceOrigin(),
+    software: SoftwareEnvironment | None = None,
 ) -> None:
     """Fetch selected tiles and report all tiles that could not be completed."""
     if index.empty:
@@ -563,13 +598,22 @@ def _download_index_tiles(
         else 1
     )
     batch = DownloadBatch(workers)
-    download = partial(
+    download_tile = partial(
         _download_tile,
         missing_only=missing_only,
         retries=retries,
         timeout=timeout,
         batch=batch,
+        store=store,
+        origin=origin,
+        software=software,
     )
+
+    def download(tile: _TileDownload) -> _TileResult:
+        lock = cache_lock(tile.path) if store is not None else nullcontext()
+        with lock:
+            return download_tile(tile)
+
     if workers == 1:
         results = [download(tile) for tile in downloads]
     else:
@@ -731,6 +775,13 @@ def _prepare_cached_tiles(
                 missing_only=managed or not preparation.refresh,
                 retries=retries,
                 timeout=timeout,
+                store=preparation.store,
+                software=preparation.download_software(),
+                origin=SourceOrigin(
+                    source=f"AHN{storage.version}",
+                    supplier="Rijkswaterstaat",
+                    version=f"AHN{storage.version}",
+                ),
             )
         for position, directory in revisions.items():
             path = paths[position]
@@ -739,14 +790,23 @@ def _prepare_cached_tiles(
             target = directory / ".revisies" / key[:20] / path.name
             target.parent.mkdir(parents=True, exist_ok=True)
             with cache_lock(target):
-                if not target.is_file():
-                    replace_file(path, target)
-                else:
+                already_exists = target.is_file()
+                if already_exists:
                     with target.open("rb") as stream:
                         if file_digest(stream, "sha256").hexdigest() != key:
                             raise ValueError(
                                 f"AHN-revisie heeft afwijkende inhoud: {target}"
                             )
+                if preparation.store is not None:
+                    relocate_evidence(
+                        storage.store,
+                        path,
+                        target,
+                        verified_sha256=key,
+                        previous_path=local_tiles[position],
+                    )
+                if not already_exists:
+                    replace_file(path, target)
             paths[position] = target
     if managed:
         bronindex.record_batch(

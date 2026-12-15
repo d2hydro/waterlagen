@@ -15,7 +15,7 @@ from rasterio.windows import Window, from_bounds
 from rasterio.windows import transform as window_transform
 from shapely.geometry import base, box
 
-from waterlagen import datastore
+from waterlagen.datastore import datastore
 from waterlagen.logger import get_logger
 from waterlagen.raster.vrt import create_vrt_file, list_tif_files_in_vrt_file
 

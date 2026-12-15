@@ -7,6 +7,7 @@ import tkinter as tk
 from pathlib import Path
 from queue import Empty, Queue
 from tkinter import filedialog, messagebox, ttk
+from typing import Literal
 
 from dotenv import dotenv_values, set_key, unset_key
 from waterlagen_paths import (
@@ -122,11 +123,13 @@ def write_profile(target: Path, template: str, values: dict, old: dict) -> None:
         temporary.unlink(missing_ok=True)
 
 
-def choose_profile(project: Path) -> Path | None:
+def choose_profile(
+    project: Path, *, master: tk.Tk | None = None, publication: bool = False
+) -> Path | Literal["publicatie"] | None:
     """Toon bronlocaties en open de Runmaker met de gekozen datastore."""
     import hashlib
 
-    root = create_run_window()
+    root = create_run_window() if master is None else tk.Toplevel(master)
     root.title("Waterlagen · Runmaker")
     identity = hashlib.sha256(str(project.resolve()).encode()).hexdigest()[:12]
     prefs = (
@@ -142,9 +145,9 @@ def choose_profile(project: Path) -> Path | None:
             pass
     state = {}
     result = None
-    profile_name = tk.StringVar()
-    path_text = tk.StringVar()
-    info = tk.StringVar()
+    profile_name = tk.StringVar(master=root)
+    path_text = tk.StringVar(master=root)
+    info = tk.StringVar(master=root)
     locations_visible = False
     expanded_sources: set[str] = set()
     messages = Queue()
@@ -410,7 +413,7 @@ def choose_profile(project: Path) -> Path | None:
         state["values"].pop(key, None)
         render()
 
-    def load(path):
+    def load(path, *, show_error=True):
         try:
             text = path.read_text("utf-8-sig") if path.is_file() else ""
             if not text and not path.is_file() and path != project / ".datastore":
@@ -430,8 +433,9 @@ def choose_profile(project: Path) -> Path | None:
             )
             render()
             return True
-        except (OSError, UnicodeError) as error:
-            messagebox.showerror("Datastore openen", str(error), parent=root)
+        except (OSError, ValueError) as error:
+            if show_error:
+                messagebox.showerror("Datastore openen", str(error), parent=root)
             return False
 
     def browse():
@@ -543,6 +547,16 @@ def choose_profile(project: Path) -> Path | None:
     )
     primary.grid(row=0, column=2)
 
+    def open_publication():
+        nonlocal result
+        result = "publicatie"
+        close()
+
+    if publication:
+        ttk.Button(buttons, text="Publicatie openen", command=open_publication).grid(
+            row=0, column=3, padx=(8, 0)
+        )
+
     def close():
         if timer is not None:
             root.after_cancel(timer)
@@ -562,9 +576,12 @@ def choose_profile(project: Path) -> Path | None:
         binding = root.bind("<Map>", activate_on_open, add="+")
 
     root.protocol("WM_DELETE_WINDOW", close)
-    if not load(current):
-        load(project / ".datastore")
+    if not load(current, show_error=not publication):
+        load(project / ".datastore", show_error=not publication)
     resize_window()
     timer = root.after(150, update_status)
-    root.mainloop()
+    if master is None:
+        root.mainloop()
+    else:
+        root.wait_window()
     return result

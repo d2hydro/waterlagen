@@ -23,7 +23,7 @@ De resultaten staan in `processed_data/<product>/<gebied>/<run-id>/`:
 De productiemap bevat ook `productie.log` en `run.json`.
 Voor regionale producties bevat `input/` de geselecteerde volledige buurtcontext.
 
-[De uitkomsten vergelijken met CBS-totalen](../reference/vbo_buurt.md#verdelingen-controleren){ .md-button }
+[De uitkomsten per buurt vergelijken met CBS-totalen](kwaliteit.md#cbs-buurttotalen-vergelijken){ .md-button }
 
 ??? info "Uitvoeren via de terminal of Python"
 

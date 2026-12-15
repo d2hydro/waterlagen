@@ -1264,7 +1264,7 @@ def test_runmaker_toont_bovenstrooms_runformulier(tmp_path):
             assert b'id="up-run-form"' in start
             assert b'aria-controls="upstream-panel"' in start
             assert b'id="rm-back-to-layer-options"' in start
-            assert b'src="workspace_tabs.js"' in start
+            assert b'<script type="module" src="publication.js">' in start
             header = start.split(b"</header>", 1)[0]
             assert b'id="rm-update"' in header
             assert b'id="rm-analysis-tools"' in header
@@ -1283,6 +1283,11 @@ def test_runmaker_toont_bovenstrooms_runformulier(tmp_path):
                 assert b'id="' + control + b'"' in details
             assert b'id="rm-ahn-result"' not in details
             assert b"AHN-downloadmap" not in start
+        with urlopen(server.url + "publication.js", timeout=5) as response:
+            script = response.read()
+            production = script.partition(b"async function showProduction(")[2]
+            production = production.partition(b"\n}")[0]
+            assert b'import("./workspace_tabs.js")' in production
         with urlopen(server.url + "upstream.html", timeout=5) as response:
             page = response.read()
             assert b'id="open-run"' in page

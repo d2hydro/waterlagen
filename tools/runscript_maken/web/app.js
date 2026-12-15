@@ -1732,6 +1732,14 @@ async function loadRun() {
   if (run.cancelled) {
     return;
   }
+  if (run.publication) {
+    window.dispatchEvent(new CustomEvent("runmaker:load-publication", {detail: run}));
+    return;
+  }
+  await applyRun(run);
+}
+
+export async function applyRun(run) {
   if (run.upstream) {
     productionPanel.dispatchEvent(new CustomEvent("runmaker:load-upstream", {detail: run.upstream}));
     return;

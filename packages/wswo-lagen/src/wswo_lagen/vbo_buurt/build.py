@@ -8,7 +8,7 @@ import geopandas as gpd
 import pandas as pd
 import pyogrio
 
-from waterlagen import datastore
+from waterlagen.datastore import get_default_datastore
 from waterlagen._crs import same_crs
 from waterlagen._geopackage import write_geopackage_layer_atomically
 from waterlagen._geopandas import read_file
@@ -376,11 +376,11 @@ def bouw_vbo_buurt(
         Output paths and source, selection and buurt counts.
     """
     if bag_path is None:
-        bag_path = datastore.bag_dir / BAG_LIGHT_FILENAME
+        bag_path = get_default_datastore().bag_dir / BAG_LIGHT_FILENAME
     if bag_vbo_path is None:
-        bag_vbo_path = datastore.bag_vbo_path
+        bag_vbo_path = get_default_datastore().bag_vbo_path
     if cbs_buurt_path is None:
-        cbs_buurt_path = datastore.cbs_buurt_path
+        cbs_buurt_path = get_default_datastore().cbs_buurt_path
     bag_vbo_path = Path(bag_vbo_path)
     cbs_buurt_path = Path(cbs_buurt_path)
     output_paths = (bag_vbo_path, cbs_buurt_path)

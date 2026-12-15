@@ -19,6 +19,8 @@ Vul de runnaam in en start de productie. Open de uitvoer daarna in QGIS. In de r
 
 [Opslag aanpassen](configuratie.md) · [Rekenen via terminal of Linux](cli.md) · [Installatiehulp](installatie.md#als-een-opdracht-niet-werkt)
 
+[Een landelijk WSWO-publicatiepakket maken of verifiëren](publicatiepakket.md)
+
 <span id="citeren"></span>
 <span id="een-productie-starten"></span>
 <span id="bronnen-en-resultaten"></span>

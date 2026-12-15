@@ -15,8 +15,10 @@ from shapely.geometry import MultiPolygon, Polygon
 from shapely.geometry.base import BaseGeometry
 from shapely.ops import transform, unary_union
 
-from waterlagen._crs import same_crs
+from waterlagen._crs import format_crs, same_crs
 from waterlagen._downloads import validate_geopackage
+from waterlagen._download_conversion import OSM_DRINKING_WATER_CONVERSION
+from waterlagen._download_evidence import install_download, record_download_input
 from waterlagen._geopackage import write_geopackage_layer
 from waterlagen._overpass import OVERPASS_ENDPOINT, _read_overpass
 from waterlagen.datastore import DataStore
@@ -321,6 +323,7 @@ def _write_layers(
     buildings: gpd.GeoDataFrame,
     *,
     include_buildings: bool,
+    endpoint: str,
 ) -> None:
     """Write validated layers beside the target and replace it atomically."""
     target_path.parent.mkdir(parents=True, exist_ok=True)
@@ -330,12 +333,13 @@ def _write_layers(
     os.close(descriptor)
     temporary = Path(temporary_name)
     temporary.unlink()
+    crs = settings.crs
     matching = gpd.GeoDataFrame(
         pd.concat(
             [sites, buildings] if include_buildings else [sites], ignore_index=True
         ),
         geometry="geometry",
-        crs=settings.crs,
+        crs=crs,
     )
     try:
         for index, (layer, features) in enumerate(
@@ -359,10 +363,19 @@ def _write_layers(
             if (
                 info["features"] != expected
                 or info["crs"] is None
-                or not same_crs(info["crs"], settings.crs)
+                or not same_crs(info["crs"], crs)
             ):
                 raise ValueError(f"Controle van OSM-laag {layer} mislukt.")
-        temporary.replace(target_path)
+        install_download(
+            temporary,
+            target_path,
+            url=endpoint,
+            conversion=OSM_DRINKING_WATER_CONVERSION,
+            parameters={
+                "include_buildings": include_buildings,
+                "crs": format_crs(crs),
+            },
+        )
     finally:
         temporary.unlink(missing_ok=True)
 
@@ -435,7 +448,9 @@ def download_osm_drinkwater(
         raise ValueError("Offline gebruik vereist cache_dir.")
     if timeout <= 0:
         raise ValueError("timeout moet positief zijn.")
-    reviews = _read_reviews(Path(reviews_path or REVIEWS_PATH))
+    review_file = Path(reviews_path or REVIEWS_PATH)
+    reviews = _read_reviews(review_file)
+    record_download_input(review_file)
     logger.info("%s beoordeelde drinkwaterzuiveringen geselecteerd", len(reviews))
     detail = _read_overpass(
         _detail_query(reviews),
@@ -457,7 +472,9 @@ def download_osm_drinkwater(
     )
     if sites.empty and not include_buildings:
         raise ValueError("Geen OSM-terreinvakken voor BAG-koppeling gevonden.")
-    _write_layers(target, sites, buildings, include_buildings=include_buildings)
+    _write_layers(
+        target, sites, buildings, include_buildings=include_buildings, endpoint=endpoint
+    )
     logger.info(
         "OSM-drinkwaterlocaties opgeslagen: %s (%s terreinen, %s gebouwcontouren)",
         target,

@@ -3,7 +3,8 @@
 import os
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from threading import Lock
+from typing import TYPE_CHECKING, Any
 
 from dotenv import dotenv_values
 from pydantic import Field, ValidationInfo, field_validator
@@ -90,6 +91,10 @@ class DataStore(BaseSettings):
     brp_file: Path | None = None
     top10nl_file: Path | None = None
     ahn_download_dir: Path | None = None
+    source_archive_dir: Path | None = None
+    local_sources_dir: Path | None = None
+    source_metadata_file: Path | None = None
+    software_reference_dir: Path | None = None
     model_config = SettingsConfigDict(
         env_file=None, env_file_encoding="utf-8-sig", extra="ignore"
     )
@@ -346,9 +351,28 @@ class DataStore(BaseSettings):
         return self.autos_dir / "autos.parquet"
 
 
-datastore = DataStore()
-logger.debug(
-    "Initialized datastore with source_data_dir=%s and processed_data_dir=%s",
-    datastore.source_data_dir,
-    datastore.processed_data_dir,
-)
+if TYPE_CHECKING:
+    datastore: DataStore
+
+_default_datastore: DataStore | None = None
+_default_lock = Lock()
+
+
+def get_default_datastore() -> DataStore:
+    """Initialiseer de gedeelde productiedatastore bij het eerste gebruik."""
+    global _default_datastore
+    with _default_lock:
+        if _default_datastore is None:
+            _default_datastore = DataStore()
+            logger.debug(
+                "Initialized datastore with source_data_dir=%s and processed_data_dir=%s",
+                _default_datastore.source_data_dir,
+                _default_datastore.processed_data_dir,
+            )
+        return _default_datastore
+
+
+def __getattr__(name: str) -> DataStore:
+    if name == "datastore":
+        return get_default_datastore()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

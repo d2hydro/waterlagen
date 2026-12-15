@@ -7,11 +7,14 @@ import numpy as np
 import rasterio
 
 from waterlagen._filesystem import replace_file
-from waterlagen.ahn.productie import rasterize_ahn_generations
 from waterlagen.logger import get_logger
-from waterlagen.raster.legenda import PaletteEntry, build_palette_rat, write_rat_sidecar
 from waterlagen.raster.gti import MosaicTile, create_gti_file
-from waterlagen.raster.vrt import create_cog_file
+from waterlagen.raster.legenda import (
+    PaletteEntry,
+    build_palette_rat,
+    publish_cog_with_rat,
+    write_palette_qml,
+)
 
 logger = get_logger(__name__)
 VERSION = "1"
@@ -43,6 +46,8 @@ def original_codes(
 ) -> np.ndarray:
     """Return origin codes for cells that retain the raw terrain height."""
     if ahn.driver == "GTI" and ahn.name.endswith(".gti.gpkg"):
+        from waterlagen.ahn.productie import rasterize_ahn_generations
+
         codes = rasterize_ahn_generations(Path(ahn.name), reference)
         codes[~original] = 0
         if np.count_nonzero(codes) != np.count_nonzero(original):
@@ -59,34 +64,32 @@ def publish_provenance_index(target: Path, tiles: list[Path]) -> Path:
 
 
 def publish_provenance(output: Path, tiles: list[Path]) -> None:
-    """Publish the categorical mosaic and COG with both copies of the RAT.
-
-    The mosaic gets its final name last, so an interrupted publication keeps
-    the previous ``dem_bron.gti.gpkg``.
-    """
+    """Publish the categorical mosaic and style the resulting COG."""
     index = publish_provenance_index(output / "dem_bron.publish.gti.gpkg", tiles)
-    cog = output / "dem_bron.publish.tif"
-    target_sidecar = output / "dem_bron.tif.aux.xml"
-    backup_sidecar = target_sidecar.with_suffix(".xml.previous")
-    rat = build_palette_rat(PALETTE)
-    create_cog_file(index, cog, overwrite=True, raster_attribute_table=rat)
-    with rasterio.open(cog) as dataset:
+    try:
+        style_provenance(index, output / "dem_bron.tif", overwrite=True)
+        replace_file(index, output / "dem_bron.gti.gpkg")
+    finally:
+        index.unlink(missing_ok=True)
+
+
+def style_provenance(mosaic: Path, cog: Path, *, overwrite: bool = False) -> None:
+    """Write or repair the origin legend with the stable HydroDEM codes."""
+    publish_cog_with_rat(
+        mosaic,
+        cog,
+        build_palette_rat(PALETTE),
+        overwrite=overwrite,
+        validate=_validate_colormap,
+    )
+    write_palette_qml(cog, PALETTE)
+
+
+def _validate_colormap(path: Path) -> None:
+    with rasterio.open(path) as dataset:
         palette = dataset.colormap(1)
         if any(palette.get(code) != color for code, color in COLORMAP.items()):
-            raise ValueError(f"Kleurentabel wijkt af: {cog}")
-    sidecar = write_rat_sidecar(cog, rat)
-    # Keep a stale PAM table from overriding the new TIFF's embedded table.
-    if target_sidecar.exists():
-        replace_file(target_sidecar, backup_sidecar)
-    try:
-        replace_file(cog, output / "dem_bron.tif")
-    except OSError:
-        if backup_sidecar.exists():
-            replace_file(backup_sidecar, target_sidecar)
-        raise
-    backup_sidecar.unlink(missing_ok=True)
-    replace_file(sidecar, target_sidecar)
-    replace_file(index, output / "dem_bron.gti.gpkg")
+            raise ValueError(f"Kleurentabel wijkt af: {path}")
 
 
 def archive_legacy_products(output: Path) -> None:
@@ -98,6 +101,7 @@ def archive_legacy_products(output: Path) -> None:
             ".tif.aux.xml",
             ".tif.ovr",
             ".tif.msk",
+            ".qml",
             ".vrt",
             ".vrt.aux.xml",
         ):

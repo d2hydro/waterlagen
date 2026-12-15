@@ -1,0 +1,66 @@
+---
+editorial_status: ai
+---
+
+# Publicatierechten vastleggen
+
+Kopieer het [voorbeeldprofiel](../reference/voorbeelden/publicatie.toml) als
+`publicatie.toml` naast de gekozen `.datastore`. Het profiel bevat de vaste
+publicatiegegevens en besluiten per laag. Alle voorbeeldbesluiten staan open.
+De [bronregistratie](bronherkomst.md) bewaart de gebruikte bytes, herkomst en
+toestemming voor interne archivering.
+
+## Uitgever en productlicentie
+
+Leg de overdracht en productieverantwoordelijkheid vast. Na bevestiging is
+Landelijke Voorziening Overstromingsinformatie (LVO) creator en publisher.
+Voer de definitieve organisatie-URI, het contactpunt en de basis-URL in.
+D2Hydro en Hoes Wateradvies krijgen bij iedere laag credits voor methodiek en
+software. De datasetcitatie gebruikt LVO, het uitgiftejaar en de vaste
+versie-URL. Wettelijk verplichte vermeldingen worden afzonderlijk opgenomen.
+
+De beoogde productlicentie is CC BY 4.0. Laat LVO/RWS de productlicentie en
+voorwaarden per laag bevestigen en stem ze af met RWS/STOWA. De MIT-licentie
+geldt voor de software. Vul de openbare `rights_statement` in zodra het
+productbesluit is bevestigd. Beoordeel per resultaat ook de toepasselijke wetgeving
+en HVD-status. Leg de uitkomst met onderbouwing vast, inclusief wanneer een
+verplichting niet van toepassing is.
+
+## Onderzoek per bron
+
+Beoordeel alle gebruikte bronbestanden voor de volledige uitgifte, inclusief
+herkomstrasters en controlebestanden. Beoordeel bij HydroDEM ook de bronnen die
+via de gebruikte landgebruikrun doorwerken. De volgende punten staan nog open.
+
+| Gebruikte invoer | Vast te stellen vóór uitgifte |
+| --- | --- |
+| [Waterketen DAMO](../bronlagen/waterketen-damo.md) | De feed vermeldt CC BY-SA 4.0. Beoordeel bronvermelding en gelijk delen bij RWZI-classificatie en doorwerking naar HydroDEM. |
+| [OSM-drinkwaterlocaties](../bronlagen/osm-drinkwater.md) | Beoordeel naamsvermelding en ODbL-verplichtingen voor de Overpass-selectie, de koppeling met BAG en de uit te geven bestanden. Beoordeel ook rechten op het beoordelingenbestand. |
+| [GKW HYDAMO](../bronlagen/hydamo.md) | Stel de voorwaarden vast van de gebruikte landelijke ZIP-levering en de gemaalgegevens daarin. |
+| [LIWO](../bronlagen/liwo.md) | Stel rechthebbende en uitgiftevoorwaarden vast voor de WCS-dekking en de afgeleide buitendijkse selectie. |
+| [BGT](../bronlagen/bgt.md) en [BAG Light](../bronlagen/bag.md) | Verifieer de precieze levering. Verklaringen bij verschillende datasets, services en distributies kunnen uiteenlopen. |
+| [BRP](../bronlagen/brp.md), [TOP10NL](../bronlagen/top10nl.md) en [Bestuurlijke Gebieden](../bronlagen/bestuurlijke-gebieden.md) | Controleer de licentieverklaring of publiekdomeinaanduiding van de gebruikte publicatie, plus de daaruit volgende bronvermelding. De landgrens telt mee wanneer die in de productie of controle is gebruikt. |
+| [AHN](../bronlagen/ahn.md), rasterbijlagen en eigen hoogtebestanden | Controleer elke gebruikte generatie, productlevering en bijlage. Leg voor eigen hoogtedata de voorwaarden van de specifieke levering vast. |
+| [CBS Wijk- en Buurtkaart en Kerncijfers](../bronlagen/cbs.md) | Beoordeel kaart en StatLine-levering afzonderlijk. Neem de volledige buurten in de controlelaag en de gebruikte cijfers mee in de beoordeling. |
+| Landgebruikscodetabel, lokale bestanden en andere aanvullende invoer | Leg bronfeiten per SHA-256 vast en controleer toestemming voor deze uitgifte. |
+
+## Besluiten en leveringsvoorwaarden
+
+Gebruik de bron- en leveranciersnaam uit `run.json`. Beperk elk definitief
+bronbesluit met `version`, `reference_date` of `sha256`. Als meer velden zijn
+ingevuld moeten ze allemaal overeenkomen. Neem de vastgelegde bronlicentie en
+oorspronkelijke rechtenverklaring (`recorded_rights`) op. Leg onder
+`uses.<laag>` de gekozen `product_license`, verplichte vermeldingen
+(`attribution`) en overige toepasselijke voorwaarden (`conditions`) vast.
+Houd open verplichtingen bij in `decision.open_issues`.
+
+Gebruik `status = "confirmed"` zodra de verantwoordelijke partijen het besluit
+hebben bevestigd. Leg de referentie vast en sluit de open punten. Gebruik
+`unconfirmed` bij een open besluit en `conflict` bij strijdige voorwaarden. Een
+gebruikte bron zonder passend bevestigd besluit blokkeert uitgifte. Een bron
+die in de productie ontbreekt, telt niet mee.
+
+Per versie bevat `RIGHTS.txt` de productlicentie, verplichte vermeldingen,
+licentie-URL’s, bewerkingen en doorwerkende voorwaarden. Het bestand is ook
+offline leesbaar. Dezelfde gecontroleerde gegevens zijn beschikbaar voor de
+README, metadata en provenance.

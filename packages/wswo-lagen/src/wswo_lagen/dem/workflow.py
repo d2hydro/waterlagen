@@ -21,10 +21,6 @@ from waterlagen import _geopandas as wgpd
 from waterlagen._geopackage import write_geopackage_layer_atomically
 from waterlagen._production import ProductionRun, production_run, validate_run_target
 from waterlagen._sources import SourcePreparation, source_options
-from waterlagen.administratieve_gebieden import (
-    DEFAULT_BESTUURLIJKE_GEBIEDEN_YEAR,
-    bestuurlijke_gebieden_path,
-)
 from waterlagen.ahn import dekking
 from waterlagen.ahn.dekkingsrapport import CoverageReport, read_report, required_digest
 from waterlagen.ahn.gti import gti_path, verify_snapshot
@@ -34,6 +30,7 @@ from waterlagen.ahn.productie import (
     local_ahn_mosaic,
     prepare_ahn,
 )
+from waterlagen.ahn.provenance import register_ahn_mosaic
 from waterlagen.areas import (
     Area,
     ProductionArea,
@@ -45,9 +42,13 @@ from waterlagen.areas import (
 from waterlagen.datastore import DataStore
 from wswo_lagen.dem import DemConfig, bouw_dem_tiles
 from wswo_lagen.dem import herkomst
-from wswo_lagen.dem.inputs import resolve_landuse
+from wswo_lagen.dem.inputs import register_landuse_dependency, resolve_landuse
+from wswo_lagen.dem.productie import WATER_CODES
 from wswo_lagen.functioneel_landgebruik.gebouwen import building_paths
 from wswo_lagen.functioneel_landgebruik.paths import source_path
+from wswo_lagen.production_chain import CONVERTED_SOURCE_ROLES
+from wswo_lagen.quality import save_quality_control
+from wswo_lagen.raster_quality import measure_raster_quality
 from waterlagen.logger import get_logger
 from waterlagen.settings import settings
 
@@ -147,6 +148,7 @@ def main(
         offline=offline,
         resume=resume,
         overwrite=overwrite,
+        store=store,
     )
     area = resolve_area(area, store, preparation)
     if accepted is not None and (
@@ -175,6 +177,10 @@ def main(
         overwrite=overwrite,
         parameters=parameters,
         producer="wswo-lagen",
+        track_source_files=True,
+        source_labels={"ahn_selection": "AHN-bronbestand"},
+        software_store=store,
+        software_parameters={"ahn_m_to_cm": settings.m_to_cm},
     ) as run:
         logger = get_logger(__name__)
         dependency = resolve_landuse(
@@ -214,6 +220,10 @@ def main(
                 path
             )
         run.record_inputs(inputs)
+        register_landuse_dependency(
+            run, store, dependency, {**inputs, "grid": dependency.path / "grid.gpkg"}
+        )
+        local_ahn = ahn_vrt
         use_ahn = ahn_vrt is None
         if ahn_vrt is None:
             target_vrt = run.path / "input" / "ahn.vrt"
@@ -250,7 +260,23 @@ def main(
         else:
             run.record_local_source("ahn", ahn_vrt)
             ahn_vrt = local_ahn_mosaic(store, ahn_vrt)
-        ensure_land_boundary(store, preparation)
+        register_ahn_mosaic(run, store, ahn_vrt, local=local_ahn)
+        land_boundary = ensure_land_boundary(store, preparation)
+        run.record_source_files(
+            store,
+            "dem_boundaries",
+            {
+                "area": area.boundary_path,
+                "land": land_boundary,
+                "accepted_coverage": ahn_coverage_report,
+            },
+            local_sources={"area"} if area.boundary_layer else (),
+            download_conversions=CONVERTED_SOURCE_ROLES["dem_boundaries"],
+            details={"area": {"layer": area.boundary_layer}}
+            if area.boundary_layer
+            else None,
+            operation="selection",
+        )
         result = bouw_dem_tiles(
             run.path,
             ahn_vrt_path=ahn_vrt,
@@ -259,18 +285,44 @@ def main(
             overwrite=overwrite,
             workers=workers,
             building_workers=building_workers,
-            landgebied_path=bestuurlijke_gebieden_path(
-                DEFAULT_BESTUURLIJKE_GEBIEDEN_YEAR,
-                download_dir=store.administratieve_gebieden_dir,
-            ),
+            landgebied_path=land_boundary,
         )
         counts = _verify_products(run.path, area.geometry)
         verify_snapshot(ahn_vrt)
+        if run.software is not None:
+            products = [
+                run.path / name
+                for name in (
+                    "dem.tif",
+                    "dem_float.tif",
+                    "dem_bron.tif",
+                    "gebouwhoogten.gpkg",
+                )
+            ]
+            run.record_output_hashes([path for path in products if path.is_file()])
         if use_ahn:
             folders = {f"AHN{v}": str(store.ahn_tiles(v)) for v in versions}
             _write_ahn_summary(run, counts, ahn_version, folders)
         logger.info("DEM %s voltooid: identieke GTI/COG-pixels", area)
-        return result
+    float_dem = run.path / "dem_float.tif"
+    save_quality_control(
+        run,
+        {result.name: result, float_dem.name: float_dem},
+        {
+            "landgebied": land_boundary,
+            **{f"landgebruik_{i}": path for i, path in enumerate(paths)},
+        },
+        lambda control: measure_raster_quality(
+            result,
+            land_boundary,
+            control,
+            float_dem=float_dem,
+            water_tiles=paths,
+            water_codes=WATER_CODES,
+            diagnostics=run.path / "nodata.gpkg",
+        ),
+    )
+    return result
 
 
 def dem_parameters(

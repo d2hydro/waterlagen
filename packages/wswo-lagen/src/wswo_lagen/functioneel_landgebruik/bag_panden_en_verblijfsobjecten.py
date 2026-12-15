@@ -44,6 +44,7 @@ def read_bag_source_data(
     pand_layer: str = "pand",
     verblijfsobject_layer: str = "verblijfsobject",
     index_cache: Path | None = None,
+    bag_link_index: Path | None = None,
 ) -> BagSourceData:
     """Lees een uitsnede met alle gekoppelde verblijfsobjecten.
 
@@ -57,6 +58,8 @@ def read_bag_source_data(
         Namen van de bronlagen.
     index_cache : pathlib.Path, optional
         Lokale opslag voor een nieuwe zoekindex.
+    bag_link_index : pathlib.Path, optional
+        Zoekindex die vooraf voor deze BAG-levering is gecontroleerd.
 
     Returns
     -------
@@ -68,7 +71,7 @@ def read_bag_source_data(
     panden = wgpd.read_file(path, layer=pand_layer, bbox=bounds)
     ids = panden["identificatie"].dropna().astype(str).unique().tolist()
     if ids:
-        index_path = ensure_bag_link_index(
+        index_path = bag_link_index or ensure_bag_link_index(
             path,
             layer=verblijfsobject_layer,
             cache=index_cache,

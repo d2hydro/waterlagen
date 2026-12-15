@@ -5,24 +5,9 @@ from __future__ import annotations
 from dataclasses import replace
 from pathlib import Path
 
-from .script import read_batch_commands, read_commands
+from .script import runfile_commands as runfile_commands
 from .waterlagen import AUTHORITIES, LAYERS, WORKER_LAYERS, RunSettings, _validate
 from .waterlagen_options import CLASSIFICATION_FLAGS, EXTRA_OPTIONS, OptionValue
-
-
-def runfile_commands(path: Path) -> list[list[str]]:
-    """Lees de letterlijke opdrachten uit een BAT- of PowerShell-runfile."""
-    if path.suffix.lower() not in {".bat", ".ps1"} or path.stat().st_size > 2_000_000:
-        raise ValueError("Kies een runfile (.bat of .ps1) kleiner dan 2 MB.")
-    try:
-        text = path.read_text(encoding="utf-8-sig")
-        return (
-            read_batch_commands(text)
-            if path.suffix.lower() == ".bat"
-            else read_commands(text)
-        )
-    except UnicodeError:
-        raise ValueError("Bewaar de runfile als UTF-8 en probeer opnieuw.") from None
 
 
 def read_runfile(path: Path, project: Path) -> RunSettings:

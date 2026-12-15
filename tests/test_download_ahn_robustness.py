@@ -461,12 +461,12 @@ def test_overview_error_retries(monkeypatch, tmp_path):
     original_write = ahn_download._write_ahn_tile
     calls = 0
 
-    def fail_first_overview(path: Path, payload: bytes) -> None:
+    def fail_first_overview(path: Path, payload: bytes, *, m_to_cm: bool) -> None:
         nonlocal calls
         calls += 1
         if calls == 1:
             raise RuntimeError("overview build failed")
-        original_write(path, payload)
+        original_write(path, payload, m_to_cm=m_to_cm)
 
     monkeypatch.setattr(ahn_download, "_write_ahn_tile", fail_first_overview)
     monkeypatch.setattr(

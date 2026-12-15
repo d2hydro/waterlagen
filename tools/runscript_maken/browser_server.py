@@ -11,6 +11,7 @@ import threading
 import time
 import webbrowser
 from collections.abc import Callable
+from functools import cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -21,7 +22,10 @@ ASSETS = Path(__file__).with_name("web")
 
 
 def create_server(
-    dispatch: Callable[[str, dict], dict], cache: Path, *, entry: str = "index.html"
+    dispatch: Callable[[str, dict], dict],
+    cache: Path | Callable[[], Path],
+    *,
+    entry: str = "index.html",
 ) -> ThreadingHTTPServer:
     """Bind uitsluitend localhost; ieder venster heeft een eigen geheime URL."""
     token = secrets.token_urlsafe(32)
@@ -62,13 +66,26 @@ def create_server(
                 self.send_error(403)
                 return
             relative = urlsplit(self.path).path[len(token) + 2 :]
+            report = re.fullmatch(r"reports/([0-9a-f]{32})/(html|json)", relative)
+            if report:
+                job, kind = report.groups()
+                try:
+                    content = dispatch(
+                        "publication-report", {"job": job, "kind": kind}
+                    )["text"]
+                    mime = "text/html" if kind == "html" else "application/json"
+                    self.reply(content.encode(), mime + "; charset=utf-8")
+                except (KeyError, ValueError, OSError):
+                    self.send_error(404, "Publicatierapport niet beschikbaar")
+                return
             match = re.fullmatch(
                 r"tiles/(streets|aerial|brt|grijs)/(\d{1,2})/(\d+)/(\d+)", relative
             )
             if match:
                 try:
                     provider, level, x, y = match.groups()
-                    content, mime = tile(cache, provider, int(level), int(x), int(y))
+                    folder = cache() if callable(cache) else cache
+                    content, mime = tile(folder, provider, int(level), int(x), int(y))
                     self.reply(content, mime, cached=True)
                 except Exception:
                     self.send_error(502, "Kaarttegel niet beschikbaar")
@@ -145,7 +162,7 @@ def create_server(
     return server
 
 
-def open_browser(project: Path) -> None:
+def open_browser(project: Path, *, publication: bool = False) -> None:
     """Open dezelfde kaartindeling als het ontwerp, met echte lokale functies."""
     from waterlagen.datastore import DataStore
     from .browser_app import RunApplication
@@ -155,12 +172,23 @@ def open_browser(project: Path) -> None:
     root.withdraw()
     dialogs = NativeDialogs(root, project)
     application = RunApplication(project, dialogs)
+    if publication:
+        application.production_profile_selected = False
+
+    @cache
+    def tile_cache() -> Path:
+        if not application.production_profile_selected:
+            raise ValueError("Kies eerst een datastoreprofiel voor de kaart.")
+        return DataStore().source_data_dir / "kaartachtergronden"
+
     server = create_server(
         application.dispatch,
-        DataStore().source_data_dir / "kaartachtergronden",
+        tile_cache,
     )
     if os.environ.get("PIXI_ENVIRONMENT_NAME") == "afwateringseenheden":
         server.entry = "drainage_design.html"
+    elif publication:
+        server.url += "#publicatie"
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     print(f"Run maken: {server.url}", flush=True)

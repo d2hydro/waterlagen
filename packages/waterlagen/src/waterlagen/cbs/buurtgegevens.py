@@ -9,8 +9,14 @@ from typing import TypeAlias
 
 import pandas as pd
 
-from waterlagen import datastore
+from waterlagen.datastore import get_default_datastore
+from waterlagen._download_conversion import CBS_STATLINE_CONVERSION
 from waterlagen._geopandas import read_file
+from waterlagen._download_evidence import (
+    collecting_download,
+    install_download,
+    record_http_input,
+)
 from waterlagen._http import get as http_get
 from waterlagen.administratieve_gebieden.download import (
     CBS_BUURTCODE_COLUMN,
@@ -68,7 +74,7 @@ class BuurtcodeSystematiek:
 def buurtgegevens_2025_path(download_dir: Path | None = None) -> Path:
     """Return the datastore path for selected CBS buurtgegevens of 2025."""
     if download_dir is None:
-        download_dir = datastore.cbs_dir
+        download_dir = get_default_datastore().cbs_dir
     return Path(download_dir) / CBS_BUURTGEGEVENS_2025_FILENAME
 
 
@@ -94,6 +100,12 @@ def _request_json(
     if not isinstance(payload, dict):
         raise ValueError(
             f"CBS StatLine returned an unexpected JSON document from {response.url}"
+        )
+    if collecting_download():
+        record_http_input(
+            response.content,
+            url=response.url,
+            filename=url.split("?", 1)[0].rsplit("/", 1)[-1] + ".json",
         )
     return payload
 
@@ -232,7 +244,7 @@ def _build_buurtgegevens(
     return list(rows.values()), value_attributes
 
 
-def _write_json_atomically(path: Path, payload: dict[str, object]) -> None:
+def _write_download(path: Path, payload: dict[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     file_descriptor, temporary_name = tempfile.mkstemp(
         prefix=f".{path.name}.", suffix=".json", dir=path.parent
@@ -242,10 +254,19 @@ def _write_json_atomically(path: Path, payload: dict[str, object]) -> None:
         with os.fdopen(file_descriptor, "w", encoding="utf-8", newline="\n") as file:
             json.dump(payload, file, ensure_ascii=False, indent=2)
             file.write("\n")
-        temporary_path.replace(path)
-    except Exception:
+        install_download(
+            temporary_path,
+            path,
+            url=CBS_STATLINE_ODATA_URL,
+            conversion=CBS_STATLINE_CONVERSION,
+            parameters={
+                "table_identifier": CBS_KERNCIJFERS_2025_TABLE,
+                "report_year": CBS_REPORT_YEAR,
+                "measure_codes": list(CBS_MEASURES),
+            },
+        )
+    finally:
         temporary_path.unlink(missing_ok=True)
-        raise
 
 
 def _read_download_count(path: Path) -> int:
@@ -394,7 +415,7 @@ def download_buurtgegevens_2025(
         Output path and provenance metadata, including the downloaded buurt count.
     """
     if download_dir is None:
-        download_dir = datastore.cbs_dir
+        download_dir = get_default_datastore().cbs_dir
     if target_path is None:
         target_path = buurtgegevens_2025_path(download_dir=download_dir)
     else:
@@ -435,7 +456,7 @@ def download_buurtgegevens_2025(
         "cbs_value_attributes": value_attributes,
         "missing_value_representation": "null",
     }
-    _write_json_atomically(target_path, {"metadata": metadata, "rows": rows})
+    _write_download(target_path, {"metadata": metadata, "rows": rows})
     logger.info("Downloaded %s CBS buurtgegevens for 2025", len(rows))
     return StatLineDownload(
         target_path=target_path,

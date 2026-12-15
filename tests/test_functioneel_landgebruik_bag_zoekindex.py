@@ -4,9 +4,11 @@ from contextlib import closing
 
 import pytest
 
+from waterlagen.source_provenance import sha256_file
 from wswo_lagen.functioneel_landgebruik.bag_zoekindex import (
     ensure_bag_link_index,
     find_vbo_fids,
+    prepare_bag_link_index,
 )
 
 
@@ -69,6 +71,25 @@ def test_source_change_and_invalid_cache_are_rebuilt(tmp_path):
     index.write_bytes(b"broken cache")
     ensure_bag_link_index(source)
     assert find_vbo_fids(index, ["new"]) == [4]
+
+
+def test_production_index_uses_content_when_size_and_time_match(tmp_path):
+    source = tmp_path / "bag.gpkg"
+    make_source(source)
+    cache = tmp_path / "cache"
+    first = prepare_bag_link_index(source, cache, sha256_file(source))
+    before = source.stat()
+    with closing(sqlite3.connect(source)) as connection:
+        connection.execute(
+            "UPDATE verblijfsobject SET pand_identificatie='9999' WHERE fid=4"
+        )
+        connection.commit()
+    os.utime(source, ns=(before.st_atime_ns, before.st_mtime_ns))
+    assert source.stat().st_size == before.st_size
+    second = prepare_bag_link_index(source, cache, sha256_file(source))
+    assert first != second
+    assert find_vbo_fids(first, ["0012"]) == [1, 4]
+    assert find_vbo_fids(second, ["9999"]) == [4]
 
 
 def test_failed_rebuild_keeps_previous_index(tmp_path):

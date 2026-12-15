@@ -1,0 +1,173 @@
+# Kopieer als publicatie.toml naast de gekozen .datastore.
+# Vul de bevestigde organisatie-URI, contactpunt, basis-URL en besluitreferenties in.
+# De onderstaande licenties zijn onderzoeksuitkomsten of voorgenomen keuzes.
+
+[publisher]
+name = "Landelijke Voorziening Overstromingsinformatie"
+abbreviation = "LVO"
+decision = { status = "unconfirmed", open_issues = ["Overdracht, productieverantwoordelijkheid, organisatiegegevens, contactpunt en publicatiedomein bevestigen."] }
+
+[[credits]]
+name = "D2Hydro"
+roles = ["methodiek", "software"]
+
+[[credits]]
+name = "Hoes Wateradvies"
+roles = ["methodiek", "software"]
+
+[datasets.functioneel_landgebruik]
+title = "Functioneel landgebruik Nederland"
+description = "Landsdekkende rasterindeling naar landgebruiksfunctie."
+themes = ["http://publications.europa.eu/resource/authority/data-theme/ENVI"]
+keywords = ["WSWO", "WaterSchadeSchatter", "overstromingsschade", "waterveiligheid", "Nederland", "landgebruik", "grondgebruik"]
+license = { identifier = "CC-BY-4.0", uri = "https://creativecommons.org/licenses/by/4.0/" }
+citation_preference = "Citeer de uitgifte met de vaste versie-URL."
+processing = ["Bronobjecten classificeren, rasteriseren en waar toegestaan cellen aanvullen."]
+decision = { status = "unconfirmed", open_issues = ["Productlicentie en bronvoorwaarden voor beide rasters en controlebestanden met LVO/RWS en RWS/STOWA beoordelen."] }
+regulation.decision = { status = "unconfirmed", open_issues = ["Toepasselijke wetgeving en HVD-status van dit resultaat vaststellen."] }
+
+[datasets.dem]
+title = "HydroDEM Nederland"
+description = "Landsdekkend hoogteraster voor hydrologische toepassingen."
+themes = ["http://publications.europa.eu/resource/authority/data-theme/ENVI"]
+keywords = ["WSWO", "WaterSchadeSchatter", "overstromingsschade", "waterveiligheid", "Nederland", "hoogte", "maaiveld", "vloerpeil", "AHN"]
+license = { identifier = "CC-BY-4.0", uri = "https://creativecommons.org/licenses/by/4.0/" }
+citation_preference = "Citeer de uitgifte met de vaste versie-URL."
+processing = ["Maaiveldhoogte overnemen, gaten interpoleren en vloerpeilen schatten."]
+decision = { status = "unconfirmed", open_issues = ["Productlicentie en indirecte landgebruiksvoorwaarden voor hoogte, herkomst en controles met LVO/RWS en RWS/STOWA beoordelen."] }
+regulation.decision = { status = "unconfirmed", open_issues = ["Toepasselijke wetgeving en HVD-status van dit resultaat vaststellen."] }
+
+[datasets.inwoners]
+title = "Inwoners Nederland"
+description = "Geschatte aantallen inwoners per woonverblijfsobject."
+themes = ["http://publications.europa.eu/resource/authority/data-theme/SOCI"]
+keywords = ["WSWO", "WaterSchadeSchatter", "overstromingsschade", "waterveiligheid", "Nederland", "inwoners", "bevolking", "woonadressen"]
+license = { identifier = "CC-BY-4.0", uri = "https://creativecommons.org/licenses/by/4.0/" }
+citation_preference = "Citeer de uitgifte met de vaste versie-URL."
+processing = ["CBS-buurttotalen aan woonverblijfsobjecten koppelen en over de woonverblijfsobjecten verdelen."]
+decision = { status = "unconfirmed", open_issues = ["Productlicentie en voorwaarden voor de uitvoer en buurtencontrole met LVO/RWS en RWS/STOWA beoordelen."] }
+regulation.decision = { status = "unconfirmed", open_issues = ["Toepasselijke wetgeving en HVD-status van dit resultaat vaststellen."] }
+
+[datasets.autos]
+title = "Personenauto’s Nederland"
+description = "Geschatte aantallen personenauto’s per woonverblijfsobject."
+themes = ["http://publications.europa.eu/resource/authority/data-theme/TRAN"]
+keywords = ["WSWO", "WaterSchadeSchatter", "overstromingsschade", "waterveiligheid", "Nederland", "personenauto’s", "autobezit"]
+license = { identifier = "CC-BY-4.0", uri = "https://creativecommons.org/licenses/by/4.0/" }
+citation_preference = "Citeer de uitgifte met de vaste versie-URL."
+processing = ["CBS-buurttotalen aan woonverblijfsobjecten koppelen en over de woonverblijfsobjecten verdelen."]
+decision = { status = "unconfirmed", open_issues = ["Productlicentie en voorwaarden voor de uitvoer en buurtencontrole met LVO/RWS en RWS/STOWA beoordelen."] }
+regulation.decision = { status = "unconfirmed", open_issues = ["Toepasselijke wetgeving en HVD-status van dit resultaat vaststellen."] }
+
+# Leg vóór bevestiging per bron een versie, peildatum of SHA-256 vast.
+# Leg aparte besluiten vast voor lokaal aangeleverde bestanden, rasterbijlagen,
+# de landgebruikscodetabel en het OSM-beoordelingenbestand.
+
+[[sources]]
+source = "Waterketen DAMO"
+supplier = "PDOK"
+license = { identifier = "CC-BY-SA-4.0", uri = "https://creativecommons.org/licenses/by-sa/4.0/" }
+evidence_urls = ["https://api.pdok.nl/hwh/waterschappen-waterketen-damo/ogc/v1"]
+uses.functioneel_landgebruik.decision = { status = "unconfirmed", open_issues = ["Beoordeel gelijk delen bij RWZI-classificatie en begeleidende bestanden."] }
+uses.dem.decision = { status = "unconfirmed", open_issues = ["Beoordeel doorwerking via landgebruik naar HydroDEM."] }
+
+[[sources]]
+source = "OpenStreetMap"
+supplier = "OpenStreetMap-bijdragers"
+license = { identifier = "ODbL-1.0", uri = "https://opendatacommons.org/licenses/odbl/1-0/" }
+evidence_urls = ["https://www.openstreetmap.org/copyright"]
+uses.functioneel_landgebruik.decision = { status = "unconfirmed", open_issues = ["Beoordeel naamsvermelding en ODbL-verplichtingen voor de OSM-selectie, koppeling en uit te geven bestanden."] }
+uses.dem.decision = { status = "unconfirmed", open_issues = ["Beoordeel doorwerking via landgebruik naar HydroDEM."] }
+
+[[sources]]
+source = "GKW HYDAMO"
+supplier = "NHI"
+evidence_urls = ["https://nhi.nu/data/oppervlaktewater/hydamo-regionaal/"]
+uses.functioneel_landgebruik.decision = { status = "unconfirmed", open_issues = ["Stel de rechten op de gebruikte gemaalgegevens in de gebruikte ZIP-levering vast."] }
+uses.dem.decision = { status = "unconfirmed", open_issues = ["Beoordeel doorwerking via landgebruik naar HydroDEM."] }
+
+[[sources]]
+source = "LIWO overstromingsgevoelige gebieden"
+supplier = "WMCN"
+evidence_urls = ["https://iplo.nl/thema/water/applicaties-modellen/berichtgeving-crisismanagement/liwo/"]
+uses.functioneel_landgebruik.decision = { status = "unconfirmed", open_issues = ["Stel de rechthebbende en uitgiftevoorwaarden voor de gebruikte WCS-dekking en de afgeleide selectie vast."] }
+uses.dem.decision = { status = "unconfirmed", open_issues = ["Beoordeel doorwerking via landgebruik naar HydroDEM."] }
+
+[[sources]]
+source = "BGT"
+supplier = "PDOK"
+evidence_urls = ["https://api.pdok.nl/lv/bgt/ogc/v1", "https://data.overheid.nl/dataset/0c9799f5-7906-49a5-950d-69e495e1a260"]
+uses.functioneel_landgebruik.decision = { status = "unconfirmed", open_issues = ["Stel de voorwaarden van de specifieke GML-light-levering vast."] }
+uses.dem.decision.status = "unconfirmed"
+
+[[sources]]
+source = "BAG Light"
+supplier = "PDOK"
+evidence_urls = ["https://service.pdok.nl/lv/bag/atom/index.xml", "https://www.kadaster.nl/-/welke-voorwaarden-gelden-er-voor-het-gebruik-van-bag-data-7c-algemeen"]
+uses.functioneel_landgebruik.decision = { status = "unconfirmed", open_issues = ["Verifieer de licentieverklaring voor de daadwerkelijke BAG Light-levering."] }
+uses.dem.decision.status = "unconfirmed"
+uses.inwoners.decision.status = "unconfirmed"
+uses.autos.decision.status = "unconfirmed"
+
+[[sources]]
+source = "BRP"
+supplier = "PDOK"
+license = { identifier = "PDM-1.0", uri = "https://creativecommons.org/publicdomain/mark/1.0/" }
+evidence_urls = ["https://service.pdok.nl/rvo/gewaspercelen/atom/basisregistratie_gewaspercelen_brp.xml"]
+uses.functioneel_landgebruik.decision.status = "unconfirmed"
+uses.dem.decision.status = "unconfirmed"
+
+[[sources]]
+source = "TOP10NL"
+supplier = "PDOK"
+license = { identifier = "CC-BY-4.0", uri = "https://creativecommons.org/licenses/by/4.0/" }
+evidence_urls = ["https://service.pdok.nl/kadaster/brt-topnl/atom/index.xml"]
+uses.functioneel_landgebruik.decision.status = "unconfirmed"
+uses.dem.decision.status = "unconfirmed"
+
+[[sources]]
+source = "Bestuurlijke Gebieden"
+supplier = "PDOK"
+license = { identifier = "CC-BY-4.0", uri = "https://creativecommons.org/licenses/by/4.0/" }
+evidence_urls = ["https://service.pdok.nl/kadaster/brk-bestuurlijke-gebieden/atom/index.xml"]
+uses.functioneel_landgebruik.decision.status = "unconfirmed"
+uses.dem.decision.status = "unconfirmed"
+uses.inwoners.decision.status = "unconfirmed"
+uses.autos.decision.status = "unconfirmed"
+
+[[sources]]
+source = "Wijk- en Buurtkaart"
+supplier = "CBS"
+evidence_urls = ["https://www.cbs.nl/nl-nl/longread/diversen/2025/toelichting-wijk-en-buurtkaart-2023-2024-en-2025"]
+uses.inwoners.decision = { status = "unconfirmed", open_issues = ["Stel de vereiste vermeldingen vast voor geometrieën, cijfers en combinatie in de controlelaag."] }
+uses.autos.decision = { status = "unconfirmed", open_issues = ["Stel de vereiste vermeldingen vast voor geometrieën, cijfers en combinatie in de controlelaag."] }
+
+[[sources]]
+source = "Kerncijfers wijken en buurten"
+supplier = "CBS"
+evidence_urls = ["https://www.cbs.nl/nl-nl/onze-diensten/open-data/statline-als-open-data"]
+uses.inwoners.decision.status = "unconfirmed"
+uses.autos.decision.status = "unconfirmed"
+
+[[sources]]
+source = "AHN4"
+supplier = "Rijkswaterstaat"
+version = "AHN4"
+license = { identifier = "CC0-1.0", uri = "https://creativecommons.org/publicdomain/zero/1.0/" }
+evidence_urls = ["https://www.ahn.nl/dataroom"]
+uses.dem.decision.status = "unconfirmed"
+
+[[sources]]
+source = "AHN5"
+supplier = "Rijkswaterstaat"
+version = "AHN5"
+evidence_urls = ["https://www.ahn.nl/dataroom"]
+uses.dem.decision = { status = "unconfirmed", open_issues = ["Verifieer de licentie en verplichte bronvermelding voor de gebruikte AHN5-producten."] }
+
+[[sources]]
+source = "AHN6"
+supplier = "Rijkswaterstaat"
+version = "AHN6"
+license = { identifier = "CC-BY-4.0", uri = "https://creativecommons.org/licenses/by/4.0/" }
+evidence_urls = ["https://www.ahn.nl/eerste-deel-ahn-6-beschikbaar"]
+uses.dem.decision.status = "unconfirmed"

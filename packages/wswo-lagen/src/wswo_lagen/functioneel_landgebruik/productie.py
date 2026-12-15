@@ -4,6 +4,7 @@ import hashlib
 import json
 import shutil
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import datetime
 from math import isfinite
 from pathlib import Path
@@ -14,7 +15,7 @@ from osgeo import gdal
 from waterlagen._filesystem import replace_file
 from waterlagen._geopackage import write_geopackage_layer_atomically
 from waterlagen._production import ProductionRun, production_run, validate_run_target
-from waterlagen._sources import SourcePreparation, source_options
+from waterlagen._sources import SourcePreparation, cached_software, source_options
 from waterlagen.areas import (
     Area,
     ProductionArea,
@@ -29,6 +30,8 @@ from wswo_lagen.functioneel_landgebruik import (
     bouw_functioneel_landgebruik_tiles,
 )
 from wswo_lagen.functioneel_landgebruik.aanvullen import DONOR_ALLOWED, SOURCE_LAYERS
+from wswo_lagen.functioneel_landgebruik.bag_zoekindex import prepare_bag_link_index
+from wswo_lagen.functioneel_landgebruik.gebouwen import ensure_building_index
 from wswo_lagen.functioneel_landgebruik.landgebruikstabel import (
     DEFAULT_MAPPING_CSV,
     LanduseTable,
@@ -36,15 +39,22 @@ from wswo_lagen.functioneel_landgebruik.landgebruikstabel import (
 )
 from wswo_lagen.functioneel_landgebruik.legenda import (
     create_landuse_cog,
+    create_landuse_source_cog,
     write_qgis_style,
 )
 from wswo_lagen.functioneel_landgebruik.paths import building_paths, source_path
-from wswo_lagen.functioneel_landgebruik.sources import prepare_sources
+from wswo_lagen.functioneel_landgebruik.sources import (
+    prepare_sources,
+    register_landuse_inputs,
+)
+from wswo_lagen.production_chain import BAG_INDEX_LAYER, BAG_INDEX_ROLE, BAG_INDEX_STEP
+from wswo_lagen.quality import save_quality_control
+from wswo_lagen.raster_quality import measure_raster_quality
 from waterlagen.logger import get_logger
-from waterlagen.raster.tiles import build_tiles, read_tiles
 from waterlagen.raster.gti import MosaicTile, create_gti_file, same_index
-from waterlagen.raster.vrt import create_cog_file
+from waterlagen.raster.tiles import build_tiles, read_tiles
 from waterlagen.settings import settings
+from waterlagen.software_provenance import SoftwareStep
 
 # Instellingen voor landelijke productie.
 RESOLUTION_M = 0.5
@@ -125,6 +135,7 @@ def main(
         offline=offline,
         resume=resume,
         overwrite=overwrite,
+        store=store,
     )
     area = resolve_area(area, store, preparation)
     mapping_csv = Path(mapping_csv or LANDGEBRUIK_CSV)
@@ -151,8 +162,13 @@ def main(
             "csv_sha256": hashlib.sha256(mapping_csv.read_bytes()).hexdigest(),
         },
         producer="wswo-lagen",
+        track_source_files=True,
+        software_store=store,
+        software_parameters={
+            "local_bgt": bgt_path is not None or store.bgt_file is not None
+        },
     ) as run:
-        return _produce(
+        result, land_boundary = _produce(
             store,
             run,
             mapping_csv=mapping_csv,
@@ -164,6 +180,15 @@ def main(
             building_context_m=building_context_m,
             preparation=preparation,
         )
+    save_quality_control(
+        run,
+        {result.name: result},
+        {"landgebied": land_boundary},
+        lambda control: measure_raster_quality(
+            result, land_boundary, control, diagnostics=run.path / "nodata.gpkg"
+        ),
+    )
+    return result
 
 
 def _produce(
@@ -178,7 +203,7 @@ def _produce(
     workers: int,
     building_context_m: float,
     preparation: SourcePreparation,
-) -> Path:
+) -> tuple[Path, Path]:
     if int(gdal.VersionInfo()) < 3120000:
         raise RuntimeError("Embedded raster attribute tables require GDAL >= 3.12")
     output = run.path
@@ -263,9 +288,27 @@ def _produce(
             local_sources.add("brp_gpkg")
         if store.top10nl_file is not None:
             local_sources.add("top10nl_gpkg")
-        run.record_inputs(vars(sources), local_sources=local_sources)
+        run.record_inputs(
+            {
+                name: path
+                for name, path in vars(sources).items()
+                if name != "bag_link_index"
+            },
+            local_sources=local_sources,
+        )
         stage("Landelijk tegelrooster maken")
         landgebied_path = ensure_land_boundary(store, preparation)
+        recorded = register_landuse_inputs(
+            run,
+            store,
+            sources,
+            local_sources=local_sources,
+            area_path=area.boundary_path,
+            area_layer=area.boundary_layer,
+            boundary=landgebied_path,
+            csv_path=csv_path,
+            mapping_csv=mapping_csv,
+        )
         tiles = build_tiles(
             target_path=output / "grid.gpkg",
             boundary_path=landgebied_path,
@@ -282,6 +325,37 @@ def _produce(
         run._save()
         status["tile_count"] = int(pyogrio.read_info(tiles, layer="tiles")["features"])
         stage(f"Rastertegels berekenen voor {area.value}")
+        if (bag := recorded.get("bag_gpkg")) is not None and bag.reference is not None:
+            # Alle tegelworkers lezen dezelfde, op BAG-inhoud gecontroleerde zoekindex.
+            environment = run.software
+            bag_index = prepare_bag_link_index(
+                sources.bag_gpkg,
+                store.source_data_dir / "bag_zoekindex",
+                bag.reference.sha256,
+                software=SoftwareStep(
+                    name=BAG_INDEX_STEP,
+                    software=environment,
+                    parameters={"layer": BAG_INDEX_LAYER},
+                )
+                if environment
+                else None,
+            )
+            run.record_software_dependency(BAG_INDEX_ROLE, cached_software(bag_index))
+            buildings = ensure_building_index(
+                sources.bag_gpkg, output / "gebouw_index.sqlite"
+            )
+            run.record_source_files(
+                store,
+                "bag_indexes",
+                {"pand_vbo": bag_index, "building_ids": buildings},
+                operation="conversion",
+                parents={name: {"bag": bag} for name in ("pand_vbo", "building_ids")},
+                details={
+                    "pand_vbo": {"conversion": "Pand-VBO-koppelingen indexeren"},
+                    "building_ids": {"conversion": "Gebouwidentificaties indexeren"},
+                },
+            )
+            sources = replace(sources, bag_link_index=bag_index)
         result = bouw_functioneel_landgebruik_tiles(
             write_building_ids=True,
             building_context_m=building_context_m,
@@ -309,9 +383,9 @@ def _produce(
                 staged["functioneel_landgebruik"], tif, style, overwrite=overwrite
             )
             stage("Bronnenraster samenstellen")
-            sources_tif = create_cog_file(
-                vrt_file=staged["functioneel_landgebruik_bronnen"],
-                cog_file=output / "functioneel_landgebruik_bronnen.tif",
+            sources_tif = create_landuse_source_cog(
+                vrt_path=staged["functioneel_landgebruik_bronnen"],
+                raster_path=output / "functioneel_landgebruik_bronnen.tif",
                 overwrite=overwrite,
             )
             (output / "functioneel_landgebruik_bronnen.json").write_text(
@@ -338,8 +412,14 @@ def _produce(
             for index in staged.values():
                 index.unlink(missing_ok=True)
         status["result"] = str(tif)
+        if "source_files" in run.metadata:
+            # DEM leest deze tussenproducten rechtstreeks uit de landgebruikrun.
+            files = [output / "grid.gpkg", tiles, csv_path, tif, sources_tif]
+            for path in result:
+                files.extend((path, source_path(path), *building_paths(path)))
+            run.record_output_hashes(files)
         stage("Voltooid")
-        return tif
+        return tif, landgebied_path
     except Exception as error:
         status["error"] = repr(error)
         stage("Mislukt")

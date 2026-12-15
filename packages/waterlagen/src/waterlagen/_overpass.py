@@ -7,6 +7,11 @@ from typing import Any
 
 import requests
 
+from waterlagen._download_evidence import (
+    collecting_download,
+    record_http_input,
+    update_download_origin,
+)
 from waterlagen._http import post as http_post
 from waterlagen.logger import get_logger
 
@@ -79,6 +84,13 @@ def _read_overpass(
             )
             time.sleep(delay)
     result = _validate_response(payload, description)
+    if collecting_download():
+        update_download_origin(
+            reference_date=result.get("osm3s", {}).get("timestamp_osm_base")
+        )
+        record_http_input(
+            response.content, url=endpoint, filename=f"{description}.json", query=query
+        )
     if cache_path is not None:
         cache_path.parent.mkdir(parents=True, exist_ok=True)
         temporary = cache_path.with_suffix(".tmp")

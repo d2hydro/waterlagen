@@ -12,6 +12,7 @@ import pytest
 import rasterio
 from osgeo import gdal
 from pyproj import CRS
+from rasterio.transform import from_origin
 from shapely.geometry import box
 
 from test_dem import default_dem_workers, landuse_inputs, read, write_ahn  # noqa: F401
@@ -19,6 +20,7 @@ from waterlagen._production import _file_identity
 from waterlagen.ahn import interpolate
 from waterlagen.ahn import productie as ahn
 from waterlagen.ahn.migratie import migrate_vrt
+from waterlagen.raster import legenda
 from waterlagen.raster.gti import MosaicTile, create_gti_file
 from waterlagen.raster.hoogtestijl import (
     build_elevation_rat,
@@ -422,7 +424,7 @@ def test_02d_resume_of_vrt_run_adds_gti_and_reuses_tiles_and_cogs(
     assert _identities(everything) == opened
 
     _forbid_recalculation(monkeypatch)
-    for module in (dem, herkomst, exports):
+    for module in (legenda, exports):
         monkeypatch.setattr(module, "create_cog_file", _forbid_cog)
     bouw_dem_tiles(run, **options)
 
@@ -525,7 +527,7 @@ def test_02d_interrupted_publication_keeps_previous_cog_and_completes_later(
         raise RuntimeError("onderbroken COG-export")
 
     with monkeypatch.context() as patch:
-        patch.setattr(dem, "create_cog_file", interrupted)
+        patch.setattr(legenda, "create_cog_file", interrupted)
         with pytest.raises(RuntimeError, match="onderbroken"):
             bouw_dem_tiles(run, **options)
     assert _identities([run / "dem.tif"]) == old_cog
@@ -536,6 +538,42 @@ def test_02d_interrupted_publication_keeps_previous_cog_and_completes_later(
     assert (run / "dem_complete.json").is_file()
     np.testing.assert_array_equal(read(run / "dem.tif"), values)
     _verify_products(run, box(0, 0, 64, 64))
+
+
+def test_pub12_f1_rejected_provenance_palette_keeps_previous_products(tmp_path):
+    good_tile = tmp_path / "goed.tif"
+    bad_tile = tmp_path / "fout.tif"
+    for path in (good_tile, bad_tile):
+        colors = dict(herkomst.COLORMAP)
+        if path == bad_tile:
+            colors[5] = (255, 0, 0, 255)
+        with rasterio.open(
+            path,
+            "w",
+            driver="GTiff",
+            width=300,
+            height=300,
+            count=1,
+            dtype="uint8",
+            nodata=0,
+            crs="EPSG:28992",
+            transform=from_origin(0, 300, 1, 1),
+        ) as raster:
+            raster.write(np.full((300, 300), 5, dtype=np.uint8), 1)
+            raster.write_colormap(1, colors)
+    herkomst.publish_provenance(tmp_path, [good_tile])
+    products = [
+        tmp_path / f"dem_bron{suffix}"
+        for suffix in (".gti.gpkg", ".tif", ".tif.aux.xml", ".qml")
+    ]
+    retained = [*products, good_tile, bad_tile]
+    before = _identities(retained)
+
+    with pytest.raises(ValueError, match="Kleurentabel wijkt af"):
+        herkomst.publish_provenance(tmp_path, [bad_tile])
+
+    assert _identities(retained) == before
+    assert set(tmp_path.glob("dem_bron*")) == set(products)
 
 
 def test_02d_no_stray_files_after_publication(floor_below_terrain):

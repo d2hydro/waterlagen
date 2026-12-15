@@ -2,3 +2,5 @@
 *.sh text eol=lf
 *.bat text eol=crlf
 *.cmd text eol=crlf
+docs/reference/voorbeelden/metadata/**/*.json text eol=lf
+docs/reference/voorbeelden/metadata/**/*.jsonld text eol=lf
