@@ -29,7 +29,10 @@ from wswo_lagen.publication_package import (
     check_publication_package,
 )
 from wswo_lagen.publication_metadata import write_publication_metadata
-from wswo_lagen.publication_provenance import PublicationInputs
+from wswo_lagen.publication_provenance import (
+    PublicationInputs,
+    prepare_publication_inputs,
+)
 from wswo_lagen.publication_quality import _paired_batches, verify_raster_presentation
 from wswo_lagen.publication_readme import _quantity
 
@@ -573,6 +576,92 @@ def test_pub08_f5_rejects_pam_raster_georeference_mismatch(
     assert result.package is None
 
 
+def _gdal_grid_and_encoding(raster: Path, *, pam: bool) -> tuple:
+    with (
+        gdal.config_options(
+            {
+                "GDAL_PAM_ENABLED": "YES" if pam else "NO",
+                "GDAL_DISABLE_READDIR_ON_OPEN": "FALSE",
+            }
+        ),
+        gdal.Open(str(raster)) as dataset,
+    ):
+        band = dataset.GetRasterBand(1)
+        assert band.GetDefaultRAT() is not None
+        if pam:
+            sidecar = raster.with_suffix(".tif.aux.xml")
+            assert sidecar in {Path(name) for name in dataset.GetFileList()}
+        return (
+            dataset.GetGeoTransform(),
+            dataset.GetProjection(),
+            band.GetScale(),
+            band.GetOffset(),
+            str(band.GetNoDataValue()),
+            band.GetMaskFlags(),
+        )
+
+
+def test_pub08_f5_public_pam_uses_only_the_embedded_table(
+    publication_productions, tmp_path
+):
+    for dataset, rasters in (
+        (
+            "functioneel_landgebruik",
+            ("functioneel_landgebruik", "functioneel_landgebruik_bronnen"),
+        ),
+        ("dem", ("dem", "dem_float", "dem_bron")),
+    ):
+        directory = tmp_path / dataset
+        result = _assemble(publication_productions, dataset, directory)
+        package = result.package
+        assert package is not None, result.report
+        proof = check_publication_package(package)
+        for stem in rasters:
+            raster = package / f"{stem}.tif"
+            sidecar = raster.with_suffix(".tif.aux.xml")
+            original = sidecar.read_bytes()
+            assert _gdal_grid_and_encoding(raster, pam=True) == _gdal_grid_and_encoding(
+                raster, pam=False
+            )
+            root = ElementTree.fromstring(original)
+            if stem == "dem_bron":
+                for field in root[0][0].findall("FieldDefn"):
+                    field.find("Type").attrib.clear()
+                    field.find("Usage").attrib.clear()
+            ElementTree.indent(root, space="\t")
+            ElementTree.ElementTree(root).write(
+                sidecar, encoding="utf-8", xml_declaration=True
+            )
+            verify_raster_presentation(raster)
+
+            root = ElementTree.fromstring(original)
+            if stem == "functioneel_landgebruik":
+                root.append(ElementTree.fromstring(ElementTree.tostring(root[0])))
+            elif stem == "functioneel_landgebruik_bronnen":
+                root[0].append(ElementTree.fromstring(ElementTree.tostring(root[0][0])))
+            elif stem == "dem":
+                ElementTree.SubElement(root[0], "Scale").text = "2"
+            elif stem == "dem_float":
+                ElementTree.SubElement(root[0], "NoDataValue").text = "0"
+            else:
+                ElementTree.SubElement(root, "SRS").text = "EPSG:4326"
+            ElementTree.ElementTree(root).write(sidecar, encoding="utf-8")
+            with pytest.raises(ValueError, match="PAM-(structuur|band) wijkt af"):
+                verify_raster_presentation(raster)
+            if stem == "dem_float":
+                # De volledige openbare controle weigert de bijlage ook met nieuwe hashes.
+                altered = tmp_path / "gewijzigde-bijlage"
+                copytree(package, altered)
+                inputs = PublicationInputs.model_validate(
+                    proof.model_dump(include=set(PublicationInputs.model_fields))
+                )
+                write_publication_metadata(altered, inputs)
+                publication_package._write_checksums(altered, dataset)
+                with pytest.raises(ValueError, match="PAM-band wijkt af"):
+                    check_publication_package(altered)
+            sidecar.write_bytes(original)
+
+
 def test_pub08_f6_does_not_restore_archive_inside_run(
     publication_productions, tmp_path
 ):
@@ -609,3 +698,69 @@ def test_pub08_f6_does_not_restore_archive_inside_run(
         sorted(after.keys() - before.keys()),
         result.report.findings[-1].message,
     )
+    assert result.package is None and result.report.verdict == "geblokkeerd"
+    assert "Gebruik een bronarchief buiten de run" in result.report.findings[-1].message
+    assert result.json_report.is_file() and result.html_report.is_file()
+    assert not result.json_report.is_relative_to(run)
+
+
+def test_pub08_f6_checks_the_archive_destination_for_a_run_inside_the_archive_root(
+    publication_productions, tmp_path
+):
+    production = publication_productions
+    original_run = production.runs["inwoners"]
+    metadata = json.loads((original_run / "run.json").read_bytes())
+    digest = metadata["source_files"]["cbs_inputs"]["bag"]["reference"]["sha256"]
+    original_archive = production.store.source_archive_dir
+    assert original_archive is not None
+    archive = tmp_path / "archief"
+    copytree(original_archive, archive)
+    run = archive / digest[:2]
+    copytree(original_run, run, dirs_exist_ok=True)
+    target = run / digest
+    bag = tmp_path / "bag.gpkg"
+    copyfile(target, bag)
+    store = production.store.model_copy(
+        update={"source_archive_dir": archive, "bag_file": bag}
+    )
+    production_with_archive = replace(production, store=store)
+    before = _contents(run)
+    result = _assemble(production_with_archive, "inwoners", tmp_path, run=run)
+    assert result.report.published and _contents(run) == before
+
+    target.write_bytes(b"afwijkende archiefkopie")
+    before = _contents(run)
+    with pytest.raises(ValueError, match="Gebruik een bronarchief buiten de run"):
+        prepare_publication_inputs(
+            run,
+            store,
+            production.config,
+            version="2026.12.1",
+            issued=date(2026, 12, 15),
+            version_notes="Toets van gecontroleerd bronherstel.",
+        )
+    result = _assemble(
+        production_with_archive, "inwoners", tmp_path, "2026.12.1", run=run
+    )
+    assert result.package is None and result.report.verdict == "geblokkeerd"
+    assert result.json_report.is_file() and result.html_report.is_file()
+    assert not result.json_report.is_relative_to(run)
+    assert _contents(run) == before
+
+    safe_archive = tmp_path / "gemeenschappelijke-map"
+    copytree(original_archive, safe_archive)
+    safe_run = safe_archive / "run"
+    copytree(original_run, safe_run)
+    safe_target = safe_archive / digest[:2] / digest
+    safe_target.unlink()
+    safe_store = store.model_copy(update={"source_archive_dir": safe_archive})
+    before = _contents(safe_run)
+    result = _assemble(
+        replace(production, store=safe_store),
+        "inwoners",
+        tmp_path,
+        "2026.12.2",
+        run=safe_run,
+    )
+    assert result.report.published and sha256_file(safe_target) == digest
+    assert _contents(safe_run) == before

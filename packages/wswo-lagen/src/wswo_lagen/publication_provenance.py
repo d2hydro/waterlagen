@@ -323,7 +323,7 @@ def prepare_publication_inputs(
     metadata = read_publication_json(run_directory / "run.json")
     if not isinstance(metadata, dict):
         raise ValueError("run.json bevat geen productiegegevens.")
-    evidence = verify_production_evidence(store, metadata)
+    evidence = verify_production_evidence(store, metadata, run_directory=run_directory)
     quality = verify_quality_for_publication(run_directory)
     rights = resolve_publication_rights(
         config, quality.dataset, version, issued, evidence["source_files"]

@@ -35,13 +35,16 @@ In het voorbeeld verschijnt de nieuwe versie in
 `functioneel_landgebruik`, `inwoners` en `autos`. Een bestaande versie
 blijft behouden. Geef een correctie een nieuwe revisie. Kies een uitvoermap,
 rapportmap en bronarchief buiten de mappen van eerdere versies.
+Een ontbrekende of beschadigde archiefkopie kan buiten de oorspronkelijke
+run worden hersteld wanneer een bestand met dezelfde SHA-256 beschikbaar is.
 
 De [bestandsmetadata](publicatiemetadata.md), rechtenverklaring, README en
 controlekaart beschrijven dezelfde uitgifte. De SHA-256-controlelijst omvat
 alle overige pakketbestanden. Het pakket bevat de publicatiebestanden van de
-laag en de bijbehorende stijlen. Werkbestanden en originele bronnen horen bij
-de productierun en de interne datastore. Lokale samenstelling publiceert
-geen bestanden online.
+laag en de bijbehorende stijlen. De openbare rasterbijlage bevat uitsluitend
+dezelfde attribuuttabel als de GeoTIFF. Werkbestanden en originele bronnen
+horen bij de productierun en de interne datastore. Lokale samenstelling
+publiceert geen bestanden online.
 
 De pakketcontrole vindt vóór vrijgave plaats. Bij een blokkade verschijnt
 geen nieuwe laagversie. Een waarschuwing kan samengaan met vrijgave.

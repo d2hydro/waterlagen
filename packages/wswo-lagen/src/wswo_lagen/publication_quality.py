@@ -58,40 +58,75 @@ from wswo_lagen.quality import (
 from wswo_lagen.raster_quality import _LAYER, _missing
 
 
-def _validate_pam(sidecar: Path, rat: gdal.RasterAttributeTable) -> None:
-    table = ET.parse(sidecar).find(
-        "./PAMRasterBand[@band='1']/GDALRasterAttributeTable"
+def _pam_container(element: ET.Element, attributes: dict[str, str]) -> bool:
+    return (
+        element.attrib == attributes
+        and not (element.text or "").strip()
+        and all(not (child.tail or "").strip() for child in element)
     )
-    if table is None:
-        raise ValueError(f"PAM-rasterattribuuttabel ontbreekt: {sidecar.name}")
+
+
+def _pam_enum_attributes(
+    element: ET.Element, attribute: str, prefix: str, number: int
+) -> bool:
+    if not element.attrib:
+        return True
+    return set(element.attrib) == {attribute} and (
+        getattr(gdal, prefix + element.attrib[attribute], None) == number
+    )
+
+
+def _validate_pam(sidecar: Path, rat: gdal.RasterAttributeTable) -> None:
+    # Een openbare bijlage mag de betekenis van de TIFF alleen aanvullen met de
+    # al ingebedde tabel. GDAL leest ook grid, CRS en bandinstellingen uit PAM.
+    root = ET.parse(sidecar).getroot()
+    if root.tag != "PAMDataset" or len(root) != 1 or not _pam_container(root, {}):
+        raise ValueError(f"PAM-structuur wijkt af: {sidecar.name}")
+    band = root[0]
+    if (
+        band.tag != "PAMRasterBand"
+        or len(band) != 1
+        or not _pam_container(band, {"band": "1"})
+    ):
+        raise ValueError(f"PAM-band wijkt af: {sidecar.name}")
+    table = band[0]
     expected_type = (
         "athematic" if rat.GetTableType() == gdal.GRTT_ATHEMATIC else "thematic"
     )
-    fields, rows = table.findall("FieldDefn"), table.findall("Row")
-    if (len(fields), len(rows), table.get("tableType")) != (
-        rat.GetColumnCount(),
-        rat.GetRowCount(),
-        expected_type,
+    columns = rat.GetColumnCount()
+    if (
+        table.tag != "GDALRasterAttributeTable"
+        or not _pam_container(table, {"tableType": expected_type})
+        or [child.tag for child in table]
+        != ["FieldDefn"] * columns + ["Row"] * rat.GetRowCount()
     ):
         raise ValueError(f"PAM-rasterattribuuttabel wijkt af: {sidecar.name}")
-    for column, field in enumerate(fields):
+    for column, field in enumerate(table[:columns]):
         if (
-            field.get("index"),
-            field.findtext("Name"),
-            field.findtext("Type"),
-            field.findtext("Usage"),
-        ) != (
-            str(column),
-            rat.GetNameOfCol(column),
-            str(rat.GetTypeOfCol(column)),
-            str(rat.GetUsageOfCol(column)),
+            not _pam_container(field, {"index": str(column)})
+            or [child.tag for child in field] != ["Name", "Type", "Usage"]
+            or any(len(child) for child in field)
         ):
             raise ValueError(f"PAM-kolommen wijken af: {sidecar.name}")
-    for row_index, row in enumerate(rows):
-        values = row.findall("F")
-        if len(values) != len(fields) or row.get("index") != str(row_index):
+        name, field_type, usage = field
+        type_number, usage_number = rat.GetTypeOfCol(column), rat.GetUsageOfCol(column)
+        if (
+            name.attrib
+            or name.text != rat.GetNameOfCol(column)
+            or field_type.text != str(type_number)
+            or usage.text != str(usage_number)
+            or not _pam_enum_attributes(field_type, "typeAsString", "GFT_", type_number)
+            or not _pam_enum_attributes(usage, "usageAsString", "GFU_", usage_number)
+        ):
+            raise ValueError(f"PAM-kolommen wijken af: {sidecar.name}")
+    for row_index, row in enumerate(table[columns:]):
+        if (
+            not _pam_container(row, {"index": str(row_index)})
+            or len(row) != columns
+            or any(cell.tag != "F" or cell.attrib or len(cell) for cell in row)
+        ):
             raise ValueError(f"PAM-cellen wijken af: {sidecar.name}")
-        for column, cell in enumerate(values):
+        for column, cell in enumerate(row):
             value = cell.text or ""
             if rat.GetTypeOfCol(column) == gdal.GFT_Real:
                 equal = isclose(
