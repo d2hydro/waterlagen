@@ -6,6 +6,10 @@ on:
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-pr-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 
@@ -30,9 +34,12 @@ jobs:
         include:
           - group: offline
             marker: not online
+            workers: auto
           - group: online
             marker: online
+            workers: "0"
     env:
+      PYTEST_WORKERS: ${{ matrix.workers }}
       COVERAGE_FILE: ${{ github.workspace }}/coverage-data/.coverage.${{ matrix.group }}
     steps:
       - uses: actions/checkout@v6
@@ -43,6 +50,10 @@ jobs:
           pixi-version: v0.70.1
           environments: afwateringseenheden
           cache: true
+
+      - name: Verify PCRaster for the offline tests
+        if: matrix.group == 'offline'
+        run: pixi run --locked --environment afwateringseenheden python -c "import pcraster"
 
       - name: Install Run Maker browser test dependencies
         if: matrix.group == 'offline'
@@ -90,7 +101,7 @@ jobs:
         run: |
           mkdir -p coverage-data test-results
           xvfb-run -a /usr/bin/time -v -o test-results/resources.txt \
-            pixi run --environment afwateringseenheden pytest \
+            pixi run --environment afwateringseenheden pytest -n "$PYTEST_WORKERS" \
             -m "${{ matrix.marker }}" --strict-markers \
             --cov --cov-report= --cov-fail-under=0 \
             --durations=30 --junitxml=test-results/pytest.xml
