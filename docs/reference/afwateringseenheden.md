@@ -42,11 +42,11 @@ zelfstandige model vast te leggen.
 
 ??? info "Parallelle routes met kunstwerken instellen"
 
-    Met `prepare_watersysteem(..., max_complex_routelengte=100.0)` stelt u de maximale lengte voor parallelle routes met kunstwerken in. Gebruik `0` om deze selectie uit te schakelen. [Werking en kaartcontrole](../produceren/afwateringseenheden.md#parallelle-routes-instellen).
+    Met `prepare_watersysteem(..., max_complex_routelengte=100.0)` stelt u de maximale lengte voor parallelle routes met kunstwerken in. Gebruik `0` om deze selectie uit te schakelen. [Werking en kaartcontrole](../produceren/afwateringseenheden-instellen.md#parallelle-routes-instellen).
 
 ## Signaalkaart opnieuw maken
 
-Gebruik `write_duiker_signaalkaart(run_dir)` om de signaalkaart van een bestaande run te vernieuwen. [Welke duikers komen op de kaart?](../produceren/afwateringseenheden.md#signaalkaart-beoordelen)
+Gebruik `write_duiker_signaalkaart(run_dir)` om de signaalkaart van een bestaande run te vernieuwen. [Signaalkaart beoordelen in QGIS](../produceren/afwateringseenheden-qgis.md#losse-basislagen-bekijken)
 
 ??? info "Signaalkaart · `write_duiker_signaalkaart`"
 

@@ -50,6 +50,8 @@ Eenduidige bronregels krijgen de status `toegepast`. In `verdeelpunten` staat bi
 
 Open `lusafvoer` in het scenario-GeoPackage om te zien welke route door een lus is gekozen. Bij een enkele open uitgang volgt de afvoer de kortste gerichte route volgens de segmentlengtes. Een bestaande onderbouwde routekeuze of actieve sturing gaat voor. Een ongeregelde zijtak die naar dezelfde splitsing terugkeert, kan worden overgeslagen. Een opgegeven retourdebiet blijft via het kunstwerk lopen. Alleen de nettoaanvoer verlaat de lus. Lokale afvoer op een retourtak blijft meetellen.
 
+Bij een bevestigde duiker toont `kunstwerkcode` de bekende beheerdercode uit de basis. Die is ook beschikbaar in een kopie van het model. Als de code niet is vastgelegd, blijft het veld leeg.
+
 Bij een eenvoudige lus met één vrije uitgang en een vaste retourvraag stroomt de nettoaanvoer eenmaal uit. De retourtak voert de opgegeven hoeveelheid als de kunstwerken onderweg die doorvoer toelaten.
 
 Blijft een lus onopgelost, dan blijft het interne debiet onbekend. Bij één open uitgang krijgt die tak de nettoaanvoer uit lokale en bovenstroomse bronnen eenmaal door. Bij meerdere open uitgangen zonder verdeelregel krijgt elke uitgaande waterloop een gelijk deel van de nettoaanvoer. De aanname staat in `meldingen`. Bij een lokale kunstwerkregel die geen verdeling voor de hele lus vastlegt, blijft de nettoaanvoer apart in de waterbalans.

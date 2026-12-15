@@ -1,17 +1,15 @@
 """Laat doorgaande afvoer langs een aantoonbare retourtak in een fysieke lus lopen."""
 
-import json
 from collections import defaultdict
 from heapq import heappop, heappush
 from math import hypot, isclose, isfinite
-from pathlib import Path
 
 import geopandas as gpd
 import pandas as pd
-import pyogrio
-from pyogrio.errors import DataLayerError, DataSourceError
 from shapely.geometry import LineString, Point
 
+from .duikers import _decode_culvert_ids, _read_hydamo_culvert_codes
+from .model import DrainageModel
 from .specific_discharge import Passage, Rule, _groups
 from .upstream_network import CompletedRun, DrainageNetwork
 
@@ -23,56 +21,21 @@ def _text(value: object) -> str:
 
 
 def read_culvert_codes(run: CompletedRun, identifiers: set[str]) -> dict[str, str]:
-    """Lees de beheerdercodes uit de vastgelegde HyDAMO-bron, voor zover beschikbaar."""
-    layer = "duikersifonhevel"
+    """Lees de bekende beheerdercodes uit het model of een historische run."""
+    model: DrainageModel | None = getattr(run, "model", None)
+    if model is not None:
+        return {
+            identifier: model.culvert_codes[identifier]
+            for identifier in identifiers
+            if identifier in model.culvert_codes
+        }
     source = run.metadata.get("inputs", {}).get("hydamo") or {}
-    path = source.get("path")
-    selected = {
-        f"NL.WBHCODE.{identifier.removeprefix(layer + ':')}": identifier
-        for identifier in identifiers
-        if identifier.startswith(layer + ":")
-    }
-    if not path or not selected:
-        return {}
-    database = run.path / Path(path)
-    try:
-        version = database.stat()
-        if version.st_size != source.get(
-            "size", version.st_size
-        ) or version.st_mtime_ns != source.get("mtime_ns", version.st_mtime_ns):
-            return {}
-        expressions = ", ".join(
-            "'" + value.replace("'", "''") + "'" for value in sorted(selected)
-        )
-        rows = pyogrio.read_dataframe(
-            database,
-            layer=layer,
-            columns=["nen3610id", "code"],
-            where=f"nen3610id IN ({expressions})",
-            read_geometry=False,
-        )
-    except (OSError, DataLayerError, DataSourceError):
-        return {}
-    if "code" not in rows:
-        return {}
-    return {
-        selected[row.nen3610id]: _text(row.code)
-        for row in rows.itertuples(index=False)
-        if _text(row.code)
-    }
+    return _read_hydamo_culvert_codes(run.path, source, identifiers)
 
 
 def _identifiers(row: pd.Series, field: str) -> set[str]:
     value = _text(row.get(field))
-    if not value:
-        return set()
-    try:
-        identifiers = json.loads(value)
-    except ValueError:
-        return set()
-    if not isinstance(identifiers, list):
-        return set()
-    return {identifier for identifier in identifiers if isinstance(identifier, str)}
+    return _decode_culvert_ids(value) if value else set()
 
 
 def _culvert_on_branch(

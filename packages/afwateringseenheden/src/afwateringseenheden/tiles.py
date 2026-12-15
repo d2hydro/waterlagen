@@ -2,7 +2,7 @@
 
 import json
 import multiprocessing
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, Mapping
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import dataclass, replace
 from math import isclose, isfinite
@@ -610,6 +610,7 @@ def _write_merged_subcatchments(
     coverage: BaseGeometry | None = None,
     model_metadata: dict | None = None,
     vispassages: gpd.GeoDataFrame | None = None,
+    culvert_codes: Mapping[str, str] | None = None,
 ) -> None:
     output_path.parent.mkdir(parents=True, exist_ok=True)
     temporary_path = _temporary_path(output_path, suffix=".gpkg")
@@ -636,6 +637,7 @@ def _write_merged_subcatchments(
                 coverage,
                 model_metadata,
                 vispassages=vispassages,
+                culvert_codes=culvert_codes,
             )
             read_model(temporary_path)
         temporary_path.replace(output_path)
@@ -986,6 +988,7 @@ def _write_merged_outputs(
     watersysteem_path: Path,
     coverage: BaseGeometry,
     model_metadata: dict | None,
+    culvert_codes: Mapping[str, str] | None,
 ):
     """Write control layers and the merged result with segment provenance.
 
@@ -1050,6 +1053,7 @@ def _write_merged_outputs(
         coverage=coverage,
         model_metadata=model_metadata,
         vispassages=vispassages,
+        culvert_codes=culvert_codes,
     )
     logger.info(
         "Wrote merged afwateringseenheden with %s feature(s) to %s",
@@ -1069,6 +1073,7 @@ def calculate_afwateringseenheden_tiles(
     output_dir: Path | None = None,
     merged_output_path: Path | None = None,
     model_metadata: dict | None = None,
+    culvert_codes: Mapping[str, str] | None = None,
     tiles_path: Path | None = None,
     data_store: DataStore | None = None,
     tile_ids: Collection[str] | None = None,
@@ -1115,6 +1120,10 @@ def calculate_afwateringseenheden_tiles(
     model_metadata : dict, optional
         Herkomst en rekeninstellingen van de basisrun. Hiermee worden het
         netwerk en de dekking samen met de afwateringseenheden gepubliceerd.
+    culvert_codes : Mapping[str, str], optional
+        Bekende beheerdercodes per bron-ID van de geselecteerde duikers.
+        Het model bewaart alleen codes bij segmentverwijzingen. Bij weglaten
+        kan een vastgelegd HyDAMO-bestand de codes leveren.
     tiles_path : Path, optional
         GeoPackage met een bestaand tegelrooster. Zonder dit bestand wordt een
         rooster gemaakt met ``tile_size_m``, ``origin_x`` en ``origin_y``.
@@ -1295,6 +1304,7 @@ def calculate_afwateringseenheden_tiles(
             watersysteem_path,
             coverage,
             model_metadata,
+            culvert_codes,
         )
 
     return AfwateringseenhedenTilesResult(

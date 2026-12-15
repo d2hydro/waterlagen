@@ -508,7 +508,7 @@ def test_waterverdeling_in_browser_en_ankers_in_afvoerberekening(tmp_path):
     from afwateringseenheden.management_link import link_management
     from afwateringseenheden.upstream_network import DrainageNetwork
     from shapely.geometry import box, mapping
-    from test_runscript_dom import _browser_node
+    from test_runscript_dom import _browser_node, _browser_options
 
     node, folder = _browser_node()
     area = {
@@ -523,6 +523,7 @@ def test_waterverdeling_in_browser_en_ankers_in_afvoerberekening(tmp_path):
                 "authorities": {"type": "FeatureCollection", "features": [area]},
                 "country": area,
                 "run_id": "testbasis",
+                "options": _browser_options(),
             }
         ),
         encoding="utf-8",

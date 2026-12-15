@@ -1257,6 +1257,7 @@ def test_standalone_model_keeps_separate_networks_at_same_coordinates(standalone
     assert model.identity == "testgebied|basis|2026-12-14T00:00:00Z"
     assert model.software_version == "1.0.0"
     assert model.source_versions["ahn"] == {"version": "AHN5"}
+    assert model.culvert_codes == {}
     assert model.coverage.equals(box(-4, -4, 4, 4))
     assert model.segments.segment_id.tolist() == model.segments.index.tolist()
     with closing(sqlite3.connect(standalone_model)) as db:
@@ -1287,6 +1288,8 @@ def test_standalone_model_keeps_separate_networks_at_same_coordinates(standalone
         ("version", "Onbekende formaatversie"),
         ("bad_key", "Ongeldige naar_segment-verwijzing"),
         ("bad_crs", "Afwijkend CRS voor hydroobject_verbinding"),
+        ("invalid_codes", "Ongeldige duikercodes"),
+        ("unlinked_code", "Duikercodes zonder segmentverwijzing"),
     ],
 )
 def test_read_model_reports_corruption(standalone_model, damage, message):
@@ -1311,6 +1314,13 @@ def test_read_model_reports_corruption(standalone_model, damage, message):
                 db.execute(f"DROP TABLE {CONNECTIONS_LAYER}")
             elif damage == "version":
                 db.execute("UPDATE metadata SET formaatversie = 999")
+            elif damage in {"invalid_codes", "unlinked_code"}:
+                db.execute("ALTER TABLE metadata ADD COLUMN duikercodes TEXT")
+                code = 123 if damage == "invalid_codes" else "D-123"
+                db.execute(
+                    "UPDATE metadata SET duikercodes = ?",
+                    (json.dumps({"duikersifonhevel:38.object": code}),),
+                )
     with pytest.raises(ValueError, match=message):
         read_model(standalone_model)
 

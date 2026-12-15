@@ -68,7 +68,7 @@ from .brandlagen import _empty_brandlagen
 from .brandlagen_overzicht import _write_brandlagen_overzicht
 from .runmaker_draft import is_runmaker_draft, validate_runmaker_revision
 from .complexen import COMPLEX_POLICY, validate_complex_length
-from .duikers import CULVERT_POLICY, _validate_culvert_options
+from .duikers import CULVERT_POLICY, _culvert_code_map, _validate_culvert_options
 from .extra_goals import EXTRA_GOALS, read_extra_goals
 from .model import MODEL_FILENAME
 from .signalen import BGT_SOURCE, write_duiker_signaalkaart
@@ -674,6 +674,7 @@ def main(
             output_dir=run.path / "berekening" / "tegels",
             merged_output_path=run.path / MODEL_FILENAME,
             model_metadata=model_metadata,
+            culvert_codes=_culvert_code_map(sources.culverts, "bron_id"),
             tile_size_m=tile_size,
             tile_buffer_m=tile_buffer,
             workers=workers,

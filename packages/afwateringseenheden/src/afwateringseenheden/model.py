@@ -3,8 +3,9 @@
 import json
 import sqlite3
 from collections import defaultdict
+from collections.abc import Mapping
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TypeVar
 
@@ -19,6 +20,7 @@ from waterlagen._geopackage import write_geopackage_layer
 from waterlagen._geopandas import read_file
 from waterlagen.settings import settings
 
+from .duikers import _decode_culvert_ids, _read_hydamo_culvert_codes
 from .lines import connection_end_sides
 
 MODEL_FILENAME = "afwateringseenheden.gpkg"
@@ -91,6 +93,7 @@ class DrainageModel:
     segments: gpd.GeoDataFrame
     connections: gpd.GeoDataFrame
     vispassages: gpd.GeoDataFrame | None = None
+    culvert_codes: dict[str, str] = field(default_factory=dict)
 
     @property
     def identity(self) -> str:
@@ -213,14 +216,41 @@ def _validate_references(database: sqlite3.Connection) -> None:
     """).fetchone():
         raise ValueError(f"Ongeldige segment_id of segment_key in {UNITS_LAYER}.")
 
-    for field in ("van_segment", "naar_segment"):
+    for column in ("van_segment", "naar_segment"):
         if database.execute(f"""
             SELECT 1 FROM {CONNECTIONS_LAYER} AS v
-            LEFT JOIN {SEGMENTS_LAYER} AS s ON s.fid = v.{field}
-            WHERE s.fid IS NULL OR typeof(v.{field}) != 'integer'
+            LEFT JOIN {SEGMENTS_LAYER} AS s ON s.fid = v.{column}
+            WHERE s.fid IS NULL OR typeof(v.{column}) != 'integer'
             LIMIT 1
         """).fetchone():
-            raise ValueError(f"Ongeldige {field}-verwijzing in {CONNECTIONS_LAYER}.")
+            raise ValueError(f"Ongeldige {column}-verwijzing in {CONNECTIONS_LAYER}.")
+
+
+def _segment_culvert_ids(segments: gpd.GeoDataFrame) -> set[str]:
+    """Find culverts referenced directly or adjacent to the model segments."""
+    identifiers: set[str] = set()
+    for column in ("duiker_ids", "aansluit_duiker_ids"):
+        if column in segments:
+            for value in segments[column].dropna().unique():
+                if isinstance(value, str) and value:
+                    identifiers.update(_decode_culvert_ids(value))
+    return identifiers
+
+
+def _read_model_culvert_codes(
+    encoded: str, segments: gpd.GeoDataFrame
+) -> dict[str, str]:
+    try:
+        codes = json.loads(encoded)
+        if not isinstance(codes, dict) or any(
+            not isinstance(code, str) or not code.strip() for code in codes.values()
+        ):
+            raise ValueError
+    except (TypeError, ValueError) as error:
+        raise ValueError("Ongeldige duikercodes in modelmetadata.") from error
+    if codes and (codes.keys() - _segment_culvert_ids(segments)):
+        raise ValueError("Duikercodes zonder segmentverwijzing in modelmetadata.")
+    return codes
 
 
 def read_model(path: Path) -> DrainageModel:
@@ -234,7 +264,8 @@ def read_model(path: Path) -> DrainageModel:
     Returns
     -------
     DrainageModel
-        Network and metadata. Unit geometries remain in the GeoPackage.
+        Network, metadata and known culvert codes. Unit geometries remain in the
+        GeoPackage.
 
     Raises
     ------
@@ -288,6 +319,9 @@ def read_model(path: Path) -> DrainageModel:
             _validate_references(database)
 
         segments = read_file(path, layer=SEGMENTS_LAYER, fid_as_index=True)
+        culvert_codes = _read_model_culvert_codes(
+            metadata.get("duikercodes", "{}"), segments
+        )
         connections = read_file(path, layer=CONNECTIONS_LAYER).astype(
             {
                 "kunstwerk_bron_id": "object",
@@ -332,6 +366,7 @@ def read_model(path: Path) -> DrainageModel:
             segments,
             connections,
             vispassages,
+            culvert_codes,
         )
     except (OSError, RuntimeError, sqlite3.Error, KeyError, TypeError) as error:
         raise ValueError(
@@ -346,6 +381,7 @@ def append_model_data(
     metadata: dict,
     *,
     vispassages: gpd.GeoDataFrame | None = None,
+    culvert_codes: Mapping[str, str] | None = None,
 ) -> None:
     """Add the network, coverage and provenance to a temporary unit GeoPackage."""
     segments = read_file(
@@ -396,6 +432,35 @@ def append_model_data(
         "crs": format_crs(settings.crs),
         "rekeninstellingen": json.dumps(params, ensure_ascii=False),
     }
+    identifiers = _segment_culvert_ids(segments)
+    if culvert_codes is None:
+        # A caller publishing a prepared HyDAMO-only network may have supplied
+        # the file identity instead of the selected culvert codes.
+        inputs = metadata["inputs"]
+        culvert_codes = {}
+        hydamo = inputs.get("hydamo")
+        if isinstance(hydamo, dict) and not (
+            inputs.get("eigen_hydamo")
+            or params.get("eigen_hydamo")
+            or inputs.get("rijkswateren")
+        ):
+            culvert_codes = _read_hydamo_culvert_codes(
+                network_path.parent,
+                hydamo,
+                {
+                    key
+                    for key in identifiers
+                    if not key.startswith("duikersifonhevel:80.")
+                },
+                require_identity=True,
+            )
+    known_codes = {
+        key: culvert_codes[key] for key in identifiers if key in culvert_codes
+    }
+    if known_codes:
+        record["duikercodes"] = json.dumps(
+            known_codes, ensure_ascii=False, sort_keys=True
+        )
     pyogrio.write_dataframe(pd.DataFrame([record]), path, layer="metadata", append=True)
 
 
