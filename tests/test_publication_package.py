@@ -1304,3 +1304,107 @@ def test_pub08_f7_parent_reference_does_not_hide_unresolvable_link(
         )
     assert not reports.exists()
     assert not output.exists()
+
+
+def _assemble_without_run(run: Path, reports: Path, root: Path) -> None:
+    config = PublicationConfig(
+        publisher=Publisher(
+            name="Landelijke Voorziening Overstromingsinformatie",
+            abbreviation="LVO",
+            decision=Decision(status="unconfirmed"),
+        ),
+        credits=(),
+        datasets={},
+    )
+    assemble_publication(
+        run,
+        DataStore(_env_file=(), data_dir=root / "datastore"),
+        config,
+        root / "uitgifte",
+        version="2026.12.0",
+        issued=date(2026, 12, 15),
+        version_notes="Proef.",
+        reports_root=reports,
+    )
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows-padnotatie")
+@pytest.mark.parametrize("run_alias", [False, True])
+def test_pub08_r6_reports_do_not_create_absent_production_directory(
+    tmp_path: Path, run_alias: bool
+) -> None:
+    physical = tmp_path / "run"
+    spelled = tmp_path / "run."
+    assert Path(os.path.abspath(spelled)) == physical
+    run, reports_parent = (spelled, physical) if run_alias else (physical, spelled)
+    reports = reports_parent / "rapporten"
+
+    with pytest.raises(ValueError, match="moeten apart staan"):
+        try:
+            _assemble_without_run(run, reports, tmp_path)
+        finally:
+            assert not physical.exists(), list(physical.rglob("*"))
+    assert not (tmp_path / "uitgifte").exists()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows-padnotatie")
+def test_pub08_r6_reports_do_not_change_incomplete_version_directory(
+    tmp_path: Path,
+) -> None:
+    physical = tmp_path / "inwoners" / "2026.12.1"
+    physical.mkdir(parents=True)
+    (physical / "README.md").write_text("Bestaande deelpublicatie", encoding="utf-8")
+    alias = physical.with_name("2026.12.1.")
+    assert alias.samefile(physical)
+    before = sorted(path.relative_to(physical) for path in physical.rglob("*"))
+
+    with pytest.raises(ValueError, match="Schrijflocatie ligt in een publicatiepakket"):
+        try:
+            _assemble_without_run(
+                tmp_path / "ontbrekende-run", alias / "rapporten", tmp_path
+            )
+        finally:
+            after = sorted(path.relative_to(physical) for path in physical.rglob("*"))
+            assert after == before, after
+    assert not (tmp_path / "uitgifte").exists()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows-padnotatie")
+def test_pub08_r6_archive_recovery_does_not_create_version_directory(
+    publication_productions, tmp_path: Path
+) -> None:
+    production = publication_productions
+    run = production.runs["inwoners"]
+    metadata = json.loads((run / "run.json").read_bytes())
+    digest = metadata["source_files"]["cbs_inputs"]["bag"]["reference"]["sha256"]
+    original_archive = production.store.source_archive_dir
+    assert original_archive is not None
+    local_bag = tmp_path / "bag.gpkg"
+    copyfile(original_archive / digest[:2] / digest, local_bag)
+    output = tmp_path / "uitgifte"
+    target = output / "inwoners" / "2026.12.0"
+    archive = target.with_name("2026.12.0.")
+    assert Path(os.path.abspath(archive)) == target
+    assert not target.exists()
+    store = production.store.model_copy(
+        update={"source_archive_dir": archive, "bag_file": local_bag}
+    )
+
+    result = assemble_publication(
+        run,
+        store,
+        production.config,
+        output,
+        version="2026.12.0",
+        issued=date(2026, 12, 15),
+        version_notes="Proef.",
+        reports_root=tmp_path / "rapporten",
+    )
+
+    assert result.report.verdict == "geblokkeerd"
+    assert result.json_report.is_file() and result.html_report.is_file()
+    assert not target.exists(), (list(target.rglob("*")), result.report.findings)
+    assert (
+        "Schrijflocatie ligt in een publicatiepakket"
+        in result.report.findings[-1].message
+    )
