@@ -1,7 +1,9 @@
 import importlib.util
+import json
 import os
 import shutil
 import subprocess
+import sys
 from functools import partial
 from itertools import count
 from pathlib import Path
@@ -218,6 +220,15 @@ def _select_temp_root() -> Path:
 
 def pytest_configure(config):
     """Force pytest basetemp to a usable temp root (system temp when possible)."""
+    if os.environ.get("WATERLAGEN_OFFLINE_TESTS") == "1":
+        try:
+            sys.audit("socket.getaddrinfo", "guard.invalid", None, 0, 0, 0)
+        except RuntimeError as error:
+            if "Offline tests prohibit external networking" not in str(error):
+                raise
+        else:
+            raise pytest.UsageError("The offline Python socket guard did not start.")
+
     root = _select_temp_root()
     os.environ["PYTEST_TEMP_ROOT"] = str(root)
     base = root / f"pytest-session-{os.getpid()}"
@@ -265,3 +276,30 @@ def pytest_sessionfinish(session, exitstatus):
         next(basetemp.iterdir(), None)
     except PermissionError:
         tmp_path_factory._basetemp = None
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_collection_modifyitems(config, items):
+    """Select a shard after pytest has applied its regular test filters."""
+    shard = os.environ.get("WATERLAGEN_TEST_SHARD")
+    if shard is None:
+        return
+    from tools.test_shards import NODE_ID_PROPERTY, shard_assignments
+
+    index, count = map(int, shard.split("/"))
+    collection = [item.nodeid for item in items]
+    timings = json.loads(
+        (config.rootpath / "tests" / "offline_timings.json").read_text(encoding="utf-8")
+    )
+    selected = shard_assignments(collection, timings, count)[index]
+    selected_ids = set(selected)
+    deselected = [item for item in items if item.nodeid not in selected_ids]
+    config.hook.pytest_deselected(items=deselected)
+    items[:] = [item for item in items if item.nodeid in selected_ids]
+    for item in items:
+        item.user_properties.append((NODE_ID_PROPERTY, item.nodeid))
+
+    if os.environ.get("PYTEST_XDIST_WORKER", "gw0") == "gw0":
+        manifest = {"collection": collection, "selected": selected}
+        path = Path(os.environ["WATERLAGEN_TEST_SELECTION"])
+        path.write_text(json.dumps(manifest), encoding="utf-8")

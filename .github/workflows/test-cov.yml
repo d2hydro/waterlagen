@@ -5,9 +5,20 @@ on:
     branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      configuration:
+        required: true
+        type: string
+      shards:
+        required: true
+        type: number
+      workers:
+        required: true
+        type: number
 
 concurrency:
-  group: ${{ github.workflow }}-pr-${{ github.event.pull_request.number || github.run_id }}
+  group: ${{ github.workflow }}-pr-${{ github.event.pull_request.number || github.run_id }}-${{ inputs.configuration || 'default' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -15,7 +26,7 @@ permissions:
 
 jobs:
   runmaker-edge:
-    if: ${{ github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false }}
+    if: ${{ !inputs.configuration && (github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false) }}
     runs-on: windows-latest
     defaults:
       run:
@@ -26,11 +37,18 @@ jobs:
       - run: node run_maken_verdeelpunt.cjs
 
   tests:
-    if: ${{ github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false }}
+    if: ${{ inputs.configuration || github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false }}
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON('[[],[0],[0,1],[0,1,2],[0,1,2,3]]')[inputs.shards || 1] }}
     env:
-      PYTEST_WORKERS: auto
-      COVERAGE_FILE: ${{ github.workspace }}/coverage-data/.coverage.offline
+      PYTEST_WORKERS: ${{ inputs.workers || 2 }}
+      TEST_CONFIGURATION: ${{ inputs.configuration || 'offline' }}
+      WATERLAGEN_TEST_SHARD: ${{ matrix.shard }}/${{ inputs.shards || 1 }}
+      WATERLAGEN_TEST_SELECTION: test-results/selection.json
+      COVERAGE_FILE: ${{ github.workspace }}/coverage-data/.coverage.${{ matrix.shard }}
     steps:
       - uses: actions/checkout@v6
 
@@ -84,20 +102,34 @@ jobs:
           PY
           echo "WATERLAGEN_REQUIRE_PYQGIS=1" >> "$GITHUB_ENV"
 
-      - name: Run tests with coverage
+      - name: Run tests with coverage and loopback only
         run: |
           mkdir -p coverage-data test-results
-          xvfb-run -a /usr/bin/time -v -o test-results/resources.txt \
-            pixi run --environment afwateringseenheden pytest -n "$PYTEST_WORKERS" \
-            -m "not online" --strict-markers \
-            --cov --cov-report= --cov-fail-under=0 \
-            --durations=30 --junitxml=test-results/pytest.xml
+          sudo --preserve-env /usr/bin/env "PATH=$PATH" "HOME=$HOME" \
+            unshare --net --mount --propagation private bash -euc '
+              ip link set dev lo up
+              test "$(ip -o link show | wc -l)" -eq 1
+              # Hide host resolver sockets that could resolve names across the network namespace.
+              for resolver in /run/systemd/resolve /run/nscd /run/avahi-daemon; do
+                if test -d "$resolver"; then mount -t tmpfs none "$resolver"; fi
+              done
+              exec setpriv --reuid "$SUDO_UID" --regid "$SUDO_GID" --init-groups "$@"
+            ' bash bash -euc '
+              test "$(id -u)" -ne 0
+              result=0
+              curl --noproxy "*" --connect-timeout 2 http://192.0.2.1/ || result=$?
+              test "$result" -eq 7
+              exec xvfb-run -a /usr/bin/time -v -o test-results/resources.txt \
+                pixi run --no-install --locked --environment afwateringseenheden test-cov \
+                --cov-report= --cov-fail-under=0 \
+                --durations=30 --junitxml=test-results/pytest.xml
+            '
 
       - name: Save coverage data
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: coverage-offline
+          name: coverage-${{ env.TEST_CONFIGURATION }}-shard-${{ matrix.shard }}
           path: coverage-data/
           include-hidden-files: true
           if-no-files-found: error
@@ -106,14 +138,17 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: test-results-offline
+          name: test-results-${{ env.TEST_CONFIGURATION }}-shard-${{ matrix.shard }}
           path: test-results/
           if-no-files-found: error
 
   test-cov:
     needs: tests
     if: ${{ always() && needs.tests.result != 'skipped' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    env:
+      TEST_CONFIGURATION: ${{ inputs.configuration || 'offline' }}
+      SHARD_COUNT: ${{ inputs.shards || 1 }}
     steps:
       - uses: actions/checkout@v6
 
@@ -124,26 +159,42 @@ jobs:
           environments: afwateringseenheden
           cache: true
 
+      - name: Require all offline test jobs to pass
+        if: ${{ needs.tests.result != 'success' }}
+        run: |
+          echo "At least one offline test job failed or was cancelled."
+          exit 1
+
       - name: Download coverage data
         uses: actions/download-artifact@v8
         with:
-          name: coverage-offline
+          pattern: coverage-${{ env.TEST_CONFIGURATION }}-shard-*
           path: coverage-data
 
-      - name: Combine coverage and enforce the project threshold
-        run: |
-          test -s coverage-data/.coverage.offline
-          pixi run --environment afwateringseenheden coverage combine coverage-data
-          pixi run --environment afwateringseenheden coverage report --show-missing
-          pixi run --environment afwateringseenheden coverage xml -o coverage.xml
+      - name: Download test results
+        uses: actions/download-artifact@v8
+        with:
+          pattern: test-results-${{ env.TEST_CONFIGURATION }}-shard-*
+          path: test-results
 
-      - name: Require the offline tests to pass
-        if: ${{ always() && needs.tests.result != 'success' }}
+      - name: Verify the offline collection and enforce the coverage threshold
         run: |
-          echo "The offline tests failed or were cancelled."
-          exit 1
+          pixi run --no-install --locked --environment afwateringseenheden \
+            python -m tools.test_shards verify test-results coverage-data "$TEST_CONFIGURATION" "$SHARD_COUNT"
+          pixi run --no-install --locked --environment afwateringseenheden \
+            coverage combine coverage-data/coverage-*
+          pixi run --no-install --locked --environment afwateringseenheden coverage report --show-missing
+          pixi run --no-install --locked --environment afwateringseenheden coverage xml -o coverage.xml
+
+      - name: Save aggregate coverage report
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-report-${{ env.TEST_CONFIGURATION }}
+          path: coverage.xml
+          if-no-files-found: error
 
       - name: Upload coverage to Codecov
+        if: ${{ !inputs.configuration }}
         uses: codecov/codecov-action@v6
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
