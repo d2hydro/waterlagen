@@ -11,7 +11,6 @@ import tempfile
 import tomllib
 from email.parser import BytesParser
 from pathlib import Path
-from typing import TypedDict
 from urllib.error import HTTPError
 from urllib.request import urlopen
 from zipfile import ZipFile
@@ -27,19 +26,12 @@ from tools.release_metadata import (
     STABLE_CALVER,
     select_package,
 )
+from tools.verify_pypi_release import PyPIFile
 
 PRODUCT_ENVIRONMENTS = {
     "wswo-lagen": "wswo",
     "afwateringseenheden": "afwateringseenheden",
 }
-
-
-class PyPIFile(TypedDict):
-    filename: str
-    packagetype: str
-    url: str
-    yanked: bool
-    digests: dict[str, str]
 
 
 def _project_releases(package: str) -> dict[str, list[PyPIFile]]:
@@ -73,7 +65,8 @@ def published_versions(package: str) -> set[str]:
     }
 
 
-def _waterlagen_requirement(requirements: list[str]) -> Requirement | None:
+def waterlagen_requirement(requirements: list[str]) -> Requirement | None:
+    """Find the single unconditional Waterlagen requirement."""
     parsed = [Requirement(text) for text in requirements]
     dependencies = [
         requirement
@@ -88,7 +81,8 @@ def _waterlagen_requirement(requirements: list[str]) -> Requirement | None:
     return dependency
 
 
-def _waterlagen_band(dependency: Requirement | None) -> tuple[Version, Version] | None:
+def waterlagen_band(dependency: Requirement | None) -> tuple[Version, Version] | None:
+    """Read the inclusive stable Waterlagen bounds, when present."""
     if dependency is None:
         return None
     specifiers = {
@@ -117,7 +111,7 @@ def published_waterlagen_band(
         info = json.load(response)["info"]
     if canonicalize_name(info["name"]) != package or info["version"] != package_version:
         raise ValueError(f"PyPI metadata does not match {package} {package_version}")
-    return _waterlagen_band(_waterlagen_requirement(info["requires_dist"] or []))
+    return waterlagen_band(waterlagen_requirement(info["requires_dist"] or []))
 
 
 def supports_waterlagen(
@@ -181,21 +175,22 @@ def _candidate_requirement(
         metadata = BytesParser().parsebytes(archive.read(metadata_path))
     if metadata["Name"] != package or metadata["Version"] != version:
         raise ValueError(f"Candidate metadata does not match {package} {version}")
-    return _waterlagen_requirement(metadata.get_all("Requires-Dist", []))
+    return waterlagen_requirement(metadata.get_all("Requires-Dist", []))
 
 
-def _requested_waterlagen_rc(
-    product_version: str, dependency: Requirement | None
-) -> str | None:
-    if re.fullmatch(RC_CALVER, product_version) and dependency is not None:
-        if len(dependency.specifier) == 1:
-            pin = next(iter(dependency.specifier))
-            if pin.operator == "==" and re.fullmatch(RC_CALVER, pin.version):
-                return pin.version
+def waterlagen_rc(dependency: Requirement | None) -> str | None:
+    """Read an exact Waterlagen RC pin, when present."""
+    if dependency is not None and len(dependency.specifier) == 1:
+        pin = next(iter(dependency.specifier))
+        if pin.operator == "==" and re.fullmatch(RC_CALVER, pin.version):
+            return pin.version
     return None
 
 
-def _download_waterlagen(version: str, files: list[PyPIFile], directory: Path) -> Path:
+def download_waterlagen_wheel(
+    version: str, files: list[PyPIFile], directory: Path
+) -> Path:
+    """Download the Waterlagen wheel and verify its published SHA-256."""
     filename = _wheel_name("waterlagen", version)
     wheel = next((file for file in files if file["filename"] == filename), None)
     if wheel is None:
@@ -295,7 +290,9 @@ def check_compatibility(tag: str, artifact_dir: Path) -> None:
 
     candidate = artifact_dir / _wheel_name(package, version)
     dependency = _candidate_requirement(candidate, package, version)
-    requested_rc = _requested_waterlagen_rc(version, dependency)
+    requested_rc = (
+        waterlagen_rc(dependency) if re.fullmatch(RC_CALVER, version) else None
+    )
     if requested_rc is not None:
         files = _project_releases("waterlagen").get(requested_rc, [])
         wheels = [
@@ -311,7 +308,7 @@ def check_compatibility(tag: str, artifact_dir: Path) -> None:
             )
         tested_releases = {requested_rc: wheels}
     else:
-        band = _waterlagen_band(dependency)
+        band = waterlagen_band(dependency)
         if band is None:
             message = (
                 f"{candidate.name} needs inclusive stable Waterlagen bounds (>= and <=)"
@@ -337,7 +334,7 @@ def check_compatibility(tag: str, artifact_dir: Path) -> None:
             project = Path(temporary).resolve() / "probe" / "project"
             project.mkdir(parents=True)
             wheel = Path(shutil.copyfile(candidate, project / candidate.name))
-            waterlagen = _download_waterlagen(waterlagen_version, files, project)
+            waterlagen = download_waterlagen_wheel(waterlagen_version, files, project)
             _probe_product(package, version, waterlagen_version, wheel, waterlagen)
 
 

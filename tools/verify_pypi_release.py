@@ -3,26 +3,36 @@
 import argparse
 import hashlib
 import json
+import re
 import time
 from pathlib import Path
+from typing import TypedDict
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-from tools.release_metadata import distribution_filenames, select_package
+from tools.release_metadata import RC_CALVER, distribution_filenames, select_package
 
 # Allow for delayed visibility in the public index after a successful upload.
 POST_ATTEMPTS = 31
 RETRY_SECONDS = 10
 
 
-def _published_hashes(package: str, version: str) -> dict[str, str]:
+class PyPIFile(TypedDict):
+    filename: str
+    packagetype: str
+    url: str
+    yanked: bool
+    digests: dict[str, str]
+
+
+def _published_metadata(package: str, version: str) -> dict:
     request = Request(
         f"https://pypi.org/pypi/{package}/{version}/json",
         headers={"Accept": "application/json", "Cache-Control": "no-cache"},
     )
     try:
         with urlopen(request, timeout=15) as response:
-            files = json.load(response)["urls"]
+            return json.load(response)
     except HTTPError as error:
         if error.code == 404:
             return {}
@@ -37,11 +47,48 @@ def _published_hashes(package: str, version: str) -> dict[str, str]:
         raise ValueError(
             f"Invalid PyPI release metadata for {package} {version}"
         ) from error
+
+
+def _published_hashes(package: str, version: str) -> dict[str, str]:
+    release = _published_metadata(package, version)
+    if not release:
+        return {}
     try:
-        return {file["filename"]: file["digests"]["sha256"] for file in files}
+        return {file["filename"]: file["digests"]["sha256"] for file in release["urls"]}
     except (KeyError, TypeError) as error:
         raise ValueError(
             f"Invalid PyPI file metadata for {package} {version}"
+        ) from error
+
+
+def published_waterlagen_rc(version: str) -> list[PyPIFile]:
+    """Require the exact non-yanked Waterlagen RC wheel and sdist on PyPI."""
+    if re.fullmatch(RC_CALVER, version) is None:
+        raise ValueError(f"Expected an exact Waterlagen RC version, got {version!r}")
+    package = "waterlagen"
+    release = _published_metadata(package, version)
+    if not release:
+        raise ValueError(f"Waterlagen {version} is missing on PyPI")
+    expected = distribution_filenames(package, version)
+    try:
+        info, files = release["info"], release["urls"]
+        if info["name"] != package or info["version"] != version:
+            raise ValueError(f"PyPI metadata does not match Waterlagen {version}")
+        active = {
+            file["filename"]
+            for file in files
+            if file["yanked"] is False
+            and file["packagetype"]
+            == ("bdist_wheel" if file["filename"].endswith(".whl") else "sdist")
+        }
+        if active != expected or len(files) != len(expected):
+            raise ValueError(
+                f"PyPI must serve the expected non-yanked wheel and sdist for Waterlagen {version}"
+            )
+        return files
+    except (KeyError, TypeError) as error:
+        raise ValueError(
+            f"Invalid PyPI file metadata for Waterlagen {version}"
         ) from error
 
 

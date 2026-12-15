@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from tools.release_metadata import is_prerelease, select_package
+from tools.release_metadata import RC_CALVER, is_prerelease, select_package
 
 
 @dataclass(frozen=True)
@@ -190,6 +190,8 @@ def main() -> None:
     print(f"package={event.package}")
     print(f"prerelease={str(prerelease).lower()}")
     print(f"complete={str(complete).lower()}")
+    if event.package == "waterlagen" and re.fullmatch(RC_CALVER, event.version):
+        print(f"waterlagen_rc={event.version}")
 
 
 if __name__ == "__main__":

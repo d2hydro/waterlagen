@@ -59,14 +59,16 @@ Schakel onder **Settings → Actions → General → Workflow permissions** de o
 
 Klik in de automatisch geopende PR op **Approve workflows to run** om de
 gewone PR-controles te starten. Deze goedkeuring geldt voor workflows die zijn
-gestart door een PR die met `GITHUB_TOKEN` is geopend.
+gestart door een PR die met `GITHUB_TOKEN` is geopend. Je hebt schrijfrechten nodig.
 [GitHub-workflowtriggers](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow#triggering-a-workflow-from-a-workflow)
 
 ### Een combinatie van release candidates publiceren
 
-1. Publiceer eerst bijvoorbeeld `waterlagen-v2027.1.0rc1` en wacht tot de wheel op PyPI is geverifieerd.
-2. Zet in de `pyproject.toml` van elk te testen product de dependency op `waterlagen==2027.1.0rc1`. Publiceer vervolgens de product-RC’s, bijvoorbeeld `wswo-lagen-v2027.1.1rc1` en `afwateringseenheden-v2027.1.2rc1`. De releaseworkflow vereist de gekozen Waterlagen-wheel op PyPI en toetst de combinatie met de productproef.
-3. Gebruik de exacte gepubliceerde versies voor de [WSWO-proef met release candidates](../produceren/cli.md#testen-met-release-candidates).
+1. Publiceer eerst bijvoorbeeld `waterlagen-v2026.12.3rc1`. Na verificatie van de wheel en sdist op PyPI opent de workflow één PR met `waterlagen==2026.12.3rc1` voor beide producten en de bijgewerkte ontwikkelomgeving.
+2. Beoordeel de PR, klik zo nodig op **Approve workflows to run** en merge zodra de PR-controles slagen. De productproeven gebruiken de gepubliceerde Waterlagen-wheel.
+3. Publiceer eventueel zelf product-RC’s vanaf de bijgewerkte bron. Gebruik de exacte gepubliceerde versies voor de [WSWO-proef met release candidates](../produceren/cli.md#testen-met-release-candidates).
+
+Start de update voor een eerder gepubliceerde RC via **Actions → Werk productdependencies bij voor Waterlagen-RC → Run workflow** op `main`. Vul bij `version` bijvoorbeeld `2026.12.3rc1` in. Beide verwachte bestanden moeten actief op PyPI staan. De workflow hergebruikt een bestaande PR, slaat een al toegepaste update over en stopt bij een gewijzigde updatebranch of oudere versie.
 
 Hanteer voor stabiele productreleases inclusieve stabiele Waterlagen-grenzen. De RC-publicatie levert de wheels en sdists op PyPI en laat het proefprofiel in `main` ongemoeid.
 

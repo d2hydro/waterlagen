@@ -56,11 +56,12 @@ jobs:
         shell: bash
         run: |
           wheels="$RUNNER_TEMP/afwateringseenheden-wheel"
-          mkdir -p "$wheels"
-          pixi run --locked -e afwateringseenheden-wheel python -m pip wheel --no-deps \
-            --wheel-dir "$wheels" ./packages/waterlagen ./packages/afwateringseenheden
+          pixi run --locked -e afwateringseenheden-wheel python -m tools.product_waterlagen \
+            --wheel-dir "$wheels" afwateringseenheden
           pixi run --locked -e afwateringseenheden-wheel python -m pip install --no-deps \
             --force-reinstall "$wheels"/waterlagen-*.whl "$wheels"/afwateringseenheden-*.whl
+          pixi run --locked -e afwateringseenheden-wheel python -I -c \
+            'from importlib.metadata import version; from pathlib import Path; import sys; assert version("waterlagen") == Path(sys.argv[1]).name.split("-")[1]' "$wheels"/waterlagen-*.whl
           pixi run --locked -e afwateringseenheden-wheel python -m pip check
           pixi run --locked -e afwateringseenheden-wheel python -I tests/check_afwateringseenheden_wheel.py
 
@@ -82,11 +83,12 @@ jobs:
         shell: bash
         run: |
           wheels="$RUNNER_TEMP/wswo-wheel"
-          mkdir -p "$wheels"
-          pixi run --locked -e wswo-wheel python -m pip wheel --no-deps \
-            --wheel-dir "$wheels" ./packages/waterlagen ./packages/wswo-lagen
+          pixi run --locked -e wswo-wheel python -m tools.product_waterlagen \
+            --wheel-dir "$wheels" wswo-lagen
           pixi run --locked -e wswo-wheel python -m pip install --no-deps \
             --force-reinstall "$wheels"/waterlagen-*.whl "$wheels"/wswo_lagen-*.whl
+          pixi run --locked -e wswo-wheel python -I -c \
+            'from importlib.metadata import version; from pathlib import Path; import sys; assert version("waterlagen") == Path(sys.argv[1]).name.split("-")[1]' "$wheels"/waterlagen-*.whl
           pixi run --locked -e wswo-wheel python -m pip check
           pixi run --locked -e wswo-wheel python -I tests/check_wswo_wheel.py
 
@@ -108,8 +110,7 @@ jobs:
         shell: bash
         run: |
           wheels="$RUNNER_TEMP/runmaker-wheels"
-          mkdir -p "$wheels"
-          pixi run --locked -e wswo-wheel python -m pip wheel --no-deps \
-            --wheel-dir "$wheels" ./packages/waterlagen ./packages/wswo-lagen ./packages/afwateringseenheden
+          pixi run --locked -e wswo-wheel python -m tools.product_waterlagen \
+            --wheel-dir "$wheels" wswo-lagen afwateringseenheden
           xvfb-run -a pixi run --locked -e wswo-wheel python tests/check_runmaker_bundles.py \
             --wheel-dir "$wheels" --output-dir "$RUNNER_TEMP/runmaker-bundles"
