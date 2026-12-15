@@ -5,6 +5,7 @@ import os
 import re
 import stat
 import sys
+from collections.abc import Iterator
 from pathlib import Path
 
 from wswo_lagen.publication_inventory import (
@@ -16,8 +17,7 @@ _PACKAGE_MARKERS = ("PROVENANCE.json", "METADATA.jsonld", "SHA256SUMS.txt")
 _VERSION_DIRECTORY = re.compile(PUBLICATION_VERSION_PATTERN)
 
 
-def plain_path(path: Path) -> Path:
-    """Geef een absoluut pad zonder symlinks, junctions of ouderverwijzingen."""
+def _plain_absolute_path(path: Path) -> Path:
     if ".." in path.parts:
         raise ValueError(f"Ouderverwijzing in pad: {path}")
     path = path.absolute()
@@ -30,6 +30,31 @@ def plain_path(path: Path) -> Path:
             getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
         ):
             raise ValueError(f"Pad bevat een symlink of junction: {component}")
+    return path
+
+
+def _windows_protection_spelling(path: Path) -> Path:
+    if os.name != "nt":
+        return path
+    components = [
+        part if part == ".." else part.rstrip(" .") for part in path.parts[1:]
+    ]
+    if not all(components):
+        raise ValueError(f"Windows-pad bevat een ambigue mapnaam: {path}")
+    return Path(path.anchor, *components)
+
+
+def _require_unambiguous_spelling(path: Path) -> None:
+    if _windows_protection_spelling(path) != path:
+        raise ValueError(
+            f"Windows-pad bevat een naam met afsluitende punt of spatie: {path}"
+        )
+
+
+def plain_path(path: Path) -> Path:
+    """Geef het absolute I/O-pad zonder verwijzingen of ambigue Windows-namen."""
+    path = _plain_absolute_path(path)
+    _require_unambiguous_spelling(path)
     return path
 
 
@@ -72,9 +97,7 @@ def require_separate(*paths: Path) -> None:
                 )
 
 
-def publication_write_path(path: Path) -> Path:
-    """Weiger schrijflocaties in versie- en pakketmappen, ook bij onvolledige pakketten."""
-    path = plain_path(path)
+def _require_outside_package(path: Path) -> None:
     for folder in (path, *path.parents):
         version_folder = (
             folder.parent.name.casefold() in LAYER_DIRECTORIES.values()
@@ -84,10 +107,27 @@ def publication_write_path(path: Path) -> Path:
             os.path.lexists(folder / marker) for marker in _PACKAGE_MARKERS
         ):
             raise ValueError(f"Schrijflocatie ligt in een publicatiepakket: {folder}")
-    return path
 
 
-def _resolve_directory(path: Path) -> Path | None:
+def _write_location(path: Path) -> tuple[Path, tuple[Path, ...]]:
+    literal = _plain_absolute_path(path)
+    boundaries = []
+    for spelling, physical in _protection_locations(literal):
+        _require_outside_package(spelling)
+        if physical != spelling:
+            _require_outside_package(physical)
+        boundaries.append(physical)
+    return literal, tuple(boundaries)
+
+
+def publication_write_path(path: Path) -> Path:
+    """Geef de veilige originele schrijflocatie buiten versie- en pakketmappen."""
+    literal, _ = _write_location(path)
+    _require_unambiguous_spelling(literal)
+    return literal
+
+
+def _resolve_path(path: Path, *, require_directory: bool = True) -> Path | None:
     try:
         resolved = path.resolve(strict=True)
     except FileNotFoundError:
@@ -97,7 +137,7 @@ def _resolve_directory(path: Path) -> Path | None:
         except FileNotFoundError:
             return None
         raise
-    if not stat.S_ISDIR(resolved.stat().st_mode):
+    if require_directory and not stat.S_ISDIR(resolved.stat().st_mode):
         raise NotADirectoryError(f"Geen map in het gekozen pad: {resolved}")
     return resolved
 
@@ -105,18 +145,24 @@ def _resolve_directory(path: Path) -> Path | None:
 def _physical_protection_boundary(path: Path) -> Path:
     """Bepaal de fysieke schrijfgrens, ook als het gekozen pad nog niet bestaat."""
     path = path.absolute()
+    parts = path.parts
+    windows_parent_reference = os.name == "nt" and ".." in parts
     prefix = Path(path.anchor)
     parent = prefix.resolve(strict=True)
     missing: list[Path] = []
-    for part in path.parts[1:]:
+    for position, part in enumerate(parts[1:], start=2):
         previous = prefix
         prefix /= part
         # Windows werkt `..` lexicaal uit. Onderzoek wel ieder oorspronkelijk
         # prefix, ook als een latere `..` een link uit het pad verwijdert.
-        native = Path(os.path.abspath(prefix)) if os.name == "nt" else None
+        native = None
+        if os.name == "nt":
+            native = (
+                Path(os.path.abspath(prefix)) if windows_parent_reference else prefix
+            )
         if part == "..":
             if native is not None:
-                resolved = _resolve_directory(native)
+                resolved = _resolve_path(native)
                 if resolved is not None:
                     parent = resolved
                     missing.clear()
@@ -143,36 +189,52 @@ def _physical_protection_boundary(path: Path) -> Path:
             missing.append(candidate)
             continue
 
-        resolved = _resolve_directory(candidate)
+        resolved = _resolve_path(candidate, require_directory=position < len(parts))
         if resolved is None:
-            if native is not None and native.parent != Path(os.path.abspath(previous)):
+            if windows_parent_reference and candidate.parent != Path(
+                os.path.abspath(previous)
+            ):
                 raise ValueError(
                     f"Fysieke bovenliggende map is niet aantoonbaar: {candidate}"
                 )
             missing.append(candidate)
         else:
             parent = resolved
-    return plain_path(parent.joinpath(*(entry.name for entry in missing)))
+    return _plain_absolute_path(parent.joinpath(*(entry.name for entry in missing)))
+
+
+def _protection_locations(path: Path) -> Iterator[tuple[Path, Path]]:
+    """Lever mogelijke spellingen en hun fysieke grenzen uitsluitend voor bescherming."""
+    path = path.absolute()
+    alias = _windows_protection_spelling(path)
+    if alias != path:
+        yield alias, _physical_protection_boundary(alias)
+    yield path, _physical_protection_boundary(path)
 
 
 def preflight_report_location(
     reports_root: Path, protected_directory: Path
 ) -> tuple[Path, Path | OSError | ValueError]:
     """Bepaal waar gerapporteerd mag worden, ook als het gekozen invoerpad ongeldig is."""
-    reports = publication_write_path(reports_root)
+    reports, report_boundaries = _write_location(reports_root)
     try:
-        protected = plain_path(protected_directory)
+        selection: Path | OSError | ValueError = plain_path(protected_directory)
     except (OSError, ValueError) as selection_error:
-        # Het opgeloste pad dient alleen om de fysieke schrijfgrens te bepalen.
-        try:
-            physical = _physical_protection_boundary(protected_directory)
-            report_boundary = _physical_protection_boundary(reports)
-        except (OSError, ValueError, RuntimeError) as resolution_error:
-            raise selection_error from resolution_error
-        require_separate(publication_write_path(report_boundary), physical)
-        return reports, selection_error
-    require_separate(reports, protected)
-    return reports, protected
+        selection = selection_error
+    # De opgeloste paden dienen alleen om de fysieke schrijfgrens te bepalen.
+    try:
+        protected_boundaries = tuple(
+            physical for _, physical in _protection_locations(protected_directory)
+        )
+    except (OSError, ValueError, RuntimeError) as resolution_error:
+        if isinstance(selection, (OSError, ValueError)):
+            raise selection from resolution_error
+        raise
+    for report in report_boundaries:
+        for protected in protected_boundaries:
+            require_separate(report, protected)
+    _require_unambiguous_spelling(reports)
+    return reports, selection
 
 
 def directory_was_promoted(stage: Path, target: Path, original: os.stat_result) -> bool:

@@ -29,6 +29,7 @@ from waterlagen.datastore import DataStore
 from wswo_lagen._publication_paths import (
     plain_path,
     preflight_report_location,
+    publication_write_path,
     require_separate,
     same_or_below,
 )
@@ -1408,3 +1409,51 @@ def test_pub08_r6_archive_recovery_does_not_create_version_directory(
         "Schrijflocatie ligt in een publicatiepakket"
         in result.report.findings[-1].message
     )
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows-padnotatie")
+@pytest.mark.parametrize("suffix", [" ", "..."])
+@pytest.mark.parametrize("extended", [False, True])
+def test_pub08_r6_ambiguous_names_protect_both_locations(
+    tmp_path: Path, suffix: str, extended: bool
+) -> None:
+    root = _long_path(tmp_path) if extended else tmp_path
+    run = root / ("run" + suffix)
+    reports = root / ".archief" / "controle. december"
+    assert publication_write_path(reports) == reports
+    approved_reports, failed_run = preflight_report_location(reports, run)
+    assert approved_reports == reports
+    assert isinstance(failed_run, ValueError)
+    assert "afsluitende punt of spatie" in str(failed_run)
+
+    physical_run = tmp_path / "run"
+    for protected in (physical_run, run):
+        unsafe_reports = protected / "rapporten"
+        with pytest.raises(ValueError, match="moeten apart staan"):
+            preflight_report_location(unsafe_reports, run)
+        assert not unsafe_reports.exists()
+
+    output = root / ("uitgifte" + suffix)
+    with pytest.raises(ValueError, match="afsluitende punt of spatie"):
+        publication_write_path(output)
+    assert not (tmp_path / "uitgifte").exists()
+    assert not output.exists()
+
+    version = root / "inwoners" / ("2026.12.0" + suffix)
+    with pytest.raises(ValueError, match="Schrijflocatie ligt in een publicatiepakket"):
+        publication_write_path(version / "archief")
+    assert not (tmp_path / "inwoners").exists()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows-padnotatie")
+@pytest.mark.parametrize("share", [r"\\server\share", r"\\?\UNC\server\share"])
+def test_pub08_r6_plain_path_keeps_unc_anchor(share: str, monkeypatch) -> None:
+    monkeypatch.setattr(
+        Path,
+        "lstat",
+        lambda path: SimpleNamespace(st_mode=stat.S_IFDIR, st_file_attributes=0),
+    )
+    location = Path(share, ".archief", "controle. december")
+    assert plain_path(location) == location
+    with pytest.raises(ValueError, match="afsluitende punt of spatie"):
+        plain_path(location.with_name("controle. december."))

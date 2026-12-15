@@ -35,6 +35,7 @@ In het voorbeeld verschijnt de nieuwe versie in
 `functioneel_landgebruik`, `inwoners` en `autos`. Een bestaande versie
 blijft behouden. Geef een correctie een nieuwe revisie. Kies een uitvoermap,
 rapportmap en bronarchief buiten de mappen van eerdere versies.
+Gebruik op Windows padnamen zonder afsluitende punten of spaties.
 Een ontbrekende of beschadigde archiefkopie kan buiten de oorspronkelijke
 run worden hersteld wanneer een bestand met dezelfde SHA-256 beschikbaar is.
 
