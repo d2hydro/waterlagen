@@ -1,5 +1,6 @@
 """Controleer de publicatiekeuze en de opslag van AHN-tegels."""
 
+import os
 from importlib import import_module
 from pathlib import Path
 from unittest.mock import patch
@@ -10,12 +11,13 @@ import numpy as np
 import pytest
 import rasterio
 import requests
+from osgeo import gdal
 from rasterio.transform import from_origin
 from shapely.geometry import box
 
 from waterlagen._cli import production_parser
 from waterlagen._sources import SourcePreparation, source_options
-from waterlagen.ahn import dekking, productie, storage
+from waterlagen.ahn import _tile_validation, dekking, productie, storage
 from waterlagen.datastore import DataStore
 
 
@@ -76,6 +78,7 @@ def test_custom_ahn6_folder_keeps_ahn4_download_in_ahn4_folder(
     assert paths[0].is_file()
     assert sorted(path.name for path in store.ahn_cache().iterdir()) == [
         ".ahn-bronindexen.guard",
+        "ahn-tegelvalidatie.sqlite3",
         "ahn4",
         "ahn4_dtm_05_top.gti.gpkg",
         "ahn4_dtm_05_top.gti.qml",
@@ -100,12 +103,12 @@ def test_reuse_validates_existing_tile_once(tmp_path, monkeypatch, tile):
     cached = store.ahn_tiles(4) / "M_01.tif"
     cached.parent.mkdir(parents=True)
     tile.rename(cached)
-    download = import_module("waterlagen.ahn.download")
     with patch.object(
-        download, "_is_reusable_ahn_tile", wraps=download._is_reusable_ahn_tile
+        _tile_validation, "validate_tile", wraps=_tile_validation.validate_tile
     ) as check:
         assert prepare_version_paths(store, area, SourcePreparation(), 4) == [cached]
-    check.assert_called_once_with(cached)
+        assert prepare_version_paths(store, area, SourcePreparation(), 4) == [cached]
+    check.assert_called_once_with(cached, None)
 
 
 def test_download_uses_actual_publication_url_and_year(tmp_path, monkeypatch):
@@ -360,3 +363,174 @@ def test_refresh_of_readonly_tile_is_reused_from_local_product_folder(
     assert original.read_bytes() == before
     with rasterio.open(updated) as raster:
         assert raster.read(1)[0, 0] * raster.scales[0] == 2
+
+
+def test_new_production_reuses_validated_source_without_opening_it(
+    tmp_path, monkeypatch, tile
+):
+    store = DataStore(_env_file=(), data_dir=tmp_path)
+    area = select_tile(monkeypatch, "url", "https://example.invalid/M_01.tif")
+    cached = store.ahn_tiles(4) / "M_01.tif"
+    cached.parent.mkdir(parents=True)
+    tile.rename(cached)
+    first = productie.prepare_ahn(
+        store, area, tmp_path / "eerste" / "ahn.vrt", SourcePreparation()
+    )
+    real_open = rasterio.open
+    path_open = Path.open
+
+    def open_file(path, *args, **kwargs):
+        assert path != cached, "AHN-brontegel opnieuw als bestand gelezen"
+        return path_open(path, *args, **kwargs)
+
+    def open_raster(path, *args, **kwargs):
+        assert Path(path) != cached, "AHN-brontegel opnieuw geopend"
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(rasterio, "open", open_raster)
+    monkeypatch.setattr(Path, "open", open_file)
+    second = productie.prepare_ahn(
+        store,
+        area,
+        tmp_path / "tweede" / "ahn.vrt",
+        SourcePreparation(offline=True),
+    )
+    assert second != first
+    with rasterio.open(first) as previous, rasterio.open(second) as current:
+        assert previous.profile == current.profile
+        np.testing.assert_array_equal(previous.read(1), current.read(1))
+
+
+@pytest.mark.parametrize("change", ["size", "mtime", "encoding", "validation_rules"])
+def test_changed_tile_identity_or_validation_rule_requires_full_validation(
+    tmp_path, monkeypatch, tile, change
+):
+    store = DataStore(_env_file=(), data_dir=tmp_path)
+    area = select_tile(monkeypatch, "url", "https://example.invalid/M_01.tif")
+    cached = store.ahn_tiles(4) / "M_01.tif"
+    cached.parent.mkdir(parents=True)
+    tile.rename(cached)
+    assert prepare_version_paths(store, area, SourcePreparation(), 4) == [cached]
+    original_stat = cached.stat()
+
+    if change == "size":
+        with cached.open("ab") as stream:
+            stream.write(b"padding")
+        os.utime(cached, ns=(original_stat.st_atime_ns, original_stat.st_mtime_ns))
+    elif change == "mtime":
+        os.utime(
+            cached, ns=(original_stat.st_atime_ns, original_stat.st_mtime_ns + 10**9)
+        )
+    elif change == "encoding":
+        with rasterio.open(cached, "r+") as raster:
+            raster.scales = (2.0,)
+    elif change == "validation_rules":
+        monkeypatch.setattr(
+            _tile_validation,
+            "VALIDATION_VERSION",
+            _tile_validation.VALIDATION_VERSION + 1,
+        )
+
+    with patch.object(
+        _tile_validation, "validate_tile", wraps=_tile_validation.validate_tile
+    ) as check:
+        target = productie.prepare_ahn(
+            store, area, tmp_path / "ahn.vrt", SourcePreparation(offline=True)
+        )
+        assert prepare_version_paths(
+            store, area, SourcePreparation(offline=True), 4
+        ) == [cached]
+    check.assert_called_once_with(cached, None)
+    if change == "encoding":
+        with rasterio.open(target) as raster:
+            assert raster.scales == (2.0,)
+
+
+@pytest.mark.parametrize("suffix", [".msk", ".aux.xml", ".ovr"])
+def test_sidecar_add_change_and_remove_invalidate_proof(
+    tmp_path, monkeypatch, tile, suffix
+):
+    store = DataStore(_env_file=(), data_dir=tmp_path)
+    area = select_tile(monkeypatch, "url", "https://example.invalid/M_01.tif")
+    cached = store.ahn_tiles(4) / "M_01.tif"
+    cached.parent.mkdir(parents=True)
+    tile.rename(cached)
+
+    def prepare():
+        return prepare_version_paths(store, area, SourcePreparation(offline=True), 4)
+
+    # The PDOK tile selection itself must exist before an offline run.
+    assert prepare_version_paths(store, area, SourcePreparation(), 4) == [cached]
+    with patch.object(
+        _tile_validation, "validate_tile", wraps=_tile_validation.validate_tile
+    ) as check:
+        assert prepare() == [cached]
+        check.assert_not_called()
+        stat = cached.stat()
+        sidecar = Path(str(cached) + suffix)
+        if suffix == ".msk":
+            with (
+                rasterio.Env(GDAL_TIFF_INTERNAL_MASK=False),
+                rasterio.open(cached, "r+") as raster,
+            ):
+                mask = np.full(raster.shape, 255, dtype="uint8")
+                mask[0, 0] = 0
+                raster.write_mask(mask)
+        elif suffix == ".aux.xml":
+            sidecar.write_text(
+                '<PAMDataset><PAMRasterBand band="1"><Scale>2</Scale>'
+                "</PAMRasterBand></PAMDataset>",
+                encoding="utf-8",
+            )
+        else:
+            with gdal.Open(str(cached), gdal.GA_ReadOnly) as raster:
+                raster.BuildOverviews("NEAREST", [2])
+        os.utime(cached, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+        assert sidecar.is_file()
+        assert prepare() == [cached]
+        assert check.call_count == 1
+
+        sidecar_stat = sidecar.stat()
+        os.utime(
+            sidecar, ns=(sidecar_stat.st_atime_ns, sidecar_stat.st_mtime_ns + 10**9)
+        )
+        assert prepare() == [cached]
+        assert check.call_count == 2
+
+        sidecar.unlink()
+        assert prepare() == [cached]
+        assert prepare() == [cached]
+        assert check.call_count == 3
+
+
+def test_corrupt_middle_block_is_never_approved(tmp_path, monkeypatch, tile):
+    store = DataStore(_env_file=(), data_dir=tmp_path)
+    area = select_tile(monkeypatch, "url", "https://example.invalid/M_01.tif")
+    cached = store.ahn_tiles(4) / "M_01.tif"
+    cached.parent.mkdir(parents=True)
+    with rasterio.open(tile) as source:
+        profile = source.profile | {"compress": "deflate"}
+        values = source.read(1)
+    with rasterio.open(cached, "w", **profile) as raster:
+        raster.write(values, 1)
+    assert prepare_version_paths(store, area, SourcePreparation(), 4) == [cached]
+
+    with gdal.Open(str(cached)) as raster:
+        middle = int(
+            raster.GetRasterBand(1).GetMetadataItem("BLOCK_OFFSET_1_0", "TIFF")
+        )
+    with cached.open("r+b") as stream:
+        stream.seek(middle)
+        stream.write(b"broken")
+    stat = cached.stat()
+    os.utime(cached, ns=(stat.st_atime_ns, stat.st_mtime_ns + 10**9))
+
+    # The former first/last probe misses the damaged middle block.
+    download = import_module("waterlagen.ahn.download")
+    assert download._is_reusable_ahn_tile(cached)
+    for _ in range(2):
+        with pytest.raises(FileNotFoundError, match="offline"):
+            prepare_version_paths(store, area, SourcePreparation(offline=True), 4)
+    cached.unlink()
+    with pytest.raises(FileNotFoundError, match="offline"):
+        prepare_version_paths(store, area, SourcePreparation(offline=True), 4)

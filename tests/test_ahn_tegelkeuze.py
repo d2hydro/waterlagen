@@ -176,6 +176,36 @@ def test_latest_uses_disjoint_tiles_and_keeps_masked_cells(
         versions=productie.LATEST_AHN,
         include_version_raster=True,
     )
+    # A separate run must use the same stored metadata for the original
+    # kilometer sheets and for any existing normalized copies.
+    with monkeypatch.context() as guards:
+        open_raster = rasterio.open
+        open_file = Path.open
+
+        def prohibit_raster_opens(path, *args, **kwargs):
+            assert Path(path).suffix != ".tif", f"AHN-tegel opnieuw geopend: {path}"
+            return open_raster(path, *args, **kwargs)
+
+        def prohibit_tiff_reads(path, *args, **kwargs):
+            assert path.suffix != ".tif", (
+                f"AHN-tegel opnieuw als bestand gelezen: {path}"
+            )
+            return open_file(path, *args, **kwargs)
+
+        guards.setattr(rasterio, "open", prohibit_raster_opens)
+        guards.setattr(Path, "open", prohibit_tiff_reads)
+        second = productie.prepare_ahn(
+            store,
+            box(0, 0, 3000, 1000),
+            tmp_path / "second" / "ahn.vrt",
+            SourcePreparation(offline=True),
+            versions=productie.LATEST_AHN,
+            include_version_raster=True,
+        )
+    with rasterio.open(target) as first_raster, rasterio.open(second) as second_raster:
+        assert first_raster.profile == second_raster.profile
+        assert first_raster.scales == second_raster.scales
+    np.testing.assert_array_equal(read_metres(target), read_metres(second))
     version_path = version_strip(target, tmp_path / "strip.tif")
     sources = gpd.read_file(target, layer=LAYER)
     assert {Path(path).name for path in sources.source_path} == {
