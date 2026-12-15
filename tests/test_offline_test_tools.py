@@ -169,3 +169,49 @@ def test_gdal_proxy_rejects_external_http():
             ),
         ):
             gdal.Open(f"/vsicurl/{protocol}://192.0.2.1/offline.tif")
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "127.0.0.2"])
+def test_gdal_can_read_from_loopback(host: str) -> None:
+    if os.environ.get("WATERLAGEN_OFFLINE_TESTS") != "1":
+        pytest.skip("This check requires the offline test task")
+    from osgeo import gdal
+
+    memory_path = "/vsimem/waterlagen-test-loopback.tif"
+    with gdal.ExceptionMgr():
+        dataset = gdal.GetDriverByName("GTiff").Create(memory_path, 2, 2, 1)
+        dataset = None
+        content = bytes(gdal.VSIGetMemFileBuffer_unsafe(memory_path))
+        gdal.Unlink(memory_path)
+
+    class RasterHandler(BaseHTTPRequestHandler):
+        def _send_metadata(self) -> bool:
+            if self.path != "/local.tif":
+                self.send_error(404)
+                return False
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(content)))
+            self.end_headers()
+            return True
+
+        def do_HEAD(self) -> None:
+            self._send_metadata()
+
+        def do_GET(self) -> None:
+            if self._send_metadata():
+                self.wfile.write(content)
+
+        def log_message(self, *_: object) -> None:
+            pass
+
+    with ThreadingHTTPServer((host, 0), RasterHandler) as server:
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
+        try:
+            url = f"/vsicurl/http://{host}:{server.server_port}/local.tif"
+            with gdal.ExceptionMgr(), gdal.config_option("GDAL_HTTP_TIMEOUT", "2"):
+                loaded = gdal.Open(url)
+            assert loaded.RasterXSize == 2
+        finally:
+            server.shutdown()
+            thread.join()
