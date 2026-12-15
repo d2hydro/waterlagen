@@ -2,7 +2,8 @@
 
 import json
 from collections.abc import Callable, Mapping
-from math import isclose, isfinite, ulp
+from fractions import Fraction
+from math import ceil, isfinite, ulp
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Annotated, Literal
@@ -260,6 +261,13 @@ _CBS_METHODS = {
 }
 
 
+def _sum_rounding(count: int, *values: float) -> Fraction:
+    # De foutmarge groeit mee met de diepte van paarsgewijs sommeren en laat
+    # ruimte voor de rekenstappen vóór en na het sommeren.
+    operations = min(count, 8 * count.bit_length())
+    return Fraction(max(ulp(value) for value in values)) * operations
+
+
 def _validate_cbs_totals(report: QualityReport, measurement: CBSQuality) -> None:
     methods = _CBS_METHODS.get(report.dataset)
     if (
@@ -321,14 +329,52 @@ def _validate_cbs_totals(report: QualityReport, measurement: CBSQuality) -> None
                 raise ValueError(
                     f"{name}: verschilcijfers ontbreken of zijn ongeldig voor vergelijkbare CBS-buurten."
                 )
-            # Afzonderlijk opgetelde reeksen kunnen in de laatste bits verschillen.
-            rounding = (
-                max(ulp(difference), ulp(shortage), ulp(excess))
-                * measurement.neighbourhoods
-            )
-            if not isclose(difference, excess - shortage, rel_tol=0, abs_tol=rounding):
+            rounding = _sum_rounding(comparable_count, difference, shortage, excess)
+            net = Fraction(excess) - Fraction(shortage)
+            if abs(Fraction(difference) - net) > rounding:
                 raise ValueError(
                     f"{name}: CBS-tekort, overschot en netto verschil wijken af."
+                )
+            total_rounding = max(
+                rounding,
+                _sum_rounding(
+                    measurement.neighbourhoods,
+                    method.reference,
+                    method.result,
+                    reference,
+                ),
+            )
+            original_reference = Fraction(method.reference)
+            original_result = Fraction(method.result)
+            comparable_reference = Fraction(reference)
+            comparable_result = comparable_reference + Fraction(difference)
+            reference_rounding = _sum_rounding(
+                measurement.neighbourhoods, method.reference, reference
+            )
+            shortage_rounding = _sum_rounding(comparable_count, shortage, reference)
+            excess_rounding = _sum_rounding(
+                measurement.neighbourhoods, excess, method.result
+            )
+            if (
+                (method.reference == 0 and reference > 0)
+                or comparable_reference - original_reference > reference_rounding
+                or (reference == 0 and shortage > 0)
+                or Fraction(shortage) - comparable_reference > shortage_rounding
+                or (method.result == 0 and excess > 0)
+                or Fraction(excess) - original_result > excess_rounding
+                or (
+                    method.unusable_neighbourhoods
+                    == method.unknown_reference_neighbourhoods
+                    and original_reference - comparable_reference > reference_rounding
+                )
+                or comparable_result - original_result > total_rounding
+                or (
+                    comparable_count == measurement.neighbourhoods
+                    and abs(comparable_result - original_result) > total_rounding
+                )
+            ):
+                raise ValueError(
+                    f"{name}: vergelijkbare waarden wijken af van de CBS-totalen."
                 )
             if not _valid_cbs_deviation_count(
                 comparable_count,
@@ -337,36 +383,8 @@ def _validate_cbs_totals(report: QualityReport, measurement: CBSQuality) -> None
                 shortage,
                 excess,
                 difference,
-                rounding,
             ):
                 raise ValueError(f"{name}: aantal afwijkende CBS-buurten wijkt af.")
-            total_rounding = max(
-                rounding,
-                max(ulp(method.reference), ulp(method.result), ulp(reference))
-                * measurement.neighbourhoods,
-            )
-            if (
-                reference - method.reference > total_rounding
-                or shortage - reference > total_rounding
-                or (
-                    method.unusable_neighbourhoods
-                    == method.unknown_reference_neighbourhoods
-                    and method.reference - reference > total_rounding
-                )
-                or reference + difference - method.result > total_rounding
-                or (
-                    comparable_count == measurement.neighbourhoods
-                    and not isclose(
-                        reference + difference,
-                        method.result,
-                        rel_tol=0,
-                        abs_tol=total_rounding,
-                    )
-                )
-            ):
-                raise ValueError(
-                    f"{name}: vergelijkbare waarden wijken af van de CBS-totalen."
-                )
         if (
             method.shortage_percentage != cbs_percentage(shortage, reference)
             or method.excess_percentage != cbs_percentage(excess, reference)
@@ -389,25 +407,82 @@ def _valid_cbs_deviation_count(
     shortage: float,
     excess: float,
     difference: float,
-    rounding: float,
 ) -> bool:
     if comparable_count == 1:
         tolerance = ABSOLUTE_TOLERANCE + RELATIVE_TOLERANCE * reference
-        return (shortage == 0 or excess == 0) and different_count == int(
-            abs(difference) > tolerance
+        return (
+            shortage == max(0, -difference)
+            and excess == max(0, difference)
+            and different_count == int(abs(difference) > tolerance)
         )
 
-    gross_difference = shortage + excess
-    if gross_difference == 0:
+    if shortage == excess == 0:
         return different_count == 0
-    tolerance = comparable_count * ABSOLUTE_TOLERANCE + RELATIVE_TOLERANCE * reference
+
+    absolute = Fraction(ABSOLUTE_TOLERANCE)
+    relative = Fraction(RELATIVE_TOLERANCE)
+    zero = Fraction(0)
+    # Een tekort s vereist een referentie van minstens s. Trek s van die
+    # referentie af en verlaag het te toetsen tekort met s × relatieve tolerantie.
+    # De resterende relatieve tolerantie is één gezamenlijk budget voor beide tekens.
+    shortage_weight = (1 - relative) * Fraction(shortage)
+    excess_weight = Fraction(excess)
+    relative_budget = relative * max(zero, Fraction(reference) - Fraction(shortage))
+    shortage_rounding = _sum_rounding(comparable_count, shortage)
+    excess_rounding = _sum_rounding(comparable_count, excess)
+    reference_rounding = _sum_rounding(comparable_count, reference)
+    budget_rounding = relative * (shortage_rounding + 2 * reference_rounding)
+    shortage_lower = max(zero, shortage_weight - shortage_rounding)
+    excess_lower = max(zero, excess_weight - excess_rounding)
+    shortage_upper = shortage_weight + shortage_rounding
+    excess_upper = excess_weight + excess_rounding
+
     if different_count == 0:
-        # Tel de per-buurttoleranties op. Netto kunnen afwijkingen wegvallen.
-        return gross_difference - tolerance <= rounding
-    if different_count == comparable_count:
-        return tolerance - gross_difference <= rounding
-    minimum = different_count * ABSOLUTE_TOLERANCE
-    return minimum - gross_difference <= rounding
+        # Rond het breekpunt waar tekortbuurten genoeg absolute tolerantie
+        # krijgen, is het ontbrekende relatieve budget het kleinst.
+        minimum_shortage = int(shortage > 0)
+        maximum_shortage = comparable_count - int(excess > 0)
+        breakpoint = shortage_lower // absolute
+        for candidate in (breakpoint, breakpoint + 1):
+            count = max(minimum_shortage, min(maximum_shortage, candidate))
+            needed = max(zero, shortage_lower - count * absolute) + max(
+                zero, excess_lower - (comparable_count - count) * absolute
+            )
+            if needed <= relative_budget + budget_rounding:
+                return True
+        return False
+
+    quiet_count = comparable_count - different_count
+    if not quiet_count and (
+        shortage_upper + excess_upper
+        <= different_count * absolute + max(zero, relative_budget - budget_rounding)
+    ):
+        return False
+
+    # Als maar één teken afwijkingen heeft, moet het andere teken passen in
+    # de resterende buurten. Zijn die er niet, dan moet het andere teken nul zijn.
+    quiet_capacity = quiet_count * absolute + relative_budget + budget_rounding
+    for gross, upper, other_gross, other_lower in (
+        (shortage, shortage_upper, excess, excess_lower),
+        (excess, excess_upper, shortage, shortage_lower),
+    ):
+        if (
+            gross > ABSOLUTE_TOLERANCE
+            and upper > different_count * absolute
+            and (other_lower <= quiet_capacity if quiet_count else other_gross == 0)
+        ):
+            return True
+
+    # Beide tekens hebben ten minste één afwijking. Elk teken kan maar zoveel
+    # buurten hebben als er strikt binnen zijn budget voor absolute tolerantie passen.
+    if different_count < 2 or min(shortage, excess) <= ABSOLUTE_TOLERANCE:
+        return False
+    max_shortage = ceil(shortage_upper / absolute) - 1
+    max_excess = ceil(excess_upper / absolute) - 1
+    return (
+        min(max_shortage, max_excess) > 0
+        and max_shortage + max_excess >= different_count
+    )
 
 
 def validate_quality_totals(report: QualityReport) -> None:

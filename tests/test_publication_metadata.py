@@ -3,6 +3,7 @@ from copy import deepcopy
 from dataclasses import asdict
 from datetime import UTC, date, datetime
 from hashlib import sha256
+from math import inf, nextafter
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -1474,26 +1475,49 @@ def test_pub06_r8_tegengestelde_afwijkingen_vergen_twee_buurten(
 
 
 @pytest.mark.parametrize(
-    ("reference", "shortage", "excess", "consistent", "inconsistent"),
+    ("comparable", "reference", "shortage", "excess", "consistent", "inconsistent"),
     [
-        (20.0, 0.0, 2.0**-26, (0, 1), 2),
-        (20.0, 1.0, 1.0, (2,), 0),
-        (0.0, 0.0, 2.0**-30, (0,), 1),
+        (2, 20.0, 0.0, 2.0**-26, (0, 1), 2),
+        (2, 20.0, 1.0, 1.0, (2,), 0),
+        (2, 0.0, 0.0, 2.0**-30, (0,), 1),
+        (2, 3.0, 4.5e-9, 0.2e-9, (1,), 0),
+        (3, 0.2, 1.5e-9, 1.6e-9, (1, 2), 0),
+        (2, 2.0, 1.0, 0.3e-9, (1,), 2),
+        (4, 1.0, 1.6e-9, 1.8e-9, (2,), 3),
+        (2, 10.0, 4.0e-9, 4.0e-9, (0, 1), 2),
+        (2, 1.0, 1.0, 0.0, (1, 2), 0),
+        (2, 0.0, 0.0, 0.0, (0,), 1),
+        (2, 0.0, 0.0, 1e-9, (0,), 1),
+        (1, 0.0, 0.0, nextafter(1e-9, inf), (1,), 0),
+        (10**400, 0.0, 0.0, 2e-9, (0, 1), 10**400),
     ],
     ids=[
         "zelfde-totalen-andere-telling",
         "tegengestelde-afwijkingen",
         "onder-tolerantie",
+        "stil-tekort-heeft-een-eigen-buurt-nodig",
+        "stil-tekort-en-overschot-delen-het-relatieve-budget",
+        "alle-buurten-afwijkend-sluit-een-klein-ander-teken-uit",
+        "beide-tekens-hebben-een-begrensd-aantal-afwijkingen",
+        "alle-afwijkingen-moeten-het-relatieve-budget-overschrijden",
+        "geen-referentie-over-na-tekort",
+        "nul-in-beide-richtingen",
+        "gelijk-aan-absolute-tolerantie",
+        "een-buurt-net-boven-de-tolerantie",
+        "zeer-groot-aantal-buurten",
     ],
 )
 def test_public_cbs_counts_respect_bounds_from_gross_differences(
-    tmp_path, reference, shortage, excess, consistent, inconsistent
+    tmp_path, comparable, reference, shortage, excess, consistent, inconsistent
 ):
     proof = write_publication_metadata(
         tmp_path, prepare_metadata_fixture(tmp_path, "autos")
     )
     payload = proof.model_dump(mode="json")
-    method = payload["quality"]["measurement"]["methods"]["personenautos"]
+    measurement = payload["quality"]["measurement"]
+    measurement["neighbourhoods"] = comparable
+    payload["quality"]["layers"]["cbs_buurtcontrole"] = comparable
+    method = measurement["methods"]["personenautos"]
     difference = excess - shortage
     method.update(
         reference=reference,
@@ -1518,6 +1542,78 @@ def test_public_cbs_counts_respect_bounds_from_gross_differences(
     amended = type(proof).model_validate(payload)
     _update_package(tmp_path, amended)
     with pytest.raises(ValueError, match="aantal afwijkende CBS-buurten wijkt af"):
+        validate_publication_metadata(tmp_path)
+
+
+def test_public_cbs_one_comparable_neighbourhood_has_one_exact_difference(tmp_path):
+    proof = write_publication_metadata(
+        tmp_path, prepare_metadata_fixture(tmp_path, "autos")
+    )
+    payload = proof.model_dump(mode="json")
+    measurement = payload["quality"]["measurement"]
+    method = measurement["methods"]["personenautos"]
+    assert measurement["neighbourhoods"] - method["unusable_neighbourhoods"] == 1
+    tolerance = (
+        measurement["absolute_tolerance"]
+        + measurement["relative_tolerance"] * method["comparable_reference"]
+    )
+    excess = nextafter(tolerance, inf)
+    method.update(
+        different_neighbourhoods=1,
+        result=method["reference"] + excess,
+        excess=excess,
+        difference=excess,
+        excess_percentage=cbs_percentage(excess, method["comparable_reference"]),
+        difference_percentage=cbs_percentage(excess, method["comparable_reference"]),
+    )
+    amended = type(proof).model_validate(payload)
+    _update_package(tmp_path, amended)
+    assert validate_publication_metadata(tmp_path) == amended
+
+    method.update(
+        different_neighbourhoods=0,
+        difference=tolerance,
+        difference_percentage=cbs_percentage(tolerance, method["comparable_reference"]),
+    )
+    _update_package(tmp_path, type(proof).model_validate(payload))
+    with pytest.raises(ValueError, match="aantal afwijkende CBS-buurten wijkt af"):
+        validate_publication_metadata(tmp_path)
+
+
+@pytest.mark.parametrize("masked", ["shortage", "excess"])
+def test_public_cbs_large_differences_cannot_hide_an_impossible_sign(tmp_path, masked):
+    proof = write_publication_metadata(
+        tmp_path, prepare_metadata_fixture(tmp_path, "autos")
+    )
+    payload = proof.model_dump(mode="json")
+    method = payload["quality"]["measurement"]["methods"]["personenautos"]
+    reference = 0.0 if masked == "shortage" else 1e16
+    result = 1e16 - reference
+    difference = result - reference
+    method.update(
+        reference=reference,
+        comparable_reference=reference,
+        result=result,
+        shortage=reference,
+        excess=result,
+        difference=difference,
+        shortage_percentage=cbs_percentage(reference, reference),
+        excess_percentage=cbs_percentage(result, reference),
+        difference_percentage=cbs_percentage(difference, reference),
+        unknown_reference_neighbourhoods=0,
+        unusable_neighbourhoods=0,
+        different_neighbourhoods=1,
+    )
+    amended = type(proof).model_validate(payload)
+    _update_package(tmp_path, amended)
+    assert validate_publication_metadata(tmp_path) == amended
+
+    method[masked] = 1.0
+    method[f"{masked}_percentage"] = cbs_percentage(1.0, reference)
+    method["different_neighbourhoods"] = 2
+    assert method["excess"] - method["shortage"] == difference
+    _update_package(tmp_path, type(proof).model_validate(payload))
+    with pytest.raises(ValueError, match="vergelijkbare waarden wijken af"):
         validate_publication_metadata(tmp_path)
 
 
