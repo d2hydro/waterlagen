@@ -1,11 +1,14 @@
 """Toets herstel van de eerste opslag of uitvoering van een Runmaker-configuratie."""
 
+import os
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from hashlib import sha256
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from threading import Barrier
 from unittest.mock import Mock
+from uuid import uuid4
 
 import geopandas as gpd
 import pytest
@@ -16,6 +19,7 @@ from test_runmaker_results import _files
 from test_runmaker_results import analysis_run as analysis_run
 from test_runmaker_results import standalone_model as standalone_model
 from tools.runscript_maken import drainage_design as design
+from tools.runscript_maken import drainage_input
 from tools.runscript_maken import drainage_runfile as runfile
 from tools.runscript_maken import run_execution
 from tools.runscript_maken.browser_app import RunApplication
@@ -349,3 +353,54 @@ def test_eerste_browserstart_verwijst_naar_de_gepubliceerde_tekening(
         == started["run"]["area"]["file"]
         == str(drawing)
     )
+
+
+@pytest.fixture
+def short_output_root():
+    with TemporaryDirectory(prefix="rm-") as directory:
+        yield Path(directory).resolve()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Toetst de padlimiet van Windows.")
+def test_eerste_opslag_met_eigen_waterverdeling_op_genest_pad(
+    request: pytest.FixtureRequest, short_output_root: Path
+) -> None:
+    app, form, _, folder = request.getfixturevalue("analysis_run")
+    relative_folder = folder.relative_to(form["production"]["output_root"])
+    padding = 175 - len(str(short_output_root / relative_folder / "run.toml")) - 1
+    assert padding > 0
+    output_root = short_output_root / ("r" * padding)
+    form["production"]["output_root"] = str(output_root)
+    config = output_root / relative_folder / "run.toml"
+    assert len(str(config)) == 175
+
+    saved = design.dispatch(app, "save-run", form)
+
+    assert Path(saved["run_file"]) == config
+    distribution = config.with_name("waterverdeling.gpkg")
+    assert Path(saved["waterverdeling"]) == distribution
+    binding = runfile.read_form(config)["metadata"]["waterverdeling"]
+    assert drainage_input.checksum(distribution) == binding["sha256"]
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Toetst de padlimiet van Windows.")
+@pytest.mark.parametrize("length", [210, 225])
+def test_tekening_op_lange_locatie(short_output_root, length):
+    root = short_output_root
+    app = RunApplication(Path.cwd(), Mock())
+    form = _basis(root) | {
+        "area_confirmed": True,
+        "drawing": [[5.0, 52.0], [5.1, 52.0], [5.1, 52.1]],
+    }
+    form["production"]["mode"] = "draw"
+    with design._stage_drawing(form) as staged:
+        relative = design._run_path(staged).relative_to(root)
+    padding = length - len(str(root / relative)) - 1
+    assert padding > 8
+    destination = root / (uuid4().hex[:8] + "r" * (padding - 8))
+    form["production"]["output_root"] = str(destination)
+    expected = destination / relative
+    assert len(str(expected)) == length
+    saved = design.dispatch(app, "save-run", form)
+    assert Path(saved["run_file"]) == expected
+    assert Path(saved["area"]["file"]).is_file()
