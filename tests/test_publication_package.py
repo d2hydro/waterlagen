@@ -1,9 +1,11 @@
 import json
+import logging
 from dataclasses import replace
 from datetime import date
 from multiprocessing import get_context
 from pathlib import Path
 from shutil import copytree
+from xml.etree import ElementTree
 
 import geopandas as gpd
 import pyarrow as pa
@@ -32,16 +34,25 @@ from wswo_lagen.publication_quality import _paired_batches
 from wswo_lagen.publication_readme import _quantity
 
 
-def _assemble(production, dataset, tmp_path, version="2026.12.0"):
+def _assemble(
+    production,
+    dataset,
+    tmp_path,
+    version="2026.12.0",
+    *,
+    output=None,
+    reports=None,
+    run=None,
+):
     return assemble_publication(
-        production.runs[dataset],
+        production.runs[dataset] if run is None else run,
         production.store,
         production.config,
-        tmp_path / "uitgifte",
+        tmp_path / "uitgifte" if output is None else output,
         version=version,
         issued=date(2026, 12, 15),
         version_notes="Geslaagde proef voor de vier landelijke producties.",
-        reports_root=tmp_path / "pogingen",
+        reports_root=tmp_path / "pogingen" if reports is None else reports,
     )
 
 
@@ -255,3 +266,109 @@ def test_aligns_batches_across_independent_row_group_boundaries() -> None:
 def test_readme_formats_national_counts_without_losing_integer_digits() -> None:
     assert _quantity(17_984_020) == "17.984.020"
     assert _quantity(17_984_020.25) == "17.984.020,25"
+
+
+@pytest.mark.parametrize("nested", ["reports", "output"])
+def test_pub08_f1_previous_version_stays_valid(
+    publication_productions, tmp_path, nested
+):
+    """Bewaar een eerdere versie bij een ongeldige locatiekeuze."""
+    production = publication_productions
+    output = tmp_path / "uitgifte"
+    reports = tmp_path / "controles"
+    first = _assemble(production, "inwoners", tmp_path, output=output, reports=reports)
+    previous = first.package
+    assert previous is not None, first.report
+    check_publication_package(previous)
+    names = {path.name for path in previous.iterdir()}
+    try:
+        _assemble(
+            production,
+            "inwoners",
+            tmp_path,
+            "2026.12.1",
+            output=previous / "nieuwe-uitvoer" if nested == "output" else output,
+            reports=previous / "controles" if nested == "reports" else reports,
+        )
+    except ValueError:
+        pass
+    observed = {path.name for path in previous.iterdir()}
+    assert observed == names, (nested, observed - names)
+    check_publication_package(previous)
+
+
+@pytest.mark.parametrize(
+    "style", ["functioneel_landgebruik", "functioneel_landgebruik_bronnen"]
+)
+def test_pub08_f2_blocks_invisible_qgis_style(publication_productions, tmp_path, style):
+    """Weiger een categorisch palet waarvan de QGIS-renderer onzichtbaar is."""
+    production = publication_productions
+    run = tmp_path / "run"
+    copytree(production.runs["functioneel_landgebruik"], run)
+    qml = run / f"{style}.qml"
+    tree = ElementTree.parse(qml)
+    renderer = tree.find("./pipe/rasterrenderer")
+    assert renderer is not None and renderer.get("opacity") == "1"
+    renderer.set("opacity", "0")
+    tree.write(qml, encoding="utf-8", xml_declaration=True)
+    output = tmp_path / "uitgifte"
+    result = _assemble(
+        production,
+        "functioneel_landgebruik",
+        tmp_path,
+        output=output,
+        reports=tmp_path / "controles",
+        run=run,
+    )
+    assert result.report.verdict == "geblokkeerd", result.report
+    assert not (output / "functioneel_landgebruik" / "2026.12.0").exists()
+
+
+def test_pub08_f3_reports_published_package_after_interrupt(
+    publication_productions, tmp_path, monkeypatch
+):
+    """Houd het rapport consistent bij onderbreking na de exclusieve mapverplaatsing."""
+    promote = publication_package.promote_new_directory
+
+    def interrupt_after_promotion(stage, target):
+        promote(stage, target)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(
+        publication_package, "promote_new_directory", interrupt_after_promotion
+    )
+    output = tmp_path / "uitgifte"
+    reports = tmp_path / "controles"
+    try:
+        _assemble(
+            publication_productions,
+            "inwoners",
+            tmp_path,
+            output=output,
+            reports=reports,
+        )
+    except KeyboardInterrupt:
+        pass
+
+    (record,) = reports.glob("*/publicatiecontrole.json")
+    package = output / "inwoners" / "2026.12.0"
+    summary = json.loads(record.read_bytes())
+    assert (summary["published"], summary["verdict"] != "geblokkeerd") == (
+        package.exists(),
+        package.exists(),
+    ), (package, summary)
+    if package.exists():
+        check_publication_package(package)
+
+
+def test_pub08_f4_logs_publication_progress(publication_productions, tmp_path, caplog):
+    with caplog.at_level(logging.INFO, logger=publication_package.__name__):
+        result = _assemble(publication_productions, "inwoners", tmp_path)
+    assert result.report.published, result.report
+    phase_messages = {
+        record.getMessage()
+        for record in caplog.records
+        if record.name == publication_package.__name__
+        and record.levelno == logging.INFO
+    }
+    assert len(phase_messages) >= 4
