@@ -32,7 +32,7 @@ from tools.release_event import (
     release_assets,
     upload_asset,
 )
-from tools.release_metadata import STABLE_CALVER, is_prerelease
+from tools.release_metadata import ROOT, STABLE_CALVER, is_prerelease
 
 CANDIDATE = "production-candidate.zip"
 TESTED = "production-tested.json"
@@ -60,7 +60,8 @@ def runmaker_fingerprint(commit: str) -> str:
             "envs/run-maken.bat",
             "docs/icons/logo.png",
             "docs/icons/favicon.png",
-        ]
+        ],
+        cwd=ROOT,
     )
     return hashlib.sha256(tree).hexdigest()
 
@@ -197,7 +198,7 @@ def assemble(
     """Build selected packages and preserve or repackage earlier product archives."""
     fingerprint = runmaker_fingerprint(event.commit)
     output.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile("tools/code_bijwerken.py", output / UPDATER)
+    shutil.copyfile(ROOT / "tools/code_bijwerken.py", output / UPDATER)
     stable = not is_prerelease(event.version)
     for product, name in PRODUCT_PACKAGES.items():
         selected = name in plan.selected()

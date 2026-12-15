@@ -270,6 +270,7 @@ def build_plan(
     *,
     publication: bool = True,
     isolation: bool = True,
+    source_date_epoch: str | None = None,
 ) -> None:
     """Build and inspect all planned wheels and sdists."""
     for name, package in plan.selected().items():
@@ -281,6 +282,7 @@ def build_plan(
             waterlagen=package.waterlagen,
             publication=publication,
             isolation=isolation,
+            source_date_epoch=source_date_epoch,
         )
 
 
@@ -339,11 +341,11 @@ def _freeze_payload(
 
     if not live_release(event)["prerelease"]:
         raise ValueError("Cannot build a missing package plan on a completed delivery")
-    os.environ["SOURCE_DATE_EPOCH"] = subprocess.check_output(
+    source_date_epoch = subprocess.check_output(
         ["git", "show", "-s", "--format=%ct", event.commit],
         text=True,
     ).strip()
-    build_plan(plan, directory)
+    build_plan(plan, directory, source_date_epoch=source_date_epoch)
     record = _record(plan, directory)
     with ZipFile(path, "w", compression=ZIP_DEFLATED) as archive:
         archive.writestr(RECORD, json.dumps(record, sort_keys=True))

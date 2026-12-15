@@ -26,6 +26,27 @@ def event(tag, count):
     )
 
 
+def test_assemble_reads_runmaker_and_updater_outside_the_checkout(
+    tmp_path, monkeypatch
+):
+    source = ReleaseEvent(
+        "d2hydro/waterlagen",
+        1,
+        "waterlagen-v2027.1.1",
+        "HEAD",
+        ("waterlagen",),
+        "2027.1.1",
+        "2027.1.1",
+    )
+    monkeypatch.chdir(tmp_path)
+    output = tmp_path / "delivery"
+    production_release.assemble(source, select_plan(source, None), output, {})
+
+    assert (output / "code_bijwerken.py").read_bytes() == (
+        builder.REPO_ROOT / "tools/code_bijwerken.py"
+    ).read_bytes()
+
+
 @pytest.fixture
 def bundles(monkeypatch, tmp_path):
     locks = []

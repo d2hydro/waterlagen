@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 import sys
 import io
 import importlib
@@ -634,6 +635,8 @@ def test_retry_reuses_frozen_package_bytes_and_prohibits_partial_completion(
     event = release_event.published_event(*example_event("2027.1.0"))
     saved = {}
     calls = []
+    build_epochs = []
+    monkeypatch.delenv("SOURCE_DATE_EPOCH", raising=False)
 
     def upload(event, path, existing):
         if existing:
@@ -643,12 +646,13 @@ def test_retry_reuses_frozen_package_bytes_and_prohibits_partial_completion(
     def download(repository, asset, path):
         path.write_bytes(asset["bytes"])
 
-    def build(plan, directory):
-        calls.append("build")
-        for name, entry in plan.selected().items():
-            (directory / name).mkdir()
-            for filename in metadata.distribution_filenames(name, entry.version):
-                (directory / name / filename).write_bytes(filename.encode())
+    def build(name, version, tag, directory, *, source_date_epoch=None, **options):
+        if not build_epochs:
+            calls.append("build")
+        build_epochs.append(source_date_epoch)
+        directory.mkdir()
+        for filename in metadata.distribution_filenames(name, version):
+            (directory / filename).write_bytes(filename.encode())
 
     def pypi(package, version, directory, *, after_upload=False):
         if package == "afwateringseenheden" and after_upload:
@@ -661,7 +665,7 @@ def test_retry_reuses_frozen_package_bytes_and_prohibits_partial_completion(
     monkeypatch.setattr(
         package_release, "live_release", lambda event: {"prerelease": True}
     )
-    monkeypatch.setattr(package_release, "build_plan", build)
+    monkeypatch.setattr(package_release, "build_distribution", build)
 
     def probe(*args):
         calls.append("probe")
@@ -675,10 +679,12 @@ def test_retry_reuses_frozen_package_bytes_and_prohibits_partial_completion(
     monkeypatch.setattr(package_release, "verify_release", pypi)
     with pytest.raises(ValueError, match="probe interrupted"):
         package_release.stage(event, tmp_path / "interrupted")
+    assert "SOURCE_DATE_EPOCH" not in os.environ
     assert set(saved) == {package_release.PLAN, package_release.PAYLOAD}
     first, second = tmp_path / "first", tmp_path / "second"
     assert package_release.stage(event, first) == package_release.stage(event, second)
     assert calls == ["build", "probe", "probe"]
+    assert build_epochs == ["123", "123", "123"]
     assert (first / package_release.RECORD).read_bytes() == (
         second / package_release.RECORD
     ).read_bytes()

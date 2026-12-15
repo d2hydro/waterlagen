@@ -1,6 +1,7 @@
 """Build and verify one distribution from the frozen package release plan."""
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -170,6 +171,7 @@ def build_distribution(
     publication: bool = False,
     isolation: bool = True,
     repository: Path | None = None,
+    source_date_epoch: str | None = None,
 ) -> None:
     """Build the package from an isolated copy with its release metadata."""
     if repository is None:
@@ -198,6 +200,9 @@ def build_distribution(
         if waterlagen is not None:
             manifest = replace_waterlagen_dependency(manifest, f"=={waterlagen}")
         project.write_text(manifest, encoding="utf-8")
+        environment = None
+        if source_date_epoch is not None:
+            environment = os.environ | {"SOURCE_DATE_EPOCH": source_date_epoch}
         subprocess.run(
             [
                 sys.executable,
@@ -209,6 +214,7 @@ def build_distribution(
                 *([] if isolation else ["--no-isolation"]),
             ],
             check=True,
+            env=environment,
         )
         verify_distributions(
             output,
