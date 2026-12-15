@@ -55,15 +55,11 @@ async function checkScenarios() {
     await page.evaluate(() => {
       S.run.status = "voltooid";
       S.run.basis = "D:/data/afwateringseenheden/test";
-      S.step = "2";
       render();
     });
     const panel = page.locator("#body");
-    const settings = async () => {
-      const section = panel.locator('[data-step="2"]');
-      if (await section.getAttribute("aria-expanded") !== "true") await section.click();
-      await panel.locator('[data-go="scenarios"]').click();
-    };
+    const scenarioButton = panel.getByRole("button", { name: /^Scenario’s/ });
+    const settings = () => scenarioButton.click();
     const done = () => page.getByRole("button", { name: "Terug naar overzicht", exact: true }).click();
     const available = label => page.getByRole("checkbox", { name: label + " beschikbaar", exact: true });
     await settings();
@@ -107,6 +103,7 @@ async function checkScenarios() {
     ]), [1, false, ["I1"], "peil", "peil"]);
     await available("peil").uncheck();
     await done();
+    assert.ok(await scenarioButton.evaluate(button => button === document.activeElement));
     await panel.locator('[data-step="3B"]').click();
     await page.getByText("Meer opties", {exact:true}).click();
     const shortest = page.getByRole("checkbox", {name: "Bij een onbesliste lus de kortste route gebruiken"});

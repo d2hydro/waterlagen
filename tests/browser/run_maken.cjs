@@ -781,7 +781,13 @@ async function runWaterverdeling(){
   assert.equal(run('LINES.length'),4002);
   assert.match(step('1').textContent,/Berekend/);
   assert.equal(step('1').getAttribute('aria-expanded'),'true');
-  assert.deepEqual([...win.document.querySelectorAll('#step-2 .row')].map(e=>e.dataset.go),['scenarios']);
+  const scenarioButton=$('.step-heading[data-go=scenarios]');
+  assert.equal(scenarioButton.getAttribute('aria-expanded'),null);
+  scenarioButton.click();
+  assert.equal($('#body h2').textContent,'Scenario’s');
+  assert.equal(win.document.activeElement,$('#body h2'));
+  $('#body .back').click();
+  assert.equal(win.document.activeElement,$('.step-heading[data-go=scenarios]'));
   assert.ok($('#step-water [data-go=points]'));
   expand('3B');
   assert.match($('#step-3B').textContent,/Maak een scenario beschikbaar/);
@@ -1199,7 +1205,6 @@ async function runWaterverdeling(){
   assert.equal(run('S.run.wvSaved'),false);
   assert.equal(run('S.run.scenarios[0].load.mmd'),8);
   assert.equal(run('S.run.points[0].vals.zomer.v'),.4);
-  expand('2');
   $('[data-go=scenarios]').click();
   assert.equal($('[data-calc]'),null);
   assert.equal($('[data-qfac]'),null);
@@ -1215,7 +1220,9 @@ async function runWaterverdeling(){
   $('[data-load]').dispatchEvent(new win.Event('change',{bubbles:true}));
   $('[data-calc]').click();
   assert.equal(run('S.run.scenarios[0].calc'),false);
-  expand('2');expand('3B');
+  $('[data-go=scenarios]').click();
+  $('#body .back').click();
+  expand('3B');
   assert.equal($('[data-calc]').checked,false);
   $('[data-calc]').click();
   assert.match($('#run-note').textContent,/afvoerkaart/);

@@ -294,7 +294,7 @@ function drawMap(){
   if(r&&M.centerOn){const q=r.points.find(x=>x.id===M.centerOn);M.centerOn=null;if(q){const [x,y]=sp(q.x,q.y);if(x<M.w*.12||x>M.w*.88||y<M.h*.12||y>M.h*.88){M.c=sch2ll(q.x,q.y);}}}
   drawTiles(); $("attr").textContent=BG[M.bg].attr;
   const wvView=["points","point","groups","scenarios"].includes(S.view), showNet=r&&(canUseBasis(r)||wvView), sat=M.bg==="luchtfoto";
-  const showInput=wvView||(S.view==="home"&&["2","water","3B"].includes(S.step));
+  const showInput=wvView||(S.view==="home"&&["water","3B"].includes(S.step));
   const activeSet=S.view==="upstream"?S.areaSet:null;
   const goalPoints=activeSet?.source==="puntenbestand"?areaGoalPreviews.get(activeSet)?.coordinates:null;
   const p=[`<svg id="ov" width="${M.w}" height="${M.h}" xmlns="http://www.w3.org/2000/svg"><defs>
@@ -812,7 +812,7 @@ function go2(v){S.view=v;S.placing=null;S.pickFor=null;S.pickWl=null;S.newKind=n
 function go(v){
   const returning=v==="points"&&S.view==="groups";
   const previous=S.view;
-  const section={area:"1",network:"1",brand:"1",settings:"1",scenarios:"2",points:"water",point:"water",groups:"water",upstream:"3A"}[v];
+  const section={area:"1",network:"1",brand:"1",settings:"1",points:"water",point:"water",groups:"water",upstream:"3A"}[v];
   if(section)S.step=section;
   if(returning){
     S.listReturn=true;
@@ -822,7 +822,10 @@ function go(v){
   S.exitPick=null;M.pop=null;S.newKind=null;S.view=v;S.placing=null;S.pickFor=null;S.pickWl=null;
   $("body").scrollTop=0;render();
   if(previous!==v){
-    const focus=v==="home"?$("body").querySelector('[aria-expanded="true"][data-step]'):$("body").querySelector("h2");
+    const panel=$("body");
+    const focus=v==="home"
+      ?panel.querySelector(`.step-heading[data-go="${previous}"]`)||panel.querySelector('[aria-expanded="true"][data-step]')
+      :panel.querySelector("h2");
     focus?.focus({preventScroll:true});
   }
 }
@@ -903,11 +906,14 @@ function canUseBasis(run){
 function stepStatus(kind,text){
   return {kind,text};
 }
-function runStep(id,title,status,summary,content,calculation=""){
+function runStep(title,status,summary,{step,view,content,calculation=""}){
   const symbol={available:"○",complete:"✓",blocked:"⊘",warning:"⚠"}[status.kind];
-  const expanded=S.step===id;
+  const expanded=S.step===step;
+  const control=view
+    ?`data-go="${view}"`
+    :`data-step="${step}" aria-expanded="${expanded}" aria-controls="step-${step}"`;
   return `<section class="run-step" data-status="${status.kind}">
-    <h3><button type="button" class="step-heading" data-step="${id}" aria-expanded="${expanded}" aria-controls="step-${id}">
+    <h3><button type="button" class="step-heading" ${control}>
       <span class="step-title">${title}</span>
       <span class="step-status"><span aria-hidden="true">${symbol}</span> ${status.kind==="blocked"?"Geblokkeerd · ":""}${esc(status.text)}</span>
       ${summary||calculation?`<span class="step-detail">
@@ -915,7 +921,7 @@ function runStep(id,title,status,summary,content,calculation=""){
         ${calculation?`<span class="calculation-state">${esc(calculation)}</span>`:""}
       </span>`:""}
     </button></h3>
-    <div id="step-${id}" class="step-content" ${expanded?"":"hidden"}>${content}</div>
+    ${view?"":`<div id="step-${step}" class="step-content" ${expanded?"":"hidden"}>${content}</div>`}
   </section>`;
 }
 function expandStep(id){
@@ -1061,12 +1067,23 @@ V.home=()=>{
     ${earlierResults}
     ${run.basisError?`<p class="box warn" role="status">${esc(run.basisError)}</p>`:""}
     ${run.status==="mislukt"?`<p class="box bad" role="status"><b>Run gestopt.</b> ${esc(run.error||"Bekijk het productielog in de runmap.")}</p>`:""}
-    ${runStep("1","Afwateringseenheden",basisStatus,run.area.label,basisRows(run),basisCalculation)}
-    ${runStep("2","Scenario’s",scenarioStatus,scenarioLabels,row("Scenario’s instellen",esc(scenarioLabels||"Geen beschikbaar scenario"),"scenarios"))}
-    ${runStep("water","Waterverdeling",waterStatus,counts,done?`${connectionErrors.length?`<p class="box warn">${esc(connectionErrors.join(" "))}</p>`:""}${row("Waterverdeling instellen",esc(counts||"Geen invoerpunten"),"points",false,wvChip(run))}`:`<p class="sub">${missingBasis}</p>`)}
-    ${runStep("3A","Afwateringsgebieden",setsStatus,sets.length?upstreamSummary(run):"",analysisBlock?`<p class="sub">${analysisBlock}</p>`:
-      (goalWarnings.length?`<p class="box warn">${esc(goalWarnings.join(" "))}</p>`:"")+row("Sets instellen",esc(upstreamSummary(run)),"upstream"),sets.length&&!analysisBlock?calculation("afwateringsgebieden"):"")}
-    ${runStep("3B","Stationaire afvoer",dischargeStatus,dischargeLabels,analysisBlock?`<p class="sub">${analysisBlock}</p>`:dischargeChoices(run),enabledDischarge.length&&!analysisBlock?calculation("stationaire_afvoer"):"")}
+    ${runStep("Afwateringseenheden",basisStatus,run.area.label,{step:"1",content:basisRows(run),calculation:basisCalculation})}
+    ${runStep("Scenario’s",scenarioStatus,scenarioLabels,{view:"scenarios"})}
+    ${runStep("Waterverdeling",waterStatus,counts,{
+      step:"water",
+      content:done?`${connectionErrors.length?`<p class="box warn">${esc(connectionErrors.join(" "))}</p>`:""}${row("Waterverdeling instellen",esc(counts||"Geen invoerpunten"),"points",false,wvChip(run))}`:`<p class="sub">${missingBasis}</p>`,
+    })}
+    ${runStep("Afwateringsgebieden",setsStatus,sets.length?upstreamSummary(run):"",{
+      step:"3A",
+      content:analysisBlock?`<p class="sub">${analysisBlock}</p>`:
+        (goalWarnings.length?`<p class="box warn">${esc(goalWarnings.join(" "))}</p>`:"")+row("Sets instellen",esc(upstreamSummary(run)),"upstream"),
+      calculation:sets.length&&!analysisBlock?calculation("afwateringsgebieden"):"",
+    })}
+    ${runStep("Stationaire afvoer",dischargeStatus,dischargeLabels,{
+      step:"3B",
+      content:analysisBlock?`<p class="sub">${analysisBlock}</p>`:dischargeChoices(run),
+      calculation:enabledDischarge.length&&!analysisBlock?calculation("stationaire_afvoer"):"",
+    })}
   </div>`;
   for(const button of $("body").querySelectorAll("[data-step]")){
     button.onclick=()=>expandStep(button.dataset.step);

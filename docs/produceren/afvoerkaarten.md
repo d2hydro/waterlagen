@@ -5,7 +5,7 @@ editorial_status: ai
 # Afvoerkaarten berekenen
 
 1. Open een bestaande run of [kies een zelfstandig afwateringsmodel](afwateringseenheden.md#verder-rekenen).
-2. Open **Scenario’s → Scenario’s instellen** en vink de scenario’s aan die je beschikbaar wilt maken. Bij een nieuwe run staat **Alles open** aan. Voeg in **Waterverdeling** minstens één inlaat toe om **Inlaten dicht** beschikbaar te maken. Voeg zo nodig een eigen scenario toe. Bij uitvinken wordt het scenario overgeslagen en blijven de instellingen en verdeelregels bewaard.
+2. Open **Scenario’s** en vink de scenario’s aan die je beschikbaar wilt maken. Bij een nieuwe run staat **Alles open** aan. Voeg in **Waterverdeling** minstens één inlaat toe om **Inlaten dicht** beschikbaar te maken. Voeg zo nodig een eigen scenario toe. Bij uitvinken wordt het scenario overgeslagen en blijven de instellingen en verdeelregels bewaard.
 3. Open **Stationaire afvoer**. Vink **Bereken** aan bij elk scenario waarvoor je een afvoerkaart wilt. Kies een vaste waarde in mm/dag of een eigen GeoTIFF met rasterfactor. Beide instellingen blijven bewaard als je wisselt. Ontbreekt het gekozen raster, dan wordt die berekening overgeslagen. Bewaar een eventueel bestand met de ligging, zoals `afvoer.tfw`, naast `afvoer.tif`.
 4. Kies **Runnen** en controleer de instellingen. Kies **Starten** of kies **Runscript exporteren…** om de [berekening buiten de Runmaker uit te voeren](afwateringseenheden.md#uitvoeren-buiten-de-runmaker).
 
