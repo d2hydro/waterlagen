@@ -9,19 +9,15 @@ import numpy as np
 import pyogrio
 import pytest
 import rasterio
+from publication_fixtures import PublicationProductions
 from publication_fixtures import (
-    PublicationProductions,
+    build_resumable_raster_productions as build_resumable_raster_productions,
 )
-from publication_fixtures import (
-    build_publication_productions as build_publication_productions,
-)
-from test_software_provenance import release_fixtures as release_fixtures
-
 from waterlagen._filesystem import sha256_file
 from waterlagen.datastore import DataStore
+from wswo_lagen import publication_quality
 from wswo_lagen.dem.workflow import main as produce_dem
 from wswo_lagen.functioneel_landgebruik.productie import main as produce_landuse
-from wswo_lagen import publication_quality
 from wswo_lagen.production_evidence import verify_production_evidence
 from wswo_lagen.publication_embedding import (
     embed_publication_file,
@@ -117,9 +113,10 @@ def test_pub10_f1_kwaliteitsworker_laat_pakketten_ongewijzigd(
 
 
 def test_gti_producties_hervatten_verplaatsen_en_publiceren(
-    publication_productions: PublicationProductions, tmp_path: Path
+    resumable_raster_productions: PublicationProductions,
+    tmp_path: Path,
 ) -> None:
-    production = publication_productions
+    production = resumable_raster_productions
     landuse = production.runs["functioneel_landgebruik"]
     dem = production.runs["dem"]
     mosaics = {
@@ -146,7 +143,11 @@ def test_gti_producties_hervatten_verplaatsen_en_publiceren(
         for run in mosaics
         for path in run.rglob("*")
         if path.is_file()
-        and (path.suffix in {".tif", ".qml", ".xml"} or path.name.endswith(".gti.gpkg"))
+        and (
+            path.suffix in {".tif", ".qml", ".xml"}
+            or path.name.endswith(".gti.gpkg")
+            or path.name == "gebouw_index.sqlite"
+        )
     }
     before = {run: json.loads((run / "run.json").read_bytes()) for run in mosaics}
     presentation = {

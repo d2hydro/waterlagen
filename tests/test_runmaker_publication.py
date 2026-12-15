@@ -10,12 +10,9 @@ from pathlib import Path
 from threading import Thread
 
 import pytest
-from publication_fixtures import (
-    build_publication_productions as build_publication_productions,
-)
 from shapely.geometry import box, mapping
 from test_publicatie_cli import export_hydrodem_fixture
-from test_software_provenance import release_fixtures as release_fixtures
+from wswo_lagen.publicatie import maak_publicatie
 
 from tools.runscript_maken.browser_app import RunApplication
 from tools.runscript_maken.browser_server import create_server
@@ -25,7 +22,6 @@ from tools.runscript_maken.script import (
     format_command,
     runfile_commands,
 )
-from wswo_lagen.publicatie import maak_publicatie
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -67,7 +63,7 @@ def test_afwateringsomgeving_biedt_geen_publicatie(tmp_path, monkeypatch):
     assert application.dispatch("workspaces", {})["publication"] is False
 
 
-def test_publicatiescherm_in_edge(publication_productions, tmp_path, monkeypatch):
+def test_publicatiescherm_in_edge(request, tmp_path, monkeypatch):
     monkeypatch.delenv("PIXI_ENVIRONMENT_NAME", raising=False)
     folder = REPO / "tests/browser"
     if sys.platform != "win32" or (node := shutil.which("node")) is None:
@@ -78,7 +74,7 @@ def test_publicatiescherm_in_edge(publication_productions, tmp_path, monkeypatch
         pytest.skip("Installeer playwright-core in tests/browser")
 
     data = tmp_path / "WSWO data"
-    export_hydrodem_fixture(publication_productions, data)
+    export_hydrodem_fixture(request.getfixturevalue("publication_productions"), data)
     run = data / "processed_data/dem/nederland/run01"
     profile = data / "lvo.datastore"
     config = data / "publicatie.toml"

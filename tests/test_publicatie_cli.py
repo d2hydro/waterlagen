@@ -8,11 +8,6 @@ from shutil import copytree
 
 import pytest
 from publication_fixtures import PublicationProductions
-from publication_fixtures import (
-    build_publication_productions as build_publication_productions,
-)
-from test_software_provenance import release_fixtures as release_fixtures
-
 from wswo_lagen.publicatie import maak_publicatie, verifieer_publicatie
 from wswo_lagen.publicatie_cli import main
 

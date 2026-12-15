@@ -31,6 +31,22 @@ def bag_dir(tmp_path_factory):
 
 
 @pytest.fixture(scope="session")
+def publication_productions(tmp_path_factory):
+    from publication_fixtures import build_publication_productions
+
+    return build_publication_productions(tmp_path_factory.mktemp("producties"))
+
+
+@pytest.fixture(scope="session")
+def reference_publication(publication_productions, tmp_path_factory):
+    from publication_fixtures import build_reference_publication
+
+    return build_reference_publication(
+        publication_productions, tmp_path_factory.mktemp("publicaties")
+    )
+
+
+@pytest.fixture(scope="session")
 def _available_pyqgis(tmp_path_factory):
     from afwateringseenheden import qgis_project
 
@@ -151,7 +167,6 @@ def offline_drainage_datastore(tmp_path, monkeypatch):
     import rasterio
     from afwateringseenheden import raster, tiles
     from rasterio.transform import from_origin
-
     from waterlagen.datastore import DataStore
     from waterlagen.raster.vrt import create_vrt_file
 

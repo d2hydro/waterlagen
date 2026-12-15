@@ -11,13 +11,11 @@ from pathlib import Path
 from shutil import copytree
 
 import pytest
-from publication_fixtures import PublicationProductions
-from publication_fixtures import (
-    build_publication_productions as build_publication_productions,
-)
-from test_publication_package import _assemble, _assemble_without_run, _contents
-from test_software_provenance import release_fixtures as release_fixtures
-
+from publication_fixtures import PublicationProductions, copy_publication_inputs
+from publication_fixtures import assemble_test_publication as _assemble
+from publication_fixtures import publication_contents as _contents
+from test_publication_package import _assemble_without_run
+from waterlagen._filesystem import sha256_file
 from waterlagen.datastore import DataStore
 from wswo_lagen import _publication_paths, publication_verification
 from wswo_lagen.publication_config import Decision, PublicationConfig, Publisher
@@ -242,7 +240,7 @@ def test_verifies_publications_offline_without_run_or_ambient_profile(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    production = publication_productions
+    production = copy_publication_inputs(publication_productions, tmp_path / "p")
     packages = {}
     counts = {"functioneel_landgebruik": 13, "dem": 16, "inwoners": 8, "autos": 8}
     for dataset, count in counts.items():
@@ -276,12 +274,12 @@ def test_verifies_publications_offline_without_run_or_ambient_profile(
         store.source_data_dir,
         store.source_archive_dir,
         store.software_reference_dir,
-        tmp_path / "brondata",
-        tmp_path / "beoordelingen.json",
+        production.root / "beoordelingen.json",
     ):
         assert location is not None
         location.rename(unavailable / location.name)
         assert not location.exists()
+    assert not (production.root / "brondata").exists()
     assert all(not path.exists() for path in production.runs.values())
     reports = tmp_path / "controles"
     old_profile = tmp_path / "verdwenen.datastore"
@@ -329,6 +327,10 @@ def test_verifies_publications_offline_without_run_or_ambient_profile(
     _assert_cold_public_control(package, tmp_path, reports, old_profile)
     _assert_damaged_packages_are_blocked(packages, tmp_path, reports)
     _export_examples(tmp_path, reports)
+    assert all(path.is_dir() for path in publication_productions.runs.values())
+    reference_archive = publication_productions.store.source_archive_dir
+    assert reference_archive is not None
+    assert sha256_file(reference_archive / digest[:2] / digest) == digest
 
 
 @pytest.mark.parametrize("module_first", [False, True])
@@ -363,10 +365,8 @@ def test_default_datastore_exports_keep_the_same_real_instance(
 
 
 @pytest.fixture
-def dem_package(publication_productions, tmp_path):
-    result = _assemble(publication_productions, "dem", tmp_path)
-    assert result.package is not None, result.report
-    return result.package, publication_productions
+def dem_package(publication_productions, reference_publication):
+    return reference_publication("dem").package, publication_productions
 
 
 def test_pub09_r1_missing_release_indicates_affected_reused_step(dem_package, tmp_path):
