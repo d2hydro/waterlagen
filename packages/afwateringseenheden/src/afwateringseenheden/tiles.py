@@ -988,7 +988,7 @@ def _write_merged_outputs(
     watersysteem_path: Path,
     coverage: BaseGeometry,
     model_metadata: dict | None,
-    culvert_codes: Mapping[str, str] | None,
+    culvert_codes: Mapping[str, str] | None = None,
 ):
     """Write control layers and the merged result with segment provenance.
 
