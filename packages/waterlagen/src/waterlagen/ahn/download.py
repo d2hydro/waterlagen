@@ -27,6 +27,7 @@ from shapely.geometry.base import BaseGeometry
 
 from waterlagen import datastore, settings
 from waterlagen._crs import same_crs
+from waterlagen._download_conversion import AHN_TIFF_CONVERSION
 from waterlagen._download_evidence import (
     collect_download,
     install_download,
@@ -205,7 +206,7 @@ def _tif_bytes_from_response(response: Response, *, tile_index: str) -> bytes:
         return zip_file.read(tif_names[0])
 
 
-def _write_ahn_tile(temporary_path: Path, data_bytes: bytes) -> None:
+def _write_ahn_tile(temporary_path: Path, data_bytes: bytes, *, m_to_cm: bool) -> None:
     """Write an AHN response to a temporary TIFF and build its overviews."""
     with MemoryFile(data_bytes) as memfile, memfile.open() as source:
         band = source.read(1, masked=True)
@@ -219,7 +220,7 @@ def _write_ahn_tile(temporary_path: Path, data_bytes: bytes) -> None:
         data[invalid] = np.nan
 
     nodata: float
-    if settings.m_to_cm:
+    if m_to_cm:
         data, nodata = array_float_m_to_cm_int(data, nodata=None)
         scales = (0.01,)
         profile.update(dtype=np.int16, nodata=nodata)
@@ -417,7 +418,8 @@ def _download_with_retries(
                 response = http_get(url, timeout=timeout)
                 response.raise_for_status()
             data_bytes = _tif_bytes_from_response(response, tile_index=tile_index)
-            _write_ahn_tile(temporary_path, data_bytes)
+            m_to_cm = settings.m_to_cm
+            _write_ahn_tile(temporary_path, data_bytes, m_to_cm=m_to_cm)
             if not _is_valid_ahn_tile(temporary_path):
                 raise ValueError(
                     f"Temporary AHN TIFF validation failed: {temporary_path}"
@@ -435,7 +437,8 @@ def _download_with_retries(
                     file_path,
                     url=url,
                     filename=file_path.name,
-                    conversion="TIFF voorbereiden en overviews opbouwen",
+                    conversion=AHN_TIFF_CONVERSION,
+                    parameters={"m_to_cm": m_to_cm},
                 )
             logger.info(
                 "Successfully validated AHN tile %s at %s", tile_index, file_path

@@ -31,6 +31,7 @@ from waterlagen.source_provenance import (
     capture_source_file,
     derived_origin,
     has_source_receipt,
+    public_receipt_identity,
     read_evidence,
     sha256_file,
 )
@@ -232,7 +233,7 @@ class ProductionRun:
         proof = self.metadata.get("software_provenance")
         if proof is None:
             return
-        acquisitions: set[str] = set()
+        acquisitions: set[tuple[str, str]] = set()
         for group, records in self.metadata.get("source_files", {}).items():
             for name, metadata in records.items():
                 source = SourceFile.model_validate(metadata)
@@ -245,15 +246,19 @@ class ProductionRun:
                 }:
                     proof["dependencies"][f"{group}/{name}"] = None
                 for number, acquisition in enumerate(_source_acquisitions(source), 1):
-                    if acquisition is None:
-                        proof["dependencies"][f"{group}/{name}/ontvangst-{number}"] = (
-                            None
-                        )
-                    elif acquisition.model_dump_json() not in acquisitions:
-                        acquisitions.add(acquisition.model_dump_json())
-                        key = f"{group}/{name}/ontvangst-{number}"
-                        proof["dependencies"][key] = acquisition.model_dump(mode="json")
-                        proof["dependency_inputs"][key] = acquisition.outputs
+                    key = f"{group}/{name}/ontvangst-{number}"
+                    step = acquisition.software
+                    if step is None:
+                        proof["dependencies"][key] = None
+                        continue
+                    identity = (
+                        public_receipt_identity(acquisition),
+                        step.model_dump_json(),
+                    )
+                    if identity not in acquisitions:
+                        acquisitions.add(identity)
+                        proof["dependencies"][key] = step.model_dump(mode="json")
+                        proof["dependency_inputs"][key] = step.outputs
         proof["required_dependencies"] = sorted(proof["dependencies"])
         proof["outputs"] = self.metadata.get("output_hashes", {})
 
@@ -578,9 +583,9 @@ def _check_run_software(
         )
 
 
-def _source_acquisitions(source: SourceFile) -> Iterator[SoftwareStep | None]:
+def _source_acquisitions(source: SourceFile) -> Iterator[SourceFile]:
     if acquisition := source.parents.get("acquisition"):
-        yield acquisition.software
+        yield acquisition
     for role, parent in source.parents.items():
         if role != "acquisition":
             yield from _source_acquisitions(parent)

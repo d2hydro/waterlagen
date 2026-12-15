@@ -8,6 +8,7 @@ import rasterio
 from rasterio.transform import from_origin
 from shapely.geometry import Point, box
 
+from waterlagen._filesystem import sha256_file, write_json
 from waterlagen._production import production_run
 from waterlagen.areas import ProductionArea, area_from_bounds
 from wswo_lagen.cbs_quality import measure_cbs_quality
@@ -206,6 +207,20 @@ def test_two_cbs_differences_do_not_disappear_in_net_zero(tmp_path):
     assert control["verschil"].tolist() == [-100, 100]
     assert control["verschil_pct"].tolist() == [-100, 100]
     with pytest.raises(ValueError, match="2 CBS-buurten"):
+        verify_quality_for_publication(run.path)
+
+    # Verwisselde buurtverschillen behouden alle totalen en de afwijkingstelling.
+    path = run.path / "controle.gpkg"
+    control["verschil"] = list(reversed(control["verschil"]))
+    control["verschil_pct"] = list(reversed(control["verschil_pct"]))
+    control.to_file(path, layer="cbs_buurtcontrole")
+    raw["control_sha256"] = sha256_file(path)
+    report_path = run.path / "kwaliteit.json"
+    write_json(report_path, raw)
+    meta = json.loads((run.path / "run.json").read_bytes())
+    meta["quality_control"]["report_sha256"] = sha256_file(report_path)
+    write_json(run.path / "run.json", meta)
+    with pytest.raises(ValueError, match="Verschillen per CBS-buurt wijken af"):
         verify_quality_for_publication(run.path)
 
 

@@ -147,8 +147,8 @@
         ],
         "conditions": [],
         "operations": [
-          "Gegevens selecteren",
-          "Testbron omzetten"
+          "CRS controleren en zo nodig transformeren",
+          "Gegevens selecteren"
         ],
         "via_landuse": true
       },
@@ -574,7 +574,8 @@
               "bundle": null
             },
             "parameters": {
-              "conversion": "Testbron omzetten"
+              "conversion": "CRS controleren en zo nodig transformeren",
+              "expected_crs": "EPSG:28992"
             },
             "inputs": {
               "input_1": "77add555237c43522440749368477ca998f200e533c2130130bc94188623f4c4"
@@ -758,7 +759,8 @@
           "bundle": null
         },
         "parameters": {
-          "conversion": "Testbron omzetten"
+          "conversion": "CRS controleren en zo nodig transformeren",
+          "expected_crs": "EPSG:28992"
         },
         "inputs": {
           "input_1": "77add555237c43522440749368477ca998f200e533c2130130bc94188623f4c4"
@@ -1013,7 +1015,7 @@
               "rights": "Voorwaarden in de fixture"
             },
             "details": {
-              "conversion": "Testbron omzetten"
+              "conversion": "CRS controleren en zo nodig transformeren"
             },
             "parents": {
               "input_1": {
@@ -1122,7 +1124,7 @@
               "rights": "Voorwaarden in de fixture"
             },
             "details": {
-              "conversion": "Testbron omzetten"
+              "conversion": "CRS controleren en zo nodig transformeren"
             },
             "parents": {
               "input_1": {
@@ -2134,8 +2136,8 @@
     {
       "name": "RIGHTS.txt",
       "meaning": "Rechtenverklaring van deze versie",
-      "size_bytes": 1412,
-      "sha256": "b368fa3f0874a20998a92f94f4b791519000e156eea25fe6332b6dec8806bedc",
+      "size_bytes": 1436,
+      "sha256": "4948949f54dbf6b7bdfbcbbbfdbcc8d34aefecbbd405e83fefac3a09bee7ba77",
       "production_sha256": null,
       "source_inputs": [],
       "derived_from_files": [],

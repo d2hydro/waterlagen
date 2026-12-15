@@ -12,6 +12,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 from pydantic import BaseModel, ConfigDict, StringConstraints
 
+from waterlagen._download_conversion import incomplete_conversion_parameter
 from waterlagen._filesystem import (
     replace_file,
     sha256_file as sha256_file,
@@ -340,6 +341,11 @@ def public_source_file(source: SourceFile) -> dict[str, object]:
     }
 
 
+def public_receipt_identity(receipt: SourceFile) -> str:
+    """Identificeer een hergebruikte ontvangst aan de hand van het openbare bronbewijs."""
+    return json.dumps(public_source_file(receipt), sort_keys=True)
+
+
 def evidence_path(path: Path) -> Path:
     """Geef de korte locatie van het interne ontvangstbewijs naast het bronbestand."""
     return path.with_name(path.name + ".src.json")
@@ -398,6 +404,13 @@ def read_evidence(
 
 def _has_download_release_evidence(record: SourceFile) -> bool:
     if record.problem in {"legacy", "unknown_conversion"} or record.software is None:
+        return False
+    parameters = record.software.parameters
+    if (
+        "conversion" not in parameters
+        or parameters["conversion"] != record.details.get("conversion")
+        or incomplete_conversion_parameter(parameters) is not None
+    ):
         return False
     environment = record.software.software
     package = environment.packages.get("waterlagen")

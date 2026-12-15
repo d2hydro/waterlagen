@@ -15,8 +15,9 @@ from shapely.geometry import MultiPolygon, Polygon
 from shapely.geometry.base import BaseGeometry
 from shapely.ops import transform, unary_union
 
-from waterlagen._crs import same_crs
+from waterlagen._crs import format_crs, same_crs
 from waterlagen._downloads import validate_geopackage
+from waterlagen._download_conversion import OSM_DRINKING_WATER_CONVERSION
 from waterlagen._download_evidence import install_download, record_download_input
 from waterlagen._geopackage import write_geopackage_layer
 from waterlagen._overpass import OVERPASS_ENDPOINT, _read_overpass
@@ -332,12 +333,13 @@ def _write_layers(
     os.close(descriptor)
     temporary = Path(temporary_name)
     temporary.unlink()
+    crs = settings.crs
     matching = gpd.GeoDataFrame(
         pd.concat(
             [sites, buildings] if include_buildings else [sites], ignore_index=True
         ),
         geometry="geometry",
-        crs=settings.crs,
+        crs=crs,
     )
     try:
         for index, (layer, features) in enumerate(
@@ -361,14 +363,18 @@ def _write_layers(
             if (
                 info["features"] != expected
                 or info["crs"] is None
-                or not same_crs(info["crs"], settings.crs)
+                or not same_crs(info["crs"], crs)
             ):
                 raise ValueError(f"Controle van OSM-laag {layer} mislukt.")
         install_download(
             temporary,
             target_path,
             url=endpoint,
-            conversion="Beoordeelde OSM-objecten selecteren en geometrie opbouwen",
+            conversion=OSM_DRINKING_WATER_CONVERSION,
+            parameters={
+                "include_buildings": include_buildings,
+                "crs": format_crs(crs),
+            },
         )
     finally:
         temporary.unlink(missing_ok=True)

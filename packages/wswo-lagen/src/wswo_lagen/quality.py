@@ -330,6 +330,16 @@ def _validate_cbs_totals(report: QualityReport, measurement: CBSQuality) -> None
                 raise ValueError(
                     f"{name}: CBS-tekort, overschot en netto verschil wijken af."
                 )
+            if not _valid_cbs_deviation_count(
+                comparable_count,
+                method.different_neighbourhoods,
+                reference,
+                shortage,
+                excess,
+                difference,
+                rounding,
+            ):
+                raise ValueError(f"{name}: aantal afwijkende CBS-buurten wijkt af.")
             total_rounding = max(
                 rounding,
                 max(ulp(method.reference), ulp(method.result), ulp(reference))
@@ -370,6 +380,34 @@ def _validate_cbs_totals(report: QualityReport, measurement: CBSQuality) -> None
         or measurement.relative_tolerance != RELATIVE_TOLERANCE
     ):
         raise ValueError("De toleranties van de CBS-kwaliteitscontrole wijken af")
+
+
+def _valid_cbs_deviation_count(
+    comparable_count: int,
+    different_count: int,
+    reference: float,
+    shortage: float,
+    excess: float,
+    difference: float,
+    rounding: float,
+) -> bool:
+    if comparable_count == 1:
+        tolerance = ABSOLUTE_TOLERANCE + RELATIVE_TOLERANCE * reference
+        return (shortage == 0 or excess == 0) and different_count == int(
+            abs(difference) > tolerance
+        )
+
+    gross_difference = shortage + excess
+    if gross_difference == 0:
+        return different_count == 0
+    tolerance = comparable_count * ABSOLUTE_TOLERANCE + RELATIVE_TOLERANCE * reference
+    if different_count == 0:
+        # Tel de per-buurttoleranties op. Netto kunnen afwijkingen wegvallen.
+        return gross_difference - tolerance <= rounding
+    if different_count == comparable_count:
+        return tolerance - gross_difference <= rounding
+    minimum = different_count * ABSOLUTE_TOLERANCE
+    return minimum - gross_difference <= rounding
 
 
 def validate_quality_totals(report: QualityReport) -> None:
@@ -486,6 +524,10 @@ def _verify_measurement(
                 "De CBS-buurtcodes, methodes of referentiejaargang wijken af"
             )
         for method, rows in table.groupby("methode"):
+            expected = rows["berekende_som"] - rows["referentie"]
+            observed = rows["verschil"]
+            if not (observed.eq(expected) | (observed.isna() & expected.isna())).all():
+                raise ValueError(f"Verschillen per CBS-buurt wijken af voor {method}")
             if summarize_method(rows) != measurement.methods[method]:
                 raise ValueError(
                     f"Ruimtelijke controle telt andere CBS-waarden voor {method}"

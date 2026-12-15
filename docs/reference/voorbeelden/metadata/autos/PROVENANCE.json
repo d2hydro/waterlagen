@@ -79,7 +79,7 @@
         "supplier": "Fictieve bronhouder",
         "version": "testlevering-A",
         "reference_date": "2025-01-01",
-        "sha256": "8ec14f2179493a970dfe6b0cce92f8ff25e4e807ca5b2d1920a15848060a4a3b",
+        "sha256": "ce77ed117b3bed9a186784d1f204890e21b84a19a60a6395829b61a8272d89ae",
         "license": {
           "identifier": "CC-BY-4.0",
           "uri": "https://creativecommons.org/licenses/by/4.0/"
@@ -90,7 +90,7 @@
         "conditions": [],
         "operations": [
           "Brongegevens omzetten",
-          "Testbron omzetten"
+          "GeoPackage uit ZIP extraheren en CRS controleren"
         ],
         "via_landuse": false
       },
@@ -110,7 +110,7 @@
         "conditions": [],
         "operations": [
           "Brongegevens omzetten",
-          "Testbron omzetten"
+          "Buurtcodes en geselecteerde kerncijfers samenvoegen"
         ],
         "via_landuse": false
       }
@@ -173,7 +173,7 @@
     },
     "inputs": {
       "cbs_inputs/bag": "4465c1aa917fd733e754e0289ef0c107885779991b2d195e710bfb3e16f4541e",
-      "cbs_inputs/buurtkaart": "9058e09dddb7ab5d60d53193fcd6d8349a0e330e3cf93650f63146ea50d85b98",
+      "cbs_inputs/buurtkaart": "f04f51b98aaa17dfab54e202cafdbbf954c6c8fe59371d7c1a13c220aa2c9089",
       "cbs_inputs/cbs": "8bbef7a0fc4969a532dba46d4729ce5ff37937a4b55faac591d982ee3c90e2de",
       "vbo_buurt/bag_vbo": "af6a91f505448e56222233eadcc50d3bf50bed5e2e0aa522d40d259f998783c7",
       "vbo_buurt/cbs_buurt": "cdda8c108463feb4529ea579ed048d6d24547b11740a9be9855867118bb0fdd5"
@@ -227,7 +227,7 @@
         },
         "inputs": {
           "bag": "4465c1aa917fd733e754e0289ef0c107885779991b2d195e710bfb3e16f4541e",
-          "buurtkaart": "9058e09dddb7ab5d60d53193fcd6d8349a0e330e3cf93650f63146ea50d85b98",
+          "buurtkaart": "f04f51b98aaa17dfab54e202cafdbbf954c6c8fe59371d7c1a13c220aa2c9089",
           "cbs": "8bbef7a0fc4969a532dba46d4729ce5ff37937a4b55faac591d982ee3c90e2de"
         },
         "outputs": {
@@ -265,13 +265,15 @@
           "bundle": null
         },
         "parameters": {
-          "conversion": "Testbron omzetten"
+          "conversion": "GeoPackage uit ZIP extraheren en CRS controleren",
+          "expected_crs": "EPSG:28992",
+          "member": "buurtkaart.gpkg"
         },
         "inputs": {
-          "input_1": "8ec14f2179493a970dfe6b0cce92f8ff25e4e807ca5b2d1920a15848060a4a3b"
+          "input_1": "ce77ed117b3bed9a186784d1f204890e21b84a19a60a6395829b61a8272d89ae"
         },
         "outputs": {
-          "file": "9058e09dddb7ab5d60d53193fcd6d8349a0e330e3cf93650f63146ea50d85b98"
+          "file": "f04f51b98aaa17dfab54e202cafdbbf954c6c8fe59371d7c1a13c220aa2c9089"
         },
         "dependencies": {},
         "dependency_inputs": {},
@@ -304,7 +306,14 @@
           "bundle": null
         },
         "parameters": {
-          "conversion": "Testbron omzetten"
+          "conversion": "Buurtcodes en geselecteerde kerncijfers samenvoegen",
+          "table_identifier": "86165NED",
+          "report_year": 2025,
+          "measure_codes": [
+            "T001036",
+            "1050010_2",
+            "A018943_2"
+          ]
         },
         "inputs": {
           "input_1": "f273878a0bb00de20cdfccad1576db08aa984ddec9a807cd695cf0c5a9f020d7"
@@ -323,7 +332,7 @@
         "cbs_buurt.gpkg": "cdda8c108463feb4529ea579ed048d6d24547b11740a9be9855867118bb0fdd5"
       },
       "cbs_inputs/buurtkaart/ontvangst-1": {
-        "file": "9058e09dddb7ab5d60d53193fcd6d8349a0e330e3cf93650f63146ea50d85b98"
+        "file": "f04f51b98aaa17dfab54e202cafdbbf954c6c8fe59371d7c1a13c220aa2c9089"
       },
       "cbs_inputs/cbs/ontvangst-1": {
         "file": "8bbef7a0fc4969a532dba46d4729ce5ff37937a4b55faac591d982ee3c90e2de"
@@ -383,15 +392,15 @@
         "operation": "use",
         "reference": {
           "datastore_key": "source_archive",
-          "relative_path": "9058e09dddb7ab5d60d53193fcd6d8349a0e330e3cf93650f63146ea50d85b98",
-          "sha256": "9058e09dddb7ab5d60d53193fcd6d8349a0e330e3cf93650f63146ea50d85b98"
+          "relative_path": "f04f51b98aaa17dfab54e202cafdbbf954c6c8fe59371d7c1a13c220aa2c9089",
+          "sha256": "f04f51b98aaa17dfab54e202cafdbbf954c6c8fe59371d7c1a13c220aa2c9089"
         },
         "origin": {
           "source": "Testbron",
           "supplier": "Fictieve bronhouder",
           "version": "testlevering-A",
           "reference_date": "2025-01-01",
-          "original_filename": "buurtkaart.bin",
+          "original_filename": "buurtkaart.gpkg",
           "download_url": null,
           "downloaded_at": null,
           "license": "CC-BY-4.0",
@@ -405,38 +414,38 @@
             "operation": "conversion",
             "reference": {
               "datastore_key": "source_archive",
-              "relative_path": "9058e09dddb7ab5d60d53193fcd6d8349a0e330e3cf93650f63146ea50d85b98",
-              "sha256": "9058e09dddb7ab5d60d53193fcd6d8349a0e330e3cf93650f63146ea50d85b98"
+              "relative_path": "f04f51b98aaa17dfab54e202cafdbbf954c6c8fe59371d7c1a13c220aa2c9089",
+              "sha256": "f04f51b98aaa17dfab54e202cafdbbf954c6c8fe59371d7c1a13c220aa2c9089"
             },
             "origin": {
               "source": "Testbron",
               "supplier": "Fictieve bronhouder",
               "version": "testlevering-A",
               "reference_date": "2025-01-01",
-              "original_filename": "buurtkaart.bin",
+              "original_filename": "buurtkaart.gpkg",
               "download_url": null,
               "downloaded_at": null,
               "license": "CC-BY-4.0",
               "rights": "Voorwaarden in de fixture"
             },
             "details": {
-              "conversion": "Testbron omzetten"
+              "conversion": "GeoPackage uit ZIP extraheren en CRS controleren"
             },
             "parents": {
               "input_1": {
                 "operation": "download",
                 "reference": {
                   "datastore_key": "source_archive",
-                  "relative_path": "8ec14f2179493a970dfe6b0cce92f8ff25e4e807ca5b2d1920a15848060a4a3b",
-                  "sha256": "8ec14f2179493a970dfe6b0cce92f8ff25e4e807ca5b2d1920a15848060a4a3b"
+                  "relative_path": "ce77ed117b3bed9a186784d1f204890e21b84a19a60a6395829b61a8272d89ae",
+                  "sha256": "ce77ed117b3bed9a186784d1f204890e21b84a19a60a6395829b61a8272d89ae"
                 },
                 "origin": {
                   "source": "Testbron",
                   "supplier": "Fictieve bronhouder",
                   "version": "testlevering-A",
                   "reference_date": "2025-01-01",
-                  "original_filename": "origineel-buurtkaart.bin",
-                  "download_url": "https://example.invalid/bronnen/buurtkaart.bin",
+                  "original_filename": "origineel-buurtkaart.gpkg",
+                  "download_url": "https://example.invalid/bronnen/buurtkaart.gpkg",
                   "downloaded_at": "2026-12-14T00:00:00Z",
                   "license": "CC-BY-4.0",
                   "rights": "Voorwaarden in de fixture"
@@ -489,7 +498,7 @@
               "rights": "Voorwaarden in de fixture"
             },
             "details": {
-              "conversion": "Testbron omzetten"
+              "conversion": "Buurtcodes en geselecteerde kerncijfers samenvoegen"
             },
             "parents": {
               "input_1": {
@@ -566,15 +575,15 @@
             "operation": "use",
             "reference": {
               "datastore_key": "source_archive",
-              "relative_path": "9058e09dddb7ab5d60d53193fcd6d8349a0e330e3cf93650f63146ea50d85b98",
-              "sha256": "9058e09dddb7ab5d60d53193fcd6d8349a0e330e3cf93650f63146ea50d85b98"
+              "relative_path": "f04f51b98aaa17dfab54e202cafdbbf954c6c8fe59371d7c1a13c220aa2c9089",
+              "sha256": "f04f51b98aaa17dfab54e202cafdbbf954c6c8fe59371d7c1a13c220aa2c9089"
             },
             "origin": {
               "source": "Testbron",
               "supplier": "Fictieve bronhouder",
               "version": "testlevering-A",
               "reference_date": "2025-01-01",
-              "original_filename": "buurtkaart.bin",
+              "original_filename": "buurtkaart.gpkg",
               "download_url": null,
               "downloaded_at": null,
               "license": "CC-BY-4.0",
@@ -588,38 +597,38 @@
                 "operation": "conversion",
                 "reference": {
                   "datastore_key": "source_archive",
-                  "relative_path": "9058e09dddb7ab5d60d53193fcd6d8349a0e330e3cf93650f63146ea50d85b98",
-                  "sha256": "9058e09dddb7ab5d60d53193fcd6d8349a0e330e3cf93650f63146ea50d85b98"
+                  "relative_path": "f04f51b98aaa17dfab54e202cafdbbf954c6c8fe59371d7c1a13c220aa2c9089",
+                  "sha256": "f04f51b98aaa17dfab54e202cafdbbf954c6c8fe59371d7c1a13c220aa2c9089"
                 },
                 "origin": {
                   "source": "Testbron",
                   "supplier": "Fictieve bronhouder",
                   "version": "testlevering-A",
                   "reference_date": "2025-01-01",
-                  "original_filename": "buurtkaart.bin",
+                  "original_filename": "buurtkaart.gpkg",
                   "download_url": null,
                   "downloaded_at": null,
                   "license": "CC-BY-4.0",
                   "rights": "Voorwaarden in de fixture"
                 },
                 "details": {
-                  "conversion": "Testbron omzetten"
+                  "conversion": "GeoPackage uit ZIP extraheren en CRS controleren"
                 },
                 "parents": {
                   "input_1": {
                     "operation": "download",
                     "reference": {
                       "datastore_key": "source_archive",
-                      "relative_path": "8ec14f2179493a970dfe6b0cce92f8ff25e4e807ca5b2d1920a15848060a4a3b",
-                      "sha256": "8ec14f2179493a970dfe6b0cce92f8ff25e4e807ca5b2d1920a15848060a4a3b"
+                      "relative_path": "ce77ed117b3bed9a186784d1f204890e21b84a19a60a6395829b61a8272d89ae",
+                      "sha256": "ce77ed117b3bed9a186784d1f204890e21b84a19a60a6395829b61a8272d89ae"
                     },
                     "origin": {
                       "source": "Testbron",
                       "supplier": "Fictieve bronhouder",
                       "version": "testlevering-A",
                       "reference_date": "2025-01-01",
-                      "original_filename": "origineel-buurtkaart.bin",
-                      "download_url": "https://example.invalid/bronnen/buurtkaart.bin",
+                      "original_filename": "origineel-buurtkaart.gpkg",
+                      "download_url": "https://example.invalid/bronnen/buurtkaart.gpkg",
                       "downloaded_at": "2026-12-14T00:00:00Z",
                       "license": "CC-BY-4.0",
                       "rights": "Voorwaarden in de fixture"
@@ -672,7 +681,7 @@
                   "rights": "Voorwaarden in de fixture"
                 },
                 "details": {
-                  "conversion": "Testbron omzetten"
+                  "conversion": "Buurtcodes en geselecteerde kerncijfers samenvoegen"
                 },
                 "parents": {
                   "input_1": {
@@ -749,15 +758,15 @@
             "operation": "use",
             "reference": {
               "datastore_key": "source_archive",
-              "relative_path": "9058e09dddb7ab5d60d53193fcd6d8349a0e330e3cf93650f63146ea50d85b98",
-              "sha256": "9058e09dddb7ab5d60d53193fcd6d8349a0e330e3cf93650f63146ea50d85b98"
+              "relative_path": "f04f51b98aaa17dfab54e202cafdbbf954c6c8fe59371d7c1a13c220aa2c9089",
+              "sha256": "f04f51b98aaa17dfab54e202cafdbbf954c6c8fe59371d7c1a13c220aa2c9089"
             },
             "origin": {
               "source": "Testbron",
               "supplier": "Fictieve bronhouder",
               "version": "testlevering-A",
               "reference_date": "2025-01-01",
-              "original_filename": "buurtkaart.bin",
+              "original_filename": "buurtkaart.gpkg",
               "download_url": null,
               "downloaded_at": null,
               "license": "CC-BY-4.0",
@@ -771,38 +780,38 @@
                 "operation": "conversion",
                 "reference": {
                   "datastore_key": "source_archive",
-                  "relative_path": "9058e09dddb7ab5d60d53193fcd6d8349a0e330e3cf93650f63146ea50d85b98",
-                  "sha256": "9058e09dddb7ab5d60d53193fcd6d8349a0e330e3cf93650f63146ea50d85b98"
+                  "relative_path": "f04f51b98aaa17dfab54e202cafdbbf954c6c8fe59371d7c1a13c220aa2c9089",
+                  "sha256": "f04f51b98aaa17dfab54e202cafdbbf954c6c8fe59371d7c1a13c220aa2c9089"
                 },
                 "origin": {
                   "source": "Testbron",
                   "supplier": "Fictieve bronhouder",
                   "version": "testlevering-A",
                   "reference_date": "2025-01-01",
-                  "original_filename": "buurtkaart.bin",
+                  "original_filename": "buurtkaart.gpkg",
                   "download_url": null,
                   "downloaded_at": null,
                   "license": "CC-BY-4.0",
                   "rights": "Voorwaarden in de fixture"
                 },
                 "details": {
-                  "conversion": "Testbron omzetten"
+                  "conversion": "GeoPackage uit ZIP extraheren en CRS controleren"
                 },
                 "parents": {
                   "input_1": {
                     "operation": "download",
                     "reference": {
                       "datastore_key": "source_archive",
-                      "relative_path": "8ec14f2179493a970dfe6b0cce92f8ff25e4e807ca5b2d1920a15848060a4a3b",
-                      "sha256": "8ec14f2179493a970dfe6b0cce92f8ff25e4e807ca5b2d1920a15848060a4a3b"
+                      "relative_path": "ce77ed117b3bed9a186784d1f204890e21b84a19a60a6395829b61a8272d89ae",
+                      "sha256": "ce77ed117b3bed9a186784d1f204890e21b84a19a60a6395829b61a8272d89ae"
                     },
                     "origin": {
                       "source": "Testbron",
                       "supplier": "Fictieve bronhouder",
                       "version": "testlevering-A",
                       "reference_date": "2025-01-01",
-                      "original_filename": "origineel-buurtkaart.bin",
-                      "download_url": "https://example.invalid/bronnen/buurtkaart.bin",
+                      "original_filename": "origineel-buurtkaart.gpkg",
+                      "download_url": "https://example.invalid/bronnen/buurtkaart.gpkg",
                       "downloaded_at": "2026-12-14T00:00:00Z",
                       "license": "CC-BY-4.0",
                       "rights": "Voorwaarden in de fixture"
@@ -855,7 +864,7 @@
                   "rights": "Voorwaarden in de fixture"
                 },
                 "details": {
-                  "conversion": "Testbron omzetten"
+                  "conversion": "Buurtcodes en geselecteerde kerncijfers samenvoegen"
                 },
                 "parents": {
                   "input_1": {
@@ -898,7 +907,7 @@
     },
     "inputs": {
       "statline": "8bbef7a0fc4969a532dba46d4729ce5ff37937a4b55faac591d982ee3c90e2de",
-      "buurtkaart": "9058e09dddb7ab5d60d53193fcd6d8349a0e330e3cf93650f63146ea50d85b98",
+      "buurtkaart": "f04f51b98aaa17dfab54e202cafdbbf954c6c8fe59371d7c1a13c220aa2c9089",
       "woonvbos": "af6a91f505448e56222233eadcc50d3bf50bed5e2e0aa522d40d259f998783c7"
     },
     "control_sha256": "9e422eddde5ffeb66515904e3afc617ac42566517be96a841f15419a3b37d320",
@@ -1005,8 +1014,8 @@
     {
       "name": "RIGHTS.txt",
       "meaning": "Rechtenverklaring van deze versie",
-      "size_bytes": 946,
-      "sha256": "82c07514a290762ee29f988a298453157d957f5558bc8f1e8b54cd9583065ed6",
+      "size_bytes": 1246,
+      "sha256": "d02d6ddb9aac24dc39bb94980fb93683aedb4585e296a0d6037dead2a23d950e",
       "production_sha256": null,
       "source_inputs": [],
       "derived_from_files": [],

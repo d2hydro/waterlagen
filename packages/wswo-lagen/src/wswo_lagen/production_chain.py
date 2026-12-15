@@ -9,6 +9,15 @@ from pathlib import Path, PurePosixPath
 from rasterio.crs import CRS
 from rasterio.errors import CRSError
 
+from waterlagen._download_conversion import (
+    AHN_TIFF_CONVERSION,
+    CBS_STATLINE_CONVERSION,
+    GEOPACKAGE_CRS_CONVERSION,
+    GEOPACKAGE_ZIP_CONVERSION,
+    GEOPACKAGE_ZIP_CRS_CONVERSION,
+    OSM_DRINKING_WATER_CONVERSION,
+    incomplete_conversion_parameter,
+)
 from waterlagen.ahn.provenance import (
     AHN_NORMALIZATION_STEP,
     AHN_RASTER_ROLES,
@@ -22,6 +31,7 @@ from waterlagen.source_provenance import (
     ReceiptOperation,
     SourceFile,
     has_source_receipt,
+    public_receipt_identity,
 )
 from wswo_lagen.functioneel_landgebruik.paths import building_paths, source_path
 from wswo_lagen.production_parameters import (
@@ -646,10 +656,8 @@ def _verify_acquisitions(
         for name, step in software.dependencies.items()
         if step is not None and re.search(r"/ontvangst-[1-9][0-9]*$", name)
     }
-    # Identieke ontvangststappen kunnen onder verschillende bronrollen voorkomen.
-    by_content: defaultdict[
-        tuple[tuple[tuple[str, str], ...], str], list[SoftwareStep]
-    ] = defaultdict(list)
+    # Hergebruik verwijst naar dezelfde ontvangst, ook als zij onder meer rollen voorkomt.
+    by_receipt: defaultdict[str, list[SoftwareStep]] = defaultdict(list)
     for role, step in receipts.items():
         _require_packages(step, role, wswo=False)
         if (
@@ -661,82 +669,113 @@ def _verify_acquisitions(
             raise ValueError(
                 f"{role}: ongeldig ontvangstbewijs. Haal de bron opnieuw op."
             )
-        by_content[tuple(sorted(step.inputs.items())), step.outputs["file"]].append(
-            step
-        )
-    checked = set()
+    acquisitions = {}
     for group, files in groups.items():
         for role, file in files.items():
             _verify_acquisition_mode(group, role, file)
             for number, (used, acquisition) in enumerate(_acquisitions(file), 1):
                 name = f"{group}/{role}/ontvangst-{number}"
-                original_inputs = {
-                    role: parent.reference.sha256
-                    for role, parent in acquisition.parents.items()
-                    if parent.reference is not None
-                }
-                if (
-                    used.reference is None
-                    or acquisition.reference is None
-                    or used.reference.sha256 != acquisition.reference.sha256
-                    or acquisition.parents.keys() != original_inputs.keys()
-                    or acquisition.operation not in {"download", "conversion"}
-                ):
-                    raise ValueError(
-                        f"{name}: de ontvangst hoort niet bij het bronbestand. "
-                        "Haal de bron opnieuw op."
-                    )
-                conversion = acquisition.details.get("conversion")
-                if acquisition.operation == "conversion" and (
-                    not conversion or not has_source_receipt(acquisition, "conversion")
-                ):
-                    raise ValueError(
-                        f"{name}: originele download ontbreekt in het omzettingsbewijs. "
-                        "Haal de bron opnieuw op."
-                    )
-                if group == "landuse_inputs" and role == "drinking_water_gpkg":
-                    review = acquisition.parents.get("input_1")
-                    if (
-                        review is None
-                        or review.operation != "use"
-                        or acquisition.operation != "conversion"
-                    ):
-                        raise ValueError(
-                            f"{name}: beoordelingsbestand voor drinkwaterlocaties ontbreekt. "
-                            "Haal de bron opnieuw op."
-                        )
-                if acquisition.operation == "download" and conversion is not None:
-                    raise ValueError(
-                        f"{name}: omzetting is vastgelegd als onbewerkte download. "
-                        "Haal de bron opnieuw op."
-                    )
-                digest = acquisition.reference.sha256
-                candidates = (
-                    [receipts[name]]
-                    if name in receipts
-                    else by_content.get(
-                        (tuple(sorted(original_inputs.items())), digest), []
-                    )
-                )
-                matches = [
-                    step
-                    for step in candidates
-                    if step.inputs == original_inputs
-                    and step.outputs == {"file": digest}
-                    and step.parameters.get("conversion") == conversion
-                    and (not internal_receipts or step == acquisition.software)
-                ]
-                if len(matches) != 1:
-                    raise ValueError(
-                        f"{name}: verwacht eenduidig softwarebewijs van de ontvangst. "
-                        "Haal de bron opnieuw op."
-                    )
+                identity = public_receipt_identity(acquisition)
+                acquisitions[name] = (group, role, used, acquisition, identity)
                 if name in receipts:
-                    checked.add(name)
-    if receipts.keys() != checked:
+                    by_receipt[identity].append(receipts[name])
+    for name, (group, role, used, acquisition, identity) in acquisitions.items():
+        original_inputs = {
+            role: parent.reference.sha256
+            for role, parent in acquisition.parents.items()
+            if parent.reference is not None
+        }
+        if (
+            used.reference is None
+            or acquisition.reference is None
+            or used.reference.sha256 != acquisition.reference.sha256
+            or acquisition.parents.keys() != original_inputs.keys()
+            or acquisition.operation not in {"download", "conversion"}
+        ):
+            raise ValueError(
+                f"{name}: de ontvangst hoort niet bij het bronbestand. Haal de bron opnieuw op."
+            )
+        conversion = acquisition.details.get("conversion")
+        if acquisition.operation == "conversion" and (
+            not conversion or not has_source_receipt(acquisition, "conversion")
+        ):
+            raise ValueError(
+                f"{name}: originele download ontbreekt in het omzettingsbewijs. Haal de bron opnieuw op."
+            )
+        if acquisition.operation == "download" and conversion is not None:
+            raise ValueError(
+                f"{name}: omzetting is vastgelegd als onbewerkte download. Haal de bron opnieuw op."
+            )
+        candidates = [receipts[name]] if name in receipts else by_receipt[identity]
+        matches = [
+            step
+            for step in candidates
+            if step.inputs == original_inputs
+            and step.outputs == {"file": acquisition.reference.sha256}
+            and step.parameters.get("conversion") == conversion
+            and (not internal_receipts or step == acquisition.software)
+        ]
+        if len(matches) != 1:
+            raise ValueError(
+                f"{name}: verwacht eenduidig softwarebewijs van de ontvangst. Haal de bron opnieuw op."
+            )
+        _verify_conversion_parameters(
+            name, group, role, acquisition, matches[0], software
+        )
+    if receipts.keys() - acquisitions.keys():
         raise ValueError(
             "Softwarebewijs van de ontvangst heeft geen gekoppeld bronbestand. "
             "Haal de bron opnieuw op."
+        )
+
+
+def _verify_conversion_parameters(
+    name: str,
+    group: str,
+    role: str,
+    acquisition: SourceFile,
+    step: SoftwareStep,
+    run: SoftwareStep,
+) -> None:
+    if acquisition.operation != "conversion":
+        return
+    expected = None
+    if group == "ahn_selection" and is_ahn_tiff_role(role):
+        expected = AHN_TIFF_CONVERSION
+    elif group == "cbs_inputs" and role == "cbs":
+        expected = CBS_STATLINE_CONVERSION
+    elif (group, role) in {
+        ("cbs_inputs", "buurtkaart"),
+        ("landuse_inputs", "gemalen_gpkg"),
+    }:
+        expected = GEOPACKAGE_ZIP_CRS_CONVERSION
+    elif group == "landuse_inputs" and role == "drinking_water_gpkg":
+        expected = OSM_DRINKING_WATER_CONVERSION
+        review = acquisition.parents.get("input_1")
+        if review is None or review.operation != "use":
+            raise ValueError(
+                f"{name}: beoordelingsbestand voor drinkwaterlocaties ontbreekt. Haal de bron opnieuw op."
+            )
+    elif role in CONVERTED_SOURCE_ROLES.get(group, ()):
+        expected = GEOPACKAGE_CRS_CONVERSION
+
+    conversion = step.parameters["conversion"]
+    invalid = incomplete_conversion_parameter(step.parameters)
+    if expected is not None and conversion != expected:
+        invalid = "conversion"
+    elif invalid is None:
+        if conversion == CBS_STATLINE_CONVERSION and run.name in {"autos", "inwoners"}:
+            if step.parameters["report_year"] != run.parameters["cbs_year"]:
+                invalid = "report_year"
+        if (
+            conversion in (GEOPACKAGE_ZIP_CONVERSION, GEOPACKAGE_ZIP_CRS_CONVERSION)
+            and PurePosixPath(str(step.parameters["member"])).name
+            != acquisition.origin.original_filename
+        ):
+            invalid = "member"
+    if invalid is not None:
+        raise ValueError(
+            f"{name}: ontbrekende of ongeldige omzettingsinstelling {invalid}. Haal de bron opnieuw op."
         )
 
 

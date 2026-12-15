@@ -437,7 +437,7 @@
           }
         },
         "spdx:checksumValue": {
-          "@value": "52d3ca25065231bd31b12315b6190a18e27c5d63eced296313433fa94f9d20ec",
+          "@value": "402702657b610857d8643073d10a8300e35fcb9435a5caa697085373370db76d",
           "@type": "xsd:hexBinary"
         }
       }

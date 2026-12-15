@@ -10,6 +10,7 @@ from typing import TypeAlias
 import pandas as pd
 
 from waterlagen import datastore
+from waterlagen._download_conversion import CBS_STATLINE_CONVERSION
 from waterlagen._geopandas import read_file
 from waterlagen._download_evidence import (
     collecting_download,
@@ -257,7 +258,12 @@ def _write_download(path: Path, payload: dict[str, object]) -> None:
             temporary_path,
             path,
             url=CBS_STATLINE_ODATA_URL,
-            conversion="Buurtcodes en geselecteerde kerncijfers samenvoegen",
+            conversion=CBS_STATLINE_CONVERSION,
+            parameters={
+                "table_identifier": CBS_KERNCIJFERS_2025_TABLE,
+                "report_year": CBS_REPORT_YEAR,
+                "measure_codes": list(CBS_MEASURES),
+            },
         )
     finally:
         temporary_path.unlink(missing_ok=True)

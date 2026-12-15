@@ -74,7 +74,9 @@ originele bytes van een conversie, gebruik dan een nieuwe productie met bronbewi
 Voor zelf aangeleverde AHN-rasters kun je een eigen mozaïek kiezen met
 `--ahn-vrt`. Automatisch geselecteerde AHN-tegels vereisen per TIFF een
 omzettingsbewijs met de oorspronkelijke download. Dezelfde eis geldt voor
-beheerde BAG- en CBS-bronnen en omgezette gebiedsgrenzen. Voor een beheerd
+beheerde BAG- en CBS-bronnen en omgezette gebiedsgrenzen. Bij de ontvangst
+worden ook de gebruikte omzettingsinstellingen vastgelegd, zoals de
+centimeteromzetting per AHN-blad. Voor een beheerd
 BGT-archief, LIWO-raster en TOP10NL-bestand is een rechtstreeks
 ontvangstbewijs vereist. Bij een expliciet gekozen eigen bestand wordt die
 keuze in de bronrol vastgelegd.
@@ -122,7 +124,7 @@ van `pixi.lock` gecontroleerd.
 
 Regionale producties en ontwikkelruns blijven mogelijk. Publicatie vereist
 passende officiële referenties en doorlopend bewijs. Maak bij ontbrekend bewijs
-een nieuwe run met de officiële software. Bereken onbewezen tussenproducten
-opnieuw, bijvoorbeeld met `--refresh-sources` als de originele bronbestanden
-opnieuw opgehaald moeten worden. Gebruik alleen referenties uit een vertrouwde
+een nieuwe run met de officiële software. Bereken onbewezen omzettingen en
+tussenproducten opnieuw. Gebruik `--refresh-sources` om bronnen opnieuw op te
+halen en hun ontvangst vast te leggen. Gebruik alleen referenties uit een vertrouwde
 kopie van PyPI en de GitHub-release. SHA-256 controleert de inhoud van bestanden.

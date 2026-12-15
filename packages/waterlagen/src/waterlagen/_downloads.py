@@ -13,7 +13,12 @@ from xml.etree import ElementTree
 import geopandas as gpd
 import requests
 
-from waterlagen._crs import ensure_dataset_crs
+from waterlagen._crs import ensure_dataset_crs, format_crs
+from waterlagen._download_conversion import (
+    GEOPACKAGE_CRS_CONVERSION,
+    GEOPACKAGE_ZIP_CONVERSION,
+    GEOPACKAGE_ZIP_CRS_CONVERSION,
+)
 from waterlagen._download_evidence import install_download, record_download_input
 from waterlagen._http import DownloadCertificateError, explain_certificate_error
 from waterlagen._http import get as http_get
@@ -315,7 +320,8 @@ def download_geopackage_with_metadata(
             tmp_path,
             target_path,
             url=url,
-            conversion="CRS controleren en zo nodig transformeren"
+            conversion=GEOPACKAGE_CRS_CONVERSION if expected_crs is not None else None,
+            parameters={"expected_crs": format_crs(expected_crs)}
             if expected_crs is not None
             else None,
         )
@@ -525,16 +531,20 @@ def download_geopackage_from_zip_with_metadata(
             validate_geopackage(temporary_gpkg)
 
         record_download_input(archive_path, url=url)
+        parameters = {"member": member.filename}
+        if expected_crs is not None:
+            parameters["expected_crs"] = format_crs(expected_crs)
         install_download(
             temporary_gpkg,
             target_path,
             url=url,
             filename=Path(member.filename).name,
             conversion=(
-                "GeoPackage uit ZIP extraheren en CRS controleren"
+                GEOPACKAGE_ZIP_CRS_CONVERSION
                 if expected_crs is not None
-                else "GeoPackage uit ZIP extraheren"
+                else GEOPACKAGE_ZIP_CONVERSION
             ),
+            parameters=parameters,
         )
         if logger is not None:
             logger.info(

@@ -1,7 +1,7 @@
 """Koppel ontvangen bytes aan het gevalideerde bestand dat de download oplevert."""
 
 import hashlib
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -130,6 +130,7 @@ def install_download(
     url: str,
     conversion: str | None = None,
     filename: str | None = None,
+    parameters: Mapping[str, object] | None = None,
 ) -> None:
     """Plaats gevalideerde bytes nadat het bijbehorende ontvangstbewijs is geschreven."""
     active = _active.get()
@@ -161,7 +162,7 @@ def install_download(
         step = SoftwareStep(
             name=f"Ontvangst {origin.source or target.name}",
             software=active.software,
-            parameters={"conversion": conversion},
+            parameters={**(parameters or {}), "conversion": conversion},
             inputs={
                 name: parent.reference.sha256
                 for name, parent in active.inputs.items()

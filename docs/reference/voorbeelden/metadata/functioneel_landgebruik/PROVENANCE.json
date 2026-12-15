@@ -123,8 +123,8 @@
         ],
         "conditions": [],
         "operations": [
-          "Gegevens selecteren",
-          "Testbron omzetten"
+          "CRS controleren en zo nodig transformeren",
+          "Gegevens selecteren"
         ],
         "via_landuse": false
       },
@@ -446,7 +446,8 @@
           "bundle": null
         },
         "parameters": {
-          "conversion": "Testbron omzetten"
+          "conversion": "CRS controleren en zo nodig transformeren",
+          "expected_crs": "EPSG:28992"
         },
         "inputs": {
           "input_1": "77add555237c43522440749368477ca998f200e533c2130130bc94188623f4c4"
@@ -684,7 +685,7 @@
               "rights": "Voorwaarden in de fixture"
             },
             "details": {
-              "conversion": "Testbron omzetten"
+              "conversion": "CRS controleren en zo nodig transformeren"
             },
             "parents": {
               "input_1": {
@@ -1417,8 +1418,8 @@
     {
       "name": "RIGHTS.txt",
       "meaning": "Rechtenverklaring van deze versie",
-      "size_bytes": 1125,
-      "sha256": "bf0d0629b5f49a5439050da93df6dae727d0a21f62eb622ba645ad8f60b467f4",
+      "size_bytes": 1149,
+      "sha256": "37a1a6d92834927a3f5a7c574c8defd36130e24c9c7d042ee077cd9bc4dd7f0e",
       "production_sha256": null,
       "source_inputs": [],
       "derived_from_files": [],

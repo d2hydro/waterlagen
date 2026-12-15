@@ -8,7 +8,13 @@ from urllib.parse import urlsplit
 
 import pytest
 
+from waterlagen._download_conversion import (
+    CBS_STATLINE_CONVERSION,
+    GEOPACKAGE_CRS_CONVERSION,
+    GEOPACKAGE_ZIP_CRS_CONVERSION,
+)
 from waterlagen.bgt.prepare import SURFACE_LAYERS
+from waterlagen.cbs.buurtgegevens import CBS_KERNCIJFERS_2025_TABLE, CBS_MEASURES
 from waterlagen.source_provenance import (
     FileReference,
     SourceFile,
@@ -35,7 +41,7 @@ from wswo_lagen.publication_provenance import (
     build_publication_provenance,
 )
 from wswo_lagen.publication_rights import resolve_publication_rights, write_rights_file
-from wswo_lagen.quality import cell_counts
+from wswo_lagen.quality import cbs_percentage, cell_counts
 
 VERSION = "2026.12.0"
 ISSUED = date(2026, 12, 15)
@@ -97,7 +103,9 @@ def _direct_source(name, origin):
     )
 
 
-def _converted_source(name, origin, *, operation="use"):
+def _converted_source(
+    name, origin, *, operation="use", conversion=GEOPACKAGE_CRS_CONVERSION
+):
     source = _fixture_source(name, origin)
     received = _fixture_source(
         "origineel-" + name, _download_origin(origin, name)
@@ -106,7 +114,7 @@ def _converted_source(name, origin, *, operation="use"):
         update={
             "operation": "conversion",
             "parents": {"input_1": received},
-            "details": {"conversion": "Testbron omzetten"},
+            "details": {"conversion": conversion},
         }
     )
     return source.model_copy(
@@ -207,8 +215,12 @@ def _source_groups(dataset, origin):
             "bag": _fixture_source("bag.bin", origin).model_copy(
                 update={"details": {"acquisition_mode": "local"}}
             ),
-            "buurtkaart": _converted_source("buurtkaart.bin", origin),
-            "cbs": _converted_source("cbs.bin", origin),
+            "buurtkaart": _converted_source(
+                "buurtkaart.gpkg", origin, conversion=GEOPACKAGE_ZIP_CRS_CONVERSION
+            ),
+            "cbs": _converted_source(
+                "cbs.bin", origin, conversion=CBS_STATLINE_CONVERSION
+            ),
         }
         groups = {
             "area_selection": {"boundary": SourceFile(operation="selection")},
@@ -368,6 +380,22 @@ def _fixture_receipts(record):
             yield from _fixture_receipts(parent)
 
 
+def _receipt_parameters(receipt):
+    conversion = receipt["details"].get("conversion")
+    parameters = {"conversion": conversion}
+    if conversion in (GEOPACKAGE_CRS_CONVERSION, GEOPACKAGE_ZIP_CRS_CONVERSION):
+        parameters["expected_crs"] = "EPSG:28992"
+    if conversion == GEOPACKAGE_ZIP_CRS_CONVERSION:
+        parameters["member"] = receipt["origin"]["original_filename"]
+    elif conversion == CBS_STATLINE_CONVERSION:
+        parameters.update(
+            table_identifier=CBS_KERNCIJFERS_2025_TABLE,
+            report_year=2025,
+            measure_codes=list(CBS_MEASURES),
+        )
+    return parameters
+
+
 def _software(dataset, groups, outputs, version=VERSION):
     inputs = {
         f"{group}/{name}": file["reference"]["sha256"]
@@ -488,7 +516,7 @@ def _software(dataset, groups, outputs, version=VERSION):
                     {"file": digest},
                     {},
                     wswo=False,
-                    parameters={"conversion": receipt["details"].get("conversion")},
+                    parameters=_receipt_parameters(receipt),
                 )
     return _step(dataset, version, inputs, outputs, dependencies, parameters=parameters)
 
@@ -1238,6 +1266,9 @@ def test_pub06_cbs_year_is_required_in_entire_chain(tmp_path, dataset, defect, m
     software["parameters"]["cbs_year"] = year
     cache_parameters = software["dependencies"]["vbo_buurt"]["parameters"]
     cache_parameters["cbs_year"] = year
+    cbs_receipt = software["dependencies"]["cbs_inputs/cbs/ontvangst-1"]["parameters"]
+    cbs_receipt["report_year"] = year
+    cbs_receipt["table_identifier"] = "TEST2024"
     inputs = inputs.model_copy(
         update={
             "software": type(inputs.software).model_validate(software),
@@ -1395,6 +1426,99 @@ def test_pub06_r7_cbs_rejects_inconsistent_deviating_neighbourhood_count(
     _update_package(tmp_path, amended)
 
     with pytest.raises(ValueError):
+        validate_publication_metadata(tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("reference", "shortage", "excess", "consistent", "inconsistent"),
+    [
+        (20.0, 0.0, 2.0**-26, (0, 1), 2),
+        (20.0, 1.0, 1.0, (2,), 0),
+        (0.0, 0.0, 2.0**-30, (0,), 1),
+    ],
+    ids=[
+        "zelfde-totalen-andere-telling",
+        "tegengestelde-afwijkingen",
+        "onder-tolerantie",
+    ],
+)
+def test_public_cbs_counts_respect_bounds_from_gross_differences(
+    tmp_path, reference, shortage, excess, consistent, inconsistent
+):
+    proof = write_publication_metadata(
+        tmp_path, prepare_metadata_fixture(tmp_path, "autos")
+    )
+    payload = proof.model_dump(mode="json")
+    method = payload["quality"]["measurement"]["methods"]["personenautos"]
+    difference = excess - shortage
+    method.update(
+        reference=reference,
+        comparable_reference=reference,
+        result=reference + difference,
+        shortage=shortage,
+        excess=excess,
+        difference=difference,
+        shortage_percentage=cbs_percentage(shortage, reference),
+        excess_percentage=cbs_percentage(excess, reference),
+        difference_percentage=cbs_percentage(difference, reference),
+        unknown_reference_neighbourhoods=0,
+        unusable_neighbourhoods=0,
+    )
+    for different in consistent:
+        method["different_neighbourhoods"] = different
+        amended = type(proof).model_validate(payload)
+        _update_package(tmp_path, amended)
+        assert validate_publication_metadata(tmp_path) == amended
+
+    method["different_neighbourhoods"] = inconsistent
+    amended = type(proof).model_validate(payload)
+    _update_package(tmp_path, amended)
+    with pytest.raises(ValueError, match="aantal afwijkende CBS-buurten wijkt af"):
+        validate_publication_metadata(tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("dataset", "role_path", "missing"),
+    [
+        ("dem", "dem_boundaries/land", "expected_crs"),
+        ("autos", "cbs_inputs/buurtkaart", "expected_crs"),
+        ("autos", "cbs_inputs/buurtkaart", "member"),
+        ("autos", "cbs_inputs/cbs", "table_identifier"),
+        ("autos", "cbs_inputs/cbs", "report_year"),
+        ("autos", "cbs_inputs/cbs", "measure_codes"),
+    ],
+)
+def test_public_converted_sources_require_recorded_receipt_options(
+    tmp_path, dataset, role_path, missing
+):
+    proof = write_publication_metadata(
+        tmp_path, prepare_metadata_fixture(tmp_path, dataset)
+    )
+    assert validate_publication_metadata(tmp_path) == proof
+    payload = proof.model_dump(mode="json")
+    name = f"{role_path}/ontvangst-1"
+    del payload["software"]["dependencies"][name]["parameters"][missing]
+    _update_package(tmp_path, proof, payload=payload)
+    with pytest.raises(ValueError, match=f"{name}.*{missing}"):
+        validate_publication_metadata(tmp_path)
+
+
+def test_public_receipt_must_be_the_same_receipt_to_reuse_its_settings(tmp_path):
+    proof = write_publication_metadata(
+        tmp_path, prepare_metadata_fixture(tmp_path, "dem")
+    )
+    assert validate_publication_metadata(tmp_path) == proof
+    payload = proof.model_dump(mode="json")
+    inherited = payload["source_files"]["landuse_upstream"][
+        "landuse_selection/land_boundary"
+    ]
+    original = inherited["parents"]["acquisition"]["parents"]["input_1"]
+    original["origin"]["downloaded_at"] = "2026-12-13T00:00:00Z"
+    _update_package(tmp_path, proof, payload=payload)
+
+    with pytest.raises(
+        ValueError, match="land_boundary/ontvangst-1.*eenduidig softwarebewijs"
+    ):
         validate_publication_metadata(tmp_path)
 
 

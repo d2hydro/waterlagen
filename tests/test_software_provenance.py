@@ -18,6 +18,12 @@ from test_ahn_tegelkeuze import write_tile
 from test_download_evidence import _write_tile
 
 from waterlagen import _production, official_releases, software_provenance
+from waterlagen._download_conversion import (
+    AHN_TIFF_CONVERSION,
+    CBS_STATLINE_CONVERSION,
+    GEOPACKAGE_CRS_CONVERSION,
+    GEOPACKAGE_ZIP_CRS_CONVERSION,
+)
 from waterlagen._download_evidence import (
     collect_download,
     install_download,
@@ -35,6 +41,7 @@ from waterlagen.ahn.provenance import (
 )
 from waterlagen.areas import ProductionArea
 from waterlagen.bgt.prepare import SURFACE_LAYERS
+from waterlagen.cbs.buurtgegevens import CBS_KERNCIJFERS_2025_TABLE, CBS_MEASURES
 from waterlagen.datastore import DataStore
 from waterlagen.software_provenance import (
     SoftwareStep,
@@ -46,8 +53,10 @@ from waterlagen.source_provenance import (
     SourceOrigin,
     evidence_path,
     read_evidence,
+    relocate_evidence,
 )
 from wswo_lagen.dem.config import DemConfig
+from wswo_lagen.production_chain import validate_production_links
 from wswo_lagen.production_evidence import verify_production_evidence
 from wswo_lagen.functioneel_landgebruik.paths import building_paths, source_path
 from wswo_lagen.publication_config import PublicationConfig, load_publication_config
@@ -143,6 +152,66 @@ def test_identical_redownload_can_supply_missing_release_evidence(release_fixtur
     versions["waterlagen"] = "2026.2.1"
     download("tweede-release", capture_software(store, "waterlagen"))
     assert read_evidence(target) == proven
+
+
+@pytest.mark.parametrize("revision", [False, True])
+def test_identical_ahn_redownload_repairs_incomplete_conversion_evidence(
+    release_fixtures, revision
+):
+    store, versions = release_fixtures
+    target = store.source_data_dir / "M_01.tif"
+    target.parent.mkdir(parents=True)
+    original = target.with_name("original.tif")
+    _write_tile(original, 1.234)
+    url = "https://example.invalid/M_01.tif"
+    origin = SourceOrigin(source="AHN4", archive_allowed=True)
+    download = import_module("waterlagen.ahn.download")
+
+    def convert(path, m_to_cm, *, record_setting):
+        temporary = path.with_suffix(".tmp")
+        download._write_ahn_tile(temporary, original.read_bytes(), m_to_cm=m_to_cm)
+        with collect_download(store, origin, capture_software(store, "waterlagen")):
+            record_download_input(original, url=url)
+            install_download(
+                temporary,
+                path,
+                url=url,
+                filename=target.name,
+                conversion=AHN_TIFF_CONVERSION,
+                parameters={"m_to_cm": m_to_cm} if record_setting else None,
+            )
+        temporary.unlink(missing_ok=True)
+
+    convert(target, True, record_setting=False)
+    digest = sha256_file(target)
+    historical = read_evidence(target)
+    assert historical.software.parameters == {"conversion": AHN_TIFF_CONVERSION}
+    versions["waterlagen"] = "2026.2.1"
+
+    if revision:
+        staged = target.with_name("staged.tif")
+        revised = target.with_name("revision.tif")
+        convert(staged, True, record_setting=True)
+        relocate_evidence(
+            store, staged, revised, verified_sha256=digest, previous_path=target
+        )
+        staged.replace(revised)
+        assert read_evidence(target) == historical
+        target = revised
+    else:
+        convert(target, True, record_setting=True)
+
+    repaired = read_evidence(target)
+    assert sha256_file(target) == digest
+    assert repaired.software.parameters == {
+        "conversion": AHN_TIFF_CONVERSION,
+        "m_to_cm": True,
+    }
+    assert repaired.software.software.packages["waterlagen"].version == "2026.2.1"
+
+    versions["waterlagen"] = "2026.1.1"
+    convert(target, True, record_setting=True)
+    assert read_evidence(target) == repaired
 
 
 @pytest.fixture
@@ -675,6 +744,7 @@ def test_pub02_requires_inherited_source_records(mixed_release_dem, role):
 @pytest.fixture
 def dem_with_ahn_normalization(tmp_path, monkeypatch, mixed_release_dem):
     store, original, _ = mixed_release_dem
+    monkeypatch.setattr(productie.settings, "m_to_cm", True)
     environment = capture_software(store, "waterlagen")
     origin = SourceOrigin(
         source="AHN-fixture",
@@ -685,11 +755,17 @@ def dem_with_ahn_normalization(tmp_path, monkeypatch, mixed_release_dem):
         archive_allowed=True,
     )
     sheets = []
-    for number, (scale, value) in enumerate(((0.02, 250), (0.01, 500)), 1):
+    for number, m_to_cm in enumerate((False, True), 1):
         name = f"M_01AA{number}"
         path = tmp_path / f"{name}.tif"
+        value = 500 if m_to_cm else 5
         received = write_tile(
-            tmp_path / f"{name}.src.tif", number - 1, [value, value], scale=scale
+            tmp_path / f"{name}.src.tif",
+            number - 1,
+            [value, value],
+            dtype="int16" if m_to_cm else "float32",
+            scale=0.01 if m_to_cm else 1.0,
+            nodata=-32768 if m_to_cm else -9999,
         )
         url = f"https://example.invalid/ahn/{path.name}"
         with collect_download(store, origin, environment):
@@ -698,8 +774,9 @@ def dem_with_ahn_normalization(tmp_path, monkeypatch, mixed_release_dem):
                 received,
                 path,
                 url=url,
-                conversion="AHN-testtegel valideren",
+                conversion=AHN_TIFF_CONVERSION,
                 filename=path.name,
+                parameters={"m_to_cm": m_to_cm},
             )
         sheets.append(
             AHNSheet.from_file(path, location=name, name=name, download_url=url)
@@ -894,6 +971,27 @@ def test_pub02_r7_dem_blocks_ahn_receipt_without_the_download_conversion_setting
         verify_production_evidence(store, metadata)
 
 
+def test_public_ahn_receipt_keeps_original_mode_after_dem_normalization(
+    dem_with_ahn_normalization,
+):
+    store, metadata, _ = dem_with_ahn_normalization
+    evidence = verify_production_evidence(store, metadata)
+    software = SoftwareStep.model_validate(evidence["software"])
+    groups = {
+        group: {role: SourceFile.model_validate(file) for role, file in files.items()}
+        for group, files in evidence["source_files"].items()
+    }
+    key = "ahn_selection/ahn4_M_01AA1_tif/ontvangst-1"
+    step = software.dependencies[key]
+    assert software.parameters["ahn_m_to_cm"] is True
+    assert step.parameters["m_to_cm"] is False
+    validate_production_links(software, groups, scope="nederland")
+
+    step.parameters["m_to_cm"] = 0
+    with pytest.raises(ValueError, match=f"{key}.*m_to_cm"):
+        validate_production_links(software, groups, scope="nederland")
+
+
 @pytest.mark.parametrize(
     ("name", "value"),
     [("generation", 5), ("crs", "EPSG:3035"), ("encoding", "('int16', 0.01)")],
@@ -961,11 +1059,15 @@ def cbs_cache_run(release_fixtures):
         source_paths = {}
         environment = capture_software(store, "waterlagen")
         for name in ("bag", "buurtkaart", "cbs"):
-            path = run.path / f"{name}.bin"
+            path = run.path / (
+                "buurtkaart.gpkg" if name == "buurtkaart" else f"{name}.bin"
+            )
             if name == "bag":
                 path.write_bytes(name.encode())
             else:
-                _install_converted_fixture_source(store, origin, environment, path)
+                _install_converted_fixture_source(
+                    store, origin, environment, path, source_role=name
+                )
             source_paths[name] = path
         upstream = run.record_source_files(
             store,
@@ -1019,15 +1121,34 @@ def cbs_cache_run(release_fixtures):
     return store, metadata
 
 
-def _install_converted_fixture_source(store, origin, environment, path):
+def _install_converted_fixture_source(
+    store, origin, environment, path, *, source_role=None
+):
     received = path.with_suffix(".source")
     received.write_bytes(f"Oorspronkelijke versie van {path.name}".encode())
     url = f"https://example.invalid/{path.name}"
+    conversion = GEOPACKAGE_CRS_CONVERSION
+    parameters = {"expected_crs": "EPSG:28992"}
+    if source_role == "buurtkaart":
+        conversion = GEOPACKAGE_ZIP_CRS_CONVERSION
+        parameters["member"] = path.name
+    elif source_role == "cbs":
+        conversion = CBS_STATLINE_CONVERSION
+        parameters = {
+            "table_identifier": CBS_KERNCIJFERS_2025_TABLE,
+            "report_year": 2025,
+            "measure_codes": list(CBS_MEASURES),
+        }
     with collect_download(store, origin, environment):
         record_download_input(received, url=url)
         received.write_bytes(f"Omgezette versie van {path.name}".encode())
         install_download(
-            received, path, url=url, filename=path.name, conversion="Testbron omzetten"
+            received,
+            path,
+            url=url,
+            filename=path.name,
+            conversion=conversion,
+            parameters=parameters,
         )
 
 
