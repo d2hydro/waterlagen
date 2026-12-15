@@ -37,18 +37,20 @@ def test_shards_use_timings_and_keep_new_tests():
 def test_verify_requires_coverage_and_one_result_per_offline_node(tmp_path):
     coverage = tmp_path / "coverage"
     results = tmp_path / "results"
-    nodes = ["test_collect.py::one", "test_collect.py::two"]
-    for index, node in enumerate(nodes):
-        coverage_dir = coverage / f"coverage-check-shard-{index}"
-        coverage_dir.mkdir(parents=True)
-        (coverage_dir / f".coverage.{index}").write_bytes(b"coverage data")
-        report = results / f"test-results-check-shard-{index}"
-        report.mkdir(parents=True)
-        (report / "selection.json").write_text(
-            json.dumps({"collection": nodes, "selected": [node]}), encoding="utf-8"
-        )
-        (report / "pytest.xml").write_text(_junit_case(node), encoding="utf-8")
-    verify_results(results, coverage, "check", 2)
+    node_ids = ["test_collect.py::one", "test_collect.py::two"]
+    for count in (1, 2):
+        nodes = node_ids[:count]
+        for index, node in enumerate(nodes):
+            coverage_dir = coverage / f"coverage-check-shard-{index}"
+            coverage_dir.mkdir(parents=True, exist_ok=True)
+            (coverage_dir / f".coverage.{index}").write_bytes(b"coverage data")
+            report = results / f"test-results-check-shard-{index}"
+            report.mkdir(parents=True, exist_ok=True)
+            (report / "selection.json").write_text(
+                json.dumps({"collection": nodes, "selected": [node]}), encoding="utf-8"
+            )
+            (report / "pytest.xml").write_text(_junit_case(node), encoding="utf-8")
+        verify_results(results, coverage, "check", count)
 
     junit = results / "test-results-check-shard-1" / "pytest.xml"
     junit.write_text(_junit_case(nodes[0]), encoding="utf-8")

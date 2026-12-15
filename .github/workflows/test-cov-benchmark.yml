@@ -23,3 +23,19 @@ jobs:
       configuration: ${{ matrix.name }}
       shards: ${{ matrix.shards }}
       workers: ${{ matrix.workers }}
+
+  edge:
+    uses: ./.github/workflows/test-cov.yml
+    with:
+      configuration: edge
+      shards: 1
+      workers: 2
+      edge_only: true
+
+  failure-probe:
+    uses: ./.github/workflows/test-cov.yml
+    with:
+      configuration: failure-probe
+      shards: 1
+      workers: 2
+      failure_probe: true
