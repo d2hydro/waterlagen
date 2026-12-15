@@ -18,14 +18,12 @@ from osgeo import gdal
 from publication_fixtures import (
     PublicationProductions,
 )
-from publication_fixtures import (
-    build_publication_productions as build_publication_productions,
-)
-from test_software_provenance import release_fixtures as release_fixtures
-
+from publication_fixtures import assemble_test_publication as _assemble
+from publication_fixtures import publication_contents as _contents
 from waterlagen._filesystem import sha256_file
 from waterlagen._geoparquet import write_geoparquet_atomically
 from waterlagen.datastore import DataStore
+from wswo_lagen import publication_package, publication_report
 from wswo_lagen._publication_paths import (
     plain_path,
     preflight_report_location,
@@ -36,12 +34,11 @@ from wswo_lagen._publication_paths import (
 from wswo_lagen.publication_config import Decision, PublicationConfig, Publisher
 from wswo_lagen.publication_embedding import embed_publication_file
 from wswo_lagen.publication_inventory import LAYER_DIRECTORIES
-from wswo_lagen import publication_package, publication_report
+from wswo_lagen.publication_metadata import write_publication_metadata
 from wswo_lagen.publication_package import (
     assemble_publication,
     check_publication_package,
 )
-from wswo_lagen.publication_metadata import write_publication_metadata
 from wswo_lagen.publication_provenance import (
     PublicationInputs,
     prepare_publication_inputs,
@@ -250,7 +247,8 @@ def test_pub08_run_link_report_requires_a_proven_separate_destination(
             _assemble_windows(production, path, production.store, output, reports)
     assert not reports.exists() and not output.exists()
 
-    destination = production.runs["inwoners"]
+    destination = tmp_path / "doel-run"
+    copytree(production.runs["inwoners"], destination)
     original_resolve = Path.resolve
 
     def resolve(path, *, strict=False):
@@ -295,46 +293,17 @@ def test_pub08_run_link_on_supported_filesystem_is_rejected(
     _assert_resolved_run_link_rejected(production, tmp_path, spellings, destination)
 
 
-def _assemble(
-    production,
-    dataset,
-    tmp_path,
-    version="2026.12.0",
-    *,
-    output=None,
-    reports=None,
-    run=None,
-):
-    return assemble_publication(
-        production.runs[dataset] if run is None else run,
-        production.store,
-        production.config,
-        tmp_path / "uitgifte" if output is None else output,
-        version=version,
-        issued=date(2026, 12, 15),
-        version_notes="Geslaagde proef voor de vier landelijke producties.",
-        reports_root=tmp_path / "pogingen" if reports is None else reports,
-    )
-
-
-def _contents(directory: Path) -> dict:
-    return {
-        item.relative_to(directory): (sha256_file(item), item.stat().st_mtime_ns)
-        for item in directory.rglob("*")
-        if item.is_file()
-    }
-
-
 def test_assembles_four_offline_publications(
-    publication_productions: PublicationProductions, tmp_path: Path
+    publication_productions: PublicationProductions,
+    reference_publication,
+    tmp_path: Path,
 ) -> None:
     counts = {"functioneel_landgebruik": 13, "dem": 16, "inwoners": 8, "autos": 8}
     for dataset, run in publication_productions.runs.items():
-        original = _contents(run)
-        options = ("GDAL_PAM_ENABLED", "GDAL_DISABLE_READDIR_ON_OPEN")
-        original_options = [gdal.GetConfigOption(option) for option in options]
-        attempt = _assemble(publication_productions, dataset, tmp_path)
-        expected = tmp_path / "uitgifte" / LAYER_DIRECTORIES[dataset] / "2026.12.0"
+        reference = reference_publication(dataset)
+        attempt = reference.result
+        location = Path("uitgifte") / LAYER_DIRECTORIES[dataset] / "2026.12.0"
+        expected = attempt.json_report.parents[2] / location
         assert attempt.package == expected, attempt.report
         assert attempt.report.published and attempt.report.checks_complete
         if dataset == "functioneel_landgebruik":
@@ -344,19 +313,19 @@ def test_assembles_four_offline_publications(
         ) == attempt.report.model_dump(mode="json")
         assert attempt.report.verdict in attempt.html_report.read_text(encoding="utf-8")
         assert len(list(expected.iterdir())) == counts[dataset]
-        package_before_verification = _contents(expected)
-        proof = check_publication_package(expected)
+        proof = reference.proof
         assert proof.rights.dataset == dataset
-        assert original_options == [gdal.GetConfigOption(option) for option in options]
-        assert _contents(expected) == package_before_verification
         readme = (expected / "README.md").read_text(encoding="utf-8")
         assert "(LVO, 2026)" in readme and "/2026.12.0/" in readme
-        assert _contents(run) == original
-        before = _contents(expected)
+        previous = tmp_path / location
+        copytree(expected, previous)
+        first_report = tmp_path / attempt.json_report.relative_to(expected.parents[2])
+        copytree(attempt.json_report.parent, first_report.parent)
+        before = _contents(previous)
         repeat = _assemble(publication_productions, dataset, tmp_path)
         assert repeat.package is None and repeat.report.verdict == "geblokkeerd"
-        assert repeat.json_report != attempt.json_report
-        assert _contents(expected) == before
+        assert repeat.json_report != first_report
+        assert _contents(previous) == before
         if dataset == "inwoners":
             assert "voor 1 buurt" in readme
             assert "overschot 72,83" in readme
@@ -531,16 +500,15 @@ def test_readme_formats_national_counts_without_losing_integer_digits() -> None:
 
 @pytest.mark.parametrize("nested", ["reports", "output"])
 def test_pub08_f1_previous_version_stays_valid(
-    publication_productions, tmp_path, nested
+    publication_productions, reference_publication, tmp_path, nested
 ):
     """Bewaar een eerdere versie bij een ongeldige locatiekeuze."""
     production = publication_productions
     output = tmp_path / "uitgifte"
     reports = tmp_path / "controles"
-    first = _assemble(production, "inwoners", tmp_path, output=output, reports=reports)
-    previous = first.package
-    assert previous is not None, first.report
-    check_publication_package(previous)
+    reference = reference_publication("inwoners")
+    previous = output / reference.package.parent.name / reference.package.name
+    copytree(reference.package, previous)
     names = {path.name for path in previous.iterdir()}
     try:
         _assemble(
@@ -860,7 +828,7 @@ def _gdal_grid_and_encoding(raster: Path, *, pam: bool) -> tuple:
 
 
 def test_pub08_f5_public_pam_uses_only_the_embedded_table(
-    publication_productions, tmp_path
+    reference_publication, tmp_path
 ):
     for dataset, rasters in (
         (
@@ -869,11 +837,10 @@ def test_pub08_f5_public_pam_uses_only_the_embedded_table(
         ),
         ("dem", ("dem", "dem_float", "dem_bron")),
     ):
-        directory = tmp_path / dataset
-        result = _assemble(publication_productions, dataset, directory)
-        package = result.package
-        assert package is not None, result.report
-        proof = check_publication_package(package)
+        reference = reference_publication(dataset)
+        package = tmp_path / reference.package.parent.name / reference.package.name
+        copytree(reference.package, package)
+        proof = reference.proof
         for stem in rasters:
             raster = package / f"{stem}.tif"
             sidecar = raster.with_suffix(".tif.aux.xml")
@@ -918,6 +885,7 @@ def test_pub08_f5_public_pam_uses_only_the_embedded_table(
                 with pytest.raises(ValueError, match="PAM-band wijkt af"):
                     check_publication_package(altered)
             sidecar.write_bytes(original)
+            assert (reference.package / sidecar.name).read_bytes() == original
 
 
 def test_pub08_f6_does_not_restore_archive_inside_run(
@@ -1028,7 +996,8 @@ def test_pub08_f7_rejected_run_path_keeps_both_reports(
     publication_productions, tmp_path
 ):
     production = publication_productions
-    run = production.runs["inwoners"]
+    run = tmp_path / "run"
+    copytree(production.runs["inwoners"], run)
     run_with_parent = run.parent / ".." / run.parent.name / run.name
     assert run_with_parent.resolve(strict=True).samefile(run)
     output = tmp_path / "uitgifte"

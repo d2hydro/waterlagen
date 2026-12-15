@@ -17,7 +17,6 @@ import requests
 from shapely import box
 from test_ahn_tegelkeuze import write_tile
 from test_download_evidence import _write_tile
-
 from waterlagen import _production, official_releases, software_provenance
 from waterlagen._download_conversion import (
     AHN_TIFF_CONVERSION,
@@ -58,9 +57,9 @@ from waterlagen.source_provenance import (
     relocate_evidence,
 )
 from wswo_lagen.dem.config import DemConfig
+from wswo_lagen.functioneel_landgebruik.paths import building_paths, source_path
 from wswo_lagen.production_chain import validate_production_links
 from wswo_lagen.production_evidence import verify_production_evidence
-from wswo_lagen.functioneel_landgebruik.paths import building_paths, source_path
 from wswo_lagen.publication_config import PublicationConfig, load_publication_config
 from wswo_lagen.publication_rights import verify_publication_rights
 
@@ -69,6 +68,12 @@ TEST_AREA = ProductionArea("nederland", box(0, 0, 2, 1), "EPSG:28992").identity
 
 @pytest.fixture
 def release_fixtures(tmp_path, monkeypatch):
+    return make_release_fixtures(tmp_path, monkeypatch)
+
+
+def make_release_fixtures(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[DataStore, dict[str, str]]:
     store = DataStore(
         _env_file=(),
         data_dir=tmp_path / "data",
