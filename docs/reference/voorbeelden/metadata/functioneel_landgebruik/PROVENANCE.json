@@ -411,6 +411,117 @@
         "dependencies": {},
         "dependency_inputs": {},
         "required_dependencies": []
+      },
+      "landuse_inputs/bgt_gpkg/ontvangst-1": {
+        "name": "Ontvangst Testbron",
+        "software": {
+          "packages": {
+            "waterlagen": {
+              "version": "2026.10.0",
+              "content_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+              "release": {
+                "package": "waterlagen",
+                "version": "2026.10.0",
+                "filename": "waterlagen-2026.10.0-py3-none-any.whl",
+                "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+                "release_url": "https://github.com/d2hydro/waterlagen/releases/tag/waterlagen-v2026.10.0"
+              },
+              "problem": null
+            }
+          },
+          "runtime": {
+            "python": "1.0",
+            "gdal": "1.0",
+            "proj": "1.0",
+            "rasterio_gdal": "1.0",
+            "rasterio_proj": "1.0"
+          },
+          "bundle": null
+        },
+        "parameters": {
+          "conversion": null
+        },
+        "inputs": {},
+        "outputs": {
+          "file": "f6af14a933ae47b7d39bceae561ab1bdffd835e127217907c06dcd262892458a"
+        },
+        "dependencies": {},
+        "dependency_inputs": {},
+        "required_dependencies": []
+      },
+      "landuse_inputs/top10nl_gpkg/ontvangst-1": {
+        "name": "Ontvangst Testbron",
+        "software": {
+          "packages": {
+            "waterlagen": {
+              "version": "2026.10.0",
+              "content_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+              "release": {
+                "package": "waterlagen",
+                "version": "2026.10.0",
+                "filename": "waterlagen-2026.10.0-py3-none-any.whl",
+                "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+                "release_url": "https://github.com/d2hydro/waterlagen/releases/tag/waterlagen-v2026.10.0"
+              },
+              "problem": null
+            }
+          },
+          "runtime": {
+            "python": "1.0",
+            "gdal": "1.0",
+            "proj": "1.0",
+            "rasterio_gdal": "1.0",
+            "rasterio_proj": "1.0"
+          },
+          "bundle": null
+        },
+        "parameters": {
+          "conversion": null
+        },
+        "inputs": {},
+        "outputs": {
+          "file": "19abb8168e03c78455655813166fdc8c13e74a3f92c199477e880ed5e4677545"
+        },
+        "dependencies": {},
+        "dependency_inputs": {},
+        "required_dependencies": []
+      },
+      "landuse_inputs/buitendijks_gpkg/ontvangst-1": {
+        "name": "Ontvangst Testbron",
+        "software": {
+          "packages": {
+            "waterlagen": {
+              "version": "2026.10.0",
+              "content_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+              "release": {
+                "package": "waterlagen",
+                "version": "2026.10.0",
+                "filename": "waterlagen-2026.10.0-py3-none-any.whl",
+                "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+                "release_url": "https://github.com/d2hydro/waterlagen/releases/tag/waterlagen-v2026.10.0"
+              },
+              "problem": null
+            }
+          },
+          "runtime": {
+            "python": "1.0",
+            "gdal": "1.0",
+            "proj": "1.0",
+            "rasterio_gdal": "1.0",
+            "rasterio_proj": "1.0"
+          },
+          "bundle": null
+        },
+        "parameters": {
+          "conversion": null
+        },
+        "inputs": {},
+        "outputs": {
+          "file": "f98fc3e51229d603d540de83165298e2d593fb1d12dd346fc4731f2ebe3ab8b7"
+        },
+        "dependencies": {},
+        "dependency_inputs": {},
+        "required_dependencies": []
       }
     },
     "dependency_inputs": {
@@ -425,12 +536,24 @@
       },
       "landuse_selection/land_boundary/ontvangst-1": {
         "file": "4869b3776110a1ba563d27fda6f778398b7eb8cb8c8ff5a22fd773428b8a787a"
+      },
+      "landuse_inputs/bgt_gpkg/ontvangst-1": {
+        "file": "f6af14a933ae47b7d39bceae561ab1bdffd835e127217907c06dcd262892458a"
+      },
+      "landuse_inputs/top10nl_gpkg/ontvangst-1": {
+        "file": "19abb8168e03c78455655813166fdc8c13e74a3f92c199477e880ed5e4677545"
+      },
+      "landuse_inputs/buitendijks_gpkg/ontvangst-1": {
+        "file": "f98fc3e51229d603d540de83165298e2d593fb1d12dd346fc4731f2ebe3ab8b7"
       }
     },
     "required_dependencies": [
       "bag_zoekindex",
       "bgt_gpkg",
       "buitendijks_gpkg",
+      "landuse_inputs/bgt_gpkg/ontvangst-1",
+      "landuse_inputs/buitendijks_gpkg/ontvangst-1",
+      "landuse_inputs/top10nl_gpkg/ontvangst-1",
       "landuse_selection/land_boundary/ontvangst-1"
     ]
   },
@@ -600,13 +723,37 @@
                   "version": "testlevering-A",
                   "reference_date": "2025-01-01",
                   "original_filename": "bgt-light.zip",
-                  "download_url": null,
-                  "downloaded_at": null,
+                  "download_url": "https://example.invalid/bronnen/bgt-light.zip",
+                  "downloaded_at": "2026-12-14T00:00:00Z",
                   "license": "CC-BY-4.0",
                   "rights": "Voorwaarden in de fixture"
                 },
-                "details": {},
-                "parents": {}
+                "details": {
+                  "acquisition_mode": "download"
+                },
+                "parents": {
+                  "acquisition": {
+                    "operation": "download",
+                    "reference": {
+                      "datastore_key": "source_archive",
+                      "relative_path": "f6af14a933ae47b7d39bceae561ab1bdffd835e127217907c06dcd262892458a",
+                      "sha256": "f6af14a933ae47b7d39bceae561ab1bdffd835e127217907c06dcd262892458a"
+                    },
+                    "origin": {
+                      "source": "Testbron",
+                      "supplier": "Fictieve bronhouder",
+                      "version": "testlevering-A",
+                      "reference_date": "2025-01-01",
+                      "original_filename": "bgt-light.zip",
+                      "download_url": "https://example.invalid/bronnen/bgt-light.zip",
+                      "downloaded_at": "2026-12-14T00:00:00Z",
+                      "license": "CC-BY-4.0",
+                      "rights": "Voorwaarden in de fixture"
+                    },
+                    "details": {},
+                    "parents": {}
+                  }
+                }
               }
             }
           }
@@ -648,13 +795,37 @@
           "version": "testlevering-A",
           "reference_date": "2025-01-01",
           "original_filename": "top10nl.gpkg",
-          "download_url": null,
-          "downloaded_at": null,
+          "download_url": "https://example.invalid/bronnen/top10nl.gpkg",
+          "downloaded_at": "2026-12-14T00:00:00Z",
           "license": "CC-BY-4.0",
           "rights": "Voorwaarden in de fixture"
         },
-        "details": {},
-        "parents": {}
+        "details": {
+          "acquisition_mode": "download"
+        },
+        "parents": {
+          "acquisition": {
+            "operation": "download",
+            "reference": {
+              "datastore_key": "source_archive",
+              "relative_path": "19abb8168e03c78455655813166fdc8c13e74a3f92c199477e880ed5e4677545",
+              "sha256": "19abb8168e03c78455655813166fdc8c13e74a3f92c199477e880ed5e4677545"
+            },
+            "origin": {
+              "source": "Testbron",
+              "supplier": "Fictieve bronhouder",
+              "version": "testlevering-A",
+              "reference_date": "2025-01-01",
+              "original_filename": "top10nl.gpkg",
+              "download_url": "https://example.invalid/bronnen/top10nl.gpkg",
+              "downloaded_at": "2026-12-14T00:00:00Z",
+              "license": "CC-BY-4.0",
+              "rights": "Voorwaarden in de fixture"
+            },
+            "details": {},
+            "parents": {}
+          }
+        }
       },
       "buitendijks_gpkg": {
         "operation": "use",
@@ -705,13 +876,37 @@
                   "version": "testlevering-A",
                   "reference_date": "2025-01-01",
                   "original_filename": "liwo.tif",
-                  "download_url": null,
-                  "downloaded_at": null,
+                  "download_url": "https://example.invalid/bronnen/liwo.tif",
+                  "downloaded_at": "2026-12-14T00:00:00Z",
                   "license": "CC-BY-4.0",
                   "rights": "Voorwaarden in de fixture"
                 },
-                "details": {},
-                "parents": {}
+                "details": {
+                  "acquisition_mode": "download"
+                },
+                "parents": {
+                  "acquisition": {
+                    "operation": "download",
+                    "reference": {
+                      "datastore_key": "source_archive",
+                      "relative_path": "f98fc3e51229d603d540de83165298e2d593fb1d12dd346fc4731f2ebe3ab8b7",
+                      "sha256": "f98fc3e51229d603d540de83165298e2d593fb1d12dd346fc4731f2ebe3ab8b7"
+                    },
+                    "origin": {
+                      "source": "Testbron",
+                      "supplier": "Fictieve bronhouder",
+                      "version": "testlevering-A",
+                      "reference_date": "2025-01-01",
+                      "original_filename": "liwo.tif",
+                      "download_url": "https://example.invalid/bronnen/liwo.tif",
+                      "downloaded_at": "2026-12-14T00:00:00Z",
+                      "license": "CC-BY-4.0",
+                      "rights": "Voorwaarden in de fixture"
+                    },
+                    "details": {},
+                    "parents": {}
+                  }
+                }
               }
             }
           }
@@ -732,13 +927,37 @@
           "version": "testlevering-A",
           "reference_date": "2025-01-01",
           "original_filename": "bgt-light.zip",
-          "download_url": null,
-          "downloaded_at": null,
+          "download_url": "https://example.invalid/bronnen/bgt-light.zip",
+          "downloaded_at": "2026-12-14T00:00:00Z",
           "license": "CC-BY-4.0",
           "rights": "Voorwaarden in de fixture"
         },
-        "details": {},
-        "parents": {}
+        "details": {
+          "acquisition_mode": "download"
+        },
+        "parents": {
+          "acquisition": {
+            "operation": "download",
+            "reference": {
+              "datastore_key": "source_archive",
+              "relative_path": "f6af14a933ae47b7d39bceae561ab1bdffd835e127217907c06dcd262892458a",
+              "sha256": "f6af14a933ae47b7d39bceae561ab1bdffd835e127217907c06dcd262892458a"
+            },
+            "origin": {
+              "source": "Testbron",
+              "supplier": "Fictieve bronhouder",
+              "version": "testlevering-A",
+              "reference_date": "2025-01-01",
+              "original_filename": "bgt-light.zip",
+              "download_url": "https://example.invalid/bronnen/bgt-light.zip",
+              "downloaded_at": "2026-12-14T00:00:00Z",
+              "license": "CC-BY-4.0",
+              "rights": "Voorwaarden in de fixture"
+            },
+            "details": {},
+            "parents": {}
+          }
+        }
       }
     },
     "buitendijks_gpkg_original": {
@@ -755,13 +974,37 @@
           "version": "testlevering-A",
           "reference_date": "2025-01-01",
           "original_filename": "liwo.tif",
-          "download_url": null,
-          "downloaded_at": null,
+          "download_url": "https://example.invalid/bronnen/liwo.tif",
+          "downloaded_at": "2026-12-14T00:00:00Z",
           "license": "CC-BY-4.0",
           "rights": "Voorwaarden in de fixture"
         },
-        "details": {},
-        "parents": {}
+        "details": {
+          "acquisition_mode": "download"
+        },
+        "parents": {
+          "acquisition": {
+            "operation": "download",
+            "reference": {
+              "datastore_key": "source_archive",
+              "relative_path": "f98fc3e51229d603d540de83165298e2d593fb1d12dd346fc4731f2ebe3ab8b7",
+              "sha256": "f98fc3e51229d603d540de83165298e2d593fb1d12dd346fc4731f2ebe3ab8b7"
+            },
+            "origin": {
+              "source": "Testbron",
+              "supplier": "Fictieve bronhouder",
+              "version": "testlevering-A",
+              "reference_date": "2025-01-01",
+              "original_filename": "liwo.tif",
+              "download_url": "https://example.invalid/bronnen/liwo.tif",
+              "downloaded_at": "2026-12-14T00:00:00Z",
+              "license": "CC-BY-4.0",
+              "rights": "Voorwaarden in de fixture"
+            },
+            "details": {},
+            "parents": {}
+          }
+        }
       }
     },
     "bag_indexes": {

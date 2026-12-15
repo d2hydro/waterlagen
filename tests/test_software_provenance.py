@@ -140,6 +140,7 @@ def mixed_release_dem(release_fixtures):
     store.source_data_dir.mkdir(parents=True)
     source = store.source_data_dir / "bgt.zip"
     raster = store.source_data_dir / "liwo.tif"
+    top10nl = store.source_data_dir / "top10nl.gpkg"
     bag = store.source_data_dir / "bag.gpkg"
     bag.write_bytes(bag.name.encode())
     target = store.processed_data_dir / "bgt.gpkg"
@@ -154,7 +155,7 @@ def mixed_release_dem(release_fixtures):
         archive_allowed=True,
     )
     environment = capture_software(store, "waterlagen")
-    for path in (source, raster):
+    for path in (source, raster, top10nl):
         received = path.with_suffix(".received")
         received.write_bytes(path.name.encode())
         with collect_download(store, origin, environment):
@@ -209,12 +210,19 @@ def mixed_release_dem(release_fixtures):
                 origins={
                     role: origin.model_copy(update={"original_filename": path.name})
                 },
+                direct_downloads={role},
             )[role]
         used_sources = landuse.record_source_files(
             store,
             "landuse_inputs",
-            {"bag_gpkg": bag, "bgt_gpkg": target, "buitendijks_gpkg": liwo},
+            {
+                "bag_gpkg": bag,
+                "bgt_gpkg": target,
+                "buitendijks_gpkg": liwo,
+                "top10nl_gpkg": top10nl,
+            },
             local_sources={"bag_gpkg"},
+            direct_downloads={"top10nl_gpkg"},
             origins={
                 "bag_gpkg": origin.model_copy(
                     update={"source": "BAG-fixture", "original_filename": bag.name}
@@ -495,6 +503,56 @@ def test_pub02_r4_original_download_is_required(mixed_release_dem, group, role):
         step["required_dependencies"].remove(key)
 
     with pytest.raises(ValueError, match=role_path):
+        verify_production_evidence(store, metadata)
+
+
+def test_pub02_explicit_local_bgt_does_not_require_an_archive(mixed_release_dem):
+    store, metadata, _ = mixed_release_dem
+    proof = metadata["software_provenance"]
+    landuse = proof["dependencies"]["functioneel_landgebruik"]
+    inherited = metadata["source_files"]["landuse_upstream"]
+    archive = "bgt_gpkg_original/archive"
+    original = inherited.pop(archive)
+    source = inherited["landuse_inputs/bgt_gpkg"]
+    source.update(
+        origin={
+            **original["origin"],
+            "original_filename": "bgt.gpkg",
+            "download_url": None,
+            "downloaded_at": None,
+        },
+        details={"acquisition_mode": "local"},
+        parents={},
+    )
+    landuse["parameters"]["local_bgt"] = True
+    for step, prefix in ((proof, "landuse_upstream/"), (landuse, "")):
+        del step["inputs"][prefix + archive]
+        receipt = f"{prefix}{archive}/ontvangst-1"
+        del step["dependencies"][receipt]
+        del step["dependency_inputs"][receipt]
+        step["required_dependencies"].remove(receipt)
+    del landuse["dependencies"]["bgt_gpkg"]
+    del landuse["dependency_inputs"]["bgt_gpkg"]
+    landuse["required_dependencies"].remove("bgt_gpkg")
+    verify_production_evidence(store, metadata)
+
+
+def test_pub02_inherited_top10nl_role_cannot_be_removed(mixed_release_dem):
+    store, metadata, _ = mixed_release_dem
+    proof = metadata["software_provenance"]
+    landuse = proof["dependencies"]["functioneel_landgebruik"]
+    verify_production_evidence(store, metadata)
+
+    role = "landuse_inputs/top10nl_gpkg"
+    del metadata["source_files"]["landuse_upstream"][role]
+    for step, prefix in ((proof, "landuse_upstream/"), (landuse, "")):
+        del step["inputs"][prefix + role]
+        receipt = f"{prefix}{role}/ontvangst-1"
+        del step["dependencies"][receipt]
+        del step["dependency_inputs"][receipt]
+        step["required_dependencies"].remove(receipt)
+
+    with pytest.raises(ValueError, match=role):
         verify_production_evidence(store, metadata)
 
 

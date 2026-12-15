@@ -29,6 +29,7 @@ from wswo_lagen.functioneel_landgebruik.landgebruik_berekenen import (
 from wswo_lagen.production_chain import (
     BGT_CACHE_STEP,
     CONVERTED_SOURCE_ROLES,
+    DIRECT_DOWNLOAD_ROLES,
     LIWO_CACHE_STEP,
 )
 from waterlagen.hydamo import download_hydamo
@@ -217,8 +218,12 @@ def register_landuse_inputs(
             continue
         run.record_software_dependency(role, cached_software(target))
         if original.is_file():
+            group = f"{role}_original"
             upstream = run.record_source_files(
-                store, f"{role}_original", {key: original}
+                store,
+                group,
+                {key: original},
+                direct_downloads=DIRECT_DOWNLOAD_ROLES[group],
             )
             if upstream and verify_cached_derivation(target, upstream):
                 parents[role] = {
@@ -238,4 +243,5 @@ def register_landuse_inputs(
         parents=parents,
         unknown_conversions=unknown,
         download_conversions=CONVERTED_SOURCE_ROLES["landuse_inputs"],
+        direct_downloads=DIRECT_DOWNLOAD_ROLES["landuse_inputs"],
     )

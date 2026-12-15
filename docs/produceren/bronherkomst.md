@@ -74,8 +74,10 @@ originele bytes van een conversie, gebruik dan een nieuwe productie met bronbewi
 Voor zelf aangeleverde AHN-rasters kun je een eigen mozaïek kiezen met
 `--ahn-vrt`. Automatisch geselecteerde AHN-tegels vereisen per TIFF een
 omzettingsbewijs met de oorspronkelijke download. Dezelfde eis geldt voor
-beheerde BAG- en CBS-bronnen en omgezette gebiedsgrenzen. Bij een expliciet
-gekozen eigen bestand wordt die keuze in de bronrol vastgelegd.
+beheerde BAG- en CBS-bronnen en omgezette gebiedsgrenzen. Voor een beheerd
+BGT-archief, LIWO-raster en TOP10NL-bestand is een rechtstreeks
+ontvangstbewijs vereist. Bij een expliciet gekozen eigen bestand wordt die
+keuze in de bronrol vastgelegd.
 
 ## Officiële softwarereleases bewijzen
 

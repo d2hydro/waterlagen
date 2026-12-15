@@ -25,11 +25,12 @@ from waterlagen.software_provenance import (
 )
 from waterlagen.source_provenance import (
     ACQUISITION_MODE,
+    ReceiptOperation,
     SourceFile,
     SourceOrigin,
     capture_source_file,
     derived_origin,
-    has_conversion_receipt,
+    has_source_receipt,
     read_evidence,
     sha256_file,
 )
@@ -237,7 +238,11 @@ class ProductionRun:
                 source = SourceFile.model_validate(metadata)
                 if source.reference is not None:
                     proof["inputs"][f"{group}/{name}"] = source.reference.sha256
-                if source.problem in {"legacy", "unknown_conversion"}:
+                if source.problem in {
+                    "legacy",
+                    "unknown_conversion",
+                    "missing_download",
+                }:
                     proof["dependencies"][f"{group}/{name}"] = None
                 for number, acquisition in enumerate(_source_acquisitions(source), 1):
                     if acquisition is None:
@@ -288,6 +293,7 @@ class ProductionRun:
         operation: Literal["conversion", "selection", "use"] = "use",
         unknown_conversions: Collection[str] = (),
         download_conversions: Collection[str] = (),
+        direct_downloads: Collection[str] = (),
     ) -> dict[str, SourceFile]:
         """Leg de werkelijke invoer vast en weiger gewijzigde bytes bij hergebruik."""
         groups = self.metadata.get("source_files")
@@ -320,15 +326,21 @@ class ProductionRun:
             chain = dict((parents or {}).get(name, {}))
             local = name in local_sources
             evidence = None if local else read_evidence(path)
-            needs_receipt = name in download_conversions and not local
-            missing_conversion = needs_receipt and not has_conversion_receipt(evidence)
+            required_receipt: ReceiptOperation | None = None
             if local:
                 file_details[ACQUISITION_MODE] = "local"
-            elif needs_receipt:
-                file_details[ACQUISITION_MODE] = "conversion"
+            elif name in download_conversions:
+                required_receipt = "conversion"
+            elif name in direct_downloads:
+                required_receipt = "download"
+            if required_receipt is not None:
+                file_details[ACQUISITION_MODE] = required_receipt
             elif evidence is not None:
                 file_details[ACQUISITION_MODE] = evidence.operation
-            if evidence is not None and not missing_conversion:
+            missing_receipt = required_receipt is not None and not has_source_receipt(
+                evidence, required_receipt
+            )
+            if evidence is not None and not missing_receipt:
                 chain["acquisition"] = evidence
             origin = (origins or {}).get(name, SourceOrigin())
             if "acquisition" in chain:
@@ -341,8 +353,10 @@ class ProductionRun:
                         ).archive_allowed
                     }
                 )
-            unknown_conversion = name in unknown_conversions or missing_conversion
-            files[name] = capture_source_file(
+            unknown_conversion = name in unknown_conversions or (
+                missing_receipt and required_receipt == "conversion"
+            )
+            file = capture_source_file(
                 store,
                 path,
                 origin=origin,
@@ -351,6 +365,9 @@ class ProductionRun:
                 details=file_details,
                 unknown_conversion=unknown_conversion,
             )
+            if missing_receipt and required_receipt == "download":
+                file = file.model_copy(update={"problem": "missing_download"})
+            files[name] = file
         groups[group] = {
             name: entry.model_dump(mode="json") for name, entry in files.items()
         }

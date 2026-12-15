@@ -12,7 +12,12 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, TypeAdapter
 from waterlagen._filesystem import sha256_file
 from waterlagen.datastore import DataStore
 from waterlagen.software_provenance import SoftwareStep, validate_software_record
-from waterlagen.source_provenance import Sha256, SourceFile, public_source_file
+from waterlagen.source_provenance import (
+    Sha256,
+    SourceFile,
+    public_source_file,
+    validate_public_source_fields,
+)
 from wswo_lagen.production_evidence import verify_production_evidence
 from wswo_lagen.production_chain import validate_production_links
 from wswo_lagen.publication_config import PublicationConfig, Text, WebAddress
@@ -195,6 +200,7 @@ def _assert_public_values(value: object) -> None:
 
 def _verify_source_contract(inputs: PublicationInputs) -> None:
     groups = _SOURCE_GROUPS.validate_python(inputs.source_files)
+    validate_public_source_fields(groups)
     sha_by_input = {}
     checked: dict[str, dict[str, dict[str, object]]] = {}
     for group, files in groups.items():

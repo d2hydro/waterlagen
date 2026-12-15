@@ -23,6 +23,7 @@ from waterlagen.software_provenance import SoftwareStep
 
 Sha256 = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 ACQUISITION_MODE = "acquisition_mode"
+ReceiptOperation = Literal["download", "conversion"]
 
 
 class SourceOrigin(BaseModel):
@@ -59,7 +60,13 @@ class SourceFile(BaseModel):
     details: dict[str, str | int] = {}
     software: SoftwareStep | None = None
     problem: (
-        Literal["legacy", "unknown_conversion", "archive_denied", "archive_failed"]
+        Literal[
+            "legacy",
+            "unknown_conversion",
+            "missing_download",
+            "archive_denied",
+            "archive_failed",
+        ]
         | None
     ) = None
 
@@ -85,15 +92,13 @@ class SourceFile(BaseModel):
         )
 
 
-def has_conversion_receipt(receipt: SourceFile | None) -> bool:
-    """Controleer of een omzettingsontvangst het oorspronkelijke downloadbestand aanwijst."""
-    return (
-        receipt is not None
-        and receipt.operation == "conversion"
-        and any(
-            parent.operation == "download" and parent.reference is not None
-            for parent in receipt.parents.values()
-        )
+def has_source_receipt(receipt: SourceFile | None, operation: ReceiptOperation) -> bool:
+    """Controleer de ontvangstvorm en bij omzetting de oorspronkelijke download."""
+    if receipt is None or receipt.reference is None or receipt.operation != operation:
+        return False
+    return operation == "download" or any(
+        parent.operation == "download" and parent.reference is not None
+        for parent in receipt.parents.values()
     )
 
 
@@ -305,13 +310,17 @@ def public_download_url(url: str) -> str | None:
         return None
 
 
+def _original_basename(value: str) -> str:
+    return value.replace("\\", "/").rsplit("/", 1)[-1]
+
+
 def public_source_file(source: SourceFile) -> dict[str, object]:
     """Maak openbaar bewijs met hashverwijzingen en toegestane bronvelden."""
     origin = source.origin.model_dump(mode="json", exclude={"archive_allowed"})
     if url := source.origin.download_url:
         origin["download_url"] = public_download_url(url)
     if filename := source.origin.original_filename:
-        origin["original_filename"] = filename.replace("\\", "/").rsplit("/", 1)[-1]
+        origin["original_filename"] = _original_basename(filename)
     return {
         "operation": source.operation,
         "reference": (
@@ -479,15 +488,49 @@ def relocate_evidence(
     prepare_download_receipt(target, final, write=write_json)
 
 
-def prepare_public_source_files(
-    store: DataStore,
-    groups: Mapping[str, Mapping[str, SourceFile]],
-) -> dict[str, dict[str, dict[str, object]]]:
-    """Controleer bronbewijs offline en geef de openbare gegevens bij volledig bewijs.
+def _validate_source_fields(
+    source: SourceFile,
+    origin: SourceOrigin,
+    context: str,
+    *,
+    traced: bool,
+    internal: bool,
+) -> None:
+    if source.operation == "conversion" and not traced:
+        raise ValueError(f"{context}: bewijs van eerdere verwerking ontbreekt.")
+    if not traced:
+        version = (
+            origin.version if (origin.version or "").strip() else origin.reference_date
+        )
+        fields = {
+            "source": origin.source,
+            "supplier": origin.supplier,
+            "version of reference_date": version,
+            "original_filename": _original_basename(origin.original_filename or ""),
+            "license": origin.license,
+            "rights": origin.rights,
+        }
+        missing = [
+            field for field, value in fields.items() if not value or not value.strip()
+        ]
+        if missing:
+            assert source.reference is not None
+            raise ValueError(
+                f"{context}: bronherkomst is onvolledig voor {source.reference.sha256} "
+                f"({', '.join(missing)})."
+            )
+    if source.operation == "download":
+        if origin.downloaded_at is None:
+            raise ValueError(f"{context}: downloadherkomst ontbreekt (downloaded_at).")
+        if internal and not (origin.download_url or "").strip():
+            raise ValueError(f"{context}: downloadherkomst ontbreekt (download_url).")
 
-    Ontbrekende verklaringen mogen worden aangevuld voor de geregistreerde SHA-256.
-    Herstel archiefkopieën alleen uit een lokale, inhoudelijk geverifieerde vindplaats.
-    """
+
+def _checked_source_groups(
+    groups: Mapping[str, Mapping[str, SourceFile]],
+    *,
+    store: DataStore | None,
+) -> dict[str, dict[str, SourceFile]]:
     if not groups:
         raise ValueError("In deze run ontbreekt bronbewijs. Maak een nieuwe productie.")
     verified_archive: set[str] = set()
@@ -509,16 +552,28 @@ def prepare_public_source_files(
     def prepare(source: SourceFile, context: str) -> SourceFile:
         if source.problem in {"legacy", "unknown_conversion"}:
             raise ValueError(f"{context}: bewijs van eerdere verwerking ontbreekt.")
+        if source.problem == "missing_download":
+            raise ValueError(f"{context}: ontvangstbewijs van de download ontbreekt.")
         parents = {
             name: prepare(parent, f"{context}/{name}")
             for name, parent in source.parents.items()
         }
         reference = source.reference
         if reference is None:
-            return source.model_copy(update={"parents": parents})
-        origin = complete_origin(store, reference.sha256, source.origin)
+            return (
+                source
+                if store is None
+                else source.model_copy(update={"parents": parents})
+            )
+        origin = (
+            source.origin
+            if store is None
+            else complete_origin(store, reference.sha256, source.origin)
+        )
         upstream = source.details.get("upstream_group")
-        if isinstance(upstream, str):
+        if upstream is not None:
+            if not isinstance(upstream, str):
+                raise ValueError(f"{context}: ongeldige verwijzing naar een brongroep.")
             upstream_files = list(prepare_group(upstream).values())
         else:
             upstream_files = []
@@ -526,23 +581,11 @@ def prepare_public_source_files(
         traced = any(
             file.reference for ancestor in ancestors for file in ancestor.files()
         )
-        if source.operation == "conversion" and not traced:
-            raise ValueError(f"{context}: bewijs van eerdere verwerking ontbreekt.")
-        if not traced and not (
-            origin.source
-            and origin.supplier
-            and (origin.version or origin.reference_date)
-            and origin.original_filename
-            and origin.license
-            and origin.rights
-        ):
-            raise ValueError(
-                f"{context}: bronherkomst is onvolledig voor {reference.sha256}."
-            )
-        if source.operation == "download" and not (
-            origin.download_url and origin.downloaded_at
-        ):
-            raise ValueError(f"{context}: downloadherkomst ontbreekt.")
+        _validate_source_fields(
+            source, origin, context, traced=traced, internal=store is not None
+        )
+        if store is None:
+            return source
         if origin.archive_allowed is None and ancestors:
             origin = origin.model_copy(
                 update={"archive_allowed": derived_origin(ancestors).archive_allowed}
@@ -559,10 +602,26 @@ def prepare_public_source_files(
             verified_archive.add(reference.sha256)
         return source.model_copy(update={"origin": origin, "parents": parents})
 
+    return {group: prepare_group(group) for group in groups}
+
+
+def validate_public_source_fields(
+    groups: Mapping[str, Mapping[str, SourceFile]],
+) -> None:
+    """Controleer bronvelden en voorouders zonder toegang tot het interne archief."""
+    _checked_source_groups(groups, store=None)
+
+
+def prepare_public_source_files(
+    store: DataStore,
+    groups: Mapping[str, Mapping[str, SourceFile]],
+) -> dict[str, dict[str, dict[str, object]]]:
+    """Controleer bronbewijs offline en geef de openbare gegevens bij volledig bewijs.
+
+    Ontbrekende verklaringen mogen worden aangevuld voor de geregistreerde SHA-256.
+    Herstel archiefkopieën alleen uit een lokale, inhoudelijk geverifieerde vindplaats.
+    """
     return {
-        group: {
-            name: public_source_file(source)
-            for name, source in prepare_group(group).items()
-        }
-        for group in groups
+        group: {name: public_source_file(source) for name, source in files.items()}
+        for group, files in _checked_source_groups(groups, store=store).items()
     }

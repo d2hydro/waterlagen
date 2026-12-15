@@ -69,16 +69,31 @@ def _fixture_source(name, origin=None, *, parents=None, upstream_output=None):
     )
 
 
+def _download_origin(origin, name):
+    return origin.model_copy(
+        update={
+            "download_url": "https://example.invalid/bronnen/" + name,
+            "downloaded_at": datetime(2026, 12, 14, tzinfo=UTC),
+        }
+    )
+
+
+def _direct_source(name, origin):
+    source = _fixture_source(name, _download_origin(origin, name))
+    return source.model_copy(
+        update={
+            "parents": {
+                "acquisition": source.model_copy(update={"operation": "download"})
+            },
+            "details": {"acquisition_mode": "download"},
+        }
+    )
+
+
 def _converted_source(name, origin, *, operation="use"):
     source = _fixture_source(name, origin)
     received = _fixture_source(
-        "origineel-" + name,
-        origin.model_copy(
-            update={
-                "download_url": "https://example.invalid/bronnen/" + name,
-                "downloaded_at": datetime(2026, 12, 14, tzinfo=UTC),
-            }
-        ),
+        "origineel-" + name, _download_origin(origin, name)
     ).model_copy(update={"operation": "download"})
     receipt = source.model_copy(
         update={
@@ -109,8 +124,8 @@ _DEM_OUTPUTS = {
 
 def _source_groups(dataset, origin):
     if dataset == "functioneel_landgebruik":
-        bgt = _fixture_source("bgt-light.zip", origin)
-        liwo = _fixture_source("liwo.tif", origin)
+        bgt = _direct_source("bgt-light.zip", origin)
+        liwo = _direct_source("liwo.tif", origin)
         local = {"details": {"acquisition_mode": "local"}}
         bag = _fixture_source("bag.gpkg", origin).model_copy(update=local)
         bag_index = bag.reference.sha256 + ".sqlite"
@@ -134,7 +149,7 @@ def _source_groups(dataset, origin):
                 "brp_gpkg": _fixture_source("brp.gpkg", origin).model_copy(
                     update=local
                 ),
-                "top10nl_gpkg": _fixture_source("top10nl.gpkg", origin),
+                "top10nl_gpkg": _direct_source("top10nl.gpkg", origin),
                 "buitendijks_gpkg": _fixture_source(
                     "buitendijks_gebied_uit_liwo.gpkg",
                     parents={
@@ -416,7 +431,7 @@ def _software(dataset, groups, outputs, version=VERSION):
                     {"file": digest},
                     {},
                     wswo=False,
-                    parameters={"conversion": receipt["details"]["conversion"]},
+                    parameters={"conversion": receipt["details"].get("conversion")},
                 )
     return _step(dataset, version, inputs, outputs, dependencies, parameters=parameters)
 
@@ -1052,6 +1067,45 @@ def test_pub06_r4_public_download_origin_fields_are_required(tmp_path, field):
 
     with pytest.raises(ValueError):
         validate_publication_metadata(tmp_path)
+
+
+def test_pub06_nested_download_can_have_a_redacted_url(tmp_path):
+    inputs = prepare_metadata_fixture(tmp_path, "inwoners")
+    proof = write_publication_metadata(tmp_path, inputs)
+    groups = proof.model_dump()["source_files"]
+    receipt = groups["cbs_inputs"]["cbs"]["parents"]["acquisition"]
+    digest = receipt["parents"]["input_1"]["reference"]["sha256"]
+    for group in groups.values():
+        for record in group.values():
+            _remove_download_field(record, digest, "download_url")
+    redacted = proof.model_copy(update={"source_files": groups})
+    _update_package(tmp_path, redacted)
+    assert validate_publication_metadata(tmp_path) == redacted
+
+
+def test_pub06_top10nl_needs_download_or_explicit_local_input(tmp_path):
+    inputs = prepare_metadata_fixture(tmp_path, "functioneel_landgebruik")
+    proof = write_publication_metadata(tmp_path, inputs)
+    assert validate_publication_metadata(tmp_path) == proof
+    payload = proof.model_dump(mode="json")
+    top10nl = payload["source_files"]["landuse_inputs"]["top10nl_gpkg"]
+    del top10nl["parents"]["acquisition"]
+    del top10nl["details"]["acquisition_mode"]
+    software = payload["software"]
+    role = "landuse_inputs/top10nl_gpkg"
+    key = f"{role}/ontvangst-1"
+    del software["dependencies"][key]
+    del software["dependency_inputs"][key]
+    software["required_dependencies"].remove(key)
+    _update_package(tmp_path, proof, payload=payload)
+    with pytest.raises(ValueError, match=role):
+        validate_publication_metadata(tmp_path)
+
+    top10nl["details"]["acquisition_mode"] = "local"
+    _update_package(tmp_path, proof, payload=payload)
+    assert validate_publication_metadata(tmp_path) == type(proof).model_validate(
+        payload
+    )
 
 
 def test_pub06_r3_cbs_cache_matches_published_year(tmp_path):

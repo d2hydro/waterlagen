@@ -270,3 +270,19 @@ def test_known_download_conversion_requires_receipt_with_original(tmp_path, rece
         assert sources["converted"].problem == "unknown_conversion"
         with pytest.raises(ValueError, match="bewijs van eerdere verwerking"):
             prepare_public_source_files(store, {"test": sources})
+
+
+def test_original_download_required_is_recorded_if_receipt_is_missing(tmp_path):
+    store = DataStore(_env_file=(), data_dir=tmp_path)
+    run = ProductionRun(tmp_path, {"source_files": {}})
+    path = tmp_path / "bron.zip"
+    path.write_bytes(b"originele download")
+    sources = run.record_source_files(
+        store, "example", {"archive": path}, direct_downloads={"archive"}
+    )
+    source = sources["archive"]
+    assert source.operation == "use"
+    assert source.problem == "missing_download"
+    assert source.details["acquisition_mode"] == "download"
+    with pytest.raises(ValueError, match="example/archive: ontvangstbewijs"):
+        prepare_public_source_files(store, {"example": sources})

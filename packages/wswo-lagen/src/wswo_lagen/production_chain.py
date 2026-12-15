@@ -14,8 +14,9 @@ from waterlagen.ahn.provenance import (
 from waterlagen.software_provenance import SoftwareStep
 from waterlagen.source_provenance import (
     ACQUISITION_MODE,
+    ReceiptOperation,
     SourceFile,
-    has_conversion_receipt,
+    has_source_receipt,
 )
 from wswo_lagen.functioneel_landgebruik.paths import building_paths, source_path
 
@@ -41,13 +42,19 @@ CONVERTED_SOURCE_ROLES = {
         "gemalen_gpkg",
     ),
 }
-_LOCAL_CONVERSION_ALTERNATIVES = {
+DIRECT_DOWNLOAD_ROLES = {
+    "bgt_gpkg_original": ("archive",),
+    "buitendijks_gpkg_original": ("raster",),
+    "landuse_inputs": ("top10nl_gpkg",),
+}
+_LOCAL_SOURCE_ALTERNATIVES = {
     ("cbs_inputs", "bag"),
     ("area_selection", "boundary"),
     ("dem_boundaries", "area"),
     ("landuse_selection", "area_boundary"),
     ("landuse_inputs", "bag_gpkg"),
     ("landuse_inputs", "brp_gpkg"),
+    ("landuse_inputs", "top10nl_gpkg"),
 }
 
 _DEM_FIXED_OUTPUTS = {
@@ -208,6 +215,7 @@ def _verify_landuse_conversion(
 
 
 def _verify_landuse(software: SoftwareStep, groups: SourceGroups) -> None:
+    _file(groups, "landuse_inputs", "top10nl_gpkg")
     bag = _digest(groups, "landuse_inputs", "bag_gpkg")
     _verify_cache(
         software,
@@ -461,28 +469,34 @@ def _acquisitions(file: SourceFile) -> Iterator[tuple[SourceFile, SourceFile]]:
 def _verify_acquisition_mode(group: str, role: str, file: SourceFile) -> None:
     if file.reference is None:
         return
-    expected_conversion = role in CONVERTED_SOURCE_ROLES.get(group, ()) or (
+    expected: ReceiptOperation | None = None
+    if role in DIRECT_DOWNLOAD_ROLES.get(group, ()):
+        expected = "download"
+    elif role in CONVERTED_SOURCE_ROLES.get(group, ()) or (
         group == "ahn_selection" and is_ahn_tiff_role(role)
-    )
+    ):
+        expected = "conversion"
     mode = file.details.get(ACQUISITION_MODE)
     receipt = file.parents.get("acquisition")
     label = f"{group}/{role}"
     if mode == "local":
         if receipt is not None or (
-            expected_conversion and (group, role) not in _LOCAL_CONVERSION_ALTERNATIVES
+            expected is not None and (group, role) not in _LOCAL_SOURCE_ALTERNATIVES
         ):
             raise ValueError(
                 f"{label}: eigen invoer past niet bij deze bronrol. Maak een nieuwe run."
             )
         return
-    if expected_conversion or mode == "conversion":
-        if mode not in {None, "conversion"} or not has_conversion_receipt(receipt):
+    if expected == "conversion" or (expected is None and mode == "conversion"):
+        if mode not in {None, "conversion"} or not has_source_receipt(
+            receipt, "conversion"
+        ):
             raise ValueError(
                 f"{label}: originele download ontbreekt in het ontvangst- of omzettingsbewijs. "
                 "Haal de bron opnieuw op en maak een nieuwe run."
             )
-    elif mode is not None and (
-        mode != "download" or receipt is None or receipt.operation != "download"
+    elif (expected == "download" or mode is not None) and (
+        mode not in {None, "download"} or not has_source_receipt(receipt, "download")
     ):
         raise ValueError(
             f"{label}: onbewerkte download ontbreekt in het ontvangstbewijs. Haal de bron opnieuw op."
@@ -538,7 +552,7 @@ def _verify_acquisitions(
                     )
                 conversion = acquisition.details.get("conversion")
                 if acquisition.operation == "conversion" and (
-                    not conversion or not has_conversion_receipt(acquisition)
+                    not conversion or not has_source_receipt(acquisition, "conversion")
                 ):
                     raise ValueError(
                         f"{name}: originele download ontbreekt in het omzettingsbewijs. "

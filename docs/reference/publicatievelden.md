@@ -179,10 +179,10 @@ kardinaliteit 0..1 kan `null` bevatten.
 | Bronbestand `.origin.source`, `.supplier` | Naam en herkomstleverancier | V voor een gebruikte oorsprong, elk 1 | Bronmetadata bij de concrete bytes |
 | Bronbestand `.origin.version`, `.reference_date` | Versie en peildatum | V, minstens één bij een gebruikte oorsprong | Vastgelegd bronbewijs, bijvoorbeeld verslagjaar of OSM-tijdstempel |
 | Bronbestand `.origin.original_filename` | Oorspronkelijke bestandsnaam | V bij gebruikte oorsprong, 1 | Basisnaam zonder pad |
-| Bronbestand `.origin.download_url`, `.downloaded_at` | Publieke ontvangst-URL en downloadtijd | C, elk 0..1, tijd vereist bij downloads | Geregeld ontvangstbewijs met openbare URL zonder authenticatie |
+| Bronbestand `.origin.download_url`, `.downloaded_at` | Publieke ontvangst-URL en downloadtijd | C, elk 0..1, tijd vereist bij iedere download met bytes | Ook vereist voor oorspronkelijke downloads onder een omzetting. De URL mag door privacyredactie zijn weggelaten. |
 | Bronbestand `.origin.license`, `.rights` | Historische bronlicentie en verklaring | V bij gebruikte oorsprong, elk 1 | Bronregistratie |
 | Bronbestand `.details.*` | Stapdetails als benoemd object | C, 0..n | Bijvoorbeeld omzetting, bladnaam, product, `upstream_group` of het relatieve `upstream_output` van de gebruikte landgebruikrun |
-| Bronbestand `.details.acquisition_mode` | Vastgelegde wijze van bronontvangst | C, 1 bij expliciete eigen invoer of geregistreerde ontvangst | `local` voor een eigen bestand, `download` voor gebruik zoals ontvangen, `conversion` voor een omzetting met oorspronkelijke download. |
+| Bronbestand `.details.acquisition_mode` | Vastgelegde wijze van bronontvangst | C, 1 bij expliciete eigen invoer of geregistreerde ontvangst | `local` voor een eigen bestand, `download` voor rechtstreekse ontvangst zoals bij beheerde BGT, LIWO en TOP10NL, `conversion` voor een omzetting met oorspronkelijke download. |
 | AHN-mozaïek `.details.selected_sheets`, `.details.normalized_sheets` | Gebruikte en genormaliseerde AHN-bladen | V, elk 1 bij automatische AHN-selectie | Bronrollen met spaties ertussen, bijvoorbeeld `ahn4_M_01AA1_tif`. Zonder omzetting is `normalized_sheets` leeg. |
 | Bronbestand `.parents.*` | Voorouders met hetzelfde bestandscontract | C, 0..n | Originele ZIP, CBS-pagina, andere selectie of omzetting |
 | `software.name` | Naam van de productie- of bewerkingsstap | V, 1 per stap | `dem` |
