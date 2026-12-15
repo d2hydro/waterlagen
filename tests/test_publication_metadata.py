@@ -3,6 +3,7 @@ from copy import deepcopy
 from datetime import UTC, date, datetime
 from hashlib import sha256
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -817,6 +818,73 @@ def test_public_verification_rejects_coherently_rewritten_package(
     )
     with pytest.raises(ValueError, match=message):
         validate_publication_metadata(tmp_path)
+
+
+@pytest.mark.parametrize("missing", ["wswo-lagen", "bag_parent"])
+def test_pub06_requires_complete_cbs_cache_proof(tmp_path, missing):
+    proof = write_publication_metadata(
+        tmp_path, prepare_metadata_fixture(tmp_path, "inwoners")
+    )
+    assert validate_publication_metadata(tmp_path) == proof
+    payload = proof.model_dump()
+    if missing == "wswo-lagen":
+        step = payload["software"]["dependencies"]["vbo_buurt"]
+        del step["software"]["packages"]["wswo-lagen"]
+    else:
+        parents = payload["source_files"]["vbo_buurt"]["bag_vbo"]["parents"]
+        del parents["bag"]
+    updated = type(proof).model_validate(payload)
+    data = updated.model_dump_json().encode()
+    (tmp_path / "PROVENANCE.json").write_bytes(data)
+    metadata = render_publication_metadata(updated, sha256(data).hexdigest())
+    (tmp_path / "METADATA.jsonld").write_text(json.dumps(metadata), encoding="utf-8")
+    with pytest.raises(ValueError):
+        validate_publication_metadata(tmp_path)
+
+
+def test_pub06_requires_distinct_developer_identities(tmp_path):
+    inputs = prepare_metadata_fixture(tmp_path, "autos")
+    write_publication_metadata(tmp_path, inputs)
+    metadata = json.loads((tmp_path / "METADATA.jsonld").read_bytes())
+    agents = {
+        attribution["prov:agent"]["@id"]
+        for attribution in metadata["prov:qualifiedAttribution"]
+    }
+    assert len(agents) == 2
+    developers = tuple(
+        credit.model_copy(update={"uri": "https://www.rijkswaterstaat.nl/een-agent"})
+        for credit in inputs.rights.credits
+    )
+    rights = inputs.rights.model_copy(update={"credits": developers})
+    write_rights_file(tmp_path, rights)
+    with pytest.raises(ValueError):
+        write_publication_metadata(
+            tmp_path, inputs.model_copy(update={"rights": rights})
+        )
+        validate_publication_metadata(tmp_path)
+        metadata = json.loads((tmp_path / "METADATA.jsonld").read_bytes())
+        assert {
+            record["prov:agent"]["@id"]
+            for record in metadata["prov:qualifiedAttribution"]
+        } == {"https://www.rijkswaterstaat.nl/een-agent"}
+
+
+def test_pub06_rejects_version_address_with_empty_dns_label(tmp_path):
+    inputs = prepare_metadata_fixture(tmp_path, "autos")
+    with pytest.raises(ValueError):
+        rights = type(inputs.rights).model_validate(
+            {
+                **inputs.rights.model_dump(),
+                "base_url": "https://www.rijkswaterstaat.nl../wswo",
+            }
+        )
+        write_rights_file(tmp_path, rights)
+        write_publication_metadata(
+            tmp_path, inputs.model_copy(update={"rights": rights})
+        )
+        validate_publication_metadata(tmp_path)
+        metadata = json.loads((tmp_path / "METADATA.jsonld").read_bytes())
+        assert urlsplit(metadata["@id"]).hostname == "www.rijkswaterstaat.nl.."
 
 
 def test_dem_keeps_equal_tile_hashes_tied_to_all_output_roles(tmp_path):

@@ -1,18 +1,27 @@
 import json
 import sys
 from datetime import date
+from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
 from types import ModuleType
 from zipfile import ZipFile
 
 import pytest
+from shapely import box
+from test_ahn_tegelkeuze import write_tile
 
 from waterlagen import _production, official_releases, software_provenance
-from waterlagen._download_evidence import collect_download, install_download
+from waterlagen._download_evidence import (
+    collect_download,
+    install_download,
+    record_download_input,
+)
 from waterlagen._filesystem import sha256_file, write_json
 from waterlagen._production import production_run
-from waterlagen._sources import cached_software, prepare_cached
+from waterlagen._sources import SourcePreparation, cached_software, prepare_cached
+from waterlagen.ahn import productie
+from waterlagen.ahn.provenance import AHNPublicationSelection, AHNSelection, AHNSheet
 from waterlagen.datastore import DataStore
 from waterlagen.software_provenance import (
     SoftwareStep,
@@ -423,7 +432,100 @@ def test_production_pins_landuse_intermediate_filename(mixed_release_dem):
         verify_production_evidence(store, metadata)
 
 
-def test_production_pins_cbs_cache_output_to_actual_source_hash(release_fixtures):
+@pytest.fixture
+def dem_with_ahn_normalization(tmp_path, monkeypatch, mixed_release_dem):
+    store, original, _ = mixed_release_dem
+    environment = capture_software(store, "waterlagen")
+    origin = SourceOrigin(
+        source="AHN-fixture",
+        supplier="Fixture",
+        version="2026",
+        license="CC0-1.0",
+        rights="Intern archiveren toegestaan",
+        archive_allowed=True,
+    )
+    sheets = []
+    for number, (scale, value) in enumerate(((0.02, 250), (0.01, 500)), 1):
+        name = f"M_01AA{number}"
+        path = tmp_path / f"{name}.tif"
+        received = write_tile(
+            tmp_path / f"{name}.src.tif", number - 1, [value, value], scale=scale
+        )
+        url = f"https://example.invalid/ahn/{path.name}"
+        with collect_download(store, origin, environment):
+            record_download_input(received, url=url, filename=path.name)
+            install_download(
+                received,
+                path,
+                url=url,
+                conversion="AHN-testtegel valideren",
+                filename=path.name,
+            )
+        sheets.append(
+            AHNSheet.from_file(path, location=name, name=name, download_url=url)
+        )
+
+    selection = AHNSelection(
+        publications=[AHNPublicationSelection.from_index(4, sheets)]
+    )
+    monkeypatch.setattr(
+        productie, "prepare_ahn_selection", lambda *args, **kwargs: selection
+    )
+    with production_run(
+        store.processed_data_dir,
+        "dem",
+        "nederland",
+        run_id="ahn",
+        parameters={},
+        producer="wswo-lagen",
+        track_source_files=True,
+        software_store=store,
+    ) as run:
+        run.metadata["source_files"].update(original["source_files"])
+        proof = run.metadata["software_provenance"]
+        previous = original["software_provenance"]
+        proof["dependencies"].update(previous["dependencies"])
+        proof["dependency_inputs"].update(previous["dependency_inputs"])
+        index = productie.prepare_ahn(
+            store,
+            box(0, 0, 2, 1),
+            run.path / "ahn.vrt",
+            SourcePreparation(offline=True, store=store),
+            include_version_raster=True,
+            run=run,
+        )
+        assert index.is_file()
+    metadata = json.loads((run.path / "run.json").read_bytes())
+    proof = metadata["software_provenance"]
+    key = "ahn4_M_01AA1_normalisatie"
+    assert key in proof["required_dependencies"]
+    assert "ahn_normalization/ahn4_M_01AA1_tif" in proof["inputs"]
+    assert (
+        proof["dependencies"][key]["outputs"]["M_01AA1.tif"]
+        == proof["inputs"]["ahn_normalization/ahn4_M_01AA1_tif"]
+    )
+    verify_production_evidence(store, metadata)
+    return store, metadata, key
+
+
+@pytest.mark.parametrize("change", ["missing_step", "conflicting_output_hash"])
+def test_pub02_requires_original_ahn_normalization(dem_with_ahn_normalization, change):
+    store, metadata, key = dem_with_ahn_normalization
+    proof = metadata["software_provenance"]
+    if change == "missing_step":
+        del proof["dependencies"][key]
+        del proof["dependency_inputs"][key]
+        proof["required_dependencies"].remove(key)
+    else:
+        replacement = sha256(b"andere genormaliseerde tegel").hexdigest()
+        proof["dependencies"][key]["outputs"]["M_01AA1.tif"] = replacement
+        proof["dependency_inputs"][key]["M_01AA1.tif"] = replacement
+    with pytest.raises(ValueError):
+        verify_production_evidence(store, metadata)
+
+
+@pytest.fixture
+def cbs_cache_run(release_fixtures):
     store, _ = release_fixtures
     origin = SourceOrigin(
         source="Testbron",
@@ -485,9 +587,26 @@ def test_production_pins_cbs_cache_output_to_actual_source_hash(release_fixtures
 
     metadata = json.loads((run.path / "run.json").read_bytes())
     verify_production_evidence(store, metadata)
+    return store, metadata
+
+
+def test_production_pins_cbs_cache_output_to_actual_source_hash(cbs_cache_run):
+    store, metadata = cbs_cache_run
     software = metadata["software_provenance"]
     software["dependencies"]["vbo_buurt"]["outputs"]["bag_vbo.gpkg"] = "1" * 64
     software["dependency_inputs"]["vbo_buurt"]["bag_vbo.gpkg"] = "1" * 64
+    with pytest.raises(ValueError):
+        verify_production_evidence(store, metadata)
+
+
+@pytest.mark.parametrize("missing", ["wswo-lagen", "bag_parent"])
+def test_pub02_requires_original_cbs_cache_proof(cbs_cache_run, missing):
+    store, metadata = cbs_cache_run
+    step = metadata["software_provenance"]["dependencies"]["vbo_buurt"]
+    if missing == "wswo-lagen":
+        del step["software"]["packages"]["wswo-lagen"]
+    else:
+        del metadata["source_files"]["vbo_buurt"]["bag_vbo"]["parents"]["bag"]
     with pytest.raises(ValueError):
         verify_production_evidence(store, metadata)
 
