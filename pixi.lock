@@ -18193,7 +18193,7 @@ packages:
 - pypi: ./packages/afwateringseenheden
   name: afwateringseenheden
   requires_dist:
-  - waterlagen<=2026.12.2,>=2026.12.2
+  - waterlagen==2026.12.3rc1
   - affine
   - geopandas
   - numpy
@@ -18207,26 +18207,26 @@ packages:
 - pypi: ./packages/waterlagen
   name: waterlagen
   requires_dist:
-  - affine
   - gdal
   - geopandas
-  - numpy
-  - pyarrow
   - pydantic
   - pydantic-settings
-  - pyogrio
-  - pyproj
   - python-dotenv
   - rasterio
+  - pyogrio
+  - pyproj
+  - pyarrow
+  - numpy
   - requests
   - shapely
+  - affine
   - tqdm
   - pytest ; extra == 'tests'
   requires_python: '>=3.11'
 - pypi: ./packages/wswo-lagen
   name: wswo-lagen
   requires_dist:
-  - waterlagen<=2026.12.2,>=2026.12.2
+  - waterlagen==2026.12.3rc1
   - affine
   - geopandas
   - numpy
