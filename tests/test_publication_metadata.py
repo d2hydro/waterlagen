@@ -1430,6 +1430,50 @@ def test_pub06_r7_cbs_rejects_inconsistent_deviating_neighbourhood_count(
 
 
 @pytest.mark.parametrize(
+    ("dataset", "method_name"),
+    [("autos", "personenautos"), ("inwoners", "inwoners_obv_woonvbo")],
+)
+def test_pub06_r8_tegengestelde_afwijkingen_vergen_twee_buurten(
+    tmp_path, dataset, method_name
+):
+    proof = write_publication_metadata(
+        tmp_path, prepare_metadata_fixture(tmp_path, dataset)
+    )
+    payload = proof.model_dump(mode="json")
+    measurement = payload["quality"]["measurement"]
+    assert measurement["neighbourhoods"] == 2
+    for method in measurement["methods"].values():
+        method.update(
+            reference=2.0,
+            comparable_reference=2.0,
+            result=2.0,
+            shortage=1.0,
+            excess=1.0,
+            difference=0.0,
+            shortage_percentage=50.0,
+            excess_percentage=50.0,
+            difference_percentage=0.0,
+            unknown_reference_neighbourhoods=0,
+            unusable_neighbourhoods=0,
+            different_neighbourhoods=2,
+        )
+    max_tolerance = (
+        measurement["absolute_tolerance"] + 2.0 * measurement["relative_tolerance"]
+    )
+    assert 1.0 > max_tolerance
+    control = type(proof).model_validate(payload)
+    _update_package(tmp_path, control)
+    assert validate_publication_metadata(tmp_path) == control
+
+    # Een buurt levert per methode maar één verschil en dus hoogstens één teken.
+    measurement["methods"][method_name]["different_neighbourhoods"] = 1
+    amended = type(proof).model_validate(payload)
+    _update_package(tmp_path, amended)
+    with pytest.raises(ValueError, match="aantal afwijkende CBS-buurten wijkt af"):
+        validate_publication_metadata(tmp_path)
+
+
+@pytest.mark.parametrize(
     ("reference", "shortage", "excess", "consistent", "inconsistent"),
     [
         (20.0, 0.0, 2.0**-26, (0, 1), 2),
