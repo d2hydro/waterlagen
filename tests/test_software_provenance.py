@@ -114,7 +114,8 @@ def test_identical_redownload_can_supply_missing_release_evidence(release_fixtur
     assert read_evidence(target) == proven
 
 
-def test_two_releases_keep_original_cache_and_landuse_proof(tmp_path, release_fixtures):
+@pytest.fixture
+def mixed_release_dem(release_fixtures):
     store, versions = release_fixtures
     source = store.source_data_dir / "bron.bin"
     source.parent.mkdir(parents=True)
@@ -195,6 +196,13 @@ def test_two_releases_keep_original_cache_and_landuse_proof(tmp_path, release_fi
     (landuse.path / "run.json").unlink()
     tile.unlink()
     metadata = json.loads((dem.path / "run.json").read_text(encoding="utf-8"))
+    return store, metadata, held
+
+
+def test_two_releases_keep_original_cache_and_landuse_proof(
+    tmp_path, mixed_release_dem
+):
+    store, metadata, held = mixed_release_dem
     public = verify_production_evidence(store, metadata)["software"]
     assert (
         public["software"]["packages"]["wswo-lagen"]["release"]["version"] == "2026.2.2"
@@ -277,6 +285,103 @@ def test_two_releases_keep_original_cache_and_landuse_proof(tmp_path, release_fi
         ValueError, match="pakketbewijs voor waterlagen en wswo-lagen vereist"
     ):
         verify_production_evidence(store, mismatched)
+
+
+def test_production_requires_nested_landuse_step_identity(mixed_release_dem):
+    store, metadata, _ = mixed_release_dem
+    verify_production_evidence(store, metadata)
+
+    landuse = metadata["software_provenance"]["dependencies"]["functioneel_landgebruik"]
+    landuse.update(
+        name="onbekende-stap",
+        dependencies={},
+        dependency_inputs={},
+        required_dependencies=[],
+    )
+    with pytest.raises(ValueError):
+        verify_production_evidence(store, metadata)
+
+
+def test_production_pins_landuse_intermediate_filename(mixed_release_dem):
+    store, metadata, _ = mixed_release_dem
+    verify_production_evidence(store, metadata)
+
+    software = metadata["software_provenance"]
+    landuse = software["dependencies"]["functioneel_landgebruik"]
+    used = software["dependency_inputs"]["functioneel_landgebruik"]
+    for files in (landuse["outputs"], used):
+        files["verkeerd-gebouw.gpkg"] = files.pop("tegel.tif")
+    with pytest.raises(ValueError):
+        verify_production_evidence(store, metadata)
+
+
+def test_production_pins_cbs_cache_output_to_actual_source_hash(release_fixtures):
+    store, _ = release_fixtures
+    origin = SourceOrigin(
+        source="Testbron",
+        supplier="Fixture",
+        version="a",
+        license="CC-BY-4.0",
+        rights="Intern archiveren toegestaan",
+        archive_allowed=True,
+    )
+    with production_run(
+        store.processed_data_dir,
+        "inwoners",
+        "nederland",
+        run_id="cbs",
+        parameters={},
+        producer="wswo-lagen",
+        track_source_files=True,
+        software_store=store,
+    ) as run:
+        source_paths = {}
+        for name in ("bag", "buurtkaart", "cbs"):
+            path = run.path / f"{name}.bin"
+            path.write_bytes(name.encode())
+            source_paths[name] = path
+        upstream = run.record_source_files(
+            store,
+            "cbs_inputs",
+            source_paths,
+            origins={
+                name: origin.model_copy(update={"original_filename": path.name})
+                for name, path in source_paths.items()
+            },
+        )
+        bag_vbo = run.path / "bag_vbo.gpkg"
+        cbs_buurt = run.path / "cbs_buurt.gpkg"
+
+        def build_cache():
+            bag_vbo.write_bytes(b"gearchiveerde BAG-uitvoer")
+            cbs_buurt.write_bytes(b"gearchiveerde buurtuitvoer")
+
+        prepare_cached(
+            bag_vbo,
+            source_paths,
+            build_cache,
+            companions=(cbs_buurt,),
+            software=SoftwareStep(
+                name="BAG-woonverblijfsobjecten aan CBS-buurten koppelen",
+                software=run.software,
+            ),
+        )
+        run.record_source_files(
+            store,
+            "vbo_buurt",
+            {"bag_vbo": bag_vbo, "cbs_buurt": cbs_buurt},
+            operation="conversion",
+            parents={"bag_vbo": upstream, "cbs_buurt": upstream},
+        )
+        run.record_software_dependency("vbo_buurt", cached_software(bag_vbo))
+
+    metadata = json.loads((run.path / "run.json").read_bytes())
+    verify_production_evidence(store, metadata)
+    software = metadata["software_provenance"]
+    software["dependencies"]["vbo_buurt"]["outputs"]["bag_vbo.gpkg"] = "1" * 64
+    software["dependency_inputs"]["vbo_buurt"]["bag_vbo.gpkg"] = "1" * 64
+    with pytest.raises(ValueError):
+        verify_production_evidence(store, metadata)
 
 
 def test_same_version_shadowed_entry_module_cannot_claim_release(
