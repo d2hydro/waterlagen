@@ -36,11 +36,14 @@ _NodeMember = TypeVar("_NodeMember")
 def run_network_path(run_dir: Path) -> Path:
     """Locate a full run's network, including before the portable model format."""
     model_path = run_dir / MODEL_FILENAME
+    legacy_path = run_dir / "watersysteem.gpkg"
     if model_path.is_file():
+        if not legacy_path.is_file():
+            return model_path
         layers = {name for name, _ in pyogrio.list_layers(model_path)}
         if layers.intersection((*NETWORK_LAYERS, "metadata")):
             return model_path
-    return run_dir / "watersysteem.gpkg"
+    return legacy_path
 
 
 def connected_segment_groups(

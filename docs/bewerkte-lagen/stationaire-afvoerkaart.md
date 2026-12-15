@@ -13,7 +13,9 @@ De afvoerkaart geeft het stationaire debiet in m³/s per waterloopsegment. De ka
 De kaart gebruikt het [zelfstandige model](afwateringseenheden.md), een
 specifieke afvoer in mm/dag en eventuele expliciete scenarioregels bij
 kunstwerken. Kies een constante voor het hele gebied of een GeoTIFF met
-ruimtelijk variërende waarden.
+ruimtelijk variërende waarden. De oorspronkelijke bronnen en tegelrasters van
+de basis zijn niet nodig. Geef externe aanvoer per punt en scenario op met
+**m³/s extern** in de waterverdeling.
 
 ## Werkwijze
 

@@ -122,7 +122,9 @@ def test_productie_cli_weigert_losse_brandlagen_toml(capsys):
     with pytest.raises(SystemExit) as error:
         drainage_cli.cli(["--brandlagen-config", "brandlagen.toml"])
     assert error.value.code == 2
-    assert "unrecognized arguments: --brandlagen-config" in capsys.readouterr().err
+    error = capsys.readouterr().err
+    assert "--brandlagen-config is vervallen" in error
+    assert "Extra waterlopen en duikers" in error
 
 
 def test_export_bevriest_de_geselecteerde_extra_doelenlaag(tmp_path, monkeypatch):

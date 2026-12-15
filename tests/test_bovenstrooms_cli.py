@@ -18,10 +18,48 @@ from afwateringseenheden.upstream_scenario import (
     scenario_output,
     scenario_preview,
 )
-from shapely.geometry import Point
+from shapely.geometry import Point, box
 
 completed_run = test_afwateringseenheden_upstream.completed_run
 PROJECT = Path(__file__).resolve().parents[1]
+
+
+@pytest.mark.parametrize("directory", [False, True])
+@pytest.mark.parametrize(
+    ("module", "options", "status"),
+    [
+        ("tools.runscript_maken.upstream_cli", ["--waterdoelen", "alle-stuwen"], 1),
+        ("afwateringseenheden.discharge_cli", ["--mm-per-dag", "6"], 2),
+    ],
+)
+def test_oud_vlakbestand_vraagt_nieuwe_basisberekening(
+    tmp_path, directory, module, options, status
+):
+    model = tmp_path / "afwateringseenheden.gpkg"
+    gpd.GeoDataFrame(
+        {"segment_id": [1]}, geometry=[box(0, 0, 1, 1)], crs=28992
+    ).to_file(model, layer="afvoergebiedaanvoergebied")
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-X",
+            "utf8",
+            "-m",
+            module,
+            "--bestaande-run",
+            str(tmp_path if directory else model),
+            *options,
+        ],
+        cwd=PROJECT,
+        capture_output=True,
+        encoding="utf-8",
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == status
+    assert "Dit vlakbestand mist het netwerk" in result.stderr
+    assert "Voer een nieuwe basisberekening uit" in result.stderr
+    assert list(tmp_path.iterdir()) == [model]
 
 
 @pytest.mark.parametrize(

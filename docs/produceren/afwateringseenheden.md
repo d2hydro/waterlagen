@@ -51,7 +51,26 @@ Bekijk `analyse.log` bij een afgebroken of mislukte analyse. Sluit een vergrende
 
 ## Uitvoeren buiten de Runmaker
 
-Kies **Runnen** en daarna **Runscript exporteren…**. Kies een vrije naam en locatie. Bewaar bijvoorbeeld `zomer.ps1` en `zomer.toml` samen. Start het script vanuit PowerShell met `.\zomer.ps1`. Het script gebruikt de instellingen van het exportmoment en schrijft naar de eigen runmap. Bij wijziging van de bijbehorende TOML stopt het script. Exporteer opnieuw onder een andere naam voor een gewijzigde berekening.
+Kies **Runnen** en daarna **Runscript exporteren…**. Kies één vrije scriptnaam.
+Bij een opgeslagen run opent de bestandskiezer in de runmap. Bewaar de export
+`Zomer droog.ps1` samen met de bijbehorende momentopname `Zomer droog.toml`.
+
+```powershell
+& '.\Zomer droog.ps1'
+```
+
+In de broncheckout voert het script dit commando uit vanuit de projectmap.
+`$config` is het pad naar de TOML naast het script. De twee controlesommen
+worden bij export ingevuld.
+
+```powershell
+pixi run --locked --environment afwateringseenheden python -m tools.runscript_maken.run_execution $config <toml-sha256> --inputs <invoercontrole>
+```
+
+De berekening gebruikt de instellingen van het exportmoment en schrijft naar
+de eigen runmap. Bij een gewijzigde momentopname stopt het script met
+`De TOML is gewijzigd. Gebruik de oorspronkelijke configuratie.` Exporteer de
+aangepaste berekening onder een vrije naam.
 
 Het script heeft Pixi, de oorspronkelijke projectmap, de datastore en de gekoppelde invoerbestanden nodig. Als de waterverdeling is gewijzigd of nog niet in de runmap staat, schrijft de export bijvoorbeeld `zomer-waterverdeling.gpkg`. Houd dat bestand bij het script en de TOML. De export bewaart ook de inhoudscontroles van de gebruikte afvoerrasters en hun zijbestanden. Exporteer opnieuw na een wijziging in een gekoppeld invoerbestand.
 

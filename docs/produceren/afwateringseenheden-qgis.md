@@ -7,7 +7,9 @@ editorial_status: ai
 Kies **Runmap openen** in de Runmaker en open het QGZ-project. Onder
 **Afwateringseenheden** staan de vlakken, modelwaterlopen, gekoppelde kunstwerken
 en beschikbare basiscontroles. De berekende sets en scenario’s staan in hun
-eigen groepen. [Afwateringsgebieden](afstroomgebieden.md) · [Stationaire afvoer](afvoerkaarten-qgis.md)
+eigen groepen. Bekijk de controle van een set in het eigen resultaatbestand
+onder `afwateringsgebieden/`. Debieten en de waterbalans staan per scenario
+onder `stationaire_afvoer/`. [Afwateringsgebieden](afstroomgebieden.md) · [Stationaire afvoer](afvoerkaarten-qgis.md)
 
 Kies **Starten** nadat je een selectie wijzigt of resultaten uitvinkt. Na de
 uitvoering toont de kaart alleen de actuele resultaten. Als de QGZ ontbreekt,

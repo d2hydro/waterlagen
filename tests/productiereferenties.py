@@ -119,17 +119,28 @@ def assert_drainage_run(
         if wider_run is not None:
             wider_tile = wider_run / "berekening" / "tegels" / DRAINAGE_TILE
             assert_raster(tile / filename, wider_tile / filename, DRAINAGE_INTERIOR)
-    for filename, layer, keys in (
-        ("watersysteem.gpkg", "hydroobject_segment", ["segment_id"]),
+    for filename, reference, layer, keys in (
         (
+            "afwateringseenheden.gpkg",
+            "watersysteem.gpkg",
+            "hydroobject_segment",
+            ["segment_id"],
+        ),
+        (
+            "afwateringseenheden.gpkg",
             "watersysteem.gpkg",
             "hydroobject_verbinding",
             ["van_segment", "naar_segment", "objecttype", "kunstwerk_bron_id"],
         ),
-        ("controle.gpkg", "duikers_waternet", ["bron_id"]),
-        ("afwateringseenheden.gpkg", "afvoergebiedaanvoergebied", ["segment_id"]),
+        ("controle.gpkg", "controle.gpkg", "duikers_waternet", ["bron_id"]),
+        (
+            "afwateringseenheden.gpkg",
+            "afwateringseenheden.gpkg",
+            "afvoergebiedaanvoergebied",
+            ["segment_id"],
+        ),
     ):
-        assert_layer(run / filename, expected / "afwatering" / filename, layer, keys)
+        assert_layer(run / filename, expected / "afwatering" / reference, layer, keys)
     bgt = "bgt_duikers.gpkg"
     assert_layer(
         run / "berekening" / "signaalkaart" / bgt,

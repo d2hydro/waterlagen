@@ -6,7 +6,7 @@ editorial_status: ai
 # Afwateringseenheden als zelfstandig rekenmodel
 
 Besloten op 14 december 2026. De basisberekening levert het zelfstandige model.
-Voor de vervolgberekeningen beschrijft dit besluit de beoogde werkwijze.
+De vervolgberekeningen gebruiken dit model ook buiten de oorspronkelijke runmap.
 
 Een collega moet met één bestand, `afwateringseenheden.gpkg`, afwateringsgebieden
 en stationaire afvoeren kunnen berekenen. De gebruiker voegt per berekening
@@ -57,8 +57,9 @@ punt op, dan gelden voor dat punt de gewone scenarioregels.
 
 Vervolgberekeningen geven zonder de oorspronkelijke bronbestanden, `run.json`,
 overige GeoPackages van de basisrun en tegelrasters hetzelfde resultaat.
-Stationaire afvoer levert per gekozen scenario één
-`stationaire_afvoer/<scenario>.gpkg` met debieten en controles.
+Elke set levert `afwateringsgebieden/<setnaam>.gpkg`. Stationaire afvoer levert
+per gekozen scenario `stationaire_afvoer/<scenario>.gpkg` met debieten en
+controles. De Runmaker toont de geselecteerde resultaten in één QGIS-project.
 
 ## Waar het afwateringsgebied eindigt
 

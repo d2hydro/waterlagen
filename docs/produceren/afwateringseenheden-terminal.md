@@ -4,25 +4,26 @@ editorial_status: ai
 
 # Afwateringseenheden uitvoeren in de terminal
 
-Voer één run uit voor waterschap 38. Gebruik een bestaand [datastoreprofiel](configuratie.md) om dezelfde broncache te gebruiken.
+Bereken een basis voor waterschap 38 vanuit de projectmap. Gebruik een
+[datastoreprofiel](configuratie.md) met de gewenste broncache en resultaatmap.
 
-Installeer beide wheels (`waterlagen` en `afwateringseenheden`) in een omgeving
-met GDAL en PCRaster uit conda-forge. Gebruik een bestaand `.datastore`-profiel
-om dezelfde broncache en resultaatmappen te gebruiken.
-
-```text
-afwateringseenheden --datastore .datastore --area waterschap_38 --run-id eerste-run
-bovenstrooms --bestaande-run "data/processed_data/afwateringseenheden/waterschap_38/eerste-run" --waterdoelen alle-stuwen
+```powershell
+pixi run --locked --environment afwateringseenheden afwateringseenheden --waterbeheercode 38 --run-id proef
 ```
 
-Vervang het pad bij `--bestaande-run` als het profiel een andere resultaatmap
-gebruikt. Het zelfstandige model uit een voltooide basisrun
-kan direct worden geopend voor analyse. Zie de [Python-API](../reference/afwateringseenheden.md)
-voor productie en analyse vanuit Python.
+Het model ligt onder `processed_data/afwateringseenheden/waterschap_38/proef/`.
+Een eigen resultatenroot vervangt `processed_data`. Gebruik met de geïnstalleerde
+wheels (`waterlagen` en `afwateringseenheden` in een omgeving met GDAL en
+PCRaster) dezelfde opdrachten vanaf de programmanaam, bijvoorbeeld `bovenstrooms`.
+Zie de [Python-API](../reference/afwateringseenheden.md) voor gebruik vanuit Python.
 
+Gebruik `--extra-afwateringsdoelen BESTAND` om primaire waterlopen vóór de
+basisberekening te splitsen. Geef `--extra-afwateringsdoelen-laag LAAG` op als
+het bestand meerdere lagen bevat. Kies brandlagen bij **Extra waterlopen en
+duikers** in de Runmaker. Voer die configuratie uit via de [Runmaker of het
+runscript](afwateringseenheden.md#uitvoeren-buiten-de-runmaker).
 
-
-## Dezelfde analyse in de terminal uitvoeren
+## Afwateringsgebieden in de terminal berekenen
 
 Geef bij `--bestaande-run` het zelfstandige modelbestand of de map met
 `afwateringseenheden.gpkg` op. Voor alle gekoppelde stuwen en **Alles open**
@@ -32,9 +33,11 @@ volstaat dit commando.
 pixi run --locked --environment afwateringseenheden bovenstrooms --bestaande-run afwateringseenheden.gpkg --waterdoelen alle-stuwen
 ```
 
-Gebruik voor eigen doelen een GeoPackage. Kies de laag met `--puntenlaag` als
-het bestand meer dan één laag bevat. Geef `--kies-scenario` op bij
-`--waterverdeling`.
+Geef voor eigen doelen het pad naar een GeoPackage als `--waterdoelen`. Kies de
+laag met `--puntenlaag` als het bestand meer dan één laag bevat. Bij
+`--waterverdeling` is `--kies-scenario` verplicht. Zet oude kaartpunten eerst
+in een eigen puntenlaag. Een oud vlakbestand zonder netwerk vraagt een nieuwe
+basisberekening.
 
 ```powershell
 pixi run --locked --environment afwateringseenheden bovenstrooms --bestaande-run ".\basisrun" --waterdoelen ".\Eigen doelen.gpkg" --puntenlaag gemalen --kies-scenario winter --waterverdeling waterverdeling.gpkg --setnaam gemalen-winter --met-waterlopen --met-deelvlakken
@@ -57,20 +60,25 @@ pixi run --locked --environment afwateringseenheden afvoerkaart --bestaande-run 
 
 Kies desgewenst een scenario met `--kies-scenario`. Gebruik `--waterverdeling`
 om de expliciete [scenarioregels](waterverdeling.md#scenarioregels-voor-beide-analyses)
-mee te geven. **Inlaten dicht** vereist minstens één inlaat.
+mee te geven en kies de scenariocode of het blijvende scenario-ID.
+**Inlaten dicht** vereist een waterverdeling met minstens één inlaat. Gebruik
+voor het zelfstandige model de scenarioregels voor inlaten en verdeelpunten.
 
 ```powershell
 pixi run --locked --environment afwateringseenheden afvoerkaart --bestaande-run .\basisrun --kies-scenario zomer_droog --waterverdeling waterverdeling.gpkg --afvoerraster afvoer.tif --rasterpercentage 50
 ```
 
-Gebruik `--rasterpercentage` bij `--afvoerraster` om de factor op te geven.
-Zonder percentage geldt de beheerwaarde `afvoerfactor_pct` of de
-[standaardfactor](afvoerkaarten.md) van het scenario. Bij `--mm-per-dag` geldt
-de opgegeven vaste waarde.
+Kies één belasting met `--mm-per-dag` of `--afvoerraster`. Deze keuze gaat
+voor de belasting uit het beheerbestand. Zonder opgegeven belasting wordt bij
+een gekozen scenario de belasting uit het beheerbestand of de beschikbare
+[scenariostandaard](afvoerkaarten.md) gebruikt. Gebruik `--rasterpercentage`
+alleen samen met `--afvoerraster`. Het opgegeven percentage gaat voor de
+beheerwaarde `afvoerfactor_pct` en de standaardfactor van het scenario.
 
 Open `stationaire_afvoer/<scenario>.gpkg` naast het model. Kies met
-`--uitvoer` zo nodig het pad naar een nieuw GeoPackage. Bestaande resultaten
-worden beschermd. Gebruik `--zonder-kortste-lusroute` om die routekeuze uit
+`--uitvoer` zo nodig het pad naar een nieuw GeoPackage. Gebruik deze optie
+afzonderlijk van `--scenario`, `--scenariomap` en `--qgis-project`. Bestaande
+resultaten worden beschermd. Gebruik `--zonder-kortste-lusroute` om die routekeuze uit
 te zetten. Bevestig waarschuwingen in de terminal of vooraf met
 `--accepteer-waarschuwingen`.
 

@@ -1,4 +1,4 @@
-"""Watersysteem voorbereiden en afwateringseenheden met eigen instellingen berekenen."""
+"""Bereken afwateringseenheden op zelf ingestelde tegels voor een experiment."""
 
 from math import ceil, floor
 from pathlib import Path
@@ -182,6 +182,6 @@ if __name__ == "__main__":
             overwrite=False,
             brandlagen=brandlagen,
         )
-        print(resultaat.merged_path)
+        print("Vlakken voor dit experiment:", resultaat.merged_path)
         print("Controleer duikers in QGIS:", output_dir / "controle.gpkg")
         print("Tegels met randproblemen:", resultaat.boundary_issue_tile_ids)

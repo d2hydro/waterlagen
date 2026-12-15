@@ -17,7 +17,10 @@ Open `afwateringseenheden.gpkg` met `read_model` om het netwerk, de modeldekking
 <a id="rekenbuffer-instellen"></a>
 Met `calculate_afwateringseenheden_tiles` kiest u zelf de rekenbuffer (`tile_buffer_m`, standaard 2.000 m). Lever een voorbereid watersysteem en een AHN-VRT die ook de buffer dekken. Met `clip_to_area=False` behoudt u de hele kerntegels, zoals bij een productierun.
 
-[Bekijk het voorbeeldscript](bewerkte-lagen-produceren.md#afwateringseenheden){ .md-button }
+Het [voorbeeldscript](bewerkte-lagen-produceren.md#afwateringseenheden) rekent
+met zelf ingestelde tegels. Gebruik `afwateringseenheden.productie.main` om
+bij een volledige productie ook de netwerk- en herkomstgegevens van het
+zelfstandige model vast te leggen.
 
 ??? info "Tegelberekening · `calculate_afwateringseenheden_tiles`"
 
@@ -88,6 +91,23 @@ om de opgeslagen classificaties over te slaan.
 Bereken debieten met `analyse_discharge` en publiceer het resultaat met
 `write_stationary_discharge`. Geef het zelfstandige model en de gekozen
 belasting op in `DischargeOptions`.
+
+```python
+from pathlib import Path
+
+from afwateringseenheden.discharge_cli import (
+    DischargeOptions,
+    analyse_discharge,
+    write_stationary_discharge,
+)
+
+resultaat = analyse_discharge(
+    DischargeOptions(Path("afwateringseenheden.gpkg"), constant=8.64)
+)
+write_stationary_discharge(resultaat, confirmed=True)
+```
+
+Bekijk eventuele `resultaat.warnings` vóór u de publicatie bevestigt.
 
 ::: afwateringseenheden.discharge_cli.analyse_discharge
 

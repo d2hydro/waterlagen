@@ -50,6 +50,11 @@ def cli(
     """Run the area production with the shared CLI contract."""
     argv = sys.argv[1:] if argv is None else argv
     parser = production_parser(__doc__, workers=True)
+    if any(arg.split("=", 1)[0] == "--brandlagen-config" for arg in argv):
+        parser.error(
+            "--brandlagen-config is vervallen. Stel brandlagen in bij Extra waterlopen "
+            "en duikers in de Runmaker en gebruik de opgeslagen run of het geëxporteerde runscript."
+        )
     parser.add_argument(
         "--overige-waterschappen",
         action="store_true",

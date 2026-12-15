@@ -45,6 +45,8 @@ def test_all_selected_options_survive_saving_and_loading(
                 value = "kunstwerken"
             elif option.flag == "classificatieveld":
                 value = "functie"
+            elif option.flag == "extra-afwateringsdoelen-laag":
+                value = "uitlaten"
             choices.append(options_module.OptionValue(layer, option.flag, value))
     original = generator.RunSettings(
         tuple(generator.LAYERS),

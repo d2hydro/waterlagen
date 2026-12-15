@@ -379,8 +379,8 @@ input.vp-priority{width:100%;max-width:3rem;text-align:right}
 .run-check-list .ok{color:var(--ok);background:var(--okbg)}
 .run-check-list button{margin-left:4px}
 .run-check-items{margin:0 0 12px}
-.run-check-item{display:grid;grid-template-columns:9rem 1fr;gap:6px;padding:5px 0;border-bottom:1px solid var(--line)}
-.run-check-item dt{font-weight:600}
+.run-check-item{display:grid;grid-template-columns:minmax(0,10.5rem) minmax(0,1fr);gap:6px;padding:5px 0;border-bottom:1px solid var(--line)}
+.run-check-item dt{font-weight:600;overflow-wrap:anywhere}
 .run-check-item dd{margin:0;overflow-wrap:anywhere}
 .run-check .field input[type=text]{width:100%}
 .run-check pre{max-height:280px;overflow:auto}

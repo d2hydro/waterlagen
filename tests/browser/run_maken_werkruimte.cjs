@@ -160,6 +160,17 @@ async function checkWorkspace() {
     await run.click();
     await page.getByText("Geen fouten gevonden.").waitFor();
     await fitActions();
+    const areaSummary = page.locator(".run-check-item").filter({has: page.getByText("Afwateringsgebieden", {exact: true})});
+    assert.ok(await areaSummary.evaluate(row => {
+      const label = document.createRange();
+      label.selectNodeContents(row.querySelector("dt"));
+      return label.getBoundingClientRect().right < row.querySelector("dd").getBoundingClientRect().left;
+    }));
+    const zip = page.getByLabel("Overdrachts-ZIP maken");
+    await zip.scrollIntoViewIfNeeded();
+    const zipBounds = await zip.boundingBox();
+    assert.ok(zipBounds.y >= 0 && zipBounds.y + zipBounds.height <= height);
+    await fitActions();
     await screenshot("A1-A3-analysecontrole");
     await overview();
     await section("Afwateringsgebieden").click();

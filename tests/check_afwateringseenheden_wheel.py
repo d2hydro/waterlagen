@@ -15,11 +15,14 @@ from pathlib import Path
 from unittest.mock import patch
 
 from afwateringseenheden import productie
+from afwateringseenheden.area_sets import calculate_area_set
 from afwateringseenheden.brand_sources import _save_manifest
 from afwateringseenheden.pcraster import require_pcraster
 from afwateringseenheden.upstream import analyze
 from afwateringseenheden.upstream_network import CompletedRun
 from geopandas import GeoDataFrame
+from pandas.testing import assert_frame_equal
+from pyogrio import list_layers, read_dataframe
 
 from waterlagen._geopandas import read_file
 from waterlagen.ahn.productie import prepare_ahn
@@ -28,6 +31,7 @@ from waterlagen.datastore import DataStore
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 REFERENCES = runpy.run_path(str(Path(__file__).with_name("productiereferenties.py")))
+OVERDRACHT = runpy.run_path(str(Path(__file__).with_name("check_model_overdracht.py")))
 AREA = REFERENCES["DRAINAGE_AREA"]
 SEGMENT_ID = 2
 
@@ -194,6 +198,59 @@ def check_analysis(run: Path, work: Path) -> None:
     )
 
 
+def check_area_set(run: Path, work: Path) -> None:
+    model = CompletedRun(run, vector_only=True)
+    goal = model.network.segments.geometry.loc[SEGMENT_ID].boundary.geoms[-1]
+    goals = work / "Eigen doelen.gpkg"
+    GeoDataFrame(geometry=[goal], crs=model.network.crs).to_file(goals, layer="doelen")
+    by_python = calculate_area_set(
+        run, goals, "alles_open", "python", output=work / "python.gpkg"
+    )
+    isolated = work / "modelkopie"
+    isolated.mkdir()
+    copied_model = Path(
+        shutil.copyfile(
+            run / "afwateringseenheden.gpkg", isolated / "afwateringseenheden.gpkg"
+        )
+    )
+    env = os.environ | {"PYTHONUTF8": "1"}
+    for basis, root in ((run, run), (copied_model, isolated)):
+        OVERDRACHT["run"](
+            "bovenstrooms",
+            "--bestaande-run",
+            basis,
+            "--waterdoelen",
+            goals,
+            cwd=work,
+            env=env,
+        )
+        OVERDRACHT["run"](
+            "afvoerkaart",
+            "--bestaande-run",
+            basis,
+            "--mm-per-dag",
+            "8.64",
+            "--accepteer-waarschuwingen",
+            cwd=work,
+            env=env,
+        )
+        by_cli = root / "afwateringsgebieden" / "eigen_doelen-alles_open.gpkg"
+        REFERENCES["assert_layer"](by_cli, by_python, "afvoergebied", ["doel_id"])
+        REFERENCES["assert_layer"](by_cli, by_python, "doelen", ["doel_id"])
+    for layer in ("debieten", "waterbalans"):
+        filename = "stationaire_afvoer/alles_open.gpkg"
+        assert_frame_equal(
+            read_dataframe(isolated / filename, layer=layer),
+            read_dataframe(run / filename, layer=layer),
+            atol=1e-10,
+            rtol=0,
+        )
+    areas = read_file(by_cli, layer="afvoergebied")
+    assert areas.doel_id.tolist() == ["punt-1"]
+    assert areas.geometry.area.gt(0).all()
+    assert "controle" in {name for name, _ in list_layers(by_cli)}
+
+
 def main() -> None:
     legacy = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else None
     with tempfile.TemporaryDirectory() as temporary:
@@ -201,7 +258,8 @@ def main() -> None:
         with chdir(work):
             check_installation()
             run = check_production(work)
-            check_analysis(run, work)
+            check_area_set(run, work)
+            OVERDRACHT["check_overdracht"](work / "modeloverdracht")
             if legacy is not None:
                 check_analysis(legacy, work)
     print(
