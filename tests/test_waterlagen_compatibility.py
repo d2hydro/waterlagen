@@ -1,3 +1,4 @@
+import importlib
 import sys
 import tempfile
 from contextlib import contextmanager
@@ -6,7 +7,9 @@ from types import SimpleNamespace
 
 import release_product_probe
 
-from tools import check_waterlagen_compatibility as compatibility
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+compatibility = importlib.import_module("tools.check_waterlagen_compatibility")
 
 
 def test_probe_manifest_uses_local_wheels_and_only_requested_product(tmp_path):

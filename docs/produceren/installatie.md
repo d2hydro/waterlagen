@@ -15,7 +15,7 @@ Kies het product dat u wilt maken. Beide downloads staan ook onder **Assets** bi
 - [WSWO-productiepakket](https://github.com/d2hydro/waterlagen/releases/latest/download/wswo-productie.zip): landgebruik, HydroDEM, inwoners en personenauto’s.
 - [Afwateringseenheden-productiepakket](https://github.com/d2hydro/waterlagen/releases/latest/download/afwateringseenheden-productie.zip).
 
-Pak de zip uit in een eigen map. Beide pakketten bevatten dezelfde Runmaker en dezelfde `pixi.lock`, met afzonderlijke productomgevingen. De eerste installatie vereist internet.
+Pak de zip uit in een eigen map. Beide producten gebruiken de Runmaker. Elk pakket heeft een eigen omgeving en `pixi.lock` met de geteste versies van het product en Waterlagen. De eerste installatie vereist internet. [Releases en overdracht](../bijdragen/releases.md#de-productiezips-leveren)
 
 ## Controleer en start de omgeving
 

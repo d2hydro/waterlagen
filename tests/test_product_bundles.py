@@ -1,16 +1,21 @@
 """Exercise independent product locks and exact archive reuse."""
 
+import importlib
 import json
+import sys
 import tomllib
+from pathlib import Path
 from zipfile import ZipFile
 
 import pytest
 
-from tools import build_product_bundles as builder
-from tools import production_release
-from tools.package_release import select_plan
-from tools.release_event import ReleaseEvent
-from tools.release_metadata import select_release
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+builder = importlib.import_module("tools.build_product_bundles")
+production_release = importlib.import_module("tools.production_release")
+select_plan = importlib.import_module("tools.package_release").select_plan
+ReleaseEvent = importlib.import_module("tools.release_event").ReleaseEvent
+select_release = importlib.import_module("tools.release_metadata").select_release
 
 
 def event(tag, count):
