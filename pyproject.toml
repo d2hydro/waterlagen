@@ -1,5 +1,6 @@
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
 markers = ["online: integration test that downloads from a live external service"]
 
 [tool.coverage.run]

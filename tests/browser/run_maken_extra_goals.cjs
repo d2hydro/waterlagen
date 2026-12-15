@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
 const path = require("node:path");
-const { chromium } = require(process.env.RUNMAKER_PLAYWRIGHT || "playwright-core");
+const { launchOfflineEdge } = require("./offline_edge.cjs");
 
 const web = path.resolve(__dirname, "../../tools/runscript_maken/web");
 const origin = "http://runmaker.test";
@@ -11,7 +11,7 @@ const multiple = { path: "D:/data/meerdere.gpkg", layers: ["gemalen", "uitlaten"
 
 async function checkExtraGoals() {
   const fixture = JSON.parse(await fs.readFile(process.argv[2], "utf8"));
-  const browser = await chromium.launch({ channel: "msedge", headless: true });
+  const browser = await launchOfflineEdge();
   try {
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
     page.setDefaultTimeout(5000);
