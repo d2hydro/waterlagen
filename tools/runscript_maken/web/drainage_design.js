@@ -55,7 +55,7 @@ function freshRun(kind){
   const base={
     kind, name:"aa-en-maas-basis", status:"nieuw", area:{mode:"waterschap",codes:["38"],label:"Aa en Maas",how:"teken",draw:[],closed:false,bounds:{xmin:150000,ymin:375000,xmax:175000,ymax:395000},file:null,layer:"gebied"},
     network:{source:"gkw",hydamo:null,extraGoals:null}, brand:{iso:10,layers:brandDefaults().map(l=>({...l,on:false})),own:[]},
-    settings:{workers:4,offline:false,refresh:false,debug:false,dem:"min",duiker:"0.5",aansluit:"",complex:"100",rws:"",metRws:false,overige:false},
+    settings:{workers:4,offline:false,refresh:false,debug:false,ahn:"",dem:"min",duiker:"0.5",aansluit:"",complex:"100",rws:"",metRws:false,overige:false},
     analyses:{sets:[]},
     discharge:{accept:false,zip:false},
     wvFile:"waterverdeling.gpkg", wvLayer:"inlaten_doorlaten", wvField:"classificatie", wvSaved:true, points:[], groups:[], scenarios:allScenarios(),
@@ -874,6 +874,10 @@ function upstreamSummary(run, activeOnly=false){
     set.scenario?scenarioLabel(set.scenario):"Kies een scenario",
   ].join(" · ")).join(", ")||"Geen sets";
 }
+function drainageAhnLabel(version){
+  if(!version)return "Standaard (nieuwste bij nieuwe run)";
+  return version==="latest"?"Nieuwste beschikbare AHN":"AHN"+version;
+}
 function basisSummary(run){
   const settings=run.basisSettings||{};
   const unknown="Niet vastgelegd in de basisrun";
@@ -887,6 +891,7 @@ function basisSummary(run){
   const brands=settings.brandlagen?.lagen;
   const brand=brands?.length?brands.map(layer=>layer.layer||layer.bron).filter(Boolean).join(", "):brands?"Geen aanvullende lagen":unknown;
   const calculation=[];
+  if(settings.ahn_version)calculation.push(drainageAhnLabel(settings.ahn_version));
   if(settings.dem_resampling)calculation.push("DEM "+settings.dem_resampling);
   if(settings.resolution_m!=null)calculation.push(nl(settings.resolution_m)+" m resolutie");
   if(settings.duiker_tolerance!=null)calculation.push(nl(settings.duiker_tolerance)+" m duikertolerantie");
@@ -1001,7 +1006,7 @@ function basisRows(run){
     ${row("Gebied",esc(run.area.label),"area")}
     ${row("Waternetwerk",esc(run.network.source==="eigen"?"Eigen HyDAMO":"GKW + rijkswateren"),"network")}
     ${row("Extra waterlopen en duikers",esc(brandSummary(run.brand)),"brand")}
-    ${row("Bronnen en rekeninstellingen",esc("Standaard"+(run.settings.workers!==4?" · "+run.settings.workers+" workers":"")),"settings")}
+    ${row("Bronnen en rekeninstellingen",esc((run.settings.ahn?drainageAhnLabel(run.settings.ahn):"Standaard")+(run.settings.workers!==4?" · "+run.settings.workers+" workers":"")),"settings")}
   </div>${run.run_directory?'<button class="btn small" type="button" data-act="openfolder">Runmap openen</button>':""}`;
 }
 V.home=()=>{
@@ -1168,7 +1173,11 @@ function brandSummary(b){const n=b.layers.filter(l=>l.on).length, o=b.own.filter
   return (std?"Standaardset":n+" openbare lagen")+(o?" + "+o+" eigen":"");}
 V.settings=()=>{
   const s=S.run.settings;
+  const terrain=defaults.options.afwateringseenheden.find(option=>option.flag==="ahn-version");
   $("body").innerHTML=`${screenHeader("settings","Bronnen en rekeninstellingen",{back:"home"})}
+  <div class="field"><label class="l" for="drainage-ahn-version">Hoogtebron</label>
+  <select id="drainage-ahn-version">${terrain.choices.map(value=>`<option value="${value}" ${value===s.ahn?"selected":""}>${drainageAhnLabel(value)}</option>`).join("")}</select>
+  ${hlp("afwateringseenheden/#hoogtebron","Handleiding · Hoogtebron",true)}</div>
   <div class="field"><label class="l">Workers</label><input type="number" min="1" max="32" id="w" value="${s.workers}"><div class="h">Aantal tegels tegelijk. Meer workers vraagt meer geheugen.</div></div>
   <div class="field"><label><input type="checkbox" id="off" ${s.offline?"checked":""}> Offline werken</label><div class="h">Alleen bronnen uit de datastore gebruiken.</div></div>
   <div class="field"><label><input type="checkbox" id="ref" ${s.refresh?"checked":""}> Bronnen opnieuw ophalen</label></div>
@@ -1184,6 +1193,7 @@ V.settings=()=>{
   ${S.run.area.mode==="waterschap"?`<div class="field"><label><input type="checkbox" id="ow" ${s.overige?"checked":""}> Ook afwateren naar waterlopen van andere waterschappen</label></div>`:""}
   </details>`;
   const bind=(id,k,f)=>$(id).onchange=e=>{s[k]=f(e.target);};
+  bind("drainage-ahn-version","ahn",t=>t.value);
   bind("w","workers",t=>Math.max(1,+t.value||4));bind("off","offline",t=>t.checked);bind("ref","refresh",t=>t.checked);bind("dbg","debug",t=>t.checked);bind("dk","duiker",t=>t.value);bind("al","aansluit",t=>t.value);bind("dem","dem",t=>t.value);bind("cx","complex",t=>t.value);bind("rws","rws",t=>t.value.trim());if($("metrws"))bind("metrws","metRws",t=>t.checked);if($("ow"))bind("ow","overige",t=>t.checked);
   foot(`<button class="btn" data-act="resetsettings">Standaard herstellen</button>`);
 };

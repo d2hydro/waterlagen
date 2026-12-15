@@ -89,16 +89,18 @@ def capture_raster(
 ) -> dict[str, str]:
     """Kopieer het raster met zijn zijbestanden en geef hun gecontroleerde hashes."""
     files = raster_file_pairs(source, target, include_overviews=include_overviews)
+    # Leg alle bronbestanden vast voordat de eerste kopie begint.
+    before = {key: checksum(path) for key, (path, _) in files.items()}
     copied = {
         key: copy_with_checksum(path, saved) for key, (path, saved) in files.items()
     }
-    original = {
+    after = {
         key: checksum(path)
         for key, (path, _) in raster_file_pairs(
             source, target, include_overviews=include_overviews
         ).items()
     }
-    if copied != original:
+    if before != copied or copied != after:
         raise ValueError(
             f"Afvoerraster of zijbestand gewijzigd tijdens vastleggen: {source}"
         )

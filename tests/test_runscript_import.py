@@ -71,6 +71,28 @@ def test_all_selected_options_survive_saving_and_loading(
     assert loaded.overwrite and loaded.debug
 
 
+@pytest.mark.parametrize("version", [None, "latest", "4", "5", "6"])
+def test_drainage_terrain_choice_on_reopen(tmp_path, version):
+    flags = [] if version is None else ["--ahn-version", version]
+    original = " ".join(
+        ["pixi", "run", "--locked", "afwateringseenheden", "--run-id", "proef", *flags]
+    )
+    run = read(tmp_path, original)
+    if version is not None:
+        assert run.extra_options == (
+            options_module.OptionValue("afwateringseenheden", "ahn-version", version),
+        )
+    else:
+        assert run.extra_options == ()
+    commands = generator._commands(run, tmp_path)
+    assert ("--ahn-version" in commands[0]) is (version is not None)
+    script = tmp_path / "run.bat"
+    script.write_text(
+        script_helpers.build_batch_script(commands, tmp_path), encoding="utf-8"
+    )
+    assert runfiles.read_runfile(script, tmp_path) == run
+
+
 @pytest.mark.parametrize(
     "area", [("--area", "nederland"), ("--bounds", "1", "2", "3", "4")]
 )

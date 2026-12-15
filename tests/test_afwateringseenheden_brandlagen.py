@@ -190,6 +190,7 @@ def test_rejects_invalid_defaults(tmp_path, value):
         BrandlagenConfig(prioriteit=value)
 
 
+@pytest.mark.usefixtures("offline_drainage_datastore")
 def test_grid_conflicts_report_all_fids_once_before_any_dem_access(tmp_path):
     # Disjoint lines share raster cells; the third object hides them but must
     # not conceal invalid input. Repeated grids must not duplicate diagnostics.
@@ -222,6 +223,7 @@ def test_grid_conflicts_report_all_fids_once_before_any_dem_access(tmp_path):
         )
 
 
+@pytest.mark.usefixtures("offline_drainage_datastore")
 def test_tile_preflight_runs_before_workers(tmp_path, monkeypatch):
     path = write_layer(
         tmp_path / "conflicts.gpkg",

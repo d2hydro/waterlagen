@@ -96,6 +96,13 @@ const checks=process.argv.includes('--product-only') ? `
  }
  assert.equal(Boolean(q('#rm-ahn-result')),data.layers.some(([key])=>key==='dem'));
  assert.equal(Boolean(q('#rm-open-upstream')),data.layers.some(([key])=>key==='afwateringseenheden'));
+ if (optionPanels.has('afwateringseenheden')) {
+   const terrain=optionPanels.get('afwateringseenheden').querySelector('[data-flag="ahn-version"]');
+   assert.deepEqual(Array.from(terrain.options,option=>option.value),['','latest','6','5','4']);
+   assert.equal(terrain.value,'');
+   assert.equal(terrain.options[0].textContent,'Standaard (nieuwste bij nieuwe run)');
+   assert.equal(terrain.options[1].textContent,'Nieuwste beschikbare AHN');
+ }
  collectValues();
  window.result='Geslaagd: productomgeving opent alleen eigen productopties';
 ` : `
@@ -256,7 +263,7 @@ const checks=process.argv.includes('--product-only') ? `
  assert(!landuseField.closest('details') && dtmField.hidden);
  source.value='vrt';source.dispatchEvent(new Event('change'));assert(!dtmField.hidden && !floorSettings.open);
  dtmInput.value='D:/terrein.vrt';
- assert(!collectValues().extra_options.some(o=>o.flag==='ahn-version'));
+ assert(!collectValues().extra_options.some(o=>o.layer==='dem'&&o.flag==='ahn-version'));
  assert(collectValues().extra_options.some(o=>o.flag==='ahn-vrt' && o.value==='D:/terrein.vrt'));
  dtmInput.value='';
  assert.throws(()=>runValues(),/Kies een VRT-bestand/);
@@ -495,12 +502,20 @@ const checks=process.argv.includes('--product-only') ? `
  const bronnen=q('[data-flag="rijkswateren-url"]').closest('details');
  assert(!rekeninstellingen.open && !bronnen.open);
  window.loadedRun={...window.loadedRun,layers:['afwateringseenheden'],
-   extra_options:[{layer:'afwateringseenheden',flag:'duiker-tolerance',value:'2'}]};
+   extra_options:[{layer:'afwateringseenheden',flag:'duiker-tolerance',value:'2'},
+     {layer:'afwateringseenheden',flag:'ahn-version',value:'4'}]};
  q('#rm-load').click();await settle();
  assert(rekeninstellingen.open && !bronnen.open);
  rekeninstellingen.querySelector('summary').click();
  assert(!rekeninstellingen.open);
  assert(collectValues().extra_options.some(o=>o.flag==='duiker-tolerance'&&o.value==='2'));
+ const drainageTerrain=q('[data-layer="afwateringseenheden"][data-flag="ahn-version"]');
+ assert.equal(drainageTerrain.value,'4');
+ assert(collectValues().extra_options.some(o=>o.layer==='afwateringseenheden'&&o.flag==='ahn-version'&&o.value==='4'));
+ window.loadedRun={...window.loadedRun,extra_options:[]};
+ q('#rm-load').click();await settle();
+ assert.equal(drainageTerrain.value,'');
+ assert.equal(collectValues().extra_options.find(o=>o.layer==='afwateringseenheden'&&o.flag==='ahn-version').value,'');
  setZoom(234);modeChange('bounds');await settle();assert.equal(zoom,234);useBounds.click();await settle();assert(boundsFeature);assert.equal(collectValues().bounds.length,4);
  const first=q('.bounds-fields input');first.value='105100';first.dispatchEvent(new Event('input',{bubbles:true}));
  assert.throws(()=>collectValues(),/Gebied gebruiken/);useBounds.click();await settle();assert(collectValues().bounds.includes('105100'));

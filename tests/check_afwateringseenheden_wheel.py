@@ -14,6 +14,7 @@ from importlib.metadata import distribution
 from pathlib import Path
 from unittest.mock import patch
 
+import rasterio
 from afwateringseenheden import productie
 from afwateringseenheden.area_sets import calculate_area_set
 from afwateringseenheden.brand_sources import _save_manifest
@@ -109,6 +110,8 @@ def check_production(work: Path) -> Path:
         "1",
         "--run-id",
         "referentie",
+        "--ahn-version",
+        "4",
         "--offline",
     ]
     entry = distribution("afwateringseenheden").entry_points["afwateringseenheden"]
@@ -123,7 +126,12 @@ def check_production(work: Path) -> Path:
         patch.dict(os.environ),
     ):
         result = productie.main(
-            store, area=area, workers=1, run_id="referentie", offline=True
+            store,
+            area=area,
+            workers=1,
+            run_id="referentie",
+            offline=True,
+            ahn_version=4,
         )
         # Gebruik dezelfde console-ingang als de wheel, met uitsluitend de testmaten.
         entry.load()()
@@ -137,11 +145,15 @@ def check_production(work: Path) -> Path:
     runs = [result.parent, cli_output / result.parent.relative_to(python_output)]
     for run in runs:
         REFERENCES["assert_drainage_run"](run, expected)
+        index = run / "berekening" / "ahn" / "ahn.gti.gpkg"
+        with rasterio.open(index) as terrain:
+            assert terrain.driver == "GTI"
         REFERENCES["assert_raster"](
-            run / "berekening" / "ahn" / "ahn.vrt",
+            index,
             store.ahn_tiles(4) / "M_19BZ1.tif",
         )
         manifest = json.loads((run / "run.json").read_text(encoding="utf-8"))
+        assert manifest["parameters"]["ahn_version"] == 4
         assert manifest["packages"] == {
             role: {"name": name, "version": distribution(name).version}
             for role, name in (

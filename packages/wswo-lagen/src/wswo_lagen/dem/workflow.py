@@ -27,13 +27,13 @@ from waterlagen.administratieve_gebieden import (
 )
 from waterlagen.ahn import dekking
 from waterlagen.ahn.dekkingsrapport import CoverageReport, read_report, required_digest
+from waterlagen.ahn.gti import gti_path, verify_snapshot
 from waterlagen.ahn.productie import (
     AHNVersion,
     LATEST_AHN,
-    export_ahn_versions,
+    local_ahn_mosaic,
     prepare_ahn,
 )
-from waterlagen.ahn.provenance import AHNSelection
 from waterlagen.areas import (
     Area,
     ProductionArea,
@@ -44,6 +44,7 @@ from waterlagen.areas import (
 )
 from waterlagen.datastore import DataStore
 from wswo_lagen.dem import DemConfig, bouw_dem_tiles
+from wswo_lagen.dem import herkomst
 from wswo_lagen.dem.inputs import resolve_landuse
 from wswo_lagen.functioneel_landgebruik.gebouwen import building_paths
 from wswo_lagen.functioneel_landgebruik.paths import source_path
@@ -92,7 +93,8 @@ def main(
         Fixed-product coverage accepted with the script. Newly missing sheets
         stop source preparation until the updated coverage is accepted.
     workers, building_workers : int, optional
-        Override configured counts for tile and building processes.
+        Limit concurrent tiles and, within that limit, tiles calculating new
+        floor levels.
     config : DemConfig, optional
         Interpolation and building elevation settings.
     run_id : str, optional
@@ -187,7 +189,7 @@ def main(
         selected = dependency.tiles
         workers = min(workers, len(paths))
         run.metadata["workers"] = workers
-        run.metadata["building_workers"] = min(building_workers, len(paths))
+        run.metadata["building_workers"] = min(building_workers, workers)
         run.metadata["tile_ids"] = selected.tile_id.tolist()
         run._save()
         logger.info(
@@ -212,21 +214,20 @@ def main(
                 path
             )
         run.record_inputs(inputs)
-        version_vrt = None
+        use_ahn = ahn_vrt is None
         if ahn_vrt is None:
-            # Keep existing mosaics or rebuild them from the pinned sheets.
-            ahn_vrt = run.path / "input" / "ahn.vrt"
-            version_vrt = ahn_vrt.with_name("ahn_versie.vrt")
+            target_vrt = run.path / "input" / "ahn.vrt"
             recorded = run.metadata.get("source_provenance", {}).get("ahn")
             pinned = recorded is not None
             if ahn_version is not None and (pinned or has_source_mosaic(run.path)):
                 _verify_pinned_report(run.metadata, accepted)
-            if not ahn_vrt.exists() or not version_vrt.exists():
+            search_area = area.geometry
+            fixed_coverage = None
+            if not (pinned or target_vrt.is_file() or gti_path(target_vrt).is_file()):
                 search_area = _ahn_search_area(
                     selected, paths, config, dependency.resolution_m
                 )
-                fixed_coverage = None
-                if ahn_version is not None and not pinned:
+                if ahn_version is not None:
                     fixed_coverage = _check_fixed_coverage(
                         run,
                         store,
@@ -236,24 +237,19 @@ def main(
                         preparation,
                         accepted,
                     )
-                prepare_ahn(
-                    store,
-                    search_area,
-                    ahn_vrt,
-                    preparation,
-                    versions=versions,
-                    include_version_raster=True,
-                    run=run,
-                    **(
-                        {"fixed_coverage": fixed_coverage}
-                        if fixed_coverage is not None
-                        else {}
-                    ),
-                )
-            elif pinned:
-                AHNSelection.model_validate(recorded).check_source_files()
+            ahn_vrt = prepare_ahn(
+                store,
+                search_area,
+                target_vrt,
+                preparation,
+                versions=versions,
+                include_version_raster=True,
+                fixed_coverage=fixed_coverage,
+                run=run,
+            )
         else:
             run.record_local_source("ahn", ahn_vrt)
+            ahn_vrt = local_ahn_mosaic(store, ahn_vrt)
         ensure_land_boundary(store, preparation)
         result = bouw_dem_tiles(
             run.path,
@@ -268,12 +264,9 @@ def main(
                 download_dir=store.administratieve_gebieden_dir,
             ),
         )
-        names = ["dem", "dem_bron", "ahn_bron"]
-        if version_vrt is not None:
-            export_ahn_versions(version_vrt, paths, run.path)
-            names.append("ahn_versie")
-        counts = _verify_products(run.path, names, area.geometry)
-        if version_vrt is not None:
+        counts = _verify_products(run.path, area.geometry)
+        verify_snapshot(ahn_vrt)
+        if use_ahn:
             folders = {f"AHN{v}": str(store.ahn_tiles(v)) for v in versions}
             _write_ahn_summary(run, counts, ahn_version, folders)
         logger.info("DEM %s voltooid: identieke VRT/COG-pixels", area)
@@ -360,9 +353,10 @@ def _show_pending_failure(
 
 
 def has_source_mosaic(path: Path) -> bool:
-    """Check whether either of the run's source VRTs is already published."""
+    """Check whether the run already has a legacy or current source mosaic."""
     return any(
-        (path / "input" / name).is_file() for name in ("ahn.vrt", "ahn_versie.vrt")
+        (path / "input" / name).is_file()
+        for name in ("ahn.gti.gpkg", "ahn.vrt", "ahn_versie.vrt")
     )
 
 
@@ -455,18 +449,18 @@ def _ahn_search_area(
     return unary_union(margins)
 
 
-def _verify_products(run_path: Path, names: list[str], area_geometry) -> np.ndarray:
-    """Require identical VRT and COG products; count AHN generations in the area.
-
-    Returns cell counts indexed by generation code (0 = no source height).
-    """
-    counts = np.zeros(7, dtype=np.int64)
+def _verify_products(run_path: Path, area_geometry: BaseGeometry) -> np.ndarray:
+    """Verify final height and provenance together and count origins in the area."""
+    counts = np.zeros(256, dtype=np.int64)
     boundary = prep(area_geometry)
-    for name in names:
-        with (
-            rasterio.open(run_path / f"{name}.vrt") as vrt,
-            rasterio.open(run_path / f"{name}.tif") as cog,
-        ):
+    valid_codes = [code for code in herkomst.LABELS if code != herkomst.BATHYMETRY]
+    with (
+        rasterio.open(run_path / "dem.vrt") as height_vrt,
+        rasterio.open(run_path / "dem.tif") as height_cog,
+        rasterio.open(run_path / "dem_bron.vrt") as source_vrt,
+        rasterio.open(run_path / "dem_bron.tif") as source_cog,
+    ):
+        for vrt, cog in ((height_vrt, height_cog), (source_vrt, source_cog)):
             if (
                 vrt.shape,
                 vrt.transform,
@@ -482,35 +476,57 @@ def _verify_products(run_path: Path, names: list[str], area_geometry) -> np.ndar
                 cog.offsets,
                 cog.units,
             ):
-                raise ValueError(f"VRT/COG metadata wijkt af: {name}")
-            block_height, block_width = cog.block_shapes[0]
-            block_count = ceil(cog.height / block_height) * ceil(
-                cog.width / block_width
-            )
-            for _, window in tqdm(
-                cog.block_windows(1),
-                total=block_count,
-                desc=f"Controle {name}.vrt / {name}.tif",
-                unit="blok",
+                raise ValueError(f"VRT/COG metadata wijkt af: {cog.name}")
+        if (height_cog.shape, height_cog.transform) != (
+            source_cog.shape,
+            source_cog.transform,
+        ):
+            raise ValueError("Rastergrid wijkt af tussen DEM en herkomst")
+        if (
+            source_cog.dtypes != ("uint8",)
+            or source_cog.nodata != 0
+            or source_cog.compression != rasterio.enums.Compression.zstd
+        ):
+            raise ValueError(f"Ongeldige herkomstmetadata: {source_cog.name}")
+        block_height, block_width = height_cog.block_shapes[0]
+        block_count = ceil(height_cog.height / block_height) * ceil(
+            height_cog.width / block_width
+        )
+        for _, window in tqdm(
+            height_cog.block_windows(1),
+            total=block_count,
+            desc="Controle DEM en herkomst (VRT/COG)",
+            unit="blok",
+        ):
+            heights = height_cog.read(1, window=window, masked=True)
+            sources = source_cog.read(1, window=window, masked=True)
+            if not np.array_equal(
+                height_vrt.read(1, window=window), heights.data, equal_nan=True
             ):
-                values = cog.read(1, window=window)
-                if name == "ahn_versie":
-                    extent = box(*window_bounds(window, cog.transform))
-                    if boundary.intersects(extent):
-                        inside = values.ravel()
-                        if not boundary.covers(extent):
-                            mask = geometry_mask(
-                                [area_geometry],
-                                values.shape,
-                                cog.window_transform(window),
-                                invert=True,
-                            )
-                            inside = values[mask]
-                        counts += np.bincount(inside.astype("uint8"), minlength=7)
-                if not np.array_equal(
-                    vrt.read(1, window=window), values, equal_nan=True
-                ):
-                    raise ValueError(f"VRT/COG pixels wijken af: {name}")
+                raise ValueError("VRT/COG pixels wijken af: dem")
+            values = sources.data
+            if not np.array_equal(source_vrt.read(1, window=window), values):
+                raise ValueError("VRT/COG pixels wijken af: dem_bron")
+            if not np.isin(values, valid_codes).all():
+                raise ValueError(f"Ongeldige herkomstcodes: {source_cog.name}")
+            missing = np.ma.getmaskarray(heights) | ~np.isfinite(heights.data)
+            if not (
+                np.array_equal(missing, values == 0)
+                and np.array_equal(missing, np.ma.getmaskarray(sources))
+            ):
+                raise ValueError("NoData-maskers wijken af tussen DEM en herkomst")
+            extent = box(*window_bounds(window, height_cog.transform))
+            if boundary.intersects(extent):
+                inside = values.ravel()
+                if not boundary.covers(extent):
+                    mask = geometry_mask(
+                        [area_geometry],
+                        values.shape,
+                        height_cog.window_transform(window),
+                        invert=True,
+                    )
+                    inside = values[mask]
+                counts += np.bincount(inside, minlength=len(counts))
     return counts
 
 
@@ -520,7 +536,7 @@ def _write_ahn_summary(
     version: AHNVersion | None,
     tile_folders: dict[str, str],
 ) -> None:
-    """Save cell counts per AHN generation and the tile folders that were used.
+    """Save cell counts by final provenance and the configured AHN tile folders.
 
     The datastore file is recorded only when one was selected explicitly.
     """
@@ -532,24 +548,25 @@ def _write_ahn_summary(
             "cellen": int(counts[v]),
             "percentage": round(100 * int(counts[v]) / total, 3) if total else 0,
         }
-        for v in (6, 5, 4, 0)
+        for v in (6, 5, 4, herkomst.INTERPOLATED, herkomst.BUILDING, 0)
     }
     run.metadata["ahn_herkomst"] = {
         "datastore": profile,
         "tegelmappen": tile_folders,
         "keuze": choice,
+        "raster": "dem_bron.tif",
         "cellen_binnen_gebied": total,
         "verdeling": shares,
     }
     run._save()
     headline = f"{Path(profile).name if profile else 'Standaardopslag'} · {choice}"
     summary = " · ".join(
-        f"{'Geen bronhoogte' if v == '0' else 'AHN' + v} {stats['percentage']:g}%"
+        f"{herkomst.LABELS[int(v)]} {stats['percentage']:g}%"
         for v, stats in shares.items()
     )
     get_logger(__name__).info("%s | %s", headline, summary)
     (run.path / "ahn_overzicht.html").write_text(
         '<!doctype html><meta charset="utf-8"><title>AHN-herkomst</title><style>body{font:18px system-ui;margin:3rem;color:#153446}</style>'
-        + f'<p title="{html.escape(profile or "", quote=True)}"><b>{html.escape(headline)}</b></p><p>{html.escape(summary)} · <a href="ahn_versie.tif">Open versiekaart</a></p>',
+        + f'<p title="{html.escape(profile or "", quote=True)}"><b>{html.escape(headline)}</b></p><p>{html.escape(summary)} · <a href="dem_bron.tif">Open herkomstkaart</a></p>',
         encoding="utf-8",
     )

@@ -22,6 +22,7 @@ Open `dem_float.tif` in QGIS voor hoogtes in meters boven NAP. Het raster staat 
 
 [Hoogtebron, landgebruik en rekeninstellingen kiezen](dem-bronnen.md)
 
+<span id="hoogtelegenda-in-qgis"></span>
 <span id="integer--en-floatuitvoer"></span>
 <span id="controleren-en-hervatten"></span>
 <span id="tijdelijk-vergrendelde-uitvoerbestanden"></span>

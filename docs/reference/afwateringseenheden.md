@@ -15,7 +15,7 @@ Open `afwateringseenheden.gpkg` met `read_model` om het netwerk, de modeldekking
 ## Zelf tegels berekenen
 
 <a id="rekenbuffer-instellen"></a>
-Met `calculate_afwateringseenheden_tiles` kiest u zelf de rekenbuffer (`tile_buffer_m`, standaard 2.000 m). Lever een voorbereid watersysteem en een AHN-VRT die ook de buffer dekken. Met `clip_to_area=False` behoudt u de hele kerntegels, zoals bij een productierun.
+Met `calculate_afwateringseenheden_tiles` kiest u zelf de rekenbuffer (`tile_buffer_m`, standaard 2.000 m). Lever een voorbereid watersysteem en een terreinraster dat ook de buffer dekt. Zonder eigen terreinraster wordt de AHN4-index uit de datastore gebruikt. Met `clip_to_area=False` behoudt u de hele kerntegels, zoals bij een productierun.
 
 Het [voorbeeldscript](bewerkte-lagen-produceren.md#afwateringseenheden) rekent
 met zelf ingestelde tegels. Gebruik `afwateringseenheden.productie.main` om

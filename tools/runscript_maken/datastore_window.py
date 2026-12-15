@@ -9,7 +9,11 @@ from queue import Empty, Queue
 from tkinter import filedialog, messagebox, ttk
 
 from dotenv import dotenv_values, set_key, unset_key
-from waterlagen_paths import ahn_tile_directory, profile_path, resolve_profile_values
+from waterlagen_paths import (
+    ahn_generation_directory,
+    profile_path,
+    resolve_profile_values,
+)
 
 from .native_dialogs import choose_path, create_run_window
 
@@ -59,7 +63,7 @@ def profile_paths(path: Path, values: dict) -> dict[str, Path]:
         "SOURCE_DATA_DIR": sources,
         "PROCESSED_DATA_DIR": get("PROCESSED_DATA_DIR", base / "processed_data"),
         "AHN_DATA_DIR": ahn,
-        "AHN_DOWNLOAD_DIR": get("AHN_DOWNLOAD_DIR", sources / "ahn_downloads"),
+        "AHN_DOWNLOAD_DIR": get("AHN_DOWNLOAD_DIR", sources / "ahn"),
     }
     result["FUNCTIONEEL_LANDGEBRUIK_DATA_DIR"] = get(
         "FUNCTIONEEL_LANDGEBRUIK_DATA_DIR",
@@ -67,7 +71,7 @@ def profile_paths(path: Path, values: dict) -> dict[str, Path]:
     )
     for version in (6, 5, 4):
         key = f"AHN{version}_DATA_DIR"
-        folder = ahn_tile_directory(
+        folder = ahn_generation_directory(
             sources, version, ahn if values.get("AHN_DATA_DIR") else None
         )
         result[key] = get(key, folder)

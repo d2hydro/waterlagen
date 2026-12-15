@@ -20,11 +20,17 @@ editorial_status: ai
     FUNCTIONEEL_LANDGEBRUIK_DATA_DIR=//server/archief/functioneel_landgebruik
     AHN_DATA_DIR=E:/Hoogtedata/AHN
     AHN4_DATA_DIR=P:/Archief/AHN4/dtm_05
-    AHN_DOWNLOAD_DIR=./data/source_data/ahn_downloads
+    AHN_DOWNLOAD_DIR=./data/source_data/ahn_aanvullingen
     TOP10NL_FILE=P:/Basisdata/mijn_top10nl.gpkg
     ```
 
-    `AHN_DATA_DIR` verwijst naar een map met de submappen `AHN4`, `AHN5` en `AHN6`. `AHN4_DATA_DIR` tot en met `AHN6_DATA_DIR` verwijzen direct naar de tegels van één generatie. Bij een alleen-lezen bronmap bewaart Waterlagen ontbrekende tegels standaard in `ahn_downloads` onder de brongegevensmap. Klap **AHN** open in de datastore om **AHN-downloadmap** te wijzigen (`AHN_DOWNLOAD_DIR`). De tegels komen in submappen `AHN4`, `AHN5` en `AHN6`.
+    AHN-tegels staan standaard onder `source_data/ahn/ahn<generatie>/<product>/<bladtype>/`. Producten zijn `dtm_05`, `dtm_5`, `dsm_05` en `dsm_5`. Het bladtype is `top` voor TOP-bladen of `km` voor kilometerbladen. Alleen gebruikte mappen worden aangemaakt.
+
+    Met `AHN_DATA_DIR` kies je een gedeelde hoofdmap. Met `AHN4_DATA_DIR` tot en met `AHN6_DATA_DIR` kies je een map voor één generatie. Bestaande bronmappen en eerder gedownloade tegels blijven bruikbaar. Bij een alleen-lezen bronmap worden ontbrekende tegels lokaal aangevuld onder `source_data/ahn/`. Klap **AHN** open in de datastore om **AHN-downloadmap** te wijzigen (`AHN_DOWNLOAD_DIR`). Daar krijgen aanvullingen dezelfde indeling per generatie, product en bladtype.
+
+    Nieuwe downloads worden standaard opgeslagen als Int16-centimeters met schaal 0,01 m. Zet `M_TO_CM=false` in `.env` om nieuwe downloads als Float32-meters op te slaan. Geldige bestaande tegels blijven beschikbaar in hun oorspronkelijke opslagformaat.
+
+    In `source_data/ahn/` staan de indexen van de beschikbare terreinbladen, bijvoorbeeld `ahn5_dtm_05_top.gti.gpkg` en `ahn5_dtm_05_km.gti.gpkg`. `ahn_latest_dtm_05.gti.gpkg` toont per locatie de nieuwste gevalideerde kilometertegel in de lokale broncache. Bij een herdownload krijgt de nieuwe revisie een eigen pad, zodat lopende en hervatte producties hun oorspronkelijke blad behouden.
 
     Paden kunnen ook als omgevingsvariabele worden gezet, bijvoorbeeld `AHN_DATA_DIR`. Een relatief pad geldt dan vanaf de werkmap. Met een gekozen datastorebestand gelden alleen de paden uit dat bestand.
 
@@ -33,13 +39,28 @@ editorial_status: ai
     Onder **Opslag → Landgebruikarchief** kun je bestaande landgebruikruns aanwijzen. Een nieuwe DEM-run zoekt eerst in dit archief en daarna in de actieve resultatenmap. Als landgebruik automatisch wordt berekend, komt de nieuwe run in de actieve resultatenmap. Bij hervatten blijft de vastgelegde landgebruikrun gekoppeld. [DEM produceren](dem.md)
 
 
+## Hoogtelegenda
+
+De beheerde AHN-indexen en de DEM gebruiken dezelfde doorlopende omgekeerde Spectral-kleurenschaal. Deze loopt van blauw bij −2 m NAP tot rood bij 50 m NAP. Hoogtes buiten het bereik houden de eindkleur. NoData is transparant.
+
+Stel desgewenst twee eindige, oplopende grenzen in `.env` in. Bijvoorbeeld voor 0–40 m NAP:
+
+```dotenv
+ELEVATION_STYLE_MIN_M=0
+ELEVATION_STYLE_MAX_M=40
+```
+
+De stijl wordt bijgewerkt zodra een productie of download de beheerde AHN-index voorbereidt. Hervat een DEM-run met dezelfde invoer en `--resume` om de legenda bij te werken. De bestaande hoogtes en berekende tegels worden hergebruikt. [Openen in QGIS](dem-controleren.md#hoogtelegenda-in-qgis)
+
 ## Productiemappen
 
 Open `processed_data/<product>/<gebied>/<run-id>/`. Bekijk `run.json` voor de status en `productie.log` voor de voortgang. Bewaar de runmap en tussenbestanden om te kunnen hervatten.
 
 ??? info "Bronnen van een productie terugvinden"
 
-    Bij automatisch geselecteerde [AHN-invoer](../bronlagen/ahn.md) staan onder `source_provenance.ahn` de gebruikte kaartbladen met generatie, publicatiegegevens en lokale bronbestanden. De download-URL komt uit de geraadpleegde catalogus. Bij expliciet opgegeven lokale bronbestanden is de herkomst onbekend. Bij een DEM-run verwijst `landuse_dependency.path` naar de gebruikte landgebruikrun, ook als deze automatisch is aangemaakt.
+    Bij automatisch geselecteerde [AHN-invoer](../bronlagen/ahn.md) staan onder `source_provenance.ahn` de gebruikte kaartbladen met generatie, publicatiegegevens en lokale bronbestanden. Laat de TIFF's, begeleidende rasterbestanden en de GTI op hun vastgelegde paden staan om te kunnen hervatten. Bij eerste gebruik wordt een herkenbare AHN-VRT automatisch omgezet naar GTI als de oorspronkelijke bladselectie en rasterweergave aantoonbaar behouden blijven. De VRT blijft bewaard.
+
+    Voor een oudere run met onvolledige bronregistratie is een controleerbaar AHN-bronmozaïek nodig om te kunnen hervatten. Kies een nieuwe runnaam als dat mozaïek ontbreekt of als vastgelegde bronbestanden zijn gewijzigd. Bij een DEM-run verwijst `landuse_dependency.path` naar de gebruikte landgebruikrun, ook als deze automatisch is aangemaakt.
 
 <span id="openbare-brandbronnen"></span>
 

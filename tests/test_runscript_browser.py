@@ -134,6 +134,10 @@ def test_complete_workspace_in_edge(application, tmp_path, monkeypatch, request)
 
     def fail_production(project, content):
         launch = drainage.drainage_runfile.read_form_bytes(content)
+        commands = drainage._commands(application, launch)
+        basis_argv = execution._planned_steps(project, commands)[0]
+        version_index = basis_argv.index("--ahn-version")
+        assert basis_argv[version_index + 1] == "4"
         path = drainage._run_path(launch)
         (path.parent / "run.json").write_text(
             json.dumps({"status": "failed", "error": "Synthetische rekenfout"}),
@@ -161,11 +165,19 @@ def test_complete_workspace_in_edge(application, tmp_path, monkeypatch, request)
         thread.join()
     configs = list(processed.glob("afwateringseenheden/*/*/run.toml"))
     assert len(configs) == 1
-    settings = drainage.drainage_runfile.read_form(configs[0])["run"]
+    saved = drainage.drainage_runfile.read_form(configs[0])
+    settings = saved["run"]
     assert settings["brand"]["own"][0]["layer"] == "grens"
     assert len(settings["area"]["draw"]) == 3
     assert Path(settings["area"]["file"]).is_file()
     assert export.with_suffix(".toml").is_file() and export.is_file()
+    snapshot = drainage.drainage_runfile.read_form(export.with_suffix(".toml"))
+    for form in (saved, snapshot):
+        assert [
+            option
+            for option in form["production"]["extra_options"]
+            if option["flag"] == "ahn-version"
+        ] == [{"layer": "afwateringseenheden", "flag": "ahn-version", "value": "4"}]
     assert not list(processed.rglob("brandlagen.toml"))
 
 

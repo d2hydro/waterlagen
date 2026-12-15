@@ -97,6 +97,13 @@ async function checkWorkspace() {
     await fitActions();
     await overview();
     assert.match(await page.locator('[data-go="brand"]').innerText(), /1 eigen/);
+    const heightSource = page.getByLabel("Hoogtebron", {exact: true});
+    await page.locator('[data-go="settings"]').click();
+    assert.deepEqual(await heightSource.locator("option").evaluateAll(options => options.map(option => option.value)), ["", "latest", "6", "5", "4"]);
+    assert.equal(await heightSource.inputValue(), "");
+    assert.ok(!(await page.evaluate(() => productionOptions(S.run).extra_options.some(option => option.flag === "ahn-version"))));
+    await heightSource.selectOption("4");
+    await overview();
     const name = page.getByLabel("Naam", {exact: true});
     await name.fill("Getekende proef");
     await save.click();
@@ -115,12 +122,20 @@ async function checkWorkspace() {
     await button("Runbestand openen…").click();
     await page.waitForFunction(() => document.getElementById("run-label").value === "Getekende proef");
     assert.match(await page.locator('[data-go="brand"]').innerText(), /1 eigen/);
+    await page.locator('[data-go="settings"]').click();
+    assert.equal(await heightSource.inputValue(), "4");
+    assert.deepEqual(await page.evaluate(() => productionOptions(S.run).extra_options.filter(option => option.flag === "ahn-version")), [
+      {layer: "afwateringseenheden", flag: "ahn-version", value: "4"},
+    ]);
+    await overview();
     await page.locator('[data-go="area"]').click();
     assert.match(await page.locator("#body").innerText(), /Opgeslagen in de runmap als/);
     await overview();
     await run.click();
     await fitActions();
     await page.getByText("Geen fouten gevonden.").waitFor();
+    assert.equal(await page.locator(".run-check-item").filter({hasText: "Hoogtebron"}).locator("dd").innerText(), "AHN4");
+    assert.match(await page.locator("#scriptText").textContent(), /--ahn-version 4/);
     await screenshot("A2-runcontrole-460px");
     await exportRun.click();
     await modal.getByRole("heading", {name: "Runscript geëxporteerd"}).waitFor();

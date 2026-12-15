@@ -250,6 +250,17 @@ EXTRA_OPTIONS = {
     ),
     "afwateringseenheden": (
         ExtraOption(
+            "ahn-version",
+            "Hoogtebron",
+            HelpText(
+                "Kies per kilometerblad de nieuwste gepubliceerde AHN-generatie of één vaste AHN-versie.",
+                "afwateringseenheden",
+                "hoogtebron",
+            ),
+            "choice",
+            choices=("", "latest", "6", "5", "4"),
+        ),
+        ExtraOption(
             "eigen-hydamo",
             "Eigen HyDAMO (.gpkg)",
             HelpText(

@@ -15,7 +15,7 @@ editorial_status: ai
 
 ## Hoofdbestand of hoogtebron kiezen
 
-Open **Waternetwerk** voor een eigen HyDAMO-levering. Open **Bronnen en rekeninstellingen** om de rastermethode, koppelafstand voor duikers of het aantal workers te wijzigen.
+Open **Waternetwerk** voor een eigen HyDAMO-levering. Open **Bronnen en rekeninstellingen** om de [hoogtebron](afwateringseenheden.md#hoogtebron), rastermethode, koppelafstand voor duikers of het aantal workers te wijzigen.
 
 ??? info "De hoogte per rekencel kiezen"
 

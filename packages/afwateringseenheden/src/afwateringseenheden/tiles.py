@@ -28,6 +28,8 @@ from waterlagen._geopackage import (
 )
 from waterlagen._run_logging import console_progress, executor_logging
 from waterlagen.datastore import DataStore
+from waterlagen.ahn.gti import verify_snapshot
+from waterlagen.ahn.productie import default_ahn_mosaic, local_ahn_mosaic
 from waterlagen.logger import get_logger, tile_logging
 from waterlagen.raster.tiles import (
     TILES_LAYER,
@@ -1093,7 +1095,7 @@ def calculate_afwateringseenheden_tiles(
     burn_depth_m : float
         Inbranddiepte in meters bij het voorbereiden van de watersysteemrasters.
     ahn_vrt_path : Path, optional
-        AHN-terreinmodel als VRT. Standaard wordt de AHN-DTM uit de datastore gebruikt.
+        Terreinraster. Standaard wordt de AHN4-index uit de datastore gebruikt.
     landsgrens_path : Path, optional
         GeoPackage met de laag ``landgebied``. Begrenst de geldige hoogtes en
         de interpolatie, ook in de tegelbuffers. Zonder grens geldt de brondekking.
@@ -1197,7 +1199,12 @@ def calculate_afwateringseenheden_tiles(
         origin_y=origin_y,
     )
     data_store = data_store or default_datastore
-    ahn_vrt_path = Path(ahn_vrt_path or data_store.ahn_vrt())
+    ahn_vrt_path = (
+        local_ahn_mosaic(data_store, Path(ahn_vrt_path))
+        if ahn_vrt_path is not None
+        else default_ahn_mosaic(data_store)
+    )
+    verify_snapshot(ahn_vrt_path)
     watersysteem_path = Path(
         watersysteem_path or data_store.afwateringseenheden_path / "watersysteem.gpkg"
     )
@@ -1257,6 +1264,7 @@ def calculate_afwateringseenheden_tiles(
         for tile in selected_tiles
     ]
     tile_results = _run_tile_jobs(jobs, workers, ahn_vrt_path, watersysteem_path)
+    verify_snapshot(ahn_vrt_path)
 
     boundary_issue_tile_ids = [
         result.tile.tile_id for result in tile_results if result.has_boundary_issue

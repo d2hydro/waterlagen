@@ -634,6 +634,7 @@ def _network(path: Path, *, standalone: bool = False) -> dict:
                 "met_rijkswateren",
                 "overige_waterschappen",
                 "brandlagen",
+                "ahn_version",
                 "dem_resampling",
                 "resolution_m",
                 "duiker_tolerance",

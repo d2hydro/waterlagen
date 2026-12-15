@@ -23,6 +23,8 @@ def _config(arguments: dict) -> dict:
     ):
         arguments.pop(name, None)
     area = arguments["area"]
+    if arguments.get("ahn_version") in {"4", "5", "6"}:
+        arguments["ahn_version"] = int(arguments["ahn_version"])
     code = ",".join(area_authority_codes(area)) or None
     validate_authority_options(
         code,
@@ -55,6 +57,11 @@ def cli(
             "--brandlagen-config is vervallen. Stel brandlagen in bij Extra waterlopen "
             "en duikers in de Runmaker en gebruik de opgeslagen run of het geëxporteerde runscript."
         )
+    parser.add_argument(
+        "--ahn-version",
+        choices=("latest", "4", "5", "6"),
+        help="Hoogtebron (standaard voor een nieuwe run: nieuwste per kilometerblad)",
+    )
     parser.add_argument(
         "--overige-waterschappen",
         action="store_true",

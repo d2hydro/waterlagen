@@ -23,7 +23,7 @@ Kies onder **DEM → Laagopties → Hoogtebron**:
 
     **Controleer dekking** vraagt online de actuele publicatielijst op. Een gewone productie ververst de lijst na 24 uur. Met **Offline werken** of bij een storing gebruikt de productie de laatst geldige lijst.
 
-    De AHN-tegels staan standaard onder `source_data/ahn/` in `dtm_05/` voor AHN4, `ahn5/dtm_05/` voor AHN5 en `ahn6/dtm_05/` voor AHN6. [Gedeelde tegelmappen instellen](configuratie.md)
+    De productie hergebruikt de beschikbare tegels uit de AHN-broncache. Een vaste AHN4- of AHN5-keuze gebruikt TOP-bladen. AHN6 en `latest` gebruiken kilometerbladen. Ontbreekt het nieuwste gepubliceerde kilometerblad, dan wordt het opgehaald. Offline stopt de productie met de naam van het ontbrekende bronbestand. [Indeling en instellingen van de broncache](configuratie.md#gegevens-ergens-anders-bewaren)
 
 ## Instellingen en workers
 
@@ -33,7 +33,7 @@ Kies onder **DEM → Laagopties → Hoogtebron**:
     | --- | --- | --- |
     | `--area` | `nederland` | Nederland, Alkmaar, Alkmaar-centrum of waterschapscode |
     | `--workers` | `DEM_WORKERS`, anders 1 | Gelijktijdige DEM-tegels |
-    | `--building-workers` | `DEM_BUILDING_WORKERS`, anders 4 | Gelijktijdige batches voor gebouwhoogten |
+    | `--building-workers` | `DEM_BUILDING_WORKERS`, anders 4 | Gelijktijdige tegels die nieuwe vloerpeilen bepalen, tot het maximum van `--workers` |
     | `--building-initial-buffer-m` | 1 | Eerste gebouwzoekafstand |
     | `--building-buffer-step-m` | 1 | Toename zonder geldige donor |
     | `--building-percentile` | 75 | Percentiel bij eerste geslaagde zoekactie |
@@ -45,7 +45,7 @@ Kies onder **DEM → Laagopties → Hoogtebron**:
 
 ??? info "Uitvoeren via de terminal of Python"
 
-    Installeer voor zelfstandig gebruik `waterlagen` en `wswo-lagen` in een GIS-omgeving. Afwateringseenheden en PCRaster zijn niet nodig. Start bijvoorbeeld:
+    Installeer voor zelfstandig gebruik `waterlagen` en `wswo-lagen` in een GIS-omgeving met GDAL 3.12 of hoger. Afwateringseenheden en PCRaster zijn niet nodig. Start bijvoorbeeld:
 
     ```bash
     dem --datastore team.datastore --area alkmaar_centrum --run-id proef

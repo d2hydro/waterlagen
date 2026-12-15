@@ -132,6 +132,9 @@ async function openRun(item){
   for(const key of ["area","network","brand","settings","analyses","discharge"]){
     r[key]={...initial[key],...stored[key]};
   }
+  const savedAhn=(d.production?.extra_options||r.importedOptions||[])
+    .find(option=>option.layer==="afwateringseenheden"&&option.flag==="ahn-version");
+  if(savedAhn)r.settings.ahn=String(savedAhn.value);
   if(r.discharge.replay?.length){
     r.reopenWarning="Herhaal gearchiveerde afvoerkaarten in de terminal met afvoerkaart --opnieuw.";
     delete r.discharge.replay;
@@ -629,13 +632,14 @@ const pickAreaSetSource=attempt(async(run,set)=>{
 });
 function productionOptions(r){
   const a=r.area,st=r.settings;
-  const extra=(r.importedOptions||[]).filter(o=>!["inlaten-doorlaten","classificatielaag","classificatieveld","extra-afwateringsdoelen","extra-afwateringsdoelen-laag"].includes(o.flag));
+  const extra=(r.importedOptions||[]).filter(o=>!["inlaten-doorlaten","classificatielaag","classificatieveld","extra-afwateringsdoelen","extra-afwateringsdoelen-laag","ahn-version"].includes(o.flag));
   const set=(flag,value)=>{if(value!==""&&value!=null&&value!==false)extra.push({layer:"afwateringseenheden",flag,value});};
   if(r.network.source==="eigen"){
     set("eigen-hydamo",r.network.hydamo);
   }
   set("extra-afwateringsdoelen",r.network.extraGoals?.path);
   set("extra-afwateringsdoelen-laag",r.network.extraGoals?.layer);
+  set("ahn-version",st.ahn);
   if(st.dem!=="min")set("dem-resampling",st.dem);if(st.duiker!=="0.5")set("duiker-tolerance",st.duiker);
   set("max-aansluitlengte",st.aansluit);if(st.complex!=="100")set("max-complex-routelengte",st.complex);
   set("rijkswateren-url",st.rws);
@@ -789,6 +793,7 @@ V.script=()=>{
   const r=S.run, selected=selectedDischarge(r), items=[];
   if(willRunBasis(r)){
     items.push(["Basisrun",r.area.label+" · "+(r.network.source==="eigen"?"Eigen HyDAMO":"GKW + rijkswateren")]);
+    items.push(["Hoogtebron",drainageAhnLabel(r.settings.ahn)]);
   }
   if(selected.length){
     items.push(["Stationaire afvoer",selected.map(s=>s.code).join(", ")]);

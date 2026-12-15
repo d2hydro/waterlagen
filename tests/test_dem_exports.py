@@ -5,10 +5,33 @@ import numpy as np
 import pytest
 import rasterio
 from osgeo import gdal
+from pydantic import ValidationError
 from rasterio.transform import from_origin
 
 from wswo_lagen.dem import exports
 from waterlagen.raster.vrt import _run_cog_validator
+from waterlagen.settings import Settings
+
+
+@pytest.mark.parametrize(
+    "limits", [("0", "40"), ("40", "40"), ("50", "-2"), ("-inf", "50"), ("nan", "50")]
+)
+def test_height_style_limits_from_env_file(tmp_path, monkeypatch, limits):
+    monkeypatch.delenv("ELEVATION_STYLE_MIN_M", raising=False)
+    monkeypatch.delenv("ELEVATION_STYLE_MAX_M", raising=False)
+    env_file = tmp_path / ".env"
+    low, high = limits
+    env_file.write_text(
+        f"ELEVATION_STYLE_MIN_M={low}\nELEVATION_STYLE_MAX_M={high}\n",
+        encoding="utf-8",
+    )
+    if limits == ("0", "40"):
+        settings = Settings(_env_file=env_file)
+        assert settings.elevation_style_min_m == 0
+        assert settings.elevation_style_max_m == 40
+    else:
+        with pytest.raises(ValidationError):
+            Settings(_env_file=env_file)
 
 
 @pytest.mark.parametrize(
@@ -208,15 +231,18 @@ def test_ahn_summary_matches_version_counts(tmp_path, monkeypatch):
 
     monkeypatch.setenv("WATERLAGEN_DATASTORE", str(tmp_path / "gebied.datastore"))
     folders = {"AHN6": str(tmp_path / "AHN6")}
-    _write_ahn_summary(
-        ProductionRun(tmp_path, {}), np.array([1, 0, 0, 0, 0, 0, 3]), None, folders
-    )
+    counts = np.zeros(256, dtype=np.int64)
+    counts[[0, 6, 20, 30]] = [1, 3, 1, 1]
+    _write_ahn_summary(ProductionRun(tmp_path, {}), counts, None, folders)
     summary = json.loads((tmp_path / "run.json").read_text("utf-8"))["ahn_herkomst"]
     assert summary["tegelmappen"] == folders
-    assert summary["cellen_binnen_gebied"] == 4
-    assert summary["verdeling"]["6"] == {"cellen": 3, "percentage": 75.0}
+    assert summary["raster"] == "dem_bron.tif"
+    assert summary["cellen_binnen_gebied"] == 6
+    assert summary["verdeling"]["6"] == {"cellen": 3, "percentage": 50.0}
+    assert summary["verdeling"]["20"] == {"cellen": 1, "percentage": 16.667}
     page = (tmp_path / "ahn_overzicht.html").read_text("utf-8")
-    assert "gebied.datastore" in page and "AHN6 75%" in page
+    assert "gebied.datastore" in page and "AHN6 DTM 50%" in page
+    assert 'href="dem_bron.tif"' in page
 
 
 def test_ahn_summary_does_not_guess_a_datastore_file(tmp_path, monkeypatch):
@@ -229,9 +255,9 @@ def test_ahn_summary_does_not_guess_a_datastore_file(tmp_path, monkeypatch):
 
     monkeypatch.delenv("WATERLAGEN_DATASTORE", raising=False)
     monkeypatch.chdir(tmp_path)
-    _write_ahn_summary(
-        ProductionRun(tmp_path, {}), np.array([1, 0, 0, 0, 0, 0, 3]), 6, {}
-    )
+    counts = np.zeros(256, dtype=np.int64)
+    counts[[0, 6]] = [1, 3]
+    _write_ahn_summary(ProductionRun(tmp_path, {}), counts, 6, {})
     summary = json.loads((tmp_path / "run.json").read_text("utf-8"))["ahn_herkomst"]
     assert summary["datastore"] is None
     assert "Standaardopslag" in (tmp_path / "ahn_overzicht.html").read_text("utf-8")

@@ -55,6 +55,7 @@ def test_fill_gap_removes_linear_remnants_between_donors(
 
 
 @pytest.mark.parametrize("portable", [False, True])
+@pytest.mark.usefixtures("offline_drainage_datastore")
 def test_gap_filling_uses_safe_neighbour_and_preserves_existing_assignment(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
