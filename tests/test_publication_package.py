@@ -970,3 +970,32 @@ def test_pub08_f6_checks_the_archive_destination_for_a_run_inside_the_archive_ro
     )
     assert result.report.published and sha256_file(safe_target) == digest
     assert _contents(safe_run) == before
+
+
+def test_pub08_f7_rejected_run_path_keeps_both_reports(
+    publication_productions, tmp_path
+):
+    production = publication_productions
+    run = production.runs["inwoners"]
+    run_with_parent = run.parent / ".." / run.parent.name / run.name
+    assert run_with_parent.resolve(strict=True).samefile(run)
+    output = tmp_path / "uitgifte"
+    reports = tmp_path / "rapporten"
+
+    result = assemble_publication(
+        run_directory=run_with_parent,
+        store=production.store,
+        config=production.config,
+        output_directory=output,
+        version="2026.12.0",
+        issued=date(2026, 12, 15),
+        version_notes="Eerste uitgifte.",
+        reports_root=reports,
+    )
+
+    assert result.report.verdict == "geblokkeerd"
+    assert not result.report.published
+    assert "Ouderverwijzing in pad" in result.report.findings[-1].message
+    assert not output.exists()
+    assert result.json_report.is_relative_to(reports) and result.json_report.is_file()
+    assert result.html_report.is_relative_to(reports) and result.html_report.is_file()
