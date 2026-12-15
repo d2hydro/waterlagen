@@ -1,5 +1,9 @@
+import errno
+import hashlib
 import json
+import os
 import shutil
+import sys
 from importlib import import_module
 from pathlib import Path
 
@@ -13,10 +17,12 @@ from shapely.geometry import box
 
 from waterlagen import _download_evidence
 from waterlagen._downloads import FileDownload
+from waterlagen._filesystem import write_json
 from waterlagen._production import ProductionRun
 from waterlagen._sources import SourcePreparation
 from waterlagen.ahn import productie
 from waterlagen.bag import download_bag_light
+from waterlagen.cbs import buurtgegevens
 from waterlagen.datastore import DataStore
 from waterlagen.source_provenance import (
     SourceOrigin,
@@ -521,3 +527,83 @@ def test_install_download_with_no_tracking_replaces_the_file_without_receipt(tmp
     assert set(tmp_path.iterdir()) == {target}
     assert target.read_bytes() == b"new"
     assert read_evidence(target) is None
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows-padlimiet")
+def test_download_receipt_fits_previously_supported_datastore_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    replace = os.replace
+
+    def replace_with_windows_path_limit(
+        source: str | Path, destination: str | Path, **kwargs: int
+    ) -> None:
+        # Reproduceer de gewone Win32-padlimiet ook als lange paden lokaal aanstaan.
+        for path in (source, destination):
+            absolute = str(Path(path).absolute())
+            if not absolute.startswith("\\\\?\\") and len(absolute) >= 260:
+                raise FileNotFoundError(errno.ENOENT, "Windows MAX_PATH", absolute)
+        replace(source, destination, **kwargs)
+
+    monkeypatch.setattr(os, "replace", replace_with_windows_path_limit)
+    name = "bron.bin"
+    folder = tmp_path / ("a" * (207 - len(str(tmp_path)) - len(name) - 2))
+    folder.mkdir()
+    target = folder / name
+    assert len(str(target)) == 207
+    previous_receipt = target.with_name(name + ".source.json")
+    write_json(previous_receipt, {"legacy_path_probe": True})
+    assert previous_receipt.is_file()
+    assert len(str(previous_receipt)) < 260
+
+    payload = b"validated download bytes"
+    staged = folder / "download.tmp"
+    staged.write_bytes(payload)
+    digest = hashlib.sha256(payload).hexdigest()
+
+    store = DataStore(_env_file=(), data_dir=tmp_path, source_data_dir=tmp_path)
+    with _download_evidence.collect_download(
+        store, SourceOrigin(source="Lokale proefbron")
+    ):
+        _download_evidence.install_download(
+            staged, target, url="https://example.org/bron.bin"
+        )
+
+    assert target.read_bytes() == payload
+    receipt = read_evidence(target)
+    assert receipt is not None
+    assert receipt.reference is not None and receipt.reference.sha256 == digest
+
+
+def test_identical_cbs_refresh_does_not_leave_temporary_json(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    responses = {
+        buurtgegevens.CBS_STATLINE_CODES_URL: {"value": [{"Identifier": "BU00000001"}]},
+        buurtgegevens.CBS_STATLINE_OBSERVATIONS_URL: {"value": []},
+    }
+
+    def get(url: str, **kwargs: object) -> requests.Response:
+        response = requests.Response()
+        response.status_code = 200
+        response.url = url
+        response._content = json.dumps(responses[url]).encode()
+        return response
+
+    monkeypatch.setattr(buurtgegevens, "http_get", get)
+    store = DataStore(_env_file=(), data_dir=tmp_path)
+    target = store.cbs_dir / buurtgegevens.CBS_BUURTGEGEVENS_2025_FILENAME
+
+    for _ in range(3):
+        with _download_evidence.collect_download(
+            store, SourceOrigin(source="CBS StatLine")
+        ):
+            buurtgegevens.download_buurtgegevens_2025(
+                target_path=target, overwrite=True
+            )
+
+    assert read_evidence(target) is not None
+    temporary = sorted(
+        path.name for path in target.parent.glob(f".{target.name}.*.json")
+    )
+    assert temporary == []
