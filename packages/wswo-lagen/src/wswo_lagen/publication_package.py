@@ -22,6 +22,7 @@ from wswo_lagen._publication_paths import (
     promote_new_directory,
     publication_write_path,
     require_separate,
+    same_or_below,
 )
 from wswo_lagen.publication_config import Dataset, PublicationConfig
 from wswo_lagen.publication_embedding import (
@@ -238,16 +239,17 @@ def assemble_publication(
     reports = publication_write_path(
         reports_root or (Path.home() / "Waterlagen/publicatiecontroles")
     )
-    require_separate(reports, run_directory.resolve())
+    run = plain_path(run_directory)
+    require_separate(reports, run)
     output = output_directory.absolute()
-    if output.is_relative_to(reports):
-        raise ValueError("Plaats de uitvoermap buiten de persoonlijke rapportmap.")
     location_error: OSError | ValueError | None = None
     try:
         output = publication_write_path(output_directory)
         publication_write_path(archive_directory(store))
     except (OSError, ValueError) as error:
         location_error = error
+    if location_error is None and same_or_below(output, reports):
+        raise ValueError("Plaats de uitvoermap buiten de persoonlijke rapportmap.")
     attempt = reserve_reports(reports)
     findings: list[PublicationFinding] = []
     target = output
@@ -278,7 +280,6 @@ def assemble_publication(
                 "Plaats uitvoer en bronarchief buiten bestaande publicatiepakketten."
             )
             raise location_error
-        run = plain_path(run_directory)
         run_metadata = plain_path(run / "run.json")
         if not run_metadata.is_file():
             raise FileNotFoundError("Regulier productiebestand run.json ontbreekt.")

@@ -1,11 +1,14 @@
 import json
 import logging
 import os
+import stat
 from dataclasses import replace
 from datetime import date
 from multiprocessing import get_context
 from pathlib import Path
 from shutil import copyfile, copytree
+from subprocess import run as run_command
+from types import SimpleNamespace
 from xml.etree import ElementTree
 
 import geopandas as gpd
@@ -22,6 +25,7 @@ from test_software_provenance import release_fixtures as release_fixtures
 
 from waterlagen._filesystem import sha256_file
 from waterlagen._geoparquet import write_geoparquet_atomically
+from wswo_lagen._publication_paths import plain_path, require_separate, same_or_below
 from wswo_lagen.publication_embedding import embed_publication_file
 from wswo_lagen.publication_inventory import LAYER_DIRECTORIES
 from wswo_lagen import publication_package, publication_report
@@ -56,8 +60,9 @@ def _assemble_windows(production, run, store, output, reports):
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows-padnotatie")
+@pytest.mark.parametrize("long_run", [False, True])
 def test_pub08_windows_archive_alias_protects_the_production_run(
-    publication_productions, tmp_path
+    publication_productions, tmp_path, long_run
 ):
     """Weiger bronarchiefherstel in een run met een anders gespelde bestemming."""
     production = publication_productions
@@ -75,12 +80,19 @@ def test_pub08_windows_archive_alias_protects_the_production_run(
     copyfile(archived, local_bag)
     archived.unlink()
     store = production.store.model_copy(
-        update={"source_archive_dir": alias, "bag_file": local_bag}
+        update={
+            "source_archive_dir": archive if long_run else alias,
+            "bag_file": local_bag,
+        }
     )
     before = _contents(run)
 
     result = _assemble_windows(
-        production, run, store, tmp_path / "uitgifte", tmp_path / "rapporten"
+        production,
+        _long_path(run) if long_run else run,
+        store,
+        tmp_path / "uitgifte",
+        tmp_path / "rapporten",
     )
     after = _contents(run)
     assert after == before, (
@@ -89,12 +101,14 @@ def test_pub08_windows_archive_alias_protects_the_production_run(
         sorted(after.keys() - before.keys()),
     )
     assert result.report.verdict == "geblokkeerd"
+    assert "Gebruik een bronarchief buiten de run" in result.report.findings[-1].message
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows-padnotatie")
 @pytest.mark.parametrize("location", ["uitgifte", "rapporten"])
+@pytest.mark.parametrize("long_run", [False, True])
 def test_pub08_windows_package_and_reports_are_outside_the_run(
-    publication_productions, tmp_path, location
+    publication_productions, tmp_path, location, long_run
 ):
     """Laat uitvoer en rapporten buiten de run, ook bij een padalias."""
     production = publication_productions
@@ -104,11 +118,16 @@ def test_pub08_windows_package_and_reports_are_outside_the_run(
     assert alias.samefile(run)
 
     before = _contents(run)
-    output = (alias if location == "uitgifte" else tmp_path) / "uitgifte"
-    reports = (alias if location == "rapporten" else tmp_path) / "rapporten"
+    run_argument = alias if long_run else run
+    other_spelling = run if long_run else alias
+    output = (other_spelling if location == "uitgifte" else tmp_path) / "uitgifte"
+    reports = (other_spelling if location == "rapporten" else tmp_path) / "rapporten"
     try:
-        result = _assemble_windows(production, run, production.store, output, reports)
-    except ValueError:
+        result = _assemble_windows(
+            production, run_argument, production.store, output, reports
+        )
+    except ValueError as error:
+        assert "moeten apart staan" in str(error)
         result = None
     after = _contents(run)
     assert after == before, (
@@ -116,6 +135,112 @@ def test_pub08_windows_package_and_reports_are_outside_the_run(
         sorted(after.keys() - before.keys()),
     )
     assert result is None or result.report.verdict == "geblokkeerd"
+    if result is not None:
+        assert "moeten apart staan" in result.report.findings[-1].message
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows-padnotatie")
+def test_pub08_windows_compares_missing_locations_by_ancestor_and_components(tmp_path):
+    normal = plain_path(tmp_path / "rapporten")
+    extended = plain_path(_long_path(tmp_path / "Rapporten"))
+    child = plain_path(extended / "nieuw")
+    sibling = plain_path(_long_path(tmp_path / "rapporten-extra"))
+    assert not any(path.exists() for path in (normal, extended, child, sibling))
+    assert same_or_below(normal, extended) and same_or_below(extended, normal)
+    assert same_or_below(child, normal) and not same_or_below(normal, child)
+    assert not same_or_below(sibling, normal) and not same_or_below(normal, sibling)
+    with pytest.raises(ValueError, match="moeten apart staan"):
+        require_separate(normal, child)
+    with pytest.raises(ValueError, match="moeten apart staan"):
+        require_separate(child, normal)
+    require_separate(normal, sibling)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows-padnotatie")
+def test_pub08_windows_output_and_reports_allow_siblings_after_alias_check(
+    publication_productions, tmp_path
+):
+    production = publication_productions
+    run = production.runs["inwoners"]
+    reports = _long_path(tmp_path / "rapporten")
+    with pytest.raises(
+        ValueError, match="uitvoermap buiten de persoonlijke rapportmap"
+    ):
+        _assemble_windows(
+            production, run, production.store, tmp_path / "rapporten" / "later", reports
+        )
+    assert not reports.exists()
+
+    output = _long_path(tmp_path / "rapporten-extra")
+    result = _assemble_windows(production, run, production.store, output, reports)
+    assert (
+        result.report.published and result.package == output / "inwoners" / "2026.12.0"
+    )
+    assert result.json_report.parent.parent == reports
+    check_publication_package(result.package)
+
+
+def _assert_run_link_rejected(production, tmp_path, spellings):
+    reports = tmp_path / "rapporten"
+    for path in spellings:
+        with pytest.raises(ValueError, match="symlink of junction"):
+            plain_path(path / "nieuw")
+        with pytest.raises(ValueError, match="symlink of junction"):
+            _assemble_windows(
+                production, path, production.store, tmp_path / "uitgifte", reports
+            )
+    assert not reports.exists()
+
+
+@pytest.mark.parametrize("link_kind", ["symlink", "junction"])
+def test_pub08_run_link_is_rejected_before_reports_are_reserved(
+    publication_productions, tmp_path, monkeypatch, link_kind
+):
+    production = publication_productions
+    link = tmp_path / "run-verwijzing"
+    spellings = (link, _long_path(link)) if os.name == "nt" else (link,)
+    file_mode = stat.S_IFLNK if link_kind == "symlink" else stat.S_IFDIR
+    attributes = 0 if link_kind == "symlink" else stat.FILE_ATTRIBUTE_REPARSE_POINT
+    original_lstat = Path.lstat
+
+    def lstat(path, *args, **kwargs):
+        if path in spellings:
+            return SimpleNamespace(st_mode=file_mode, st_file_attributes=attributes)
+        return original_lstat(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "lstat", lstat)
+    _assert_run_link_rejected(production, tmp_path, spellings)
+
+
+@pytest.mark.parametrize("link_kind", ["symlink", "junction"])
+def test_pub08_run_link_on_supported_filesystem_is_rejected(
+    tmp_path, request, link_kind
+):
+    destination = tmp_path / "productie"
+    destination.mkdir()
+    link = tmp_path / "run-verwijzing"
+    if link_kind == "junction":
+        if os.name != "nt":
+            pytest.skip("Windows-junctions")
+        result = run_command(
+            ["cmd", "/d", "/c", "mklink", "/J", str(link), str(destination)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if result.returncode:
+            pytest.skip(
+                f"Windows-junction niet aan te maken: {result.stderr.strip() or result.stdout.strip()}"
+            )
+    else:
+        try:
+            link.symlink_to(destination, target_is_directory=True)
+        except OSError as error:
+            pytest.skip(f"Symlink niet aan te maken: {error}")
+    assert link.samefile(destination)
+    production = request.getfixturevalue("publication_productions")
+    spellings = (link, _long_path(link)) if os.name == "nt" else (link,)
+    _assert_run_link_rejected(production, tmp_path, spellings)
 
 
 def _assemble(

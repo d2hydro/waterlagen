@@ -33,11 +33,40 @@ def plain_path(path: Path) -> Path:
     return path
 
 
+def same_or_below(candidate: Path, protected: Path) -> bool:
+    """Vergelijk met plain_path gecontroleerde paden via fysieke voorouders."""
+    if candidate.is_relative_to(protected):
+        return True
+
+    # Een nog ontbrekende bestemming heeft wel een bestaande voorouder.
+    # Vergelijk vanaf die map om ook verschillende Windows-padspellingen te herkennen.
+    for anchor in (protected, *protected.parents):
+        try:
+            anchor_stat = anchor.stat()
+        except FileNotFoundError:
+            continue
+        suffix = protected.relative_to(anchor)
+        break
+    else:
+        return False
+
+    for parent in (candidate, *candidate.parents):
+        try:
+            parent_stat = parent.stat()
+        except FileNotFoundError:
+            continue
+        if os.path.samestat(parent_stat, anchor_stat) and candidate.relative_to(
+            parent
+        ).is_relative_to(suffix):
+            return True
+    return False
+
+
 def require_separate(*paths: Path) -> None:
     """Weiger gelijkheid en geneste mappen tussen run, uitvoer en rapporten."""
     for index, first in enumerate(paths):
         for second in paths[index + 1 :]:
-            if first.is_relative_to(second) or second.is_relative_to(first):
+            if same_or_below(first, second) or same_or_below(second, first):
                 raise ValueError(
                     f"Run, uitvoer en rapporten moeten apart staan: {first}, {second}"
                 )
