@@ -32,7 +32,10 @@ _REVERSED_SPECTRAL = (
 class _ColorStop:
     level: float
     color: str
-    label: str
+
+    @property
+    def label(self) -> str:
+        return f"{self.level:.15g} m NAP"
 
     @property
     def rgba(self) -> tuple[int, ...]:
@@ -52,7 +55,7 @@ class ElevationStyle:
         for index, color in enumerate(_REVERSED_SPECTRAL):
             fraction = index / last
             level = self.minimum_m * (1 - fraction) + self.maximum_m * fraction
-            stops.append(_ColorStop(level, color, f"{level:.15g} m NAP"))
+            stops.append(_ColorStop(level, color))
         return stops
 
 
@@ -71,14 +74,14 @@ def build_elevation_rat(
     if data_bounds_m is not None:
         low, high = data_bounds_m
         if low < style.minimum_m:
-            stops.insert(0, _ColorStop(low, stops[0].color, f"≤ {stops[0].label}"))
+            stops.insert(0, _ColorStop(low, stops[0].color))
         if high > style.maximum_m:
-            stops.append(_ColorStop(high, stops[-1].color, f"≥ {stops[-1].label}"))
+            stops.append(_ColorStop(high, stops[-1].color))
     rat = gdal.RasterAttributeTable()
     rat.SetTableType(gdal.GRTT_ATHEMATIC)
     rat.CreateColumn("Minimum", gdal.GFT_Real, gdal.GFU_Min)
     rat.CreateColumn("Maximum", gdal.GFT_Real, gdal.GFU_Max)
-    rat.CreateColumn("Label", gdal.GFT_String, gdal.GFU_Name)
+    # QGIS Identify displays RAT labels as pixel attributes. Only the QML legend labels stops.
     for channel_name in ("Red", "Green", "Blue", "Alpha"):
         for edge in ("Min", "Max"):
             field = channel_name + edge
@@ -89,12 +92,11 @@ def build_elevation_rat(
     for row, stop in enumerate(stops):
         rat.SetValueAsDouble(row, 0, previous.level)
         rat.SetValueAsDouble(row, 1, stop.level)
-        rat.SetValueAsString(row, 2, stop.label)
         for channel, (low_color, high_color) in enumerate(
             zip(previous.rgba, stop.rgba, strict=True)
         ):
-            rat.SetValueAsInt(row, 3 + channel * 2, low_color)
-            rat.SetValueAsInt(row, 4 + channel * 2, high_color)
+            rat.SetValueAsInt(row, 2 + channel * 2, low_color)
+            rat.SetValueAsInt(row, 3 + channel * 2, high_color)
         previous = stop
     return rat
 

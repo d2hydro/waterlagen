@@ -268,16 +268,15 @@ def _assert_publication_legends(landuse_run: Path, dem_run: Path, tmp_path: Path
     )
     items = ElementTree.parse(heights.with_suffix(".qml")).findall(".//item")
     stops = {
-        height_rat.GetValueAsDouble(row, 1): (
-            height_rat.GetValueAsString(row, 2),
-            tuple(height_rat.GetValueAsInt(row, col) for col in (4, 6, 8, 10)),
+        height_rat.GetValueAsDouble(row, 1): tuple(
+            height_rat.GetValueAsInt(row, col) for col in (3, 5, 7, 9)
         )
         for row in range(height_rat.GetRowCount())
     }
     for item in items:
         assert stops[float(item.attrib["value"])] == (
-            item.attrib["label"],
-            (*bytes.fromhex(item.attrib["color"][1:]), int(item.attrib["alpha"])),
+            *bytes.fromhex(item.attrib["color"][1:]),
+            int(item.attrib["alpha"]),
         )
     with rasterio.open(heights) as stored, rasterio.open(decoded) as metres:
         assert stored.units == metres.units == ("m",)

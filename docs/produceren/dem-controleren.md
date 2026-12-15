@@ -12,9 +12,11 @@ Open `dem_float.tif` voor hoogtes direct in meters. `dem.tif` behoudt de oorspro
 
 Bewaar `dem.qml` naast `dem.tif`, `dem_float.qml` naast `dem_float.tif` en bijvoorbeeld `ahn_latest_dtm_05.gti.qml` naast `ahn_latest_dtm_05.gti.gpkg`. QGIS laadt de bijbehorende stijl met de ingestelde onder- en bovengrens. [Hoogtegrenzen instellen](configuratie.md#hoogtelegenda)
 
+Lees in QGIS bij **Identify Results** de hoogte in meters NAP af bij **Band 1**. Alleen de bronkaart `dem_bron.tif` toont daarbij een categorienaam. Hervat een bestaande run om het extra veld `Label` uit beide hoogterasters te verwijderen.
+
 Beide hoogte-GeoTIFF's bevatten dezelfde doorlopende rasterattribuuttabel in meters NAP. Kopieer de bijbehorende `.tif.aux.xml` mee voor GIS-software die de ingebouwde tabel niet leest. Hervat de run om gewijzigde hoogtegrenzen of ontbrekende stijlen te verwerken met de berekende hoogten.
 
-Publiceer `dem.tif` en `dem.tif.aux.xml` in dezelfde Nextcloud-map. Open de rechtstreekse WebDAV-bestands-URL als rasterbron, bijvoorbeeld `/vsicurl/https://<server>/<WebDAV-pad>/dem.tif`. QGIS LTR 3.44.15 met GDAL 3.13.3 paste in de proef de schaal, kleuren en labels in meters NAP toe, ook met alleen de ingebouwde rasterattribuuttabel (RAT). De continue balk kan zonder QML tot de buitenste RAT-waarden doorlopen. Bij de geteste Int16-COG was dat −327,68 tot 327,67 m. De kleuren houden de ingestelde grenzen.
+Publiceer `dem.tif` en `dem.tif.aux.xml` in dezelfde Nextcloud-map. Open de rechtstreekse WebDAV-bestands-URL als rasterbron, bijvoorbeeld `/vsicurl/https://<server>/<WebDAV-pad>/dem.tif`. QGIS LTR 3.44.15 met GDAL 3.13.3 paste in de proef de schaal en kleuren toe, ook met alleen de ingebouwde rasterattribuuttabel (RAT). De continue balk kan zonder QML tot de buitenste RAT-waarden doorlopen. Bij de geteste Int16-COG was dat −327,68 tot 327,67 m. De kleuren houden de ingestelde grenzen.
 
 ## Tegelmozaïeken openen en verplaatsen
 
