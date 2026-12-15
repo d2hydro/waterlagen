@@ -1098,6 +1098,8 @@ def test_write_watersysteem_writes_exact_required_layers(hydamo_path, tmp_path):
         "kunstwerk_code",
         "kunstwerk_naam",
         "kunstwerk_waterbeheercode",
+        "van_eindzijde",
+        "naar_eindzijde",
         "geometry",
     ]
     for direction in ("van", "naar"):
