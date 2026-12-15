@@ -10,6 +10,11 @@ const fixture = {
   run_id: "Peelkanaal",
   authorities: {type: "FeatureCollection", features: []},
   country: null,
+  options: {
+    afwateringseenheden: [
+      {flag: "ahn-version", choices: ["", "latest", "6", "5", "4"]},
+    ],
+  },
 };
 
 async function run() {
@@ -666,6 +671,19 @@ async function run() {
         assert.equal(geometry.size,view==="home"?"13px":"24px");
         assert.ok(Math.abs(geometry.y)<=1 && Math.abs(geometry.spread)<=1,view);
         assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth),view);
+        if (view === "settings") {
+          const heightSource = page.getByLabel("Hoogtebron", {exact: true});
+          assert.equal(await heightSource.inputValue(), "");
+          assert.deepEqual(await heightSource.locator("option").evaluateAll(options =>
+            options.map(option => [option.value, option.textContent])
+          ), [
+            ["", "Standaard (nieuwste bij nieuwe run)"],
+            ["latest", "Nieuwste beschikbare AHN"],
+            ["6", "AHN6"],
+            ["5", "AHN5"],
+            ["4", "AHN4"],
+          ]);
+        }
       }
     }
     await page.setViewportSize({width:1280,height:640});
