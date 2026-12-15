@@ -17,22 +17,27 @@ maaiveldhoogtes, waterlopen en duikers. Het resultaat is een modelmatige afbaken
 
 ## Uitvoer
 
-Het eindresultaat staat in `afwateringseenheden.gpkg`. De bijbehorende waterlopen en segmenten staan in `watersysteem.gpkg`.
+De afwateringseenheden, waterloopsegmenten en hun verbindingen staan in
+`afwateringseenheden.gpkg`. De onderliggende waterlopen staan in `watersysteem.gpkg`.
 
 `afwateringseenheden.gpkg` bevat de laag `afvoergebiedaanvoergebied` met Polygon-
 en MultiPolygon-geometrie. Koppel het `segment_id` van een vlak aan hetzelfde
-`segment_id` in `watersysteem.gpkg`, laag `hydroobject_segment`, om het
+`segment_id` in de laag `hydroobject_segment` van hetzelfde bestand om het
 bijbehorende waterloopsegment te vinden. Deze koppeling geldt **binnen dezelfde run**.
 
 ??? info "Kaartlagen en velden in de GeoPackages"
+
+    Het rekennetwerk staat in `afwateringseenheden.gpkg`.
+
+    - `hydroobject_segment`: primaire waterlopen van de geselecteerde doelbeheerders, opgeknipt bij aansluitingen, duikertrajecten en extra afwateringsdoelen. Segmenten zijn maximaal 500 m lang.
+    - `hydroobject_verbinding`: gerichte verbindingen tussen de waterloopsegmenten.
+    - `vispassages`: eenduidig herkende vispassageroutes met hun gerichte ingangen, verbindingen en bronbewijs.
 
     `watersysteem.gpkg` bevat de volgende lagen:
 
     - `hydroobject_primair`: primaire waterloopdelen uit HYDAMO en Rijkswateren die voor inbranding zijn geselecteerd.
     - `hydroobject_secundair`: secundaire watergangen die ruimtelijk verbonden zijn met het primaire systeem.
     - `hydroobject_secundair_niet_verbonden`: secundaire watergangen zonder ruimtelijke verbinding met het primaire systeem.
-    - `hydroobject_segment`: primaire waterlopen van de geselecteerde doelbeheerders, opgeknipt bij aansluitingen en duikertrajecten en op maximaal 500 m lengte.
-    - `hydroobject_verbinding`: gerichte verbindingen tussen de waterloopsegmenten.
 
     | Laag | Veld | Betekenis |
     | --- | --- | --- |
@@ -54,7 +59,8 @@ Primaire waterloopsegmenten dienen als afwateringsdoel. De stroomrichting wordt 
 ??? info "Waterlopen en afwateringsdoelen selecteren"
 
     - Primaire, secundaire en tertiaire waterlopen uit HyDAMO en RWS worden geselecteerd voor de tegels met buffers.
-    - Primaire waterlopen worden opgeknipt bij verbindingspunten en op maximaal 500 m lengte.
+    - Primaire waterlopen worden opgeknipt bij verbindingspunten en op maximaal 500 m lengte. Een extra afwateringsdoel splitst alleen de dichtstbijzijnde primaire waterloop op de geprojecteerde positie, op maximaal 2 m van het punt. Bestaande knooppunten en dubbele punten leveren geen extra knip op. De koppelingen tussen waterlopen blijven behouden.
+    - Punten zonder eenduidige koppeling staan met reden in `controle.gpkg`, laag `extra_afwateringsdoelen`. Een punt tussen even nabije parallelle waterlopen leidt bijvoorbeeld tot een melding.
 
     Waterlopen van Rijkswaterstaat worden uit de Rijkswaterenbron gehaald; GKW-waterlopen met beheerderscode 80 worden daarom niet gebruikt.
 
@@ -81,6 +87,16 @@ Primaire waterloopsegmenten dienen als afwateringsdoel. De stroomrichting wordt 
     Bij korte parallelle routes met ieder een eigen kunstwerk (stuw, gemaal, duiker, sifon of hevel) worden de interne hydroobjecten uitgesloten als afwateringsdoel. Dit geldt alleen als iedere volledige route maximaal 100 m lang is.
 
     De maximale routelengte is instelbaar. Met 0 wordt de uitsluitregel uitgeschakeld.
+
+    **Vispassages vastleggen**
+
+    Bij de basisberekening worden parallelle routes rond gekoppelde kunstwerken
+    onderzocht met aanwijzingen uit [BGT](../bronlagen/bgt.md) en
+    [HyDAMO via GKW](../bronlagen/hydamo.md). Dit werkt ook zonder waterverdeling.
+    Het model legt de gerichte ingangen en verbindingen van bewezen routes vast.
+    Bij een onzekere koppeling of een ingang die ook toegang geeft tot een andere
+    tak blijft de route open. De locatie en de reden staan in `controle.gpkg`,
+    laag `vispassages`.
 
 <span id="waterlopen-en-duikers-inbranden"></span>
 

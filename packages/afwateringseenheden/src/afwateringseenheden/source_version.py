@@ -23,7 +23,6 @@ NEW_PRODUCT_MODULES = {
     "discharge_project_data.py",
     "discharge_rules.py",
     "discharge_supply.py",
-    "external_intakes.py",
     "distribution_archive.py",
     "distribution_cli.py",
     "import_water_supply.py",
@@ -34,8 +33,10 @@ NEW_PRODUCT_MODULES = {
     "management_migration.py",
     "omweg_bronnen.py",
     "omwegen.py",
+    "scenario_routing.py",
     "source_version.py",
     "specific_discharge.py",
+    "vispassages.py",
     "water_distribution.py",
 }
 CONFIG_FILES = ("pixi.toml", "pixi.lock", "pyproject.toml")

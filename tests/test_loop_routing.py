@@ -238,9 +238,13 @@ def test_luskeuze_staat_in_zelfstandige_afvoerkaart_en_qgis(tmp_path, completed_
     assert check.hoofdtak_categorie == check.retour_categorie == "primair"
     assert check.kunstwerk_id == "duikersifonhevel:regio.object"
     assert check.kunstwerkcode == "D-123"
-    assert read_discharge_scenario(edition).loop_culvert_codes == {
-        "duikersifonhevel:regio.object": "D-123"
-    }
+    archived = read_discharge_scenario(edition)
+    assert archived.loop_culvert_codes == {"duikersifonhevel:regio.object": "D-123"}
+    culverts.assign(code="D-456").to_file(hydamo, layer="duikersifonhevel")
+    replay = analyse_discharge(archived)
+    assert replay.loop_route_checks[0]["kunstwerkcode"] == "D-123"
+    assert replay.blocked == analysis.blocked
+    assert replay.result == analysis.result
     assert check.q_retourtak_m3s == check.q_lokaal_retour_m3s
     assert pyogrio.read_dataframe(control, layer="waterbalans").iloc[
         0

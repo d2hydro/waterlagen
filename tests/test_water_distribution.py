@@ -204,6 +204,8 @@ def test_groep_van_beheerbestand_tot_waterbalans(
         name=f"proef-{code}",
     )
     analysis = analyse_discharge(options)
+    contributing = analysis.scenario_routing.select(analysis.run.network, [50])
+    assert set(contributing) == ({50} if code == "dicht" else {10, 20, 30, 50})
     path = write_discharge_scenario(analysis, tmp_path, confirmed=True)
     control = path / "controle.gpkg"
     relations = pyogrio.read_dataframe(control, layer="verdeelrelaties").set_index(
@@ -474,7 +476,7 @@ def test_percentagetak_ontvangt_overschot_aanvrager(cap, target_b, rest, unknown
     [
         ("externe bron", None, False, 0, False),
         ("externe bron", "bron", False, 1, False),
-        ("rijkswaterinlaat", "bron", False, 1, True),
+        ("rijkswaterinlaat", "bron", False, 0, False),
         ("rijkswaterinlaat", "bron", True, 0, False),
         ("rijkswaterinlaat", "passage", True, 0, False),
     ],
@@ -523,7 +525,7 @@ def test_externe_aanvoer_vereist_bevestiging_en_komt_eenmaal_in_balans(
         )
     )
     assert ((50, 60) in analysis.blocked) == is_blocked
-    if not connection or has_rijkswater and connection == "bron":
+    if not connection or role == "rijkswaterinlaat" and connection == "bron":
         assert any("Verdeelpunt P" in warning for warning in analysis.warnings)
     if supply and role == "externe bron":
         assert analysis.result.passages[50, 60].known > 0
@@ -534,6 +536,17 @@ def test_externe_aanvoer_vereist_bevestiging_en_komt_eenmaal_in_balans(
     ).iloc[0]
     assert balance.q_aanvoer_extern_m3s == supply
     assert balance.balansverschil_m3s == pytest.approx(0, abs=1e-9)
+
+
+def test_technische_invoer_negeert_ongeldige_regel_buiten_het_gekozen_scenario(package):
+    with closing(connect(package)) as db, db:
+        db.execute(
+            "UPDATE verdeelregel SET toestand='ongeldig' WHERE scenarioid='id-droog'"
+        )
+    active = read_water_distribution(package, selection="zomer")
+    assert set(active.rules.scenarioid) == {"id-zomer"}
+    with pytest.raises(ValueError, match="Ongeldige instellingen"):
+        read_water_distribution(package, selection="droog")
 
 
 def test_strijdige_afgeleide_tak_behoudt_twee_fysieke_regels(tmp_path):
@@ -986,12 +999,23 @@ def _intake_package(tmp_path, points, values):
     return path
 
 
-def test_unieke_ouderloze_inname_telt_lokaal_rasterdebiet_eenmaal_mee(
-    tmp_path, completed_run
+@pytest.mark.parametrize(("role", "external"), [("externe bron", 0.5), ("inname", 0)])
+def test_ouderloos_begin_telt_alleen_expliciete_externe_aanvoer_mee(
+    tmp_path, completed_run, role, external
 ):
     path = _intake_package(
         tmp_path,
-        [({"verdeelpuntid": "p", "soortverdeelpunt": "inlaat"}, Point(0, 2.5))],
+        [
+            (
+                {
+                    "verdeelpuntid": "p",
+                    "soortverdeelpunt": "inlaat",
+                    "bronrol": role,
+                    "aansluiting": "begin",
+                },
+                Point(0, 2.5),
+            )
+        ],
         [("r", "p", "debiet", 0.5, None)],
     )
     analysis = analyse_discharge(
@@ -1003,21 +1027,25 @@ def test_unieke_ouderloze_inname_telt_lokaal_rasterdebiet_eenmaal_mee(
         )
     )
     assert analysis.local.flows[10].known == pytest.approx(0.1)
-    assert analysis.result.flows[10].known == pytest.approx(0.6)
+    assert analysis.result.flows[10].known == pytest.approx(0.1 + external)
     assert sum(
         analysis.result.passages[10, target].known for target in (20, 30)
-    ) == pytest.approx(0.6)
-    assert analysis.managed.external_at_start == {10: 0.5}
+    ) == pytest.approx(0.1 + external)
+    assert analysis.managed.external_at_start == ({10: external} if external else {})
     assert not analysis.managed.virtual_passages
     edition = write_discharge_scenario(analysis, tmp_path, confirmed=True)
     control = edition / "controle.gpkg"
     balance = pyogrio.read_dataframe(control, layer="waterbalans").iloc[0]
-    assert balance.q_aanvoer_extern_m3s == 0.5
+    assert balance.q_aanvoer_extern_m3s == external
     assert balance.balansverschil_m3s == pytest.approx(0, abs=1e-9)
     link = pyogrio.read_dataframe(control, layer="koppelingen_waterverdeling").iloc[0]
-    assert link.aansluiting == "begin"
-    assert link.q_aangeboden_m3s == link.q_aanvoer_extern_m3s == 0.5
-    assert "extern aanbod" in link.bronaanname
+    if external:
+        assert link.aansluiting == "begin"
+        assert link.q_aangeboden_m3s == link.q_aanvoer_extern_m3s == external
+        assert "extern aanbod" in link.bronaanname
+    else:
+        assert link.aansluiting == "te beoordelen"
+        assert "m³/s extern" in link.reden
 
 
 @pytest.mark.parametrize(
@@ -1048,7 +1076,17 @@ def test_inname_zonder_lokale_voedende_tak_toetst_geometrie_en_regel(
 ):
     path = _intake_package(
         tmp_path,
-        [({"verdeelpuntid": "p", "soortverdeelpunt": "inlaat"}, point)],
+        [
+            (
+                {
+                    "verdeelpuntid": "p",
+                    "soortverdeelpunt": "inlaat",
+                    "bronrol": "externe bron",
+                    "aansluiting": "begin",
+                },
+                point,
+            )
+        ],
         [("r", "p", *rule)] if rule else [],
     )
     data = read_water_distribution(path)
@@ -1079,7 +1117,7 @@ def test_dubbele_inname_op_hetzelfde_bevestigde_begin_voegt_geen_water_toe(tmp_p
                 {
                     "verdeelpuntid": key,
                     "code": key,
-                    "bronrol": "inname",
+                    "bronrol": "externe bron",
                     "aansluiting": "begin",
                     "segment_id": 1,
                     "bron_id": "stroomop",
@@ -1114,7 +1152,7 @@ def test_actieve_groepsaanvoer_naar_hetzelfde_ouderloze_begin_blijft_regionaal(
             {
                 "verdeelpuntid": "begin",
                 "aansluiting": "begin",
-                "bronrol": "inname",
+                "bronrol": "externe bron",
                 "segment_id": 10,
             },
         ],
@@ -1133,7 +1171,7 @@ def test_actieve_groepsaanvoer_naar_hetzelfde_ouderloze_begin_blijft_regionaal(
         [LineString([(7, 0), (0, 2.5)])],
     )
     # Geef de groep een ontvanger die in de fysieke basis geen ouders heeft.
-    # De gewone inname mag daar geen tweede bijdrage aan toevoegen.
+    # De expliciete externe opgave conflicteert met die aanvoer.
     with closing(connect(package)) as db, db:
         db.execute(
             "UPDATE verdeelregel SET verdeelrelatieid='terug' WHERE scenarioid='id-droog' AND verdeelrelatieid='schabbert'"

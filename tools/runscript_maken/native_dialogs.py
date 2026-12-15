@@ -356,23 +356,3 @@ class NativeDialogs:
             )
         )
         return Path(value).resolve() if value else None
-
-    def brandlagen(self, path: str) -> str:
-        from .brandlagen import open_options
-
-        def edit(owner: tk.Toplevel) -> str:
-            variable = tk.StringVar(master=owner, value=path)
-            open_options(owner, variable)
-            window = next(
-                child
-                for child in owner.winfo_children()
-                if isinstance(child, tk.Toplevel)
-            )
-            window.attributes("-topmost", True)
-            window.update_idletasks()
-            window.lift()
-            window.focus_force()
-            owner.wait_window(window)
-            return variable.get()
-
-        return self._call(lambda: self._file_dialog(edit))

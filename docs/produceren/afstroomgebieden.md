@@ -2,24 +2,27 @@
 editorial_status: ai
 ---
 
-# Afstroomgebieden berekenen
+# Afwateringsgebieden berekenen
 
-1. Kies **Voltooide run openen…** en open `afwateringseenheden.gpkg`.
-2. Open **Analyses → Afstroomgebieden**. Kies **Alle stuwen**, **Punten op de kaart kiezen** of **Punten uit een GeoPackage**.
-   Kies bij een GeoPackage de puntenlaag. Leg elk punt op één waterloop of geef het segment uit de basisrun op in de kolom `segment_id`. **Controleren** meldt welk punt je moet aanpassen.
-3. Open zo nodig het bestand met inlaten via **Waterverdeling**. Kies onder **Inlaten** of je met inlaten dicht, open of beide wilt rekenen. Met **Meer opties** voeg je waterlopen en afwateringseenheden per doel toe.
-4. Kies **Gereed → Controleren → Starten**.
+1. Open een bestaande run of [kies een zelfstandig afwateringsmodel](afwateringseenheden.md#verder-rekenen).
+   Stel voor een beheerscenario zo nodig de [waterverdeling](waterverdeling.md) in.
+2. Open **Afwateringsgebieden → Sets instellen** en kies **Set toevoegen**. Kies per set
+   **Kunstwerken → Alle stuwen** of **Punten uit een GeoPackage**. Selecteer in
+   het tweede geval het GeoPackage en de puntenlaag. De kaart markeert de doelen
+   van de set die je bewerkt.
+3. Kies het scenario. **Alles open** is vooraf ingevuld als het actief is.
+   Wijzig desgewenst de voorgestelde setnaam. Onder **Extra kaartlagen in
+   GeoPackage** kun je de bijdragende waterlopen en afwateringseenheden toevoegen.
+4. Bewaar de keuzes met **Opslaan**. Kies **Runnen** en daarna **Starten**.
+   Sets met een uitgeschakeld scenario worden overgeslagen.
+5. Kies **Runmap openen** en open de QGZ. Klap onder **Afwateringsgebieden** de
+   gewenste set en **Resultaat** open. Activeer **Selecteer een afwateringsdoel**
+   en selecteer één punt met het QGIS-selectiegereedschap. De kaart toont het
+   vlak en de beschikbare waterlopen en bijdragen van dat doel. Open **Controle**
+   voor de toegepaste scenarioregels en eventuele meldingen.
 
-Een doel op een waterloop rekent tot de aangeklikte rastercel. Bij een kunstwerk gebruikt Waterlagen de bijbehorende aanvoersegmenten.
+De lagen staan ook in `afwateringsgebieden/<setnaam>.gpkg`. Bekijk de lagen
+`doelen`, `afvoergebied` en `controle`. Met `doel_id` vind je het gebied
+en de eventuele extra kaartlagen bij een doel.
 
-## Gebied kiezen in QGIS
-
-1. Open `afvoergebied.qgz` en zet **Bovenstrooms afvoergebied** aan.
-2. Selecteer de laag **Afwateringsdoelen**. Kies in de QGIS-werkbalk de objectactie **Toon afvoergebied** en klik op een doel.
-3. Zet **Afwateringseenheden (hele gebied)** aan om ook de basiskaart te zien.
-
-De objectactie filtert ook de bijdragende waterlopen en afwateringseenheden als je die hebt aangevraagd.
-
-Ontbreekt het QGIS-project? Lees `analyse.log` en open de GeoPackages rechtstreeks.
-
-[Betekenis van de lagen](../bewerkte-lagen/bovenstrooms-afvoergebied.md) · [Berekenen via de terminal](afwateringseenheden-terminal.md#dezelfde-analyse-in-de-terminal-uitvoeren)
+[Betekenis van de lagen](../bewerkte-lagen/bovenstrooms-afvoergebied.md) · [Berekenen via de terminal](afwateringseenheden-terminal.md#afwateringsgebieden-in-de-terminal-berekenen)

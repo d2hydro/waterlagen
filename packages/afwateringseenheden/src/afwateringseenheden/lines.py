@@ -54,6 +54,8 @@ class WatersysteemResult:
     duiker_signature : str, optional
         Input/settings identity used for snapshot reuse. None denotes the
         legacy preparation without culverts.
+    extra_goal_controls : geopandas.GeoDataFrame, optional
+        Unmatched and ambiguous extra goals, with source FID and reason.
     """
 
     hydroobject_segmenten: gpd.GeoDataFrame
@@ -63,6 +65,16 @@ class WatersysteemResult:
     duiker_controle: gpd.GeoDataFrame | None = None
     duiker_signature: str | None = None
     preparation_signature: str | None = None
+    extra_goal_controls: gpd.GeoDataFrame | None = None
+
+
+def connection_end_sides(line: LineString, point: Point) -> tuple[str, ...]:
+    """Return the connected ends at a possibly displaced connection point."""
+    begin = Point(line.coords[0]).distance(point)
+    end = Point(line.coords[-1]).distance(point)
+    if begin == end:
+        return ("begin", "eind")
+    return ("begin",) if begin < end else ("eind",)
 
 
 @dataclass(frozen=True)

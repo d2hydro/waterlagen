@@ -21,7 +21,6 @@ from waterlagen.areas import (
     NAMED_AREAS,
     Area,
     ProductionArea,
-    area_from_bounds,
     area_name,
     select_area_tiles,
 )
@@ -101,42 +100,6 @@ def test_authority_cli_options(tmp_path, monkeypatch, options, valid):
             module.cli()
         assert result.value.code == 2
         main.assert_not_called()
-
-
-def test_brandlagen_cli_reads_relative_sources_and_defaults(tmp_path, monkeypatch):
-    from afwateringseenheden import cli as module
-
-    path = "afwateringseenheden"
-    main = Mock(return_value=tmp_path / "result")
-    monkeypatch.setattr(module.productie, "main", main)
-    config = tmp_path / "burn.toml"
-    config.write_text(
-        '[defaults]\nbrandwaarde = -3\nprioriteit = 2\n[[lagen]]\npath = "roads.gpkg"\nlayer = "roads"\n'
-    )
-    monkeypatch.setattr(
-        "sys.argv",
-        [
-            str(path),
-            "--data-dir",
-            str(tmp_path),
-            "--brandlagen-config",
-            str(config),
-            "--bounds",
-            "184285",
-            "392054",
-            "185285",
-            "393054",
-        ],
-    )
-    module.cli()
-    value = main.call_args.kwargs["brandlagen"]
-    assert value.lagen[0].path == tmp_path / "roads.gpkg"
-    assert value.lagen[0].layer == "roads"
-    assert value.brandwaarde == -3
-    assert value.prioriteit == 2
-    assert main.call_args.kwargs["area"] == area_from_bounds(
-        (184285, 392054, 185285, 393054)
-    )
 
 
 def _load_cli(product):

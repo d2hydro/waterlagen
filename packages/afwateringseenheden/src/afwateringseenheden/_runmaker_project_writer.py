@@ -1,0 +1,163 @@
+"""Schrijf de geselecteerde Runmaker-lagen in de lokale QGIS-installatie."""
+
+import json
+import os
+import sqlite3
+import sys
+from contextlib import closing
+from pathlib import Path
+
+from qgis.core import (
+    Qgis,
+    QgsApplication,
+    QgsProject,
+    QgsRectangle,
+    QgsReferencedRectangle,
+)
+
+sys.path.insert(0, os.environ["WATERLAGEN_QGIS_WRITER_DIR"])
+
+from _discharge_project_layers import load  # noqa: E402
+from _discharge_project_selection import bind_result, point_area_layers  # noqa: E402
+from _discharge_project_styles import style_discharge, style_flow_direction  # noqa: E402
+from _qgis_project_writer import style_model_waterways  # noqa: E402
+
+
+def _add(project, group, layer, *, checked=True):
+    layer.setReadOnly(True)
+    project.addMapLayer(layer, False)
+    node = group.addLayer(layer)
+    node.setItemVisibilityChecked(checked)
+    node.setExpanded(False)
+
+
+def _optional_group(project, parent, path, title, *, exclude=()):
+    if not path.is_file():
+        return
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as db:
+        rows = db.execute(
+            "SELECT table_name FROM gpkg_contents "
+            "WHERE data_type IN ('features', 'attributes') ORDER BY table_name"
+        ).fetchall()
+    tables = [table for (table,) in rows if table not in exclude]
+    if tables:
+        group = parent.addGroup(title)
+        group.setExpanded(False)
+        for table in tables:
+            _add(project, group, load(path, table, read_only=True), checked=False)
+
+
+def _base_layers(project, parent, folder, model):
+    group = parent.addGroup("Afwateringseenheden")
+    connections = load(
+        model, "hydroobject_verbinding", "Netwerkverbindingen", read_only=True
+    )
+    structures = load(
+        model, "hydroobject_verbinding", "Gekoppelde kunstwerken", read_only=True
+    )
+    if not structures.setSubsetString(
+        '"kunstwerk_bron_id" IS NOT NULL AND "objecttype" IS NOT NULL'
+    ):
+        raise ValueError(f"Kan gekoppelde kunstwerken niet selecteren in {model.name}.")
+    structures.setDisplayExpression('coalesce("kunstwerk_code", "kunstwerk_bron_id")')
+    _add(project, group, structures)
+    lines = load(
+        model, "hydroobject_segment", "Waterlopen in het model", read_only=True
+    )
+    style_model_waterways(lines)
+    _add(project, group, lines)
+    units = load(
+        model, "afvoergebiedaanvoergebied", "Afwateringseenheden", read_only=True
+    )
+    _add(project, group, units)
+    _add(project, group, connections, checked=False)
+    for table in ("modeldekking", "vispassages", "metadata"):
+        if (layer := load(model, table, read_only=True)) is not None:
+            _add(project, group, layer, checked=False)
+    for filename, title in (
+        ("watersysteem.gpkg", "Watersysteem"),
+        ("brandlagen.gpkg", "Brandlagen"),
+        ("signaalkaart.gpkg", "Signaalkaart"),
+        ("controle.gpkg", "Controle"),
+    ):
+        _optional_group(project, group, folder / filename, title)
+    group.setExpanded(False)
+    return units
+
+
+def _area_sets(project, parent, paths):
+    if not paths:
+        return
+    group = parent.addGroup("Afwateringsgebieden")
+    for path in paths:
+        branch = group.addGroup(path.stem)
+        result = branch.addGroup("Resultaat")
+        selector, layers = point_area_layers(path)
+        _add(project, result, selector)
+        for _, layer in layers:
+            _add(project, result, layer)
+            bind_result(layer, selector)
+        _optional_group(
+            project,
+            branch,
+            path,
+            "Controle",
+            exclude=("doelen", "afvoergebied", "waterlopen", "bijdragen"),
+        )
+        branch.setExpanded(False)
+
+
+def _discharge(project, parent, paths):
+    if not paths:
+        return
+    group = parent.addGroup("Stationaire afvoer")
+    group.setIsMutuallyExclusive(True)
+    for index, path in enumerate(paths):
+        branch = group.addGroup(path.stem)
+        result = branch.addGroup("Resultaat")
+        directions = load(path, "debieten", "Stroomrichting", read_only=True)
+        style_flow_direction(directions)
+        _add(project, result, directions)
+        flow = load(path, "debieten", "Totale afvoer (m³/s)", read_only=True)
+        style_discharge(flow)
+        _add(project, result, flow)
+        _optional_group(project, branch, path, "Controle", exclude=("debieten",))
+        branch.setExpanded(index == 0)
+        branch.setItemVisibilityChecked(index == 0)
+
+
+def main() -> None:
+    """Bewaar één kaart met het model en de geselecteerde resultaten."""
+    app = QgsApplication([], False)
+    app.initQgis()
+    data = json.loads(
+        Path(os.environ["WATERLAGEN_QGIS_RUN"]).read_text(encoding="utf-8")
+    )
+    project = QgsProject.instance()
+    project.setFileName(os.environ["WATERLAGEN_QGIS_PROJECT"])
+    project.setTitle(data["title"])
+    project.setFilePathStorage(Qgis.FilePathType.Relative)
+    project.writeEntry("waterlagen", "/runOwner", data["owner"])
+    project.writeEntry("waterlagen", "/runProject", data["name"])
+    root = project.layerTreeRoot()
+    folder = Path(data["folder"])
+    _area_sets(project, root, [Path(path) for path in data["areas"]])
+    _discharge(project, root, [Path(path) for path in data["discharge"]])
+    if data["distribution"]:
+        _optional_group(project, root, Path(data["distribution"]), "Waterverdeling")
+    units = _base_layers(project, root, folder, Path(data["model"]))
+    project.setCrs(units.crs())
+    extent = QgsRectangle(units.extent())
+    extent.scale(1.05)
+    project.viewSettings().setDefaultViewExtent(
+        QgsReferencedRectangle(extent, units.crs())
+    )
+    if not project.write():
+        raise OSError("QGIS kon het gezamenlijke project niet schrijven.")
+    del units
+    project.clear()
+    app.exitQgis()
+
+
+if __name__ == "__main__":
+    main()

@@ -13,10 +13,11 @@ import geopandas as gpd
 import pandas as pd
 import pyogrio
 from shapely import line_merge, union_all
+from shapely.geometry.base import BaseGeometry
 from waterlagen._geopandas import read_file
 
 if TYPE_CHECKING:
-    from .upstream_network import CompletedRun
+    from .upstream_network import CompletedRun, DrainageNetwork
 
 OMWEGEN_LAYER = "omwegen"
 OMWEG_BELEID = "gerichte-omwegen-v1"
@@ -103,30 +104,52 @@ class OmwegNetwerk:
     lengths: dict[int, float]
     children: dict[int, set[int]]
     structures: dict[str, set[Passage]]
+    exact_structures: dict[str, set[Passage]]
+    physical_structures: dict[str, set[Passage]]
 
     @classmethod
     def from_run(cls, run: "CompletedRun") -> "OmwegNetwerk":
-        network = run.network
+        return cls.from_network(run.network)
+
+    @classmethod
+    def from_network(cls, network: "DrainageNetwork") -> "OmwegNetwerk":
+        """Index directed passages by source ID and upstream segment."""
         children: dict[int, set[int]] = defaultdict(set)
         for child, parents in network.parents.items():
             for parent in parents:
                 children[parent].add(child)
         structures: dict[str, set[Passage]] = defaultdict(set)
+        exact_structures: dict[str, set[Passage]] = defaultdict(set)
+        physical_structures: dict[str, set[Passage]] = defaultdict(set)
         records = network.connections
         if "kunstwerk_bron_id" in records:
             for row in records.loc[records.kunstwerk_bron_id.notna()].itertuples():
                 start, end = int(row.van_segment), int(row.naar_segment)
+                at_node = network.passages_at_end.get(
+                    (row.geometry.x, row.geometry.y, start), frozenset()
+                )
+                key = str(row.kunstwerk_bron_id)
+                physical_structures[key].update(at_node)
+                for passage in ((start, end), (end, start)):
+                    if passage in at_node and passage[::-1] not in at_node:
+                        exact_structures[key].add(passage)
+                # The older, classified-intake analysis also closes the
+                # other feeders leading to the same downstream segment.
                 if end in network.parents.get(start, ()):
                     start, end = end, start
                 if start in network.parents.get(end, ()):
-                    at_node = network.passages_at_end.get(
+                    expanded = network.passages_at_end.get(
                         (row.geometry.x, row.geometry.y, start),
                         frozenset({(start, end)}),
                     )
-                    structures[str(row.kunstwerk_bron_id)].update(
-                        (a, b) for a, b in at_node if b == end
-                    )
-        return cls(network.segments.length.to_dict(), children, structures)
+                    structures[key].update((a, b) for a, b in expanded if b == end)
+        return cls(
+            network.segments.length.to_dict(),
+            children,
+            structures,
+            exact_structures,
+            physical_structures,
+        )
 
 
 def _reachable(starts, next_nodes, lengths, limit, *, reverse=False):
@@ -186,16 +209,26 @@ def find_routes(
     limit: float = AFSTAND_M,
 ) -> list[Route]:
     """Find local split and rejoin routes while excluding a return through the inlet."""
+    return find_parallel_routes(run.network, run.omweg_netwerk, direct, blocked, limit)
+
+
+def find_parallel_routes(
+    drainage: "DrainageNetwork",
+    network: OmwegNetwerk,
+    direct: set[Passage],
+    blocked: set[Passage],
+    limit: float = AFSTAND_M,
+) -> list[Route]:
+    """Find directed alternatives to a group of passages in the vector network."""
     if not direct:
         return []
-    network = run.omweg_netwerk
     upstream = {source for source, _ in direct}
     downstream = {target for _, target in direct}
 
     def parents(node):
         return (
             s
-            for s in run.network.parents.get(node, ())
+            for s in drainage.parents.get(node, ())
             if s not in downstream and (s, node) not in blocked
         )
 
@@ -219,7 +252,7 @@ def find_routes(
     def reverse_below(node):
         return (
             source
-            for source in run.network.parents.get(node, ())
+            for source in drainage.parents.get(node, ())
             if source not in before and (source, node) not in blocked
         )
 
@@ -270,10 +303,13 @@ def _direct_passages(run, points, blocked):
     return assessed, closed, protected
 
 
+def route_geometry(network: "DrainageNetwork", route: Route) -> BaseGeometry:
+    """Return the geometry of the branch between its split and rejoin."""
+    return line_merge(union_all(network.segments.loc[list(route.segments)].geometry))
+
+
 def _record(run, point: pd.Series, route: Route) -> dict:
-    geometry = line_merge(
-        union_all(run.network.segments.loc[list(route.segments)].geometry)
-    )
+    geometry = route_geometry(run.network, route)
     reference = _reference(point)
     passages = json.dumps(sorted(route.entrances))
     identity = sha256(
@@ -447,6 +483,23 @@ def assess_omwegen(
 
     # A shared entrance must remain available to an explicitly open or still
     # uncertain branch. Apply all decisions together, independent of row order.
+    closing = protect_shared_entrances(candidates)
+    effective = direct.union(*(route.entrances for _, route in closing))
+    records = [record for record, _ in candidates] + unmatched
+    features = gpd.GeoDataFrame(
+        records, geometry=[r["geometry"] for r in records], crs=run.network.crs
+    )
+    for field in ("omweg_dicht", "bgt_beschikbaar", "hydamo_beschikbaar"):
+        features[field] = pd.array(
+            features.get(field, [None] * len(features)), dtype="boolean"
+        )
+    return points, effective, features
+
+
+def protect_shared_entrances(
+    candidates: list[tuple[dict, Route]],
+) -> list[tuple[dict, Route]]:
+    """Retain entrances that also give access to a route that should stay open."""
     open_edges = set().union(
         *(route.passages for record, route in candidates if record["status"] != "dicht")
     )
@@ -465,13 +518,4 @@ def assess_omwegen(
         closing = [
             (record, route) for record, route in closing if record["status"] == "dicht"
         ]
-    effective = direct.union(*(route.entrances for _, route in closing))
-    records = [record for record, _ in candidates] + unmatched
-    features = gpd.GeoDataFrame(
-        records, geometry=[r["geometry"] for r in records], crs=run.network.crs
-    )
-    for field in ("omweg_dicht", "bgt_beschikbaar", "hydamo_beschikbaar"):
-        features[field] = pd.array(
-            features.get(field, [None] * len(features)), dtype="boolean"
-        )
-    return points, effective, features
+    return closing

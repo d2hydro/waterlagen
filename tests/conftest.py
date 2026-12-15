@@ -98,6 +98,7 @@ def pyqgis(_available_pyqgis, _pyqgis_coverage, tmp_path, monkeypatch, pytestcon
         for path in (
             writers / "_qgis_project_writer.py",
             writers / "_discharge_project_writer.py",
+            writers / "_runmaker_project_writer.py",
         )
     }
     launch = qgis_project._run_qgis

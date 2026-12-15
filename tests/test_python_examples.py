@@ -449,14 +449,9 @@ def test_afwatering_example_connects_steps_and_passes_settings(
     if source_kind != "none":
         hydro.to_file(tmp_path / "brandlagen.gpkg", layer="osm_canals", driver="GPKG")
         source_option = (
-            'bron = "osm_canals"\n'
+            'Brandlaag(bron="osm_canals")'
             if source_kind == "public"
-            else 'path = "requested.gpkg"\nlayer = "osm_canals"\n'
-        )
-        (tmp_path / "brandlagen.toml").write_text(
-            "[defaults]\nbrandwaarde = -3.0\nprioriteit = 2\n"
-            "[[lagen]]\n" + source_option,
-            encoding="utf-8",
+            else 'Brandlaag(Path("requested.gpkg"), "osm_canals")'
         )
         prepare_sources.return_value = PreparedBrandSources(
             BrandlagenConfig(
@@ -468,8 +463,9 @@ def test_afwatering_example_connects_steps_and_passes_settings(
         )
         replacements.append(
             (
-                "BRANDLAGEN_CONFIG: Path | None = None",
-                'BRANDLAGEN_CONFIG: Path | None = Path("brandlagen.toml")',
+                "BRANDLAGEN = BrandlagenConfig()",
+                "from afwateringseenheden import Brandlaag\n"
+                f"BRANDLAGEN = BrandlagenConfig(({source_option},), brandwaarde=-3, prioriteit=2)",
             )
         )
     _run_product("afwateringseenheden", tmp_path, replacements)

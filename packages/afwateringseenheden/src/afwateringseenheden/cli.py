@@ -1,13 +1,14 @@
 """Produceer afwateringseenheden voor een gedeeld invoergebied."""
 
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 
 from waterlagen._cli import production_parser, run_cli
 from waterlagen.areas import area_authority_codes
 from waterlagen.rijkswateren.download import RIJKSWATEREN_URL
 
-from afwateringseenheden import productie, read_brandlagen_config
+from afwateringseenheden import BrandlagenConfig, productie
 from afwateringseenheden._resampling import DEM_RESAMPLING_METHODS
 from afwateringseenheden.sources import validate_authority_options
 
@@ -31,20 +32,31 @@ def _config(arguments: dict) -> dict:
         arguments["eigen_hydamo"],
         arguments["met_rijkswateren"],
     )
-    path = arguments.pop("brandlagen_config")
-    if path is not None:
-        try:
-            arguments["brandlagen"] = read_brandlagen_config(path)
-        except (OSError, TypeError) as error:
-            raise ValueError(
-                f"Kan brandlagen-configuratie {path} niet lezen: {error}"
-            ) from error
+    if (
+        arguments["extra_afwateringsdoelen_laag"]
+        and not arguments["extra_afwateringsdoelen"]
+    ):
+        raise ValueError(
+            "--extra-afwateringsdoelen-laag vereist --extra-afwateringsdoelen."
+        )
     return arguments
 
 
-def cli() -> None:
+def cli(
+    argv: Sequence[str] | None = None,
+    *,
+    brandlagen: BrandlagenConfig | None = None,
+    runmaker: bool = False,
+    runmaker_revision: str | None = None,
+) -> None:
     """Run the area production with the shared CLI contract."""
+    argv = sys.argv[1:] if argv is None else argv
     parser = production_parser(__doc__, workers=True)
+    if any(arg.split("=", 1)[0] == "--brandlagen-config" for arg in argv):
+        parser.error(
+            "--brandlagen-config is vervallen. Stel brandlagen in bij Extra waterlopen "
+            "en duikers in de Runmaker en gebruik de opgeslagen run of het geëxporteerde runscript."
+        )
     parser.add_argument(
         "--ahn-version",
         choices=("latest", "4", "5", "6"),
@@ -66,14 +78,20 @@ def cli() -> None:
         help="GeoPackage ter vervanging van hydroobject, gemaal, stuw en duikersifonhevel van alle gekozen waterschappen",
     )
     parser.add_argument(
+        "--extra-afwateringsdoelen",
+        type=Path,
+        metavar="GEOPACKAGE",
+        help="Punten die de dichtstbijzijnde primaire waterloop binnen 2 m splitsen",
+    )
+    parser.add_argument(
+        "--extra-afwateringsdoelen-laag",
+        metavar="LAAG",
+        help="Puntenlaag in het GeoPackage; vereist als het bestand meerdere lagen bevat",
+    )
+    parser.add_argument(
         "--rijkswateren-url",
         default=RIJKSWATEREN_URL,
         help="Openbare Rijkswateren-share of directe GeoPackage-URL",
-    )
-    parser.add_argument(
-        "--brandlagen-config",
-        type=Path,
-        help="TOML met optionele brandlagen, laagdefaults en globale defaults",
     )
     parser.add_argument(
         "--duiker-tolerance",
@@ -157,7 +175,7 @@ def cli() -> None:
         *no_base_flags,
         area_only_flag,
     }
-    if any(arg.split("=")[0] in analysis_flags for arg in sys.argv[1:]):
+    if any(arg.split("=")[0] in analysis_flags for arg in argv):
         import argparse
 
         from waterlagen._run_logging import production_logging
@@ -207,14 +225,7 @@ def cli() -> None:
             help=output_help,
         )
         analysis.add_argument(area_only_flag, action="store_true", help=area_only_help)
-        args = analysis.parse_args()
-        extra = (
-            {"inherit_classifications": False}
-            if args.zonder_basisclassificaties
-            else {}
-        )
-        if args.alleen_afvoergebieden:
-            extra["areas_only"] = True
+        args = analysis.parse_args(argv)
         with production_logging(namespaces=("afwateringseenheden",)):
             try:
                 path = analyze(
@@ -224,16 +235,28 @@ def cli() -> None:
                     args.analyse_uitvoer,
                     classification_layer=args.classificatielaag,
                     classification_field=args.classificatieveld,
-                    **extra,
+                    inherit_classifications=not args.zonder_basisclassificaties,
+                    areas_only=args.alleen_afvoergebieden,
                 )
             except (OSError, ValueError, KeyError) as error:
                 analysis.exit(1, f"Analyse gestopt: {error}\n")
             print(f"Potentieel bovenstrooms afvoergebied: {path}")
         return
+
+    def production_config(arguments: dict) -> dict:
+        if brandlagen is not None:
+            arguments["brandlagen"] = brandlagen
+        if runmaker:
+            arguments["_runmaker"] = True
+        if runmaker_revision is not None:
+            arguments["_runmaker_revision"] = runmaker_revision
+        return _config(arguments)
+
     run_cli(
         parser,
         productie.main,
-        transform=_config,
+        argv,
+        transform=production_config,
         log_namespaces=("afwateringseenheden",),
     )
 

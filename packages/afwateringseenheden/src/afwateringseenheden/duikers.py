@@ -4,10 +4,14 @@ import hashlib
 import json
 import math
 from collections import defaultdict
+from collections.abc import Mapping
 from dataclasses import dataclass
+from pathlib import Path
 
 import geopandas as gpd
 import pandas as pd
+import pyogrio
+from pyogrio.errors import DataLayerError, DataSourceError
 from shapely import force_2d, line_merge
 from shapely.geometry import LineString, MultiLineString, Point, box
 from shapely.ops import substring
@@ -21,6 +25,89 @@ logger = get_logger(__name__)
 _EPSILON = 1e-8
 _MAX_ROUTES = 128
 _MAX_VISITS = 10000
+
+
+def _decode_culvert_ids(value: str) -> set[str]:
+    """Read the source IDs encoded on a network segment."""
+    try:
+        identifiers = json.loads(value)
+    except ValueError:
+        return set()
+    if not isinstance(identifiers, list):
+        return set()
+    return {identifier for identifier in identifiers if isinstance(identifier, str)}
+
+
+def _culvert_code_map(culverts: pd.DataFrame | None, id_column: str) -> dict[str, str]:
+    """Keep the known codes from a selection of culvert source objects."""
+    if culverts is None or "code" not in culverts:
+        return {}
+    codes = culverts["code"].astype("string").fillna("").str.strip()
+    return {
+        identifier: code
+        for identifier, code in zip(culverts[id_column], codes, strict=True)
+        if code
+    }
+
+
+def _read_hydamo_culvert_codes(
+    directory: Path,
+    source: Mapping[str, object],
+    identifiers: set[str],
+    *,
+    require_identity: bool = False,
+) -> dict[str, str]:
+    """Look up codes in a recorded HyDAMO file, with optional strict identity checks."""
+    layer = "duikersifonhevel"
+    path = source.get("path")
+    selected = {
+        f"NL.WBHCODE.{identifier.removeprefix(layer + ':')}": identifier
+        for identifier in identifiers
+        if identifier.startswith(layer + ":")
+    }
+    if not isinstance(path, str) or not path or not selected:
+        return {}
+    database = directory / path
+    if require_identity and (
+        not Path(path).is_absolute()
+        or database.suffix.lower() != ".gpkg"
+        or type(source.get("size")) is not int
+        or type(source.get("mtime_ns")) is not int
+    ):
+        return {}
+    try:
+        before = database.stat()
+        if before.st_size != source.get(
+            "size", before.st_size
+        ) or before.st_mtime_ns != source.get("mtime_ns", before.st_mtime_ns):
+            return {}
+        wal = database.with_name(f"{database.name}-wal")
+        if require_identity and wal.exists():
+            return {}
+        expressions = ", ".join(
+            "'" + value.replace("'", "''") + "'" for value in sorted(selected)
+        )
+        rows = pyogrio.read_dataframe(
+            database,
+            layer=layer,
+            columns=["nen3610id", "code"],
+            where=f"nen3610id IN ({expressions})",
+            read_geometry=False,
+        )
+        if require_identity:
+            after = database.stat()
+            if (
+                after.st_size != before.st_size
+                or after.st_mtime_ns != before.st_mtime_ns
+                or wal.exists()
+            ):
+                return {}
+    except (OSError, DataLayerError, DataSourceError):
+        return {}
+    return {
+        selected[identifier]: code
+        for identifier, code in _culvert_code_map(rows, "nen3610id").items()
+    }
 
 
 @dataclass(frozen=True)

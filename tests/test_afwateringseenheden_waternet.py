@@ -9,7 +9,6 @@ import rasterio
 from afwateringseenheden.config import (
     Brandlaag,
     BrandlagenConfig,
-    read_brandlagen_config,
 )
 from afwateringseenheden.sources import WatersysteemSources
 from afwateringseenheden.waternet import (
@@ -506,22 +505,6 @@ def test_culvert_preserves_crossing_allowed_primary_and_secondary(
     assert codes[cell(grid(), 15, 21)] != 0
 
 
-def test_waternet_config_public_source_without_roles(tmp_path):
-    path = tmp_path / "config.toml"
-    path.write_text('geisoleerde_branddiepte_m = 10\n[[lagen]]\nbron="bgt_duikers"\n')
-    config = read_brandlagen_config(path)
-    assert config.geisoleerde_branddiepte_m == 10
-    assert config.lagen[0].bron == "bgt_duikers"
-
-
-@pytest.mark.parametrize("value", ["true", "false"])
-def test_waternet_switch_is_no_longer_accepted(tmp_path, value):
-    path = tmp_path / "config.toml"
-    path.write_text(f"waternet = {value}\n")
-    with pytest.raises(ValueError, match="Unknown configuration keys: waternet"):
-        read_brandlagen_config(path)
-
-
 @pytest.mark.parametrize("additional_sources", [False, True])
 def test_production_always_prepares_waternet(tmp_path, monkeypatch, additional_sources):
     from afwateringseenheden import productie
@@ -575,7 +558,7 @@ def test_production_always_prepares_waternet(tmp_path, monkeypatch, additional_s
 
     def calculate(gebied, **kwargs):
         network_path = kwargs["watersysteem_path"]
-        overview = network_path.parent / "brandlagen.gpkg"
+        overview = kwargs["merged_output_path"].parent / "brandlagen.gpkg"
         assert len(gpd.read_file(overview, layer="hydamo_secundair")) == 2
         assert len(gpd.read_file(overview, layer="hydamo_tertiair")) == 1
         if additional_sources:
@@ -591,6 +574,9 @@ def test_production_always_prepares_waternet(tmp_path, monkeypatch, additional_s
         areas = frame([box(0, 0, 10, 40), box(10, 0, 40, 40)])
         areas["segment_key"] = ["primary-0", "primary-1"]
         areas.to_file(target, layer="afvoergebiedaanvoergebied")
+        from afwateringseenheden.model import append_model_data
+
+        append_model_data(target, network_path, gebied, kwargs["model_metadata"])
         return AfwateringseenhedenTilesResult(
             kwargs["output_dir"], (), target, frame(), (), ()
         )

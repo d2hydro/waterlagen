@@ -10,14 +10,12 @@ Maak een leeg GeoPackage met de terminal en open het in QGIS.
 pixi run --locked --environment afwateringseenheden waterverdeling leeg waterverdeling.gpkg
 ```
 
-Wil je een vaste opslagmap voor nieuwe waterverdelingsbestanden? Zet `WATERVERDELING_DATA_DIR` in je `.datastore` op die map. De Runmaker stelt deze map voor bij de eerste keer opslaan.
-
 Vul de drie tabellen in.
 
 | Laag | Wat je invult |
 | --- | --- |
-| `scenario` | Geef elk scenario een unieke naam. De standaardnamen en factoren zijn `zomer_droog` (5%), `zomer` (100%) en `winter` (100%). `afvoerfactor_pct` schaalt de specifieke afvoer voor de hele run. |
-| `inlaten_doorlaten` | Gebruik één punt per fysieke locatie. Vul de kunstwerkcode, functie, eenheid (`%` of `m³/s`) en de numerieke waarde per scenario in. Beschrijf het punt zo nodig met kunstwerktype, classificatie, waterloop en opmerkingen. Een leeg scenarioveld levert geen afspraak op. Een waarde `0` is een expliciete opgave. |
+| `scenario` | Geef elk scenario een unieke naam. `afvoerfactor_pct` schaalt de rasterbelasting van het scenario. Zie de [standaardwaarden](afvoerkaarten.md). |
+| `inlaten_doorlaten` | Gebruik één punt per fysieke locatie. Vul de kunstwerkcode, functie, eenheid (`%` of `m³/s`) en de numerieke waarde per scenario in. Gebruik de functie `externe aanvoer` met `m³/s` voor water van buiten het model. Beschrijf het punt zo nodig met kunstwerktype, classificatie, waterloop en opmerkingen. Een leeg scenarioveld levert geen afspraak op. Een waarde `0` is een expliciete opgave. |
 | `verdeelgroepen` | Maak voor elke aansluiting en elk scenario één rij. Vul `groep`, `scenario`, `aansluiting` en `richting` in. Kies `%`, `m³/s` of `max m³/s` met een getal. Laat beide velden leeg bij `In` om alle aanvoer te gebruiken. Kies zo nodig `Restant` bij `Uit` en laat de waarde leeg. |
 
 Plaats de punten op hun aansluiting. Valideer het bestand voor je de analyse start.
@@ -32,7 +30,7 @@ pixi run --locked --environment afwateringseenheden waterverdeling controleer wa
 
     Gebruik bij een groepsuitgang `0` om de tak te sluiten. Een vaste vraag wordt beperkt door het beschikbare water. Zonder `Restant`-tak wordt alleen het werkelijke overschot als onverdeeld geboekt. De melding vermeldt de groep, het scenario en de aanvoer, verdeling en rest. Laat het puntveld leeg als de groep de regeling van het kunstwerk bepaalt. Ook een puntwaarde `0` botst met een groepsafspraak in hetzelfde scenario.
 
-    Open het GeoPackage via **Waterverdeling**. Kies per rij de specifieke afvoer onder **Scenario’s** en vink de afvoerkaarten aan. Gebruik dezelfde belasting als je alleen het effect van de verdeelregels wilt vergelijken.
+    Importeer het GeoPackage via [Waterverdeling](waterverdeling-importeren.md). Maak de gewenste scenario’s beschikbaar onder **Scenario’s**. Kies onder **Stationaire afvoer** de belasting en vink **Bereken** aan. Gebruik dezelfde belasting als je alleen het effect van de verdeelregels wilt vergelijken.
 
 ??? info "Oud bestand met seizoenswaarden omzetten"
 

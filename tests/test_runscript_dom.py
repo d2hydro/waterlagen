@@ -30,10 +30,17 @@ def _browser_node():
     return node, folder
 
 
+def _browser_options():
+    options = importlib.import_module("runscript_tool_tests.waterlagen_options")
+    return {
+        layer: [{**asdict(option), "url": option.help.url} for option in items]
+        for layer, items in options.EXTRA_OPTIONS.items()
+    }
+
+
 @pytest.mark.parametrize("product", [None, "wswo", "afwateringseenheden"])
 def test_browser_interactions(tmp_path, product):
     node, folder = _browser_node()
-    options = importlib.import_module("runscript_tool_tests.waterlagen_options")
     frame = {
         "type": "Feature",
         "properties": {},
@@ -55,10 +62,7 @@ def test_browser_interactions(tmp_path, product):
     fixture = {
         "country": frame,
         "authorities": {"type": "FeatureCollection", "features": features},
-        "options": {
-            layer: [{**asdict(option), "url": option.help.url} for option in items]
-            for layer, items in options.EXTRA_OPTIONS.items()
-        },
+        "options": _browser_options(),
         "layers": list(generator.LAYERS.items()),
         "layer_help": {
             layer: {"url": help.url} for layer, help in generator.LAYER_HELP.items()
