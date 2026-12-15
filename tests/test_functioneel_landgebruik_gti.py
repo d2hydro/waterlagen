@@ -17,6 +17,7 @@ from shapely.geometry import box
 
 from waterlagen.areas import area_from_bounds
 from waterlagen.datastore import DataStore
+from waterlagen.raster import legenda as rat_legenda
 from waterlagen.raster import vrt as raster_vrt
 from waterlagen.raster.gti import same_nodata
 from waterlagen.raster.vrt import (
@@ -30,7 +31,6 @@ from wswo_lagen.functioneel_landgebruik import landgebruik_berekenen as landuse
 from wswo_lagen.functioneel_landgebruik import parallel
 from wswo_lagen.functioneel_landgebruik import productie
 from wswo_lagen.functioneel_landgebruik.gebouwen import building_paths
-from wswo_lagen.functioneel_landgebruik import legenda
 from wswo_lagen.functioneel_landgebruik.legenda import (
     _build_raster_attribute_table,
     create_landuse_cog,
@@ -96,6 +96,11 @@ def produce(tmp_path, monkeypatch):
     )
     sources.bag_gpkg.parent.mkdir(parents=True, exist_ok=True)
     buildings.to_file(sources.bag_gpkg, layer="pand")
+    gpd.GeoDataFrame(
+        {"pand_identificatie": buildings["identificatie"]},
+        geometry=buildings.representative_point(),
+        crs=buildings.crs,
+    ).to_file(sources.bag_gpkg, layer="verblijfsobject")
     sources.bgt_gpkg.parent.mkdir(parents=True, exist_ok=True)
     sources.bgt_gpkg.touch()
     ground = gpd.GeoDataFrame(
@@ -104,14 +109,16 @@ def produce(tmp_path, monkeypatch):
     water = gpd.GeoDataFrame(
         {"code": [100], "source_code": [12]}, geometry=[box(30, 30, 31, 31)], crs=28992
     )
+    boundary = tmp_path / "landgebied.gpkg"
+    gpd.GeoDataFrame(geometry=[box(0, 0, 64, 64)], crs=28992).to_file(
+        boundary, layer="landgebied"
+    )
 
     monkeypatch.setattr(productie, "RESOLUTION_M", 1.0)
     monkeypatch.setattr(productie, "GAP_FILL_DISTANCE_M", 0.0)
     monkeypatch.setattr(productie, "CONTROLE_OPSLAAN", False)
     monkeypatch.setattr(productie, "resolve_area", lambda *args: AREA)
-    monkeypatch.setattr(
-        productie, "ensure_land_boundary", lambda *args: tmp_path / "landgebied.gpkg"
-    )
+    monkeypatch.setattr(productie, "ensure_land_boundary", lambda *args: boundary)
     monkeypatch.setattr(productie, "prepare_sources", lambda *args, **kwargs: sources)
     read_info = productie.pyogrio.read_info
 
@@ -149,12 +156,13 @@ def produce(tmp_path, monkeypatch):
         index = building_index(*args, **kwargs)
         with closing(sqlite3.connect(index)) as connection:
             connection.execute(
-                "UPDATE gebouwen SET gebouw_id = ? WHERE identificatie = ?",
-                (LARGE_ID, "0000000000000001"),
+                "UPDATE gebouwen SET gebouw_id = ? WHERE identificatie = ? AND gebouw_id != ?",
+                (LARGE_ID, "0000000000000001", LARGE_ID),
             )
             connection.commit()
         return index
 
+    monkeypatch.setattr(productie, "ensure_building_index", large_ids)
     monkeypatch.setattr(parallel, "ensure_building_index", large_ids)
     monkeypatch.setattr(landuse, "_validate_sources_exist", lambda *args: None)
     monkeypatch.setattr(
@@ -510,12 +518,12 @@ def test_03c_failed_cog_keeps_previous_publication_and_completes_later(
     published.append(run / "functioneel_landgebruik.tif.aux.xml")
     before = _identities(published)
     values = {name: _read(run / f"{name}.gti.gpkg") for name in NAMES}
-    export = legenda.create_cog_file
+    export = rat_legenda.create_cog_file
 
     def broken(*args, **kwargs):
         raise RuntimeError("schijf vol")
 
-    monkeypatch.setattr(legenda, "create_cog_file", broken)
+    monkeypatch.setattr(rat_legenda, "create_cog_file", broken)
     with pytest.raises(RuntimeError, match="schijf vol"):
         produce(overwrite=True)
     assert _identities(published) == before
@@ -524,7 +532,7 @@ def test_03c_failed_cog_keeps_previous_publication_and_completes_later(
     status = json.loads((run / "status.json").read_text(encoding="utf-8"))
     assert status["stage"] == "Mislukt"
 
-    monkeypatch.setattr(legenda, "create_cog_file", export)
+    monkeypatch.setattr(rat_legenda, "create_cog_file", export)
     produce(resume=True)
     for name in NAMES:
         np.testing.assert_array_equal(_read(run / f"{name}.gti.gpkg"), values[name])

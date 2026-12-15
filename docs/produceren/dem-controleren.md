@@ -12,6 +12,8 @@ Open `dem_float.tif` voor hoogtes direct in meters. `dem.tif` behoudt de oorspro
 
 Bewaar `dem.qml` naast `dem.tif`, `dem_float.qml` naast `dem_float.tif` en bijvoorbeeld `ahn_latest_dtm_05.gti.qml` naast `ahn_latest_dtm_05.gti.gpkg`. QGIS laadt de bijbehorende stijl met de ingestelde onder- en bovengrens. [Hoogtegrenzen instellen](configuratie.md#hoogtelegenda)
 
+Beide hoogte-GeoTIFF's bevatten dezelfde doorlopende rasterattribuuttabel in meters NAP. Kopieer de bijbehorende `.tif.aux.xml` mee voor GIS-software die de ingebouwde tabel niet leest. Hervat de run om gewijzigde hoogtegrenzen of ontbrekende stijlen te verwerken met de berekende hoogten.
+
 Publiceer `dem.tif` en `dem.tif.aux.xml` in dezelfde Nextcloud-map. Open de rechtstreekse WebDAV-bestands-URL als rasterbron, bijvoorbeeld `/vsicurl/https://<server>/<WebDAV-pad>/dem.tif`. QGIS LTR 3.44.15 met GDAL 3.13.3 paste in de proef de schaal, kleuren en labels in meters NAP toe, ook met alleen de ingebouwde rasterattribuuttabel (RAT). De continue balk kan zonder QML tot de buitenste RAT-waarden doorlopen. Bij de geteste Int16-COG was dat −327,68 tot 327,67 m. De kleuren houden de ingestelde grenzen.
 
 ## Tegelmozaïeken openen en verplaatsen
@@ -20,13 +22,13 @@ Open `dem.gti.gpkg` of `dem_bron.gti.gpkg` in QGIS om de rekentegels als één r
 
 Naast elke hoogtetegel staat een klein `.nap.vrt`-bestand. Daardoor krijgt `dem.gti.gpkg` het stelsel RD + NAP (EPSG:7415) zonder dat de hoogtes worden omgerekend. `dem_bron.gti.gpkg` blijft in RD (EPSG:28992).
 
-Een afgeronde run van vóór deze mozaïeken bevat `dem.vrt` en `dem_bron.vrt`. Bij hervatten krijgt zo'n run de twee GTI-mozaïeken erbij. De VRT's, tegels en GeoTIFF's blijven ongewijzigd.
+Een afgeronde run van vóór deze mozaïeken bevat `dem.vrt` en `dem_bron.vrt`. Bij hervatten krijgt zo'n run de twee GTI-mozaïeken erbij en blijven de VRT's en geldige tegels behouden. Een GeoTIFF zonder de juiste ingebedde rasterattribuuttabel wordt opnieuw verpakt.
 
 ## Controleren en hervatten
 
-- Open `dem_bron.tif` voor de herkomst van de uiteindelijke hoogte per cel. Kopieer `dem_bron.tif.aux.xml` mee voor GIS-software die de ingebouwde rasterattribuuttabel niet leest. Bij een mislukte vloerpeilschatting blijft de code van het gebruikte terrein staan.
+- Open `dem_bron.tif` voor de herkomst van de uiteindelijke hoogte per cel. Bewaar `dem_bron.qml` en `dem_bron.tif.aux.xml` bij het raster. Bij een mislukte vloerpeilschatting blijft de code van het gebruikte terrein staan.
 - Klik na een AHN-run in de **Laagopties** van DEM op **AHN-resultaat bekijken** of open `ahn_overzicht.html` in de runmap. Het overzicht toont de verdeling van herkomstcodes binnen het gekozen gebied. De gebruikte AHN-bladen staan in `run.json` onder `source_provenance`.
-- Bekijk `nodata.gpkg` voor ontbrekende terrein- en gebouwhoogtes. In `dem_coverage.json` staat hoeveel cellen in het **eindraster** leeg zijn. Een afgeronde productie kan gaten bevatten.
+- Bekijk `nodata.gpkg` voor ontbrekende terrein- en gebouwhoogtes. Open de [kwaliteitscontrole](kwaliteit.md#rasterdekking) voor het aantal lege cellen en hun ligging in het eindraster.
 - Hervat met dezelfde runnaam, invoer en rekeninstellingen. De productie gebruikt de eerder vastgelegde AHN-bladen. Het aantal workers mag wijzigen. Gebruik een nieuwe runnaam bij ontbrekende of gewijzigde bronbestanden of bij een andere AHN-selectiemethode.
 - Bij hervatten of overschrijven blijft de eerder gekoppelde landgebruikrun in gebruik. Kies een nieuwe DEM-runnaam om van landgebruikrun te wisselen.
 

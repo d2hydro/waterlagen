@@ -36,6 +36,15 @@ def last_directory(key: str) -> Path | None:
     return None
 
 
+def last_file(key: str) -> Path | None:
+    """Lees het laatst gekozen bestand als het nog bestaat."""
+    try:
+        path = Path(_preference_file(key).read_text(encoding="utf-8"))
+        return path if path.is_absolute() and path.is_file() else None
+    except (OSError, ValueError):
+        return None
+
+
 def remember_directory(key: str, directory: Path) -> None:
     """Bewaar een map voor de volgende sessie."""
     preference = _preference_file(key)
@@ -246,6 +255,20 @@ class NativeDialogs:
             return action(owner)
         finally:
             owner.destroy()
+
+    def datastore_profile(self) -> Path | None:
+        """Kies een productieprofiel op de Tk-hoofdthread."""
+        import gc
+
+        from .datastore_window import choose_profile
+
+        def choose() -> str:
+            path = choose_profile(self.project, master=self.root)
+            gc.collect()
+            return str(path) if path is not None else ""
+
+        selected = self._call(choose)
+        return Path(selected).resolve() if selected else None
 
     def open(
         self, title: str, pattern: str, *, initialdir: Path | None = None

@@ -1,0 +1,146 @@
+---
+editorial_status: ai
+---
+
+# Bronherkomst vastleggen
+
+Bij nieuwe producties van functioneel landgebruik, HydroDEM, inwoners en
+personenauto’s staan de gebruikte bestanden en hun SHA-256 onder
+`source_files` in `run.json`. Daar staan ook tussenproducten, de codetabel,
+gebiedsselecties en gebruikte rasterbijlagen. Bij automatisch gekozen AHN staan
+generatie en blad in de selectie. Een ontbrekende optionele bijlage heeft geen
+bestandsverwijzing.
+
+## Intern archief instellen
+
+Laat de beheerder vóór het downloaden vastleggen welke bronnen intern bewaard
+mogen worden. Neem ook de rechten van bronbestanden mee die vóór verwerking
+alleen tijdelijk beschikbaar zijn, zoals een ZIP-bestand of een antwoord van
+de CBS- of OSM-dienst. Voor bekende downloadbronnen kan in
+`source_metadata.json` vooraf een regel zoals `"source:Wijk- en Buurtkaart"`
+worden opgenomen met de vastgestelde licentie, rechten en `archive_allowed`.
+Gebruik voor een versie of peildatum die per levering verschilt een regel per
+SHA-256.
+
+Standaard staan het register en het archief onder `source_data/`. Kies
+eventueel andere locaties in `.datastore`.
+
+```dotenv
+SOURCE_METADATA_FILE=./beheer/source_metadata.json
+SOURCE_ARCHIVE_DIR=./beheer/bronarchief
+LOCAL_SOURCES_DIR=./eigen-bronnen
+```
+
+Bestanden waarvoor archivering is toegestaan worden eenmaal per SHA-256
+opgeslagen in de archiefmap. Neem bij een verhuizing het archief en de
+bronbestanden met hun ontvangstbewijzen mee. Pas daarna de datastorepaden aan.
+Bij bronverversing kan het eerdere bestand op inhoud worden
+teruggevonden in het archief. Bewaar `run.json` en het bronregister intern.
+Leg toestemming voor uitgifte vast in de
+[publicatieconfiguratie](publicatierechten.md).
+
+Start de productie opnieuw als het opslaan van een download is onderbroken.
+Een eerdere cacheversie met ontvangstbewijs blijft beschikbaar. Ontbreekt het
+bronbestand nog, dan wordt de download bij de volgende productie opnieuw geprobeerd.
+
+## Een eigen bestand beschrijven
+
+Bereken de SHA-256 van het gebruikte bestand, bijvoorbeeld met
+`Get-FileHash -Algorithm SHA256 eigen_bag.gpkg` in PowerShell. Neem de hash
+in kleine letters op als sleutel in het bronregister. Gebruik de gegevens uit
+de levering. Voeg de oorspronkelijke URL toe als die bekend is.
+
+```json
+{
+  "<sha256>": {
+    "source": "BAG-levering",
+    "supplier": "<leverancier>",
+    "reference_date": "<peildatum>",
+    "original_filename": "eigen_bag.gpkg",
+    "license": "<licentie>",
+    "rights": "<vastgestelde voorwaarden>",
+    "archive_allowed": true
+  }
+}
+```
+
+Ook na productie kan een beheerder ontbrekende gegevens per SHA-256 aanvullen.
+Staat een eigen bestand buiten de datastore, dan kan het met
+`waterlagen.source_provenance.archive_local_source` en de vastgelegde SHA-256
+aan het archief worden toegevoegd. Gebruik daarbij het gekozen profiel en
+de hash die in het bronregister bij deze levering staat.
+
+```python
+from hashlib import file_digest
+from pathlib import Path
+
+from waterlagen.datastore import DataStore
+from waterlagen.source_provenance import archive_local_source
+
+profiel = DataStore(_env_file=Path("beheer/lvo.datastore"))
+bestand = Path("levering/eigen_bag.gpkg")
+with bestand.open("rb") as invoer:
+    sha256 = file_digest(invoer, "sha256").hexdigest()
+archive_local_source(profiel, bestand, sha256=sha256)
+```
+
+Gebruik voor publicatie een run met controleerbaar bronbewijs, inclusief
+eerdere verwerking en toegestane archivering. Ontbreken de originele bytes
+van een conversie, gebruik dan een nieuwe productie met bronbewijs.
+Voor zelf aangeleverde AHN-rasters kun je een eigen mozaïek kiezen met
+`--ahn-vrt`. Automatisch geselecteerde AHN-tegels vereisen per TIFF een
+omzettingsbewijs met de oorspronkelijke download. Dezelfde eis geldt voor
+beheerde BAG- en CBS-bronnen en omgezette gebiedsgrenzen. Bij de ontvangst
+worden ook de gebruikte omzettingsinstellingen vastgelegd, zoals de
+centimeteromzetting per AHN-blad. Voor een beheerd
+BGT-archief, LIWO-raster en TOP10NL-bestand is een rechtstreeks
+ontvangstbewijs vereist. Bij een expliciet gekozen eigen bestand wordt die
+keuze in de bronrol vastgelegd.
+
+## Officiële softwarereleases bewijzen
+
+Bereid vóór de productie een vertrouwde referentiemap voor. Gebruik
+`SOFTWARE_REFERENCE_DIR` in `.datastore`; de standaardmap is
+`source_data/_software_releases/`. Haal voor elke geïnstalleerde versie de
+officiële wheel op. Bij gebruik van een productiezip zijn ook het officiële
+GitHub-manifest en de productiezip nodig.
+
+```python
+from importlib.metadata import version
+
+from waterlagen.datastore import DataStore
+from waterlagen.official_releases import cache_official_bundle, cache_official_wheel
+
+store = DataStore()
+cache_official_wheel(store, "waterlagen", version("waterlagen"))
+cache_official_wheel(store, "wswo-lagen", version("wswo-lagen"))
+# Bij een productiezip: gebruik de release_tag uit productiepakket.json.
+cache_official_bundle(store, "wswo-lagen-v2026.12.2")
+```
+
+Bewaar de referentiemap intern. De productie vergelijkt lokaal de werkelijk
+geladen bestanden met de officiële wheels en registreert de software,
+productieparameters en gebruikte tussenproducten onder `software_provenance`
+in `run.json`. Een hergebruikt tussenproduct behoudt het bewijs van de
+oorspronkelijke maker. De controle koppelt de gebruikte bronbestanden en
+tussenuitvoer per bewerking aan hun rollen, namen en hashes. Voor de BAG-index
+en de BAG/CBS-cache zijn de twee gebruikte pakketten vereist. Het CBS-verslagjaar
+moet in de productie, cache en kwaliteitscontrole overeenkomen. Bij HydroDEM
+staat het relatieve pad van ieder landgebruiksbestand in het bewijs en legt
+het AHN-mozaïek vast welke bronbladen zijn gebruikt en welke zijn genormaliseerd.
+Ook voor hergebruikt landgebruik moeten de verplichte bronnen en BAG-indexen
+aanwezig zijn. Afwezige optionele bronnen blijven als lege bronrol zichtbaar.
+De gebruikte codetabel moet overeenkomen met de tabel van de landgebruikrun.
+Bij beheerde BGT moeten de gebruikte vlaklagen en het coördinatenstelsel
+zijn vastgelegd bij de omzetting. Bij hergebruik blijft het bewijs van die
+oorspronkelijke omzetting gelden. Bereken een tussenproduct opnieuw als
+het bewijs van de gebruikte instellingen ontbreekt.
+Bij een productiezip worden ook de bestanden, revisie, Git-commit en SHA-256
+van `pixi.lock` gecontroleerd.
+
+Regionale producties en ontwikkelruns blijven mogelijk. Publicatie vereist
+passende officiële referenties en doorlopend bewijs. Maak bij ontbrekend bewijs
+een nieuwe run met de officiële software. Bereken onbewezen omzettingen en
+tussenproducten opnieuw. Gebruik `--refresh-sources` om bronnen opnieuw op te
+halen en hun ontvangst vast te leggen. Gebruik alleen referenties uit een vertrouwde
+kopie van PyPI en de GitHub-release. SHA-256 controleert de inhoud van bestanden.

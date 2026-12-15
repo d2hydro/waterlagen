@@ -7,6 +7,7 @@ from xml.etree import ElementTree
 
 
 from waterlagen import datastore
+from waterlagen._download_evidence import update_download_origin
 from waterlagen._downloads import download_geopackage
 from waterlagen._http import get as http_get
 from waterlagen.logger import get_logger
@@ -289,6 +290,7 @@ def download_brp(
     download_dir = Path(download_dir)
     target_filename = filename or release.filename
     target_path = download_dir / target_filename
+    update_download_origin(version=release.version)
     path = download_geopackage(
         url=release.download_url,
         target_path=target_path,

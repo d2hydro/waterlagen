@@ -7,7 +7,6 @@ from pathlib import Path
 import numpy as np
 import rasterio as rio
 
-from waterlagen.ahn import interpolate
 from wswo_lagen.functioneel_landgebruik.paths import source_path
 
 # Stable IDs, independent of CSV ordering, optional sources and burn priority.
@@ -57,6 +56,8 @@ def _fill_gaps(
     _validate_radius(radius_m)
     if radius_m == 0:
         return 0
+    from waterlagen.ahn import interpolate
+
     donors = (values != 0) & np.isin(
         sources, [code for code, allowed in DONOR_ALLOWED.items() if allowed]
     )

@@ -61,6 +61,8 @@ def test_production_prepares_and_reuses_shared_sources(dataset, tmp_path, monkey
     def build(**kwargs):
         results.append(kwargs)
         kwargs["target_path"].write_text("result")
+        if kwargs["write_geoparquet"]:
+            kwargs["geoparquet_path"].write_text("resultaat als GeoParquet")
         return SimpleNamespace(target_path=kwargs["target_path"])
 
     monkeypatch.setattr(production, "bouw_vbo_buurt", prepare)

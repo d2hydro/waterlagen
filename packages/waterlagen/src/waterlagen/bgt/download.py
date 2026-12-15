@@ -16,13 +16,13 @@ from osgeo import gdal
 from shapely.geometry import Polygon, box
 from shapely.geometry.base import BaseGeometry
 
-from waterlagen import datastore
 from waterlagen._crs import (
     MissingCRSError,
     format_crs,
     read_layer_crs_info,
     same_crs,
 )
+from waterlagen._download_evidence import install_download
 from waterlagen._downloads import (
     DownloadPayloadError,
     FileDownload,
@@ -31,6 +31,7 @@ from waterlagen._downloads import (
 )
 from waterlagen._http import get as http_get
 from waterlagen._http import post as http_post
+from waterlagen.datastore import get_default_datastore
 from waterlagen.logger import get_logger
 from waterlagen.settings import settings
 
@@ -705,7 +706,7 @@ def _download_validated_zip_archive(
     try:
         _validate_zip(downloaded_file.target_path)
         logger.info("Replacing BGT archive %s", archive_path)
-        downloaded_file.target_path.replace(archive_path)
+        install_download(downloaded_file.target_path, archive_path, url=url)
         return FileDownload(
             source_url=downloaded_file.source_url,
             target_path=archive_path,
@@ -796,7 +797,7 @@ def download_bgt(
         Het GeoPackage staat in target_path. archive_path verwijst naar de ZIP en layer_count geeft het aantal lagen.
     """
     if download_dir is None:
-        download_dir = datastore.bgt_dir
+        download_dir = get_default_datastore().bgt_dir
     download_dir = Path(download_dir)
     download_dir.mkdir(exist_ok=True, parents=True)
     archive_path = download_dir / _archive_name_from_url(url)
@@ -875,7 +876,7 @@ def bgt_custom_download(
         download_dir verwijst naar de uitvoermap. Bij een nieuwe aanvraag bevat het resultaat ook request_id en download_url.
     """
     if download_dir is None:
-        download_dir = datastore.bgt_dir
+        download_dir = get_default_datastore().bgt_dir
     featuretypes = tuple(featuretypes)
     download_dir = Path(download_dir)
     download_dir.mkdir(exist_ok=True, parents=True)

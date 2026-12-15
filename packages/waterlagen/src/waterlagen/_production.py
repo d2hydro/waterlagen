@@ -10,13 +10,31 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from importlib.metadata import version
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from xml.etree import ElementTree
 
 from waterlagen._filesystem import replace_file
 from waterlagen._run_lock import production_lock, run_is_locked
 from waterlagen._run_logging import run_log
+from waterlagen.datastore import DataStore
 from waterlagen.logger import get_logger
+from waterlagen.software_provenance import (
+    SoftwareEnvironment,
+    SoftwareStep,
+    capture_software,
+)
+from waterlagen.source_provenance import (
+    ACQUISITION_MODE,
+    ReceiptOperation,
+    SourceFile,
+    SourceOrigin,
+    capture_source_file,
+    derived_origin,
+    has_source_receipt,
+    public_receipt_identity,
+    read_evidence,
+    sha256_file,
+)
 
 logger = get_logger(__name__)
 
@@ -156,6 +174,216 @@ class ProductionRun:
         """Record a local override whose source is unspecified."""
         self.record_source(name, _local_source(path))
 
+    def record_output_hashes(self, paths: Collection[Path]) -> None:
+        """Leg de bytes vast van tussenproducten die een vervolgrun kan lezen."""
+        self.metadata["output_hashes"] = {
+            path.resolve().relative_to(self.path).as_posix(): sha256_file(path)
+            for path in paths
+        }
+        self._save()
+
+    @property
+    def software(self) -> SoftwareEnvironment | None:
+        """Geef het bij aanvang gemeten softwarebewijs van deze productie."""
+        proof = self.metadata.get("software_provenance")
+        return SoftwareEnvironment.model_validate(proof["software"]) if proof else None
+
+    def record_software_dependency(
+        self,
+        name: str,
+        evidence: SoftwareStep | None,
+        *,
+        used: dict[str, str] | None = None,
+    ) -> None:
+        """Bewaar het bewijs van de oorspronkelijke maker van een tussenproduct."""
+        self.record_software_dependencies(
+            {name: evidence}, used={name: used} if used is not None else None
+        )
+
+    def record_software_dependencies(
+        self,
+        steps: Mapping[str, SoftwareStep | None],
+        *,
+        used: Mapping[str, dict[str, str]] | None = None,
+    ) -> None:
+        """Leg de reeds gemaakte tussenstappen in één wijziging vast."""
+        proof = self.metadata.get("software_provenance")
+        if proof is not None:
+            dependencies = proof["dependencies"]
+            for name, evidence in steps.items():
+                snapshot = (
+                    evidence.model_dump(mode="json") if evidence is not None else None
+                )
+                if name in dependencies and dependencies[name] != snapshot:
+                    raise ValueError(
+                        f"Vastgelegd softwarebewijs voor {name} wijkt af. Kies een nieuwe --run-id."
+                    )
+                dependencies[name] = snapshot
+                if evidence is not None:
+                    input_hashes = (used or {}).get(name, evidence.outputs)
+                    recorded = proof["dependency_inputs"].setdefault(name, input_hashes)
+                    if recorded != input_hashes:
+                        raise ValueError(
+                            f"Vastgelegde tussenuitvoer voor {name} wijkt af. Kies een nieuwe --run-id."
+                        )
+            proof["required_dependencies"] = sorted(dependencies)
+            self._save()
+
+    def _finish_software_provenance(self) -> None:
+        proof = self.metadata.get("software_provenance")
+        if proof is None:
+            return
+        acquisitions: set[tuple[str, str]] = set()
+        for group, records in self.metadata.get("source_files", {}).items():
+            for name, metadata in records.items():
+                source = SourceFile.model_validate(metadata)
+                if source.reference is not None:
+                    proof["inputs"][f"{group}/{name}"] = source.reference.sha256
+                if source.problem in {
+                    "legacy",
+                    "unknown_conversion",
+                    "missing_download",
+                }:
+                    proof["dependencies"][f"{group}/{name}"] = None
+                for number, acquisition in enumerate(_source_acquisitions(source), 1):
+                    key = f"{group}/{name}/ontvangst-{number}"
+                    step = acquisition.software
+                    if step is None:
+                        proof["dependencies"][key] = None
+                        continue
+                    identity = (
+                        public_receipt_identity(acquisition),
+                        step.model_dump_json(),
+                    )
+                    if identity not in acquisitions:
+                        acquisitions.add(identity)
+                        proof["dependencies"][key] = step.model_dump(mode="json")
+                        proof["dependency_inputs"][key] = step.outputs
+        proof["required_dependencies"] = sorted(proof["dependencies"])
+        proof["outputs"] = self.metadata.get("output_hashes", {})
+
+    def check_source_files(self, labels: Mapping[str, str] | None = None) -> None:
+        """Weiger gewijzigde vastgelegde invoer vóór hergebruik en na berekening."""
+        hashes: dict[Path, str | None] = {}
+        for group, paths in self.metadata.get("source_file_paths", {}).items():
+            records = self.metadata["source_files"][group]
+            for name, path in paths.items():
+                reference = records[name]["reference"]
+                expected = reference["sha256"] if reference else None
+                current = Path(path)
+                if current not in hashes:
+                    hashes[current] = (
+                        sha256_file(current) if current.is_file() else None
+                    )
+                if expected != hashes[current]:
+                    if labels and (label := labels.get(group)):
+                        state = "ontbreekt" if hashes[current] is None else "gewijzigd"
+                        raise ValueError(
+                            f"{label} {state}: {current}. Kies een nieuwe --run-id."
+                        )
+                    raise ValueError(
+                        f"Vastgelegd bronbestand ontbreekt of is gewijzigd: {current}. Kies een nieuwe --run-id."
+                    )
+
+    def record_source_files(
+        self,
+        store: DataStore,
+        group: str,
+        paths: Mapping[str, Path | None],
+        *,
+        local_sources: Collection[str] = (),
+        origins: Mapping[str, SourceOrigin] | None = None,
+        parents: Mapping[str, dict[str, SourceFile]] | None = None,
+        details: Mapping[str, dict[str, str | int]] | None = None,
+        operation: Literal["conversion", "selection", "use"] = "use",
+        unknown_conversions: Collection[str] = (),
+        download_conversions: Collection[str] = (),
+        direct_downloads: Collection[str] = (),
+    ) -> dict[str, SourceFile]:
+        """Leg de werkelijke invoer vast en weiger gewijzigde bytes bij hergebruik."""
+        groups = self.metadata.get("source_files")
+        if groups is None:
+            # Oude runs kunnen doorwerken, met uitsluitend het oorspronkelijke bewijs.
+            return {}
+        previous = groups.get(group)
+        if previous is not None:
+            files = {
+                name: SourceFile.model_validate(entry)
+                for name, entry in previous.items()
+            }
+            if files.keys() != paths.keys() or any(
+                (record.reference.sha256 if record.reference else None)
+                != (sha256_file(path) if path is not None and path.is_file() else None)
+                for name, record in files.items()
+                if (path := paths.get(name)) is not None or record.reference is not None
+            ):
+                raise ValueError(
+                    f"Vastgelegde bronbestanden wijken af voor {group}. Kies een nieuwe --run-id."
+                )
+            return files
+
+        files = {}
+        for name, path in paths.items():
+            file_details = dict((details or {}).get(name, {}))
+            if path is None or not path.is_file():
+                files[name] = SourceFile(operation=operation, details=file_details)
+                continue
+            chain = dict((parents or {}).get(name, {}))
+            local = name in local_sources
+            evidence = None if local else read_evidence(path)
+            required_receipt: ReceiptOperation | None = None
+            if local:
+                file_details[ACQUISITION_MODE] = "local"
+            elif name in download_conversions:
+                required_receipt = "conversion"
+            elif name in direct_downloads:
+                required_receipt = "download"
+            if required_receipt is not None:
+                file_details[ACQUISITION_MODE] = required_receipt
+            elif evidence is not None:
+                file_details[ACQUISITION_MODE] = evidence.operation
+            missing_receipt = required_receipt is not None and not has_source_receipt(
+                evidence, required_receipt
+            )
+            if evidence is not None and not missing_receipt:
+                chain["acquisition"] = evidence
+            origin = (origins or {}).get(name, SourceOrigin())
+            if "acquisition" in chain:
+                origin = chain["acquisition"].origin
+            elif chain and origin.archive_allowed is None:
+                origin = origin.model_copy(
+                    update={
+                        "archive_allowed": derived_origin(
+                            chain.values()
+                        ).archive_allowed
+                    }
+                )
+            unknown_conversion = name in unknown_conversions or (
+                missing_receipt and required_receipt == "conversion"
+            )
+            file = capture_source_file(
+                store,
+                path,
+                origin=origin,
+                operation="conversion" if unknown_conversion else operation,
+                parents=chain,
+                details=file_details,
+                unknown_conversion=unknown_conversion,
+            )
+            if missing_receipt and required_receipt == "download":
+                file = file.model_copy(update={"problem": "missing_download"})
+            files[name] = file
+        groups[group] = {
+            name: entry.model_dump(mode="json") for name, entry in files.items()
+        }
+        self.metadata.setdefault("source_file_paths", {})[group] = {
+            name: str(path.resolve())
+            for name, path in paths.items()
+            if path is not None
+        }
+        self._save()
+        return files
+
 
 def validate_run_target(
     processed_data_dir: Path,
@@ -203,6 +431,10 @@ def production_run(
     overwrite: bool = False,
     parameters: dict[str, object],
     producer: str = "waterlagen",
+    track_source_files: bool = False,
+    source_labels: Mapping[str, str] | None = None,
+    software_store: DataStore | None = None,
+    software_parameters: Mapping[str, object] | None = None,
     prepared: Callable[[Path], bool] | None = None,
     validate_owned_input: Callable[[Path], None] | None = None,
 ) -> Iterator[ProductionRun]:
@@ -275,7 +507,24 @@ def production_run(
                 "packages": packages,
                 "created": datetime.now(UTC).isoformat(),
             }
+            if track_source_files:
+                metadata["source_files"] = {}
         run = ProductionRun(path, metadata)
+        if software_store is not None:
+            _check_run_software(
+                run,
+                software_store,
+                new=not (resume or overwrite),
+                parameters={
+                    **{
+                        name: value
+                        for name, value in parameters.items()
+                        if name not in ("datastore", "ahn_override", "landuse_override")
+                    },
+                    **(software_parameters or {}),
+                },
+            )
+        run.check_source_files(source_labels)
         run.metadata.update(
             status="running",
             mode="overwrite" if overwrite else "resume" if resume else "new",
@@ -290,10 +539,77 @@ def production_run(
         try:
             with run_log(path):
                 yield run
+                run.check_source_files(source_labels)
+                if software_store is not None:
+                    _check_run_software(run, software_store, new=False)
         except BaseException as error:
             run.metadata.update(status="failed", error=str(error))
             run._save()
             raise
         else:
+            run._finish_software_provenance()
             run.metadata["status"] = "complete"
             run._save()
+
+
+def _check_run_software(
+    run: ProductionRun,
+    store: DataStore,
+    *,
+    new: bool,
+    parameters: dict[str, object] | None = None,
+) -> None:
+    recorded = run.software
+    if not new and recorded is None:
+        return  # Geef een oudere run geen bewijs uit de huidige installatie.
+    actual = capture_software(store, "wswo-lagen", "waterlagen")
+    if recorded is None:
+        run.metadata["software_provenance"] = SoftwareStep(
+            name=run.metadata["dataset"],
+            software=actual,
+            parameters=parameters or {},
+        ).model_dump(mode="json")
+    elif (
+        recorded.runtime != actual.runtime
+        or {
+            name: (package.version, package.content_sha256)
+            for name, package in recorded.packages.items()
+        }
+        != {
+            name: (package.version, package.content_sha256)
+            for name, package in actual.packages.items()
+        }
+        or bool(recorded.bundle) != bool(actual.bundle)
+        or (
+            recorded.bundle
+            and actual.bundle
+            and (
+                recorded.bundle.model_dump(
+                    exclude={"problem", "manifest_sha256", "archive_sha256"}
+                )
+                != actual.bundle.model_dump(
+                    exclude={"problem", "manifest_sha256", "archive_sha256"}
+                )
+            )
+        )
+    ):
+        raise ValueError(
+            f"De daadwerkelijk gebruikte software is veranderd voor '{run.path}'. Kies een nieuwe --run-id."
+        )
+    elif (
+        recorded.bundle
+        and actual.bundle
+        and actual.bundle.problem
+        and not recorded.bundle.problem
+    ):
+        raise ValueError(
+            f"Het productiepakket is gewijzigd of niet meer controleerbaar. {actual.bundle.problem}"
+        )
+
+
+def _source_acquisitions(source: SourceFile) -> Iterator[SourceFile]:
+    if acquisition := source.parents.get("acquisition"):
+        yield acquisition
+    for role, parent in source.parents.items():
+        if role != "acquisition":
+            yield from _source_acquisitions(parent)

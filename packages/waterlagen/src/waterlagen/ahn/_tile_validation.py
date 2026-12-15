@@ -206,6 +206,28 @@ class TileValidationCache:
             ),
         )
 
+    def normalized_path(self, key: str) -> Path | None:
+        """Find a prepared copy with unchanged file and sidecar identities."""
+        row = self.connection.execute(
+            "SELECT path, identity FROM normalisatie WHERE key = ?", (key,)
+        ).fetchone()
+        if row is None:
+            return None
+        path = Path(row[0])
+        identities = tile_identity(path)
+        if identities[str(path)].get(
+            "exists"
+        ) is not False and identities == json.loads(row[1]):
+            return path
+        return None
+
+    def record_normalization(self, key: str, path: Path) -> None:
+        """Remember the file identities of a successfully prepared copy."""
+        self.connection.execute(
+            "INSERT OR REPLACE INTO normalisatie (key, path, identity) VALUES (?, ?, ?)",
+            (key, str(path), json.dumps(tile_identity(path))),
+        )
+
 
 @contextmanager
 def open_validation_cache(cache: Path) -> Iterator[TileValidationCache]:
@@ -220,5 +242,9 @@ def open_validation_cache(cache: Path) -> Iterator[TileValidationCache]:
             "CREATE TABLE IF NOT EXISTS tegel ("
             "path TEXT PRIMARY KEY, version INTEGER NOT NULL, "
             "identity TEXT NOT NULL, metadata TEXT NOT NULL)"
+        )
+        connection.execute(
+            "CREATE TABLE IF NOT EXISTS normalisatie ("
+            "key TEXT PRIMARY KEY, path TEXT NOT NULL, identity TEXT NOT NULL)"
         )
         yield TileValidationCache(connection)

@@ -83,6 +83,7 @@ def test_bundle_probe_uses_absolute_pixi_and_keeps_it_for_child_scripts(
     monkeypatch.setenv(
         "PATH", os.pathsep.join(map(str, (inherited_environment, standalone)))
     )
+    monkeypatch.delenv("WATERLAGEN_BUNDLE_PROEFINVOER", raising=False)
     wheels = tmp_path / "wheels"
     wheels.mkdir()
     for package in ("waterlagen", "wswo_lagen", "afwateringseenheden"):
@@ -104,6 +105,7 @@ def test_bundle_probe_uses_absolute_pixi_and_keeps_it_for_child_scripts(
         "run",
         lambda command, **kwargs: calls.append((command, kwargs)),
     )
+    output = tmp_path / "outside"
     monkeypatch.setattr(
         sys,
         "argv",
@@ -112,18 +114,61 @@ def test_bundle_probe_uses_absolute_pixi_and_keeps_it_for_child_scripts(
             "--wheel-dir",
             str(wheels),
             "--output-dir",
-            str(tmp_path / "outside"),
+            str(output),
         ],
     )
 
     probe.main()
 
-    assert len(calls) == 4
-    for index, (command, kwargs) in enumerate(calls):
+    assert len(calls) == 5
+    for command, kwargs in calls:
         assert Path(command[0]) == executable.resolve()
-        assert command[1] == ("install" if index % 2 == 0 else "run")
-        assert "--skip-native" not in command
         assert kwargs["check"] is True
         clean_path = kwargs["env"]["PATH"]
         assert str(inherited_environment) not in clean_path.split(os.pathsep)
         assert Path(shutil.which("pixi", path=clean_path)) == executable
+
+    fixture_command, fixture_options = calls[2]
+    assert fixture_command[1:] == [
+        "run",
+        "--locked",
+        "python",
+        "-m",
+        "pytest",
+        "-q",
+        "-p",
+        "no:cacheprovider",
+        "tests/test_publicatie_cli.py::test_export_publication_bundle_fixture",
+    ]
+    assert fixture_options["cwd"] == probe.REPOSITORY
+    wswo_project = (output / "unpacked/wswo").resolve()
+    assert fixture_options["env"]["WATERLAGEN_BUNDLE_PROEFINVOER"] == str(
+        wswo_project / "WSWO data"
+    )
+
+    for product, (install, install_options), (run, run_options) in (
+        ("afwateringseenheden", calls[0], calls[1]),
+        ("wswo", calls[3], calls[4]),
+    ):
+        project = (output / "unpacked" / product).resolve()
+        pixi_options = [
+            "--locked",
+            "--manifest-path",
+            str(project / "pixi.toml"),
+            "--environment",
+            product,
+        ]
+        publication_options = ["--check-publication"] if product == "wswo" else []
+        assert install[1:] == ["install", *pixi_options, "--quiet"]
+        assert run[1:] == [
+            "run",
+            *pixi_options,
+            "python",
+            "-I",
+            str(probe.REPOSITORY / "tests/runmaker_product_probe.py"),
+            str(project),
+            product,
+            *publication_options,
+        ]
+        for options in (install_options, run_options):
+            assert "WATERLAGEN_BUNDLE_PROEFINVOER" not in options["env"]

@@ -202,7 +202,12 @@ def validate_float_dem(source_path: Path, float_path: Path) -> None:
                 raise ValueError("Float DEM values differ from decoded stored heights")
 
 
-def create_float_dem(source_path: Path, target_path: Path) -> Path:
+def create_float_dem(
+    source_path: Path,
+    target_path: Path,
+    *,
+    rat: gdal.RasterAttributeTable | None = None,
+) -> Path:
     """Create a Float32 COG from a stored DEM without altering the source.
 
     Parameters
@@ -211,6 +216,8 @@ def create_float_dem(source_path: Path, target_path: Path) -> Path:
         Validated stored DEM and destination. Scale and offset are applied to
         valid values; NoData becomes NaN. Existing output is replaced only after
         full validation. Overviews are rebuilt from decoded elevations.
+    rat : osgeo.gdal.RasterAttributeTable, optional
+        Shared elevation table to embed in the COG.
 
     Returns
     -------
@@ -247,6 +254,7 @@ def create_float_dem(source_path: Path, target_path: Path) -> Path:
             overview_resampling="average",
             floating_point_predictor=True,
             regenerate_overviews=True,
+            raster_attribute_table=rat,
         )
         validate_float_dem(source_path, staged)
         replace_file(staged, target_path)

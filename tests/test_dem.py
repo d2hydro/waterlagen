@@ -316,7 +316,7 @@ def test_dem_product_check_rejects_inconsistent_nodata_masks(tmp_path):
 def test_dem_gti_provenance_and_legacy_export_upgrade(
     tmp_path, landuse_inputs, monkeypatch
 ):
-    from wswo_lagen.dem import herkomst
+    from waterlagen.raster import legenda
 
     data = np.full((64, 64), 100, dtype="int16")
     data[:, 28:48] = 200
@@ -421,7 +421,7 @@ def test_dem_gti_provenance_and_legacy_export_upgrade(
     monkeypatch.setattr(interpolate, "interpolate_masked", forbid_compute)
     monkeypatch.setattr(dem, "calculate_building_elevations", forbid_compute)
     with monkeypatch.context() as patch:
-        patch.setattr(herkomst, "write_rat_sidecar", fail_sidecar)
+        patch.setattr(legenda, "write_rat_sidecar", fail_sidecar)
         with pytest.raises(RuntimeError, match="onderbroken herkomstexport"):
             bouw_dem_tiles(target, **args)
     np.testing.assert_array_equal(read(target / "dem_bron.vrt"), old_provenance)
@@ -634,6 +634,7 @@ def test_hydrodem_metadata_and_values(tmp_path, landuse_inputs, monkeypatch):
 def test_hydrodem_republishes_height_style_and_repairs_pam(
     tmp_path, landuse_inputs, monkeypatch
 ):
+    from waterlagen.raster import legenda
     from waterlagen.raster.vrt import validate_raster_attribute_table
 
     monkeypatch.setattr(settings, "elevation_style_min_m", -2.0)
@@ -653,12 +654,16 @@ def test_hydrodem_republishes_height_style_and_repairs_pam(
     sidecar = target / "dem.tif.aux.xml"
     before_pam = sidecar.read_bytes()
     before_pixels = read(cog)
+    float_cog = target / "dem_float.tif"
+    before_float_pixels = read(float_cog)
+    with rasterio.open(float_cog) as raster:
+        float_mask = raster.read_masks(1)
+        float_overviews = raster.overviews(1)
     input_manifest = target / "dem_inputs.json"
     before_inputs = input_manifest.read_bytes()
     preserved = [
         target / "dem.gti.gpkg",
         target / "dem_bron.tif",
-        target / "dem_float.tif",
         target / "gebouwhoogten.gpkg",
         *_tile_paths(target, landuse_inputs[2]).rasters,
     ]
@@ -674,6 +679,7 @@ def test_hydrodem_republishes_height_style_and_repairs_pam(
         pytest.fail("Gewijzigde legendagrenzen moeten berekeningen hergebruiken")
 
     monkeypatch.setattr(dem, "calculate_building_elevations", must_not_rebuild)
+    monkeypatch.setattr(dem, "create_float_dem", must_not_rebuild)
     monkeypatch.setattr(interpolate, "interpolate_masked", must_not_rebuild)
     monkeypatch.setattr(settings, "elevation_style_min_m", 0.0)
     monkeypatch.setattr(settings, "elevation_style_max_m", 40.0)
@@ -684,6 +690,14 @@ def test_hydrodem_republishes_height_style_and_repairs_pam(
         path: (path.stat().st_mtime_ns, path.read_bytes()) for path in preserved
     } == before
     np.testing.assert_array_equal(read(cog), before_pixels)
+    np.testing.assert_array_equal(read(float_cog), before_float_pixels)
+    with rasterio.open(float_cog) as raster:
+        np.testing.assert_array_equal(raster.read_masks(1), float_mask)
+        assert raster.overviews(1) == float_overviews
+        assert raster.scales == (1.0,)
+        assert raster.offsets == (0.0,)
+        assert raster.units == ("m",)
+        assert raster.crs.to_epsg() == 7415
     with rasterio.open(cog) as raster:
         assert raster.scales == (0.01,)
         assert raster.offsets == (1.75,)
@@ -694,26 +708,44 @@ def test_hydrodem_republishes_height_style_and_repairs_pam(
         rat = dataset.GetRasterBand(1).GetDefaultRAT().Clone()
     assert rat.GetValueAsString(1, 2) == "0 m NAP"
     assert rat.GetValueAsString(11, 2) == "40 m NAP"
+    validate_raster_attribute_table(float_cog, rat, embedded=True)
+    validate_raster_attribute_table(float_cog, rat)
     sidecar_only = write_ahn(tmp_path / "pam.tif", np.zeros((1, 1), dtype="int16"))
     copy2(sidecar, sidecar_only.with_name("pam.tif.aux.xml"))
     validate_raster_attribute_table(sidecar_only, rat)
 
-    for path in (cog.with_suffix(".qml"), target / "dem_float.qml"):
+    for path in (cog.with_suffix(".qml"), float_cog.with_suffix(".qml")):
         root = ET.parse(path)
         legend = root.find(".//rampLegendSettings")
         assert legend is not None
         assert legend.attrib["minimumLabel"] == "0 m NAP"
         assert legend.attrib["maximumLabel"] == "40 m NAP"
         path.unlink()
+    (target / "dem_bron.qml").write_text("stale", encoding="utf-8")
     current_pam = sidecar.read_bytes()
     sidecar.write_bytes(b"invalid PAM")
-    cog_identity = cog.read_bytes(), cog.stat().st_mtime_ns
-    monkeypatch.setattr(dem, "create_cog_file", must_not_rebuild)
+    float_cog.with_name(float_cog.name + ".aux.xml").write_text(
+        "<ongeldige_pam/>", encoding="utf-8"
+    )
+    (target / "dem_bron.tif.aux.xml").unlink()
+    outputs = [cog, float_cog, target / "dem_bron.tif"]
+    identities = {
+        path: (path.read_bytes(), path.stat().st_mtime_ns) for path in outputs
+    }
+    monkeypatch.setattr(legenda, "create_cog_file", must_not_rebuild)
     bouw_dem_tiles(target, **options)
-    assert (cog.read_bytes(), cog.stat().st_mtime_ns) == cog_identity
+    assert {
+        path: (path.read_bytes(), path.stat().st_mtime_ns) for path in outputs
+    } == identities
     assert sidecar.read_bytes() == current_pam
     assert cog.with_suffix(".qml").exists()
     assert (target / "dem_float.qml").exists()
+    assert ET.parse(target / "dem_bron.qml").find(".//colorPalette") is not None
+    assert all(path.with_name(path.name + ".aux.xml").is_file() for path in outputs)
+    assert (
+        ET.parse(float_cog.with_name(float_cog.name + ".aux.xml")).getroot().tag
+        == "PAMDataset"
+    )
 
 
 def test_cog_preserves_nan_nodata_scale_and_offset(tmp_path):
@@ -1159,8 +1191,7 @@ def test_landuse_run_validation_checks_real_companions(
     assert len(selected.paths) == 4
     # Exercise the default Nederland entry point and its pinned resume metadata
     # on small real rasters; no national data or network access is involved.
-    from types import SimpleNamespace
-
+    from waterlagen.datastore import DataStore
     from wswo_lagen.dem import workflow as script
 
     boundary_dir = tmp_path / "boundaries"
@@ -1168,9 +1199,11 @@ def test_landuse_run_validation_checks_real_companions(
     gpd.GeoDataFrame(geometry=[box(0, 0, 64, 64)], crs=28992).to_file(
         boundary_dir / "BestuurlijkeGebieden_2026.gpkg", layer="landgebied"
     )
-    store = SimpleNamespace(
+    store = DataStore(
+        _env_file=(),
+        data_dir=tmp_path,
         processed_data_dir=tmp_path / "processed",
-        administratieve_gebieden_dir=boundary_dir,
+        administratieve_gebieden_data_dir=boundary_dir,
     )
     ahn = write_ahn(tmp_path / "entry_ahn.tif", np.ones((64, 64), dtype="float32"))
     result = script.main(
@@ -1192,6 +1225,10 @@ def test_landuse_run_validation_checks_real_companions(
     metadata = json.loads((result.parent / "run.json").read_text())
     assert metadata["workers"] == 2
     assert metadata["landuse_dependency"]["path"] == str(run.resolve())
+    assert (
+        metadata["software_provenance"]["dependencies"]["functioneel_landgebruik"]
+        is None
+    )
     assert metadata["source_provenance"]["ahn"] == {
         "kind": "local",
         "origin": "unknown",
@@ -1261,6 +1298,7 @@ def test_dem_rejects_changed_original_ahn_with_existing_mosaics(
         vrt_bytes = tuple(path.read_bytes() for path in legacy_vrts)
         run_json = result.parent / "run.json"
         old_metadata = json.loads(run_json.read_text(encoding="utf-8"))
+        del old_metadata["source_files"], old_metadata["source_file_paths"]
         for publication in old_metadata["source_provenance"]["ahn"]["publications"]:
             for sheet in publication["sheets"]:
                 del sheet["pam_identity"], sheet["overview_identity"]
@@ -1575,17 +1613,17 @@ def test_new_coverage_policy_reuses_unpublished_legacy_tiles(
     ahn = write_ahn(tmp_path / "coverage_ahn.tif", data)
     output = tmp_path / "coverage_dem"
     config = DemConfig(interpolation_max_distance_m=2)
-    original_cog = production.create_cog_file
+    original_export = production.publish_cog_with_rat
 
     def fail_export(*args, **kwargs):
         raise RuntimeError("Interrupted before export")
 
-    monkeypatch.setattr(production, "create_cog_file", fail_export)
+    monkeypatch.setattr(production, "publish_cog_with_rat", fail_export)
     with pytest.raises(RuntimeError, match="Interrupted before export"):
         bouw_dem_tiles(
             output, ahn_vrt_path=ahn, landuse_tiles=landuse_inputs, config=config
         )
-    monkeypatch.setattr(production, "create_cog_file", original_cog)
+    monkeypatch.setattr(production, "publish_cog_with_rat", original_export)
     # Simulate the previous diagnostic schema without invalidating tile rasters.
     for tile in landuse_inputs:
         paths = _tile_paths(output, tile)
@@ -1723,7 +1761,7 @@ def test_missing_float_export_repairs_without_rebuilding_integer_dem(
     float_path.unlink()
     create = productie.create_float_dem
 
-    def fail_export(*args):
+    def fail_export(*args, **kwargs):
         raise RuntimeError("simulated export failure")
 
     monkeypatch.setattr(productie, "create_float_dem", fail_export)
@@ -1736,7 +1774,6 @@ def test_missing_float_export_repairs_without_rebuilding_integer_dem(
         pytest.fail("Valid integer DEM and tiles must be reused")
 
     monkeypatch.setattr(productie, "create_float_dem", create)
-    monkeypatch.setattr(productie, "create_cog_file", must_not_rebuild)
     monkeypatch.setattr(productie, "calculate_building_elevations", must_not_rebuild)
     monkeypatch.setattr(interpolate, "interpolate_masked", must_not_rebuild)
     bouw_dem_tiles(result.parent, ahn_vrt_path=ahn, landuse_tiles=landuse_inputs)

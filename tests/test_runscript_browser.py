@@ -256,7 +256,10 @@ def test_main_opens_real_browser_layout(monkeypatch, tmp_path):
     assert generator.main() == 0
     assert opened == [tmp_path]
     html = (server_module.ASSETS / "index.html").read_text("utf-8")
-    assert 'src="app.js"' in html and 'id="rm-map"' in html
+    assert 'src="publication.js"' in html and 'id="rm-map"' in html
+    assert 'import("./app.js")' in (server_module.ASSETS / "publication.js").read_text(
+        "utf-8"
+    )
     assert "data-demo=" not in html
     assert 'id="rm-start"' in html
     assert (

@@ -34,6 +34,9 @@ from wswo_lagen.functioneel_landgebruik.aanvullen import (
 from wswo_lagen.functioneel_landgebruik.bag_panden_en_verblijfsobjecten import (
     _bounds_including_panden,
 )
+from wswo_lagen.functioneel_landgebruik.bronlagen import (
+    FunctioneelLandgebruikLayers as FunctioneelLandgebruikLayers,
+)
 from wswo_lagen.functioneel_landgebruik.bronnen_voorbereiden import (
     _prepare_top10nl_layer,
     prepare_bag,
@@ -98,6 +101,7 @@ class FunctioneelLandgebruikSources:
     drinking_water_gpkg: Path | None = None
     gemalen_gpkg: Path | None = None
     bag_index_cache: Path | None = None
+    bag_link_index: Path | None = None
 
     @classmethod
     def from_datastore(cls, data_store: DataStore) -> "FunctioneelLandgebruikSources":
@@ -125,32 +129,6 @@ class FunctioneelLandgebruikSources:
             gemalen_gpkg=gemalen_gpkg,
             rwzi_gpkg=rwzi_gpkg,
         )
-
-
-@dataclass(frozen=True)
-class FunctioneelLandgebruikLayers:
-    """Layer names expected in the functional land-use source GeoPackages."""
-
-    bgt_ondersteunendwaterdeel: str = "bgt_ondersteunendwaterdeel"
-    bgt_water: str = "bgt_waterdeel"
-    bgt_wegdeel: str = "bgt_wegdeel"
-    bgt_ondersteunendwegdeel: str = "bgt_ondersteunendwegdeel"
-    bgt_begroeidterreindeel: str = "bgt_begroeidterreindeel"
-    bgt_onbegroeidterreindeel: str = "bgt_onbegroeidterreindeel"
-    bag_pand: str = "pand"
-    bag_verblijfsobject: str = "verblijfsobject"
-    brp: str = "brp_gewas"
-    top10nl_functioneel_gebied: str = "top10nl_functioneel_gebied_vlak"
-    buitendijks: str = "buitendijks_gebied_uit_liwo"
-    top10nl_terrein: str = "top10nl_terrein_vlak"
-    top10nl_gebouw: str = "top10nl_gebouw_vlak"
-    rwzi: str = "rwzi"
-    rwzi_status_column: str = "status"
-    rwzi_active_value: str = "in gebruik"
-    drinking_water: str = "drinkwaterproductieterrein"
-    gemalen: str = "gemaal"
-    gemaal_capacity_column: str = "maximalecapaciteit"
-    top10nl_functioneel_gebied_multivlak: str = "top10nl_functioneel_gebied_multivlak"
 
 
 def _profile_for_grid(grid: RasterGrid, *, output_config: RasterOutputConfig) -> dict:
@@ -277,6 +255,7 @@ def _prepare_buildings_and_pumps(
         include_details=True,
         diagnostics=diagnostics,
         index_cache=sources.bag_index_cache,
+        bag_link_index=sources.bag_link_index,
     )
     gemalen = []
     if sources.gemalen_gpkg is not None:
@@ -341,16 +320,8 @@ def _prepare_priority_sources(
     building_context_m: float = 0.0,
 ) -> list[gpd.GeoDataFrame]:
     """Bereid bronlagen voor; de laatste laag wint bij overlap in het raster."""
-    required_layers = {
-        layers.bgt_ondersteunendwaterdeel,
-        layers.bgt_water,
-        layers.bgt_wegdeel,
-        layers.bgt_ondersteunendwegdeel,
-        layers.bgt_begroeidterreindeel,
-        layers.bgt_onbegroeidterreindeel,
-    }
     available_layers = set(pyogrio.list_layers(sources.bgt_gpkg)[:, 0])
-    missing = required_layers - available_layers
+    missing = layers.required_bgt_layers - available_layers
     if missing:
         raise ValueError(
             "BGT-GeoPackage mist lagen voor de CSV-indeling: "

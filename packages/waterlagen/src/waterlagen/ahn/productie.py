@@ -29,9 +29,13 @@ from waterlagen._geopackage import write_geopackage_layer_atomically
 from waterlagen._geopandas import read_file
 from waterlagen._production import ProductionRun
 from waterlagen._run_lock import cache_lock
-from waterlagen._sources import SourcePreparation, prepare_cached
+from waterlagen._sources import SourcePreparation, cached_software, prepare_cached
 from waterlagen.ahn import AHNService, dekking, get_tiles_features
-from waterlagen.ahn._tile_validation import TileValidation, open_validation_cache
+from waterlagen.ahn._tile_validation import (
+    TileValidation,
+    TileValidationCache,
+    open_validation_cache,
+)
 from waterlagen.ahn.bronindex import index_path, pin_index
 from waterlagen.ahn.dekking import AHNVersion as AHNVersion
 from waterlagen.ahn.download import (
@@ -54,13 +58,22 @@ from waterlagen.ahn.gti import (
     write_index,
 )
 from waterlagen.ahn.migratie import has_ahn_sheets, migrate_vrt
-from waterlagen.ahn.provenance import AHNPublicationSelection, AHNSelection, AHNSheet
+from waterlagen.ahn.provenance import (
+    AHN_NORMALIZATION_STEP,
+    AHN_RASTER_ROLES,
+    AHNPublicationSelection,
+    AHNSelection,
+    AHNSheet,
+    ahn_role_prefix,
+)
 from waterlagen.ahn.storage import TileStorage
 from waterlagen.datastore import DataStore
 from waterlagen.logger import get_logger
 from waterlagen.raster.hoogtestijl import write_elevation_qml
 from waterlagen.raster.vrt import create_cog_file, create_vrt_file
 from waterlagen.settings import settings
+from waterlagen.software_provenance import SoftwareEnvironment, SoftwareStep
+from waterlagen.source_provenance import sha256_file
 
 logger = get_logger(__name__)
 
@@ -312,6 +325,8 @@ def _normalize_sources(
     originals: dict[str, dict[str, object]] | None = None,
     *,
     validated: dict[Path, TileValidation] | None = None,
+    software: SoftwareEnvironment | None = None,
+    validation_cache: TileValidationCache | None = None,
 ) -> dict[Path, AHNVersion]:
     """Give all tiles one height encoding, writing local copies where needed.
 
@@ -357,15 +372,24 @@ def _normalize_sources(
         if encodings[path] == target and path not in invalid_values:
             normalized[path] = version
             continue
-        _, mask, pam, overview = raster_files(path.resolve())
-        inputs = {
-            "bron": path.resolve(),
-            "masker": mask,
-            "pam": pam,
-            "overzicht": overview,
-        }
+        inputs = dict(
+            zip(AHN_RASTER_ROLES.values(), raster_files(path.resolve()), strict=True)
+        )
         identities = {str(file): originals[str(file)] for file in inputs.values()}
-        key_inputs = json.dumps([3, target, identities], sort_keys=True)
+        if validation_cache is not None:
+            lookup = json.dumps([4, version, target, identities], sort_keys=True)
+            lookup_key = sha256(lookup.encode()).hexdigest()
+            cached = validation_cache.normalized_path(lookup_key)
+            if cached is not None:
+                normalized[cached] = version
+                continue
+        hashes = {
+            name: sha256_file(file) if file.is_file() else None
+            for name, file in inputs.items()
+        }
+        # Nieuwe broninhoud krijgt een eigen kopie. Bestaande mozaïeken houden
+        # de eerder vastgelegde genormaliseerde rasters.
+        key_inputs = json.dumps([4, target, identities, hashes], sort_keys=True)
         cache_key = sha256(key_inputs.encode()).hexdigest()[:16]
         copy = (
             store.ahn_cache()
@@ -375,9 +399,28 @@ def _normalize_sources(
             / path.name
         )
         prepare_cached(
-            copy, inputs, partial(_write_normalized, path, copy, target, identities)
+            copy,
+            inputs,
+            partial(_write_normalized, path, copy, target, identities),
+            migration_paths={
+                name: identities[str(file)] for name, file in inputs.items()
+            },
+            software=SoftwareStep(
+                name=AHN_NORMALIZATION_STEP,
+                software=software,
+                parameters={
+                    "generation": version,
+                    "encoding": str(target),
+                    "crs": settings.crs,
+                },
+            )
+            if software
+            else None,
         )
-        normalized[copy.resolve()] = version
+        copy = copy.resolve()
+        if validation_cache is not None:
+            validation_cache.record_normalization(lookup_key, copy)
+        normalized[copy] = version
     check_snapshot_sources(originals)
     return normalized
 
@@ -633,9 +676,12 @@ def prepare_ahn(
     target = gti_path(target_vrt)
     recorded = run.metadata.get("source_provenance", {}).get("ahn") if run else None
     selection = AHNSelection.model_validate(recorded) if recorded is not None else None
+    selected_files = {}
     older_selection = selection is not None and selection.has_unrecorded_sidecars()
     if selection is not None:
         selection.check_source_files()
+        if run is not None:
+            selected_files = selection.register(run, store)
     legacy_vrt = target_vrt != target and target_vrt.is_file()
     legacy_pdok_run = (
         older_selection
@@ -704,6 +750,8 @@ def prepare_ahn(
             fixed_coverage=fixed_coverage,
             required_coverage=required_coverage,
         )
+        if run is not None:
+            selected_files = selection.register(run, store)
     selected = {
         sheet.path: (group.generation, sheet)
         for group in selection.publications
@@ -736,7 +784,15 @@ def prepare_ahn(
         raster_sources = (
             sources
             if pdok
-            else _normalize_sources(store, sources, originals, validated=validated)
+            else _normalize_sources(
+                store,
+                sources,
+                originals,
+                validated=validated,
+                software=preparation.download_software(),
+                # Publicatieherkomst vereist inhoudsbewijs voor bron en afgeleide kopie.
+                validation_cache=None if selected_files else validations,
+            )
         )
         # The mosaic may use derived copies. Capture their identities from the
         # validation that supplies their metadata, to keep those facts paired.
@@ -757,6 +813,45 @@ def prepare_ahn(
                     download_url=source_sheet.catalog_download_url,
                     opaque=not pdok,
                 )
+            )
+    if run is not None and selected_files:
+        # Verbind de genormaliseerde rasters en bijlagen aan hun eigen AHN-kaartblad.
+        normalized = {}
+        parents = {}
+        previous_steps = {}
+        for normalized_path, (original, (generation, original_sheet)) in zip(
+            raster_sources, selected.items(), strict=True
+        ):
+            if normalized_path == original:
+                continue
+            prefix = ahn_role_prefix(generation, original_sheet.name)
+            previous_steps[prefix + "normalisatie"] = cached_software(
+                normalized_path, migration_paths=True
+            )
+            original_files = {
+                prefix + part: selected_files[prefix + part]
+                for part in AHN_RASTER_ROLES
+            }
+            for file, part in zip(
+                raster_files(normalized_path), AHN_RASTER_ROLES, strict=True
+            ):
+                name = prefix + part
+                normalized[name] = file
+                parents[name] = original_files
+        if normalized:
+            run.record_software_dependencies(previous_steps)
+            run.record_source_files(
+                store,
+                "ahn_normalization",
+                normalized,
+                parents=parents,
+                operation="conversion",
+                details={
+                    name: {
+                        "conversion": "AHN-hoogtecodering en geldigheid normaliseren"
+                    }
+                    for name in normalized
+                },
             )
     band = sheets[0].band
     for sheet in sheets:

@@ -566,6 +566,7 @@ def prepare_bag(
     special_sources: SpecialBuildingSources | None = None,
     diagnostics: LanduseDiagnostics | None = None,
     index_cache: Path | None = None,
+    bag_link_index: Path | None = None,
 ) -> gpd.GeoDataFrame:
     """Prepare BAG using the same five steps as the control workflow.
 
@@ -594,6 +595,8 @@ def prepare_bag(
         pas na de bijzondere gebouwen en gemaalkoppeling verzameld.
     index_cache : pathlib.Path, optional
         Lokale opslag voor een nieuwe BAG-zoekindex.
+    bag_link_index : pathlib.Path, optional
+        Zoekindex die vooraf voor deze BAG-levering is gecontroleerd.
 
     Returns
     -------
@@ -611,6 +614,7 @@ def prepare_bag(
         verblijfsobject_layer=verblijfsobject_layer,
         bounds=bounds,
         index_cache=index_cache,
+        bag_link_index=bag_link_index,
     )
     # 2-6. Dezelfde stappen als in het controlescript, inclusief open keuzes.
     classes = classify_bag_panden(

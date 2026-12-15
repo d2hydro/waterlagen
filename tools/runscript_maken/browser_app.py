@@ -45,6 +45,7 @@ from .waterlagen_runfile import production_commands, runfile_commands
 
 if TYPE_CHECKING:
     from .native_dialogs import NativeDialogs
+    from .publication import PublicationApplication
 
 
 def area_arguments(values: dict, *, validate_file: bool = True) -> tuple[str, ...]:
@@ -170,6 +171,25 @@ class RunApplication:
         self.waterverdeling_lock = Lock()
         self._production_roots: set[Path] = set()
         self._production_windows: list[Popen] = []
+        self.production_profile_selected = True
+        self._profile_lock = Lock()
+        self._publication_app: PublicationApplication | None = None
+
+    def _production_profile(self) -> bool:
+        with self._profile_lock:
+            if not self.production_profile_selected:
+                path = self.dialogs.datastore_profile()
+                if path is None:
+                    return False
+                os.environ["WATERLAGEN_DATASTORE"] = str(path)
+                self.production_profile_selected = True
+            return True
+
+    def _has_publication(self) -> bool:
+        return (
+            os.getenv("PIXI_ENVIRONMENT_NAME") != "afwateringseenheden"
+            and "dem" in available_layers()
+        )
 
     def bootstrap(self) -> dict:
         if self.boundaries is None:
@@ -264,6 +284,28 @@ class RunApplication:
         return _window_commands(options, self.project, runmaker=runmaker)
 
     def dispatch(self, action: str, values: dict) -> dict:
+        if action == "workspaces":
+            return {
+                "publication": self._has_publication(),
+                "profile": os.getenv("WATERLAGEN_DATASTORE", "")
+                if self.production_profile_selected
+                else "",
+            }
+        if action == "production-profile":
+            return {
+                "cancelled": not self._production_profile(),
+                "profile": os.getenv("WATERLAGEN_DATASTORE", ""),
+            }
+        if action.startswith("publication-") and self._has_publication():
+            from .publication import PublicationApplication
+
+            if self._publication_app is None:
+                self._publication_app = PublicationApplication(
+                    self.project, self.dialogs
+                )
+            return self._publication_app.dispatch(
+                action.removeprefix("publication-"), values
+            )
         if action == "drainage-design-settings":
             store = DataStore()
             return {
@@ -461,6 +503,14 @@ class RunApplication:
             if path is None:
                 return {"cancelled": True}
             commands = runfile_commands(path)
+            if self._has_publication():
+                from .publication import read_publication_commands
+
+                publicatie = read_publication_commands(commands, self.project)
+                if publicatie is not None:
+                    return {"publication": publicatie, "path": str(path)}
+            if not self._production_profile():
+                return {"cancelled": True}
             if (
                 len(commands) == 1
                 and commands[0][:2] == ["pixi", "run"]

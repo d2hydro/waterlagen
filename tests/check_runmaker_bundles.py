@@ -104,6 +104,27 @@ def main() -> None:
         project = (args.output_dir / "unpacked" / product).resolve()
         with ZipFile(archive) as source:
             source.extractall(project)
+        if product == "wswo":
+            # Only the checkout's dev environment generates the offline inputs.
+            # The later probe runs entirely in the product's own installation.
+            subprocess.run(
+                [
+                    str(pixi_executable),
+                    "run",
+                    "--locked",
+                    "python",
+                    "-m",
+                    "pytest",
+                    "-q",
+                    "-p",
+                    "no:cacheprovider",
+                    "tests/test_publicatie_cli.py::test_export_publication_bundle_fixture",
+                ],
+                cwd=REPOSITORY,
+                env=clean_env
+                | {"WATERLAGEN_BUNDLE_PROEFINVOER": str(project / "WSWO data")},
+                check=True,
+            )
         subprocess.run(
             [
                 str(pixi_executable),
@@ -132,6 +153,7 @@ def main() -> None:
                 str(REPOSITORY / "tests/runmaker_product_probe.py"),
                 str(project),
                 product,
+                *(["--check-publication"] if product == "wswo" else []),
                 *(["--skip-native"] if args.skip_native else []),
             ],
             env=clean_env,

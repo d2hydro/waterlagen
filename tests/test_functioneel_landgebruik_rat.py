@@ -116,6 +116,7 @@ def test_national_cog_rat_survives_reopen_and_copy(tmp_path):
 
 def test_dual_rat_upgrade_repair_and_failed_publication(tmp_path, monkeypatch):
     from wswo_lagen.functioneel_landgebruik import legenda
+    from waterlagen.raster import legenda as rat_publication
     from waterlagen.raster.vrt import validate_raster_attribute_table
 
     source = tmp_path / "source.tif"
@@ -154,7 +155,7 @@ def test_dual_rat_upgrade_repair_and_failed_publication(tmp_path, monkeypatch):
     def fail(*args, **kwargs):
         raise RuntimeError("simulated sidecar failure")
 
-    monkeypatch.setattr(legenda, "write_raster_attribute_table", fail)
+    monkeypatch.setattr(rat_publication, "write_rat_sidecar", fail)
     with pytest.raises(RuntimeError, match="simulated"):
         create_landuse_cog(vrt, raster, style, overwrite=True)
     assert raster.read_bytes() == before

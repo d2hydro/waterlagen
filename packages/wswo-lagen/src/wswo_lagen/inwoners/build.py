@@ -8,7 +8,7 @@ import geopandas as gpd
 import numpy as np
 import pandas as pd
 
-from waterlagen import datastore
+from waterlagen.datastore import get_default_datastore
 from waterlagen._geopackage import write_geopackage_layer_atomically
 from waterlagen._geopandas import read_file
 from waterlagen._geoparquet import write_geoparquet_atomically
@@ -332,13 +332,13 @@ def bouw_inwoners(
         Samenvatting met het uitvoerpad (target_path), aantallen VBO’s en buurten, en de hergebruikstatus (reused).
     """
     if bag_vbo_path is None:
-        bag_vbo_path = datastore.bag_vbo_path
+        bag_vbo_path = get_default_datastore().bag_vbo_path
     if cbs_buurt_path is None:
-        cbs_buurt_path = datastore.cbs_buurt_path
+        cbs_buurt_path = get_default_datastore().cbs_buurt_path
     if target_path is None:
-        target_path = datastore.inwoners_path
+        target_path = get_default_datastore().inwoners_path
     if geoparquet_path is None:
-        geoparquet_path = datastore.inwoners_parquet_path
+        geoparquet_path = get_default_datastore().inwoners_parquet_path
     bag_vbo_path = Path(bag_vbo_path)
     cbs_buurt_path = Path(cbs_buurt_path)
     target_path = Path(target_path)

@@ -28,6 +28,7 @@ from waterlagen.administratieve_gebieden import (
 from waterlagen.administratieve_gebieden.download import WATERSCHAPSGRENZEN_FILENAME
 from waterlagen.datastore import DataStore
 from waterlagen.settings import settings
+from waterlagen.source_provenance import SourceOrigin
 
 # Fixed RD polygons, independent of product, resolution and tile size.
 NAMED_AREAS: dict[str, Polygon] = {
@@ -57,6 +58,8 @@ class ProductionArea:
     value: str
     geometry: BaseGeometry
     crs: str
+    boundary_path: Path | None = None
+    boundary_layer: str | None = None
 
     @property
     def identity(self) -> dict[str, str]:
@@ -203,7 +206,9 @@ def area_from_file(path: Path, *, layer: str | None = None) -> ProductionArea:
     geometry = frame.geometry.union_all()
     if not geometry.is_valid or geometry.is_empty:
         raise ValueError("De gebiedslaag vormt geen geldig gebied in het project-CRS.")
-    return ProductionArea(_polygon_name(geometry), geometry, settings.crs)
+    return ProductionArea(
+        _polygon_name(geometry), geometry, settings.crs, path.resolve(), layer
+    )
 
 
 def parse_authority_codes(value: str) -> tuple[str, ...]:
@@ -308,12 +313,20 @@ def resolve_area(
             raise ValueError("Gebied heeft geen geldige vlakgeometrie")
         if not same_crs(area.crs, settings.crs):
             raise ValueError("Gebieds-CRS verschilt van project-CRS")
-        return ProductionArea(area_name(area), area.geometry, settings.crs)
+        return ProductionArea(
+            area_name(area),
+            area.geometry,
+            settings.crs,
+            area.boundary_path,
+            area.boundary_layer,
+        )
     name = area_name(area)
+    path = None
     if name in NAMED_AREAS:
         frame = gpd.GeoDataFrame(geometry=[NAMED_AREAS[name]], crs=NAMED_AREAS_CRS)
     elif name == "nederland":
-        frame = read_landsgrens(path=ensure_land_boundary(store, preparation))
+        path = ensure_land_boundary(store, preparation)
+        frame = read_landsgrens(path=path)
     else:
         path = store.administratieve_gebieden_dir / WATERSCHAPSGRENZEN_FILENAME
         preparation.ensure(
@@ -321,6 +334,7 @@ def resolve_area(
             lambda: download_waterschapsgrenzen(
                 download_dir=path.parent, overwrite=preparation.refresh, progress=False
             ),
+            origin=SourceOrigin(source="Waterschapsgrenzen", supplier="PDOK"),
         )
         frame = normaliseer_waterschapsgrenzen(read_waterschapsgrenzen_layer(path=path))
         codes = area_authority_codes(name)
@@ -338,7 +352,7 @@ def resolve_area(
     geometry = frame.geometry.make_valid().union_all()
     if geometry.is_empty or geometry.geom_type not in {"Polygon", "MultiPolygon"}:
         raise ValueError(f"Gebied heeft geen geldige vlakgeometrie: {name}")
-    return ProductionArea(name, geometry, settings.crs)
+    return ProductionArea(name, geometry, settings.crs, path)
 
 
 def ensure_land_boundary(store: DataStore, preparation: SourcePreparation) -> Path:
@@ -354,6 +368,9 @@ def ensure_land_boundary(store: DataStore, preparation: SourcePreparation) -> Pa
             download_dir=path.parent,
             overwrite=preparation.refresh,
             progress=False,
+        ),
+        origin=SourceOrigin(
+            source="Bestuurlijke Gebieden", supplier="PDOK", version=str(year)
         ),
     )
 

@@ -54,6 +54,11 @@ nav:
           - Afwateringseenheden in de terminal: produceren/afwateringseenheden-terminal.md
           - Waterverdelingsbestand: produceren/waterverdeling-bestand.md
           - Opslag: produceren/configuratie.md
+          - Bronherkomst: produceren/bronherkomst.md
+          - Publicatierechten: produceren/publicatierechten.md
+          - Een publicatiepakket samenstellen: produceren/publicatiepakket.md
+          - Publicatiemetadata: produceren/publicatiemetadata.md
+          - Kwaliteit controleren: produceren/kwaliteit.md
           - BGT-vlakken voor QGIS: produceren/bgt-vlakken.md
           - Waterketen DAMO downloaden: produceren/waterketen-damo.md
           - Certificaatproblemen: produceren/https-certificaatproblemen.md

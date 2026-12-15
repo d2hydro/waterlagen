@@ -48,16 +48,16 @@ from wswo_lagen.functioneel_landgebruik.gebouwen import (
 )
 from wswo_lagen.functioneel_landgebruik.paths import source_path
 from waterlagen.logger import get_logger, tile_logging
+from waterlagen.raster.gti import same_nodata
 from waterlagen.raster.hoogtestijl import (
+    ElevationStyle,
     build_elevation_rat,
     configured_elevation_style,
     write_elevation_qml,
 )
-from waterlagen.raster.legenda import write_rat_sidecar
+from waterlagen.raster.legenda import publish_cog_with_rat
 from waterlagen.raster.overviews import build_raster_overviews
-from waterlagen.raster.gti import same_nodata
 from waterlagen.raster.tiles import _tile_id
-from waterlagen.raster.vrt import create_cog_file
 from waterlagen.settings import settings
 
 from . import exports, herkomst
@@ -75,7 +75,6 @@ VERSION = "2"
 WATER_CODES = (100, 228)
 DIAGNOSTICS_VERSION = 1
 METADATA_VERSION = 1
-ELEVATION_STYLE_VERSION = 1
 AHN_CHECK_GROUP_SIZE = 32
 
 
@@ -161,7 +160,7 @@ def _check_coverage(
                 )
     logger.info(
         "DEM NoData: %s buiten landgebied; %s in open water; "
-        "%s binnen landgebied anders dan water; publicatie gaat door",
+        "%s binnen landgebied anders dan water",
         counts.outside_landgebied,
         counts.open_water,
         counts.inside_landgebied_nonwater,
@@ -1182,43 +1181,37 @@ def _build_tiles(
 
 
 def _publish_elevation_style(
-    target_dir: Path, previous: dict[str, object]
+    target_dir: Path,
+    style: ElevationStyle,
+    rat: gdal.RasterAttributeTable,
+    previous: dict[str, object],
 ) -> dict[str, object]:
     """Publish the height COG and repair its presentation files independently."""
-    style = configured_elevation_style()
-    bounds = [style.minimum_m, style.maximum_m]
     mosaic = target_dir / "dem.gti.gpkg"
     cog = target_dir / "dem.tif"
-    sidecar = target_dir / "dem.tif.aux.xml"
-    if (
-        previous.get("version") != ELEVATION_STYLE_VERSION
-        or previous.get("bounds_m") != bounds
-        or not cog.is_file()
-        or previous.get("cog") != _file_identity(cog)
-    ):
-        rat = build_elevation_rat(style, exports.elevation_bounds_m(mosaic))
-        create_cog_file(
-            mosaic,
-            cog,
-            overwrite=True,
-            overview_resampling="average",
-            raster_attribute_table=rat,
-        )
-        write_rat_sidecar(cog, rat, preserve_metadata=False)
-    elif not sidecar.is_file() or previous.get("sidecar") != _file_identity(sidecar):
-        with (
-            gdal.config_option("GDAL_PAM_ENABLED", "NO"),
-            gdal.Open(str(cog)) as dataset,
-        ):
-            rat = dataset.GetRasterBand(1).GetDefaultRAT().Clone()
-        write_rat_sidecar(cog, rat, preserve_metadata=False)
+    publish_cog_with_rat(
+        mosaic,
+        cog,
+        rat,
+        overwrite=previous.get("cog") != _file_identity(cog),
+        overview_resampling="average",
+    )
     write_elevation_qml(cog, style)
-    return {
-        "version": ELEVATION_STYLE_VERSION,
-        "bounds_m": bounds,
-        "cog": _file_identity(cog),
-        "sidecar": _file_identity(sidecar),
-    }
+    return {"cog": _file_identity(cog)}
+
+
+def _publish_float_style(
+    float_path: Path, style: ElevationStyle, rat: gdal.RasterAttributeTable
+) -> None:
+    """Repack already decoded heights only when their embedded RAT changes."""
+    publish_cog_with_rat(
+        float_path,
+        float_path,
+        rat,
+        overview_resampling="average",
+        floating_point_predictor=True,
+    )
+    write_elevation_qml(float_path, style)
 
 
 def _read_checkpoint(target_dir: Path) -> tuple[Path, dict] | None:
@@ -1232,13 +1225,12 @@ def _read_checkpoint(target_dir: Path) -> tuple[Path, dict] | None:
     if not checkpoint.exists():
         return None
     previous = json.loads(checkpoint.read_text(encoding="utf-8"))
-    if "height_style" not in previous:
-        # Older checkpoints also listed the height COG with the base products.
-        previous["products"] = [
-            product
-            for product in previous.get("products", [])
-            if Path(product["path"]).name != "dem.tif"
-        ]
+    # Older checkpoints included style files that can be restored independently.
+    previous["products"] = [
+        product
+        for product in previous.get("products", [])
+        if Path(product["path"]).name not in {"dem.tif", "dem_bron.tif.aux.xml"}
+    ]
     return checkpoint, previous
 
 
@@ -1248,7 +1240,6 @@ def _published_products(target_dir: Path, paths: list[DemTilePaths]) -> list[Pat
         target_dir / "dem.gti.gpkg",
         target_dir / "dem_bron.gti.gpkg",
         target_dir / "dem_bron.tif",
-        target_dir / "dem_bron.tif.aux.xml",
         target_dir / "nodata.gpkg",
         *(
             nap_label_path(tile)
@@ -1310,7 +1301,6 @@ def _adopt_legacy_mosaics(
             "dem.vrt",
             "dem_bron.vrt",
             "dem_bron.tif",
-            "dem_bron.tif.aux.xml",
             "nodata.gpkg",
         )
     ]
@@ -1366,25 +1356,36 @@ def _reuse_complete_products(
     _, previous = found
     if any(previous.get(key) != value for key, value in expected.items()):
         return False
-    _validate_dem_metadata(target_dir / "dem.gti.gpkg", expected_scale=scale)
-    style = _publish_elevation_style(target_dir, previous.get("height_style", {}))
-    style_changed = previous.get("height_style") != style
-    previous["height_style"] = style
+    mosaic = target_dir / "dem.gti.gpkg"
+    _validate_dem_metadata(mosaic, expected_scale=scale)
+    style = configured_elevation_style()
+    rat = build_elevation_rat(style, exports.elevation_bounds_m(mosaic))
+    height_style = _publish_elevation_style(
+        target_dir, style, rat, previous.get("height_style", {})
+    )
+    previous["height_style"] = height_style
     _validate_dem_metadata(target_dir / "dem.tif", expected_scale=scale)
     # Export-only upgrades leave existing tiles and integer products intact.
-    if (
+    needs_float_export = (
         previous.get("float_export") != _file_identity(float_path)
         or not float_path.is_file()
-    ):
+    )
+    if needs_float_export:
         _save_json(base_completion, previous)
         completion.unlink(missing_ok=True)
-        create_float_dem(target_dir / "dem.tif", float_path)
-        previous["float_export"] = _file_identity(float_path)
-    else:
+        create_float_dem(target_dir / "dem.tif", float_path, rat=rat)
+    _publish_float_style(float_path, style, rat)
+    if not needs_float_export:
         exports.validate_float_dem(target_dir / "dem.tif", float_path)
     _validate_dem_metadata(float_path, expected_scale=1.0)
-    write_elevation_qml(float_path)
-    if style_changed or not completion.exists():
+    previous["float_export"] = _file_identity(float_path)
+    herkomst.style_provenance(
+        target_dir / "dem_bron.gti.gpkg", target_dir / "dem_bron.tif"
+    )
+    previous["products"] = [
+        _file_identity(Path(product["path"])) for product in previous["products"]
+    ]
+    if not completion.is_file() or json.loads(completion.read_bytes()) != previous:
         _save_json(completion, previous)
     logger.info("Reusing complete DEM mosaics and COGs in %s", target_dir)
     return True
@@ -1577,7 +1578,11 @@ def bouw_dem_tiles(
     )
     herkomst.publish_provenance(target_dir, [p.provenance for p in paths])
     dem_cog = target_dir / "dem.tif"
-    height_style = _publish_elevation_style(target_dir, {})
+    style = configured_elevation_style()
+    rat = build_elevation_rat(
+        style, exports.elevation_bounds_m(target_dir / "dem.gti.gpkg")
+    )
+    height_style = _publish_elevation_style(target_dir, style, rat, {})
     _validate_dem_metadata(dem_cog)
     base_identity = {
         "coverage": coverage_identity,
@@ -1588,8 +1593,8 @@ def bouw_dem_tiles(
         "height_style": height_style,
     }
     _save_json(base_completion, base_identity)
-    create_float_dem(dem_cog, float_path)
-    write_elevation_qml(float_path)
+    create_float_dem(dem_cog, float_path, rat=rat)
+    _publish_float_style(float_path, style, rat)
     verify_snapshot(ahn_vrt_path)
     _save_json(completion, base_identity | {"float_export": _file_identity(float_path)})
     herkomst.archive_legacy_products(target_dir)

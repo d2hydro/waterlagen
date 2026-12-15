@@ -79,12 +79,22 @@ def test_product_archives_share_runmaker_manifest_and_lock(
         }
         assert "tools/runscript_maken/discharge_workspace.py" in drainage.namelist()
         assert "tools/runscript_maken/web/discharge.js" in drainage.namelist()
-        assert set(manifest["feature"]["wswo"]["tasks"]) == {
+        wswo_tasks = manifest["feature"]["wswo"]["tasks"]
+        publication_tasks = {
+            "maak-publicatie": "python -m wswo_lagen.publicatie_cli maak-publicatie",
+            "verifieer-publicatie": "python -m wswo_lagen.publicatie_cli verifieer-publicatie",
+        }
+        assert set(wswo_tasks) == {
             "functioneel_landgebruik",
             "dem",
             "inwoners",
             "autos",
+            *publication_tasks,
         }
+        assert {
+            task: wswo_tasks[task] for task in publication_tasks
+        } == publication_tasks
+        assert not set(publication_tasks).intersection(drainage_tasks)
 
 
 def test_failed_lock_preserves_both_existing_archives(tmp_path, monkeypatch, builder):

@@ -1,0 +1,54 @@
+:is(#rm-workspaces, #rm-publication) {
+  --pub-line: light-dark(#dbe4ea, #40505d);
+  --pub-heading: light-dark(#192a3d, #e6edf2);
+  --pub-action: #26668b;
+  --pub-paper: light-dark(#fff, #18232d);
+  --pub-soft: light-dark(#f4f7f9, #22313e);
+  font: inherit;
+  color: var(--pub-heading);
+}
+#rm-workspaces { padding: .5rem 0; }
+#rm-workspaces button, #rm-publication button, #rm-publication input {
+  font: inherit;
+  color: inherit;
+  background: var(--pub-paper);
+  border: 1px solid var(--pub-line);
+  border-radius: 6px;
+  padding: .45rem .7rem;
+}
+#rm-workspaces button[aria-current], #rm-publication .pub-primary {
+  background: var(--pub-action);
+  color: white;
+}
+#rm-publication {
+  max-width: 62rem;
+  margin: 0 auto;
+  padding: 1rem clamp(.8rem, 3vw, 2rem);
+  background: var(--pub-paper);
+  border: 1px solid var(--pub-line);
+  border-radius: 10px;
+}
+#rm-publication button { cursor: pointer; }
+#rm-publication button:disabled { cursor: default; opacity: .5; }
+#rm-publication :is(button,input,a):focus-visible { outline: 2px solid var(--pub-action); outline-offset: 2px; }
+#rm-publication :is(h1,h2) { margin: .4rem 0; }
+.pub-header, .pub-footer { display: flex; justify-content: space-between; gap: .75rem; align-items: center; }
+.pub-footer { justify-content: flex-end; margin-top: 1rem; }
+.pub-actions { border: 0; padding: 0; margin: .9rem 0; display: flex; flex-wrap: wrap; gap: .5rem 1rem; }
+.pub-actions legend { font-weight: 600; }
+.pub-fields { display: grid; gap: .65rem; }
+.pub-path { display: grid; grid-template-columns: minmax(9rem, 1fr) minmax(0, 3fr) auto; gap: .5rem; align-items: center; }
+.pub-release { display: flex; flex-wrap: wrap; gap: .6rem; }
+.pub-release label { display: grid; gap: .25rem; }
+.pub-notes { flex: 1 1 15rem; }
+.pub-note, #pub-status, #pub-reports { overflow-wrap: anywhere; }
+.pub-note { margin: 0; }
+#pub-confirm-profile { justify-self: start; }
+#pub-blockers { color: light-dark(#922c25, #ffb9b3); }
+#pub-progress { background: var(--pub-soft); padding: .75rem; max-height: 12rem; overflow: auto; white-space: pre-wrap; }
+#pub-findings li, #pub-reports li { margin-bottom: .35rem; }
+@media (max-width: 43rem) {
+  .pub-path { grid-template-columns: minmax(0, 1fr) auto; }
+  .pub-path label { grid-column: 1 / -1; }
+}
+#rm-publication [hidden] { display: none; }

@@ -13,7 +13,13 @@ from xml.etree import ElementTree
 import geopandas as gpd
 import requests
 
-from waterlagen._crs import ensure_dataset_crs
+from waterlagen._crs import ensure_dataset_crs, format_crs
+from waterlagen._download_conversion import (
+    GEOPACKAGE_CRS_CONVERSION,
+    GEOPACKAGE_ZIP_CONVERSION,
+    GEOPACKAGE_ZIP_CRS_CONVERSION,
+)
+from waterlagen._download_evidence import install_download, record_download_input
 from waterlagen._http import DownloadCertificateError, explain_certificate_error
 from waterlagen._http import get as http_get
 from waterlagen.settings import settings
@@ -307,10 +313,18 @@ def download_geopackage_with_metadata(
 
         validate_geopackage(tmp_path)
         if expected_crs is not None:
+            record_download_input(tmp_path, url=url)
             ensure_dataset_crs(tmp_path, expected_crs=expected_crs, logger=logger)
             validate_geopackage(tmp_path)
-        tmp_path.replace(target_path)
-        tmp_path = None
+        install_download(
+            tmp_path,
+            target_path,
+            url=url,
+            conversion=GEOPACKAGE_CRS_CONVERSION if expected_crs is not None else None,
+            parameters={"expected_crs": format_crs(expected_crs)}
+            if expected_crs is not None
+            else None,
+        )
         return GeoPackageDownload(
             source_url=url,
             target_path=target_path,
@@ -516,8 +530,22 @@ def download_geopackage_from_zip_with_metadata(
             )
             validate_geopackage(temporary_gpkg)
 
-        temporary_gpkg.replace(target_path)
-        temporary_gpkg = None
+        record_download_input(archive_path, url=url)
+        parameters = {"member": member.filename}
+        if expected_crs is not None:
+            parameters["expected_crs"] = format_crs(expected_crs)
+        install_download(
+            temporary_gpkg,
+            target_path,
+            url=url,
+            filename=Path(member.filename).name,
+            conversion=(
+                GEOPACKAGE_ZIP_CRS_CONVERSION
+                if expected_crs is not None
+                else GEOPACKAGE_ZIP_CONVERSION
+            ),
+            parameters=parameters,
+        )
         if logger is not None:
             logger.info(
                 "Completed %s download to %s",
