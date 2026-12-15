@@ -1,5 +1,7 @@
 """Controleer de geïnstalleerde WSWO-opdrachten zonder bronnen voor te bereiden."""
 
+import argparse
+import json
 import os
 import runpy
 import subprocess
@@ -23,8 +25,13 @@ class ProductieGecontroleerd(SystemExit):
 def main() -> None:
     """Toets de wheelversies, CLI's en verwachte runparameters in Pixi."""
     root = Path(__file__).resolve().parents[1]
-    proef = runpy.run_path(str(root / "production/proefproductie.py"))
-    proef["_controleer_omgeving"]()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--script", type=Path, default=root / "production/proefproductie.py"
+    )
+    args = parser.parse_args()
+    proef = runpy.run_path(str(args.script))
+    versies = proef["_controleer_omgeving"]()
 
     from waterlagen.areas import area_from_bounds
     from wswo_lagen import _cbs_production
@@ -73,6 +80,7 @@ def main() -> None:
                     area.value,
                     run_id,
                     expected[laag],
+                    versies,
                 )
                 print(f"{laag}: CLI en runparameters gecontroleerd.", flush=True)
 
@@ -135,7 +143,10 @@ def _controleer_opdracht(
     scope: str,
     run_id: str,
     parameters: dict[str, object],
+    versies: dict[str, str],
 ) -> None:
+    from waterlagen._production import production_run
+
     def controleer_parameters(
         resultaten: Path, dataset: str, gebied: str, **instellingen: object
     ) -> None:
@@ -143,6 +154,21 @@ def _controleer_opdracht(
         assert instellingen["run_id"] == run_id
         assert instellingen["producer"] == "wswo-lagen"
         assert instellingen["parameters"] == parameters, instellingen["parameters"]
+        # Laat de wheel het manifest schrijven en stop vóór bronvoorbereiding.
+        with production_run(
+            resultaten,
+            dataset,
+            gebied,
+            run_id=run_id,
+            producer="wswo-lagen",
+            parameters=parameters,
+        ) as run:
+            data = json.loads((run.path / "run.json").read_text("utf-8"))
+            assert data["software_version"] == versies["wswo-lagen"]
+            assert data["packages"] == {
+                "producer": {"name": "wswo-lagen", "version": versies["wswo-lagen"]},
+                "source_data": {"name": "waterlagen", "version": versies["waterlagen"]},
+            }
         raise ProductieGecontroleerd
 
     with patch.object(module, "production_run", controleer_parameters):

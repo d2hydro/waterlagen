@@ -1,4 +1,4 @@
-"""Check the tested Waterlagen version band of each independently released product."""
+"""Check the tested Waterlagen versions of each independently released product."""
 
 import argparse
 import hashlib
@@ -20,7 +20,13 @@ from packaging.requirements import Requirement
 from packaging.utils import canonicalize_name
 from packaging.version import Version
 
-from tools.release_metadata import RELEASE_VERSION, ROOT, STABLE_CALVER, select_package
+from tools.release_metadata import (
+    RC_CALVER,
+    RELEASE_VERSION,
+    ROOT,
+    STABLE_CALVER,
+    select_package,
+)
 
 PRODUCT_ENVIRONMENTS = {
     "wswo-lagen": "wswo",
@@ -67,7 +73,7 @@ def published_versions(package: str) -> set[str]:
     }
 
 
-def _waterlagen_band(requirements: list[str]) -> tuple[Version, Version] | None:
+def _waterlagen_requirement(requirements: list[str]) -> Requirement | None:
     parsed = [Requirement(text) for text in requirements]
     dependencies = [
         requirement
@@ -78,6 +84,12 @@ def _waterlagen_band(requirements: list[str]) -> tuple[Version, Version] | None:
         return None
     dependency = dependencies[0]
     if dependency.marker is not None or dependency.url is not None or dependency.extras:
+        return None
+    return dependency
+
+
+def _waterlagen_band(dependency: Requirement | None) -> tuple[Version, Version] | None:
+    if dependency is None:
         return None
     specifiers = {
         specifier.operator: specifier.version for specifier in dependency.specifier
@@ -105,7 +117,7 @@ def published_waterlagen_band(
         info = json.load(response)["info"]
     if canonicalize_name(info["name"]) != package or info["version"] != package_version:
         raise ValueError(f"PyPI metadata does not match {package} {package_version}")
-    return _waterlagen_band(info["requires_dist"] or [])
+    return _waterlagen_band(_waterlagen_requirement(info["requires_dist"] or []))
 
 
 def supports_waterlagen(
@@ -161,18 +173,26 @@ def _wheel_name(package: str, version: str) -> str:
     return f"{package.replace('-', '_')}-{version}-py3-none-any.whl"
 
 
-def _candidate_band(wheel: Path, package: str, version: str) -> tuple[Version, Version]:
+def _candidate_requirement(
+    wheel: Path, package: str, version: str
+) -> Requirement | None:
     with ZipFile(wheel) as archive:
         metadata_path = f"{package.replace('-', '_')}-{version}.dist-info/METADATA"
         metadata = BytesParser().parsebytes(archive.read(metadata_path))
     if metadata["Name"] != package or metadata["Version"] != version:
         raise ValueError(f"Candidate metadata does not match {package} {version}")
-    band = _waterlagen_band(metadata.get_all("Requires-Dist", []))
-    if band is None:
-        raise ValueError(
-            f"{wheel.name} needs inclusive stable Waterlagen bounds (>= and <=)"
-        )
-    return band
+    return _waterlagen_requirement(metadata.get_all("Requires-Dist", []))
+
+
+def _requested_waterlagen_rc(
+    product_version: str, dependency: Requirement | None
+) -> str | None:
+    if re.fullmatch(RC_CALVER, product_version) and dependency is not None:
+        if len(dependency.specifier) == 1:
+            pin = next(iter(dependency.specifier))
+            if pin.operator == "==" and re.fullmatch(RC_CALVER, pin.version):
+                return pin.version
+    return None
 
 
 def _download_waterlagen(version: str, files: list[PyPIFile], directory: Path) -> Path:
@@ -274,23 +294,50 @@ def check_compatibility(tag: str, artifact_dir: Path) -> None:
         return
 
     candidate = artifact_dir / _wheel_name(package, version)
-    lower, upper = _candidate_band(candidate, package, version)
-    releases = _stable_releases("waterlagen")
-    for boundary in sorted({lower, upper}):
-        if str(boundary) not in releases:
+    dependency = _candidate_requirement(candidate, package, version)
+    requested_rc = _requested_waterlagen_rc(version, dependency)
+    if requested_rc is not None:
+        files = _project_releases("waterlagen").get(requested_rc, [])
+        wheels = [
+            file
+            for file in files
+            if file["packagetype"] == "bdist_wheel"
+            and not file["yanked"]
+            and file["filename"] == _wheel_name("waterlagen", requested_rc)
+        ]
+        if not wheels:
             raise ValueError(
-                f"Publish stable Waterlagen {boundary} before {package} {version}"
+                f"Publish a non-yanked Waterlagen {requested_rc} wheel before {package} {version}"
             )
-    for waterlagen_version in sorted(releases, key=Version):
-        if not lower <= Version(waterlagen_version) <= upper:
-            continue
+        tested_releases = {requested_rc: wheels}
+    else:
+        band = _waterlagen_band(dependency)
+        if band is None:
+            message = (
+                f"{candidate.name} needs inclusive stable Waterlagen bounds (>= and <=)"
+            )
+            if re.fullmatch(RC_CALVER, version):
+                message += " or one exact Waterlagen RC pin (==)"
+            raise ValueError(message)
+        lower, upper = band
+        releases = _stable_releases("waterlagen")
+        for boundary in sorted({lower, upper}):
+            if str(boundary) not in releases:
+                raise ValueError(
+                    f"Publish stable Waterlagen {boundary} before {package} {version}"
+                )
+        tested_releases = {
+            release: releases[release]
+            for release in sorted(releases, key=Version)
+            if lower <= Version(release) <= upper
+        }
+
+    for waterlagen_version, files in tested_releases.items():
         with tempfile.TemporaryDirectory(prefix="wc-") as temporary:
             project = Path(temporary).resolve() / "probe" / "project"
             project.mkdir(parents=True)
             wheel = Path(shutil.copyfile(candidate, project / candidate.name))
-            waterlagen = _download_waterlagen(
-                waterlagen_version, releases[waterlagen_version], project
-            )
+            waterlagen = _download_waterlagen(waterlagen_version, files, project)
             _probe_product(package, version, waterlagen_version, wheel, waterlagen)
 
 

@@ -1,6 +1,7 @@
 import hashlib
 import io
 import json
+from subprocess import CalledProcessError
 from urllib.error import HTTPError, URLError
 from zipfile import ZipFile
 
@@ -36,12 +37,13 @@ def _mock_pypi(monkeypatch, responses):
     return seen
 
 
-def _candidate(directory, requirement):
-    wheel = directory / "wswo_lagen-2026.12.3rc1-py3-none-any.whl"
+def _candidate(directory, requirement, *, package="wswo-lagen", version="2026.12.3rc1"):
+    normalized = package.replace("-", "_")
+    wheel = directory / f"{normalized}-{version}-py3-none-any.whl"
     with ZipFile(wheel, "w") as archive:
         archive.writestr(
-            "wswo_lagen-2026.12.3rc1.dist-info/METADATA",
-            f"Name: wswo-lagen\nVersion: 2026.12.3rc1\nRequires-Dist: {requirement}\n",
+            f"{normalized}-{version}.dist-info/METADATA",
+            f"Name: {package}\nVersion: {version}\nRequires-Dist: {requirement}\n",
         )
     return wheel
 
@@ -233,6 +235,82 @@ def test_product_requires_both_published_endpoints_before_any_probe(
     with pytest.raises(ValueError, match="Publish stable Waterlagen 2026.12.2"):
         compatibility.check_compatibility("wswo-lagen-v2026.12.3rc1", tmp_path)
     assert seen == ["https://pypi.org/pypi/waterlagen/json"]
+
+
+@pytest.mark.parametrize("package", compatibility.PRODUCT_ENVIRONMENTS)
+@pytest.mark.parametrize("compatible", [True, False])
+def test_product_rc_probes_only_the_explicit_rc(
+    monkeypatch, tmp_path, package, compatible
+):
+    waterlagen_rc = "2026.12.3rc1"
+    product_rc = "2026.12.4rc2"
+    _candidate(
+        tmp_path, f"waterlagen=={waterlagen_rc}", package=package, version=product_rc
+    )
+    chosen = _file(waterlagen_rc)
+    _mock_pypi(
+        monkeypatch,
+        {
+            "https://pypi.org/pypi/waterlagen/json": {
+                "releases": {
+                    waterlagen_rc: [chosen],
+                    "2026.12.3rc2": [_file("2026.12.3rc2")],
+                    "2026.12.3": [_file("2026.12.3")],
+                }
+            },
+            chosen["url"]: waterlagen_rc.encode(),
+        },
+    )
+    calls = []
+
+    def probe(name, product_version, source_version, wheel, waterlagen):
+        assert wheel.is_file()
+        assert waterlagen.read_bytes() == waterlagen_rc.encode()
+        calls.append((name, product_version, source_version))
+        if not compatible:
+            raise CalledProcessError(1, ["pixi", "run"])
+
+    monkeypatch.setattr(compatibility, "_probe_product", probe)
+    if compatible:
+        compatibility.check_compatibility(f"{package}-v{product_rc}", tmp_path)
+    else:
+        with pytest.raises(CalledProcessError):
+            compatibility.check_compatibility(f"{package}-v{product_rc}", tmp_path)
+    assert calls == [(package, product_rc, waterlagen_rc)]
+
+
+@pytest.mark.parametrize(
+    ("product_version", "requirement"),
+    [
+        ("2026.12.3", "waterlagen==2026.12.2rc1"),
+        ("2026.12.3.dev1", "waterlagen==2026.12.2rc1"),
+        ("2026.12.3rc1", "waterlagen>=2026.12.2rc1,<=2026.12.2rc2"),
+        ("2026.12.3rc1", "waterlagen==2026.12.2rc1; python_version >= '3.11'"),
+    ],
+)
+def test_product_rejects_an_unsupported_rc_requirement(
+    monkeypatch, tmp_path, product_version, requirement
+):
+    _candidate(tmp_path, requirement, version=product_version)
+    seen = _mock_pypi(monkeypatch, {})
+    with pytest.raises(ValueError, match="needs inclusive stable Waterlagen bounds"):
+        compatibility.check_compatibility(f"wswo-lagen-v{product_version}", tmp_path)
+    assert not seen
+
+
+@pytest.mark.parametrize(
+    "files",
+    [[], [_file("2026.12.2rc1", yanked=True)], [_file("2026.12.2rc1", kind="sdist")]],
+)
+def test_product_rc_requires_the_selected_wheel_on_pypi(monkeypatch, tmp_path, files):
+    _candidate(tmp_path, "waterlagen==2026.12.2rc1")
+    url = "https://pypi.org/pypi/waterlagen/json"
+    seen = _mock_pypi(monkeypatch, {url: {"releases": {"2026.12.2rc1": files}}})
+    with pytest.raises(
+        ValueError, match="Publish a non-yanked Waterlagen 2026.12.2rc1"
+    ):
+        compatibility.check_compatibility("wswo-lagen-v2026.12.3rc1", tmp_path)
+    assert seen == [url]
 
 
 def test_probe_manifest_uses_local_wheels_and_only_requested_product(tmp_path):
