@@ -1,5 +1,6 @@
 import json
 import logging
+import os
 from dataclasses import replace
 from datetime import date
 from multiprocessing import get_context
@@ -35,6 +36,86 @@ from wswo_lagen.publication_provenance import (
 )
 from wswo_lagen.publication_quality import _paired_batches, verify_raster_presentation
 from wswo_lagen.publication_readme import _quantity
+
+
+def _long_path(path: Path) -> Path:
+    return Path("\\\\?\\" + str(path))
+
+
+def _assemble_windows(production, run, store, output, reports):
+    return assemble_publication(
+        run,
+        store,
+        production.config,
+        output,
+        version="2026.12.0",
+        issued=date(2026, 12, 15),
+        version_notes="Controle met de lange Windows-padnotatie.",
+        reports_root=reports,
+    )
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows-padnotatie")
+def test_pub08_windows_archive_alias_protects_the_production_run(
+    publication_productions, tmp_path
+):
+    """Weiger bronarchiefherstel in een run met een anders gespelde bestemming."""
+    production = publication_productions
+    run = tmp_path / "run"
+    copytree(production.runs["inwoners"], run)
+    archive = run / "archief"
+    copytree(production.store.source_archive_dir, archive)
+    alias = _long_path(archive)
+    assert alias.samefile(archive)
+
+    metadata = json.loads((run / "run.json").read_bytes())
+    digest = metadata["source_files"]["cbs_inputs"]["bag"]["reference"]["sha256"]
+    archived = archive / digest[:2] / digest
+    local_bag = tmp_path / "bag.gpkg"
+    copyfile(archived, local_bag)
+    archived.unlink()
+    store = production.store.model_copy(
+        update={"source_archive_dir": alias, "bag_file": local_bag}
+    )
+    before = _contents(run)
+
+    result = _assemble_windows(
+        production, run, store, tmp_path / "uitgifte", tmp_path / "rapporten"
+    )
+    after = _contents(run)
+    assert after == before, (
+        result.report.verdict,
+        result.report.published,
+        sorted(after.keys() - before.keys()),
+    )
+    assert result.report.verdict == "geblokkeerd"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows-padnotatie")
+@pytest.mark.parametrize("location", ["uitgifte", "rapporten"])
+def test_pub08_windows_package_and_reports_are_outside_the_run(
+    publication_productions, tmp_path, location
+):
+    """Laat uitvoer en rapporten buiten de run, ook bij een padalias."""
+    production = publication_productions
+    run = tmp_path / "run"
+    copytree(production.runs["inwoners"], run)
+    alias = _long_path(run)
+    assert alias.samefile(run)
+
+    before = _contents(run)
+    output = (alias if location == "uitgifte" else tmp_path) / "uitgifte"
+    reports = (alias if location == "rapporten" else tmp_path) / "rapporten"
+    try:
+        result = _assemble_windows(production, run, production.store, output, reports)
+    except ValueError:
+        result = None
+    after = _contents(run)
+    assert after == before, (
+        None if result is None else result.report.verdict,
+        sorted(after.keys() - before.keys()),
+    )
+    assert result is None or result.report.verdict == "geblokkeerd"
 
 
 def _assemble(
