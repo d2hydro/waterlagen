@@ -1026,6 +1026,34 @@ def _update_package(directory, proof, *, payload=None):
     return document
 
 
+def _remove_download_field(record, digest, field):
+    if record["reference"] and record["reference"]["sha256"] == digest:
+        assert record["operation"] == "download"
+        assert record["origin"][field] is not None
+        record["origin"][field] = None
+    for parent in record["parents"].values():
+        _remove_download_field(parent, digest, field)
+
+
+@pytest.mark.parametrize("field", ["downloaded_at", "original_filename"])
+def test_pub06_r4_public_download_origin_fields_are_required(tmp_path, field):
+    inputs = prepare_metadata_fixture(tmp_path, "inwoners")
+    proof = write_publication_metadata(tmp_path, inputs)
+    assert validate_publication_metadata(tmp_path) == proof
+
+    groups = proof.model_dump()["source_files"]
+    receipt = groups["cbs_inputs"]["cbs"]["parents"]["acquisition"]
+    digest = receipt["parents"]["input_1"]["reference"]["sha256"]
+    for group in groups.values():
+        for record in group.values():
+            _remove_download_field(record, digest, field)
+    incomplete = proof.model_copy(update={"source_files": groups})
+    _update_package(tmp_path, incomplete)
+
+    with pytest.raises(ValueError):
+        validate_publication_metadata(tmp_path)
+
+
 def test_pub06_r3_cbs_cache_matches_published_year(tmp_path):
     inputs = prepare_metadata_fixture(tmp_path, "inwoners")
     software = inputs.software.model_dump()

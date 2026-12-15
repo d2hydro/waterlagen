@@ -141,8 +141,7 @@ def mixed_release_dem(release_fixtures):
     source = store.source_data_dir / "bgt.zip"
     raster = store.source_data_dir / "liwo.tif"
     bag = store.source_data_dir / "bag.gpkg"
-    for path in (source, raster, bag):
-        path.write_bytes(path.name.encode())
+    bag.write_bytes(bag.name.encode())
     target = store.processed_data_dir / "bgt.gpkg"
     liwo = store.processed_data_dir / "buitendijks_gebied_uit_liwo.gpkg"
     bag_index = store.processed_data_dir / f"{sha256_file(bag)}.sqlite"
@@ -154,9 +153,15 @@ def mixed_release_dem(release_fixtures):
         rights="Intern archiveren toegestaan",
         archive_allowed=True,
     )
+    environment = capture_software(store, "waterlagen")
+    for path in (source, raster):
+        received = path.with_suffix(".received")
+        received.write_bytes(path.name.encode())
+        with collect_download(store, origin, environment):
+            install_download(received, path, url=f"https://example.invalid/{path.name}")
     builder = SoftwareStep(
         name="BGT-vlakken voorbereiden",
-        software=capture_software(store, "waterlagen"),
+        software=environment,
         parameters={"crs": "EPSG:28992", "layers": ["waterdeel"]},
     )
     prepare_cached(
@@ -454,6 +459,42 @@ def test_production_pins_landuse_intermediate_filename(mixed_release_dem):
     for files in (landuse["outputs"], used):
         files["verkeerd-gebouw.gpkg"] = files.pop("tiles/tegel.tif")
     with pytest.raises(ValueError):
+        verify_production_evidence(store, metadata)
+
+
+@pytest.mark.parametrize(
+    ("group", "role"),
+    [
+        ("bgt_gpkg_original", "archive"),
+        ("buitendijks_gpkg_original", "raster"),
+    ],
+)
+def test_pub02_r4_original_download_is_required(mixed_release_dem, group, role):
+    store, metadata, _ = mixed_release_dem
+    proof = metadata["software_provenance"]
+    landuse = proof["dependencies"]["functioneel_landgebruik"]
+    role_path = f"{group}/{role}"
+    inherited = metadata["source_files"]["landuse_upstream"]
+    source = inherited[role_path]
+    cache_role = group.removesuffix("_original")
+    cache_parent = inherited[f"landuse_inputs/{cache_role}"]["parents"]["conversion"][
+        "parents"
+    ][role]
+    assert source == cache_parent
+    assert source["details"]["acquisition_mode"] == "download"
+    assert source["parents"]["acquisition"]["operation"] == "download"
+    verify_production_evidence(store, metadata)
+
+    for instance in (source, cache_parent):
+        del instance["details"]["acquisition_mode"]
+        del instance["parents"]["acquisition"]
+    for key_prefix, step in (("landuse_upstream/", proof), ("", landuse)):
+        key = f"{key_prefix}{role_path}/ontvangst-1"
+        del step["dependencies"][key]
+        del step["dependency_inputs"][key]
+        step["required_dependencies"].remove(key)
+
+    with pytest.raises(ValueError, match=role_path):
         verify_production_evidence(store, metadata)
 
 
