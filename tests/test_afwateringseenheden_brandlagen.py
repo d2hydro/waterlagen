@@ -9,7 +9,6 @@ from afwateringseenheden import (
     calculate_afwateringseenheden_tiles,
     prepare_watersysteem_rasters,
     read_brandlagen,
-    read_brandlagen_config,
 )
 from afwateringseenheden import brandlagen as module
 from afwateringseenheden.raster import _grid_for_square
@@ -189,30 +188,6 @@ def test_rejects_invalid_defaults(tmp_path, value):
         Brandlaag(tmp_path / "x.gpkg", "objects", brandwaarde=value)
     with pytest.raises(ValueError):
         BrandlagenConfig(prioriteit=value)
-
-
-def test_toml_resolves_relative_paths_and_rejects_unknown_keys(tmp_path, monkeypatch):
-    folder = tmp_path / "config"
-    folder.mkdir()
-    path = folder / "burn.toml"
-    path.write_text("""[defaults]
-brandwaarde = -2.5
-prioriteit = 0
-[[lagen]]
-path = "../source.gpkg"
-layer = "roads"
-brandwaarde = 3.0
-""")
-    monkeypatch.chdir(tmp_path)
-    config = read_brandlagen_config(path)
-    assert config.brandwaarde == -2.5
-    assert config.prioriteit == 0
-    assert config.lagen == (
-        Brandlaag(tmp_path / "source.gpkg", "roads", brandwaarde=3),
-    )
-    path.write_text('[[lagen]]\npath = "x.gpkg"\nlayer = "roads"\nprio = 1')
-    with pytest.raises(ValueError, match="Unknown laag keys: prio"):
-        read_brandlagen_config(path)
 
 
 @pytest.mark.usefixtures("offline_drainage_datastore")

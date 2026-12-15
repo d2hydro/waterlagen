@@ -1526,8 +1526,7 @@ body {
 #run-map-preview .layer .extra[aria-expanded="true"] { background: #dfeff8; border-color: #75aac8; color: #005e8c; }
 #run-map-preview .info:focus-visible,
 #run-map-preview .layer .extra:focus-visible,
-#run-map-preview .top .tools button:focus-visible,
-#run-map-preview .brandlagen-toggle:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
+#run-map-preview .top .tools button:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
 #run-map-preview .execution-fields .field > span { font-size: 13px; color: #4b6372; }
 #run-map-preview .execution-fields input,
 #run-map-preview .execution-fields select { min-height: 40px; font-size: 14px; }
@@ -1834,8 +1833,7 @@ body {
 #run-map-preview .file-browse[data-tooltip]:hover::after,
 #run-map-preview .file-browse[data-tooltip]:focus-visible::after { display: block; }
 #run-map-preview .file-browse:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
-#run-map-preview .option-group > summary,
-#run-map-preview .brandlagen-toggle {
+#run-map-preview .option-group > summary {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -1851,8 +1849,7 @@ body {
   font-size: 15px;
   font-weight: 600;
 }
-#run-map-preview .option-group > summary::before,
-#run-map-preview .brandlagen-toggle::before {
+#run-map-preview .option-group > summary::before {
   content: "";
   width: 7px;
   height: 7px;
@@ -1860,27 +1857,8 @@ body {
   border-width: 2px 2px 0 0;
   transform: rotate(45deg);
 }
-#run-map-preview .option-group[open] > summary::before,
-#run-map-preview .brandlagen-toggle[aria-expanded="true"]::before {
+#run-map-preview .option-group[open] > summary::before {
   transform: rotate(135deg);
-}
-#run-map-preview .brandlagen-content { margin-top: 8px; }
-#run-map-preview .brandlagen-choices {
-  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px;
-}
-#run-map-preview .brandlagen-content button { font-size: 14px; white-space: normal; }
-#run-map-preview .brandlagen-selected {
-  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px;
-  align-items: start; margin-top: 10px;
-}
-#run-map-preview .brandlagen-selected .field,
-#run-map-preview .brandlagen-selected .option-actions { margin: 0; min-width: 0; }
-#run-map-preview .brandlagen-file input { width: 100%; min-width: 0; min-height: 40px; }
-#run-map-preview .brandlagen-selected .option-actions button { min-height: 40px; }
-#run-map-preview .brandlagen-selected[hidden],
-#run-map-preview .brandlagen-content button[hidden] { display: none; }
-@media (max-width: 520px) {
-  #run-map-preview .brandlagen-choices { grid-template-columns: minmax(0, 1fr); }
 }
 #run-map-preview #rm-file-prompt { cursor: pointer; font-size: 13px; }
 #run-map-preview #rm-file-status:empty { margin: 0; }

@@ -3,6 +3,7 @@
 import hashlib
 import json
 import shutil
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime
 from math import isfinite
@@ -50,8 +51,8 @@ from wswo_lagen.production_chain import BAG_INDEX_LAYER, BAG_INDEX_ROLE, BAG_IND
 from wswo_lagen.quality import save_quality_control
 from wswo_lagen.raster_quality import measure_raster_quality
 from waterlagen.logger import get_logger
+from waterlagen.raster.gti import MosaicTile, create_gti_file, same_index
 from waterlagen.raster.tiles import build_tiles, read_tiles
-from waterlagen.raster.vrt import create_vrt_file
 from waterlagen.settings import settings
 from waterlagen.software_provenance import SoftwareStep
 
@@ -63,6 +64,13 @@ BGT_BESTAND = "bgt.gpkg"
 LANDGEBRUIK_CSV = DEFAULT_MAPPING_CSV
 CONTROLE_OPSLAAN = True  # Alleen NoData-vlakken met bron en reden.
 # Bestaande bronbestanden en het tegelrooster worden hergebruikt.
+
+# Tegelmozaïeken per run, met het bestand dat elke landgebruiktegel bijdraagt.
+MOZAIEKEN: dict[str, Callable[[Path], Path]] = {
+    "functioneel_landgebruik": lambda tile: tile,
+    "functioneel_landgebruik_bronnen": source_path,
+    "functioneel_landgebruik_gebouw_ids": lambda tile: building_paths(tile)[0],
+}
 
 
 def main(
@@ -365,39 +373,44 @@ def _produce(
             landgebied_path=landgebied_path,
         )
         status["completed_tiles"] = len(result)
-        stage("VRT samenstellen")
-        vrt = create_vrt_file(
-            vrt_file=output / "functioneel_landgebruik.vrt", files=result
-        )
-        stage(f"GeoTIFF maken voor {area.value}")
-        tif = output / "functioneel_landgebruik.tif"
-        style = write_qgis_style(tif, table)
-        create_landuse_cog(vrt, tif, style, overwrite=overwrite)
-        stage("Bronnenraster samenstellen")
-        sources_vrt = create_vrt_file(
-            vrt_file=output / "functioneel_landgebruik_bronnen.vrt",
-            files=[source_path(path) for path in result],
-        )
-        sources_tif = create_landuse_source_cog(
-            vrt_path=sources_vrt,
-            raster_path=output / "functioneel_landgebruik_bronnen.tif",
-            overwrite=overwrite,
-        )
-        (output / "functioneel_landgebruik_bronnen.json").write_text(
-            json.dumps(
-                {
-                    code: {"source_layer": label, "donor_allowed": DONOR_ALLOWED[code]}
-                    for code, label in SOURCE_LAYERS.items()
-                },
-                indent=2,
-            ),
-            encoding="utf-8",
-        )
-        status["sources_raster"] = str(sources_tif)
-        create_vrt_file(
-            vrt_file=output / "functioneel_landgebruik_gebouw_ids.vrt",
-            files=[building_paths(path)[0] for path in result],
-        )
+        stage("Tegelmozaïeken controleren")
+        staged = _stage_mosaics(output, result)
+        try:
+            stage(f"GeoTIFF maken voor {area.value}")
+            tif = output / "functioneel_landgebruik.tif"
+            style = write_qgis_style(tif, table)
+            create_landuse_cog(
+                staged["functioneel_landgebruik"], tif, style, overwrite=overwrite
+            )
+            stage("Bronnenraster samenstellen")
+            sources_tif = create_landuse_source_cog(
+                vrt_path=staged["functioneel_landgebruik_bronnen"],
+                raster_path=output / "functioneel_landgebruik_bronnen.tif",
+                overwrite=overwrite,
+            )
+            (output / "functioneel_landgebruik_bronnen.json").write_text(
+                json.dumps(
+                    {
+                        code: {
+                            "source_layer": label,
+                            "donor_allowed": DONOR_ALLOWED[code],
+                        }
+                        for code, label in SOURCE_LAYERS.items()
+                    },
+                    indent=2,
+                ),
+                encoding="utf-8",
+            )
+            status["sources_raster"] = str(sources_tif)
+            stage("Tegelmozaïeken publiceren")
+            for name, index in staged.items():
+                target = output / f"{name}.gti.gpkg"
+                # An unchanged mosaic stays untouched, also when it is open.
+                if not same_index(index, target):
+                    replace_file(index, target)
+        finally:
+            for index in staged.values():
+                index.unlink(missing_ok=True)
         status["result"] = str(tif)
         if "source_files" in run.metadata:
             # DEM leest deze tussenproducten rechtstreeks uit de landgebruikrun.
@@ -411,3 +424,42 @@ def _produce(
         status["error"] = repr(error)
         stage("Mislukt")
         raise
+
+
+def _stage_mosaics(output: Path, tiles: list[Path]) -> dict[str, Path]:
+    """Check every tile and write the three mosaics under a temporary name.
+
+    Parameters
+    ----------
+    output : pathlib.Path
+        Run folder; tile paths in the mosaics are relative to it.
+    tiles : list of pathlib.Path
+        Land-use tiles with their source and building-ID companions.
+
+    Returns
+    -------
+    dict of pathlib.Path
+        ``<name>.publish.gti.gpkg`` per mosaic in :data:`MOZAIEKEN`. The
+        caller gives them their final name, so a failure keeps the previous
+        publication.
+
+    Raises
+    ------
+    ValueError
+        Naming every missing or invalid tile of all three mosaics.
+    """
+    staged: dict[str, Path] = {}
+    problems = []
+    for name, companion in MOZAIEKEN.items():
+        try:
+            staged[name] = create_gti_file(
+                output / f"{name}.publish.gti.gpkg",
+                [MosaicTile(companion(tile)) for tile in tiles],
+            )
+        except ValueError as error:
+            problems.append(str(error))
+    if problems:
+        for index in staged.values():
+            index.unlink(missing_ok=True)
+        raise ValueError("\n".join(problems))
+    return staged

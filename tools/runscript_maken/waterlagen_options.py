@@ -37,9 +37,7 @@ class ExtraOption:
     flag: str
     label: str
     help: HelpText
-    kind: Literal[
-        "number", "integer", "file", "directory", "toml", "text", "choice", "boolean"
-    ]
+    kind: Literal["number", "integer", "file", "directory", "text", "choice", "boolean"]
     default: str | bool = ""
     file_pattern: str = "*"
     minimum: float | None = None
@@ -252,17 +250,6 @@ EXTRA_OPTIONS = {
     ),
     "afwateringseenheden": (
         ExtraOption(
-            "brandlagen-config",
-            "Extra brandlagen (.toml)",
-            HelpText(
-                "Open, maak of bewerk de instellingen voor extra brandlagen.",
-                "afwateringseenheden",
-                "extra-brandlagen-kiezen",
-            ),
-            "toml",
-            file_pattern="*.toml",
-        ),
-        ExtraOption(
             "ahn-version",
             "Hoogtebron",
             HelpText(
@@ -284,6 +271,27 @@ EXTRA_OPTIONS = {
             "file",
             file_pattern="*.gpkg",
             authority_only=True,
+        ),
+        ExtraOption(
+            "extra-afwateringsdoelen",
+            "Extra afwateringsdoelen",
+            HelpText(
+                "Splits de primaire waterlopen bij punten uit een eigen GeoPackage.",
+                "afwateringseenheden-instellen",
+                "extra-afwateringsdoelen-kiezen",
+            ),
+            "file",
+            file_pattern="*.gpkg",
+        ),
+        ExtraOption(
+            "extra-afwateringsdoelen-laag",
+            "Puntenlaag",
+            HelpText(
+                "Kies de puntenlaag als het GeoPackage meerdere lagen bevat.",
+                "afwateringseenheden-instellen",
+                "extra-afwateringsdoelen-kiezen",
+            ),
+            "text",
         ),
         ExtraOption(
             "dem-resampling",
@@ -476,6 +484,11 @@ def validate_option_path(option: ExtraOption, value: str | Path) -> Path:
         raise ValueError(f"Kies een bestand van het type {suffix}.")
     if option.flag == "inlaten-doorlaten":
         return path
+    if option.flag == "extra-afwateringsdoelen":
+        from afwateringseenheden.extra_goals import extra_goal_layers
+
+        extra_goal_layers(path)
+        return path
     if suffix == ".gpkg":
         _validate_geopackage(path, option.flag)
     elif suffix == ".vrt":
@@ -498,13 +511,6 @@ def validate_option_path(option: ExtraOption, value: str | Path) -> Path:
             raise ValueError(
                 "Ongeldige codetabel. Gebruik UTF-8 en puntkomma’s."
             ) from error
-    elif suffix == ".toml":
-        from afwateringseenheden.config import read_brandlagen_config
-
-        try:
-            read_brandlagen_config(path)
-        except (OSError, TypeError, ValueError) as error:
-            raise ValueError(f"Ongeldige brandlagen-TOML: {error}") from error
     return path
 
 
@@ -550,7 +556,7 @@ def extra_arguments(
                 is_default = number == float(str(option.default))
             if layer == "dem" and option.flag != "building-workers":
                 dem_numbers[option.flag.replace("-", "_")] = number
-        elif option.kind in {"file", "directory", "toml"}:
+        elif option.kind in {"file", "directory"}:
             try:
                 argument = validate_option_path(option, value)
             except ValueError as error:
@@ -559,6 +565,8 @@ def extra_arguments(
             raise ValueError(f"Kies een geldige waarde voor {option.label.lower()}.")
         if not is_default or option.flag == "building-workers":
             arguments.extend(["--" + option.flag, argument])
+    if layer == "afwateringseenheden":
+        _extra_goals_from_arguments(arguments)
     if layer == "dem":
         if "--ahn-version" in arguments and "--ahn-vrt" in arguments:
             raise ValueError("Kies één hoogtebron voor het DEM.")
@@ -581,3 +589,21 @@ def extra_arguments(
                 )
         DemConfig(**dem_numbers)
     return arguments
+
+
+def _extra_goals_from_arguments(arguments: list[str | Path]) -> None:
+    path_flag = "--extra-afwateringsdoelen"
+    layer_flag = "--extra-afwateringsdoelen-laag"
+    if path_flag not in arguments:
+        if layer_flag in arguments:
+            raise ValueError(f"{layer_flag} vereist {path_flag}.")
+        return
+    from afwateringseenheden.extra_goals import read_extra_goals
+
+    source = Path(arguments[arguments.index(path_flag) + 1])
+    layer = (
+        str(arguments[arguments.index(layer_flag) + 1])
+        if layer_flag in arguments
+        else None
+    )
+    read_extra_goals(source, layer)

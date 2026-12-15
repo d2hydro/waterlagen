@@ -11,20 +11,10 @@
   padding: 5px 0;
   border-block: 1px solid var(--line);
 }
-.point-files .point-filename {
-  margin: 0;
-  flex: 1 1 8rem;
-  min-width: 0;
-  font-weight: 500;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 .point-file-actions { display: flex; align-items: center; gap: 10px; margin-left: auto; }
 .distribution-layout #body { overflow: hidden; }
 .distribution-screen { display: flex; flex-direction: column; height: 100%; }
 .distribution-screen .point-files { background: #f5f6f8; border: 1px solid var(--line); border-radius: 10px; padding: 6px 8px; margin: 8px 0 0; }
-.point-files .point-filename { font-size: 14px; color: var(--ink); }
 .point-file-actions { gap: 6px; }
 .distribution-screen .point-file-actions .btn { padding: 6px 10px; min-height: 36px; }
 .point-file-actions [data-act=pickwv]:not(.primary) { background: var(--accent-soft); color: var(--accent-hover); border-color: #b6c8e3; }

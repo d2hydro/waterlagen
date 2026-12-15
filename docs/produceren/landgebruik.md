@@ -25,6 +25,16 @@ Ook voor een klein gebied kan Waterlagen landelijke bronbestanden nodig hebben.
 
 Open `functioneel_landgebruik.tif` in QGIS. U vindt het raster in `data/processed_data/functioneel_landgebruik/<gebied>/<run-id>/`. Bewaar voor beide GeoTIFF's de gelijknamige `.qml` en `.tif.aux.xml`. De rasterattribuuttabel zit ook in elke GeoTIFF.
 
+??? info "Tegelmozaïeken en gebouw-ID's openen"
+
+    De runmap bevat ook drie tegelmozaïeken: `functioneel_landgebruik.gti.gpkg`, `functioneel_landgebruik_bronnen.gti.gpkg` en `functioneel_landgebruik_gebouw_ids.gti.gpkg`. Open ze in QGIS om de rekentegels als één raster te bekijken. De gebouw-ID's zijn alleen als mozaïek beschikbaar.
+
+    De mozaïeken verwijzen naar de tegels in `tiles/`. Verplaats of kopieer daarom altijd de hele runmap. De `.tif`-bestanden hebben geen tegels nodig.
+
+    Een afgeronde run van vóór deze mozaïeken bevat `.vrt`-bestanden. Bij hervatten krijgt zo'n run de drie mozaïeken erbij. De VRT's, tegels en GeoTIFF's blijven ongewijzigd.
+
+    Meldt hervatten dat bij een tegel gebouwbestanden ontbreken? Verwijder dan die tegelmap uit `tiles/` en hervat opnieuw. Alleen die tegel wordt dan opnieuw berekend.
+
 <span id="gaten-aanvullen-en-bronnenraster"></span>
 
 ## NoData controleren

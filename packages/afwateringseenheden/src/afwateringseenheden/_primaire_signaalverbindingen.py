@@ -6,6 +6,7 @@ from math import isfinite
 from pathlib import Path
 
 import geopandas as gpd
+import pyogrio
 from shapely import force_2d, line_merge
 from shapely.geometry import LineString, Point
 from shapely.geometry.base import BaseGeometry
@@ -14,6 +15,8 @@ from shapely.ops import nearest_points
 from waterlagen._crs import same_crs
 from waterlagen._geopandas import read_file
 from waterlagen.settings import settings
+
+from .model import CONNECTIONS_LAYER, NETWORK_LAYERS, SEGMENTS_LAYER, run_network_path
 
 
 @dataclass(frozen=True)
@@ -57,13 +60,15 @@ class PrimaryRoutes:
 
 def read_primary_routes(run_dir: Path) -> PrimaryRoutes:
     """Read existing topology, retaining intermediate segments without own areas."""
-    path = run_dir / "watersysteem.gpkg"
-    if not path.is_file():
+    path = run_network_path(run_dir)
+    layers = set(pyogrio.list_layers(path)[:, 0]) if path.is_file() else set()
+    if missing := set(NETWORK_LAYERS) - layers:
         raise FileNotFoundError(
-            f"Primaire waterlopen voor signaalkaart ontbreken: {path}"
+            f"Primaire waterlopen voor signaalkaart ontbreken: {path} "
+            f"(lagen: {', '.join(sorted(missing))})"
         )
-    segments = read_file(path, layer="hydroobject_segment")
-    connections = read_file(path, layer="hydroobject_verbinding")
+    segments = read_file(path, layer=SEGMENTS_LAYER)
+    connections = read_file(path, layer=CONNECTIONS_LAYER)
     for features, columns in (
         (segments, ("segment_id", "segment_key")),
         (connections, ("van_segment", "naar_segment")),

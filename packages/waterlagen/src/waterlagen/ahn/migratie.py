@@ -24,7 +24,6 @@ from waterlagen.ahn.gti import (
     check_snapshot_sources,
     raster_files,
     read_snapshot,
-    same_nodata,
     save_snapshot,
     snapshot_files,
     validate_grid,
@@ -33,6 +32,7 @@ from waterlagen.ahn.gti import (
 )
 from waterlagen.ahn.provenance import AHNSelection
 from waterlagen.raster.grid import RasterGrid
+from waterlagen.raster.gti import same_nodata
 from waterlagen.raster.hoogtestijl import write_elevation_qml
 
 _SOURCE_TAGS = {"SimpleSource", "ComplexSource"}

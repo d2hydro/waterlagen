@@ -158,7 +158,12 @@ def test_analysis_cli_reports_calculation_failure_once(
     assert calls == [
         (
             (run, source, None, output),
-            {"classification_layer": None, "classification_field": None},
+            {
+                "classification_layer": None,
+                "classification_field": None,
+                "inherit_classifications": True,
+                "areas_only": False,
+            },
         )
     ]
     assert not output.exists()

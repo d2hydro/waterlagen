@@ -11,13 +11,9 @@ function scenarioRule({win, $, scenario, kind, value}) {
 async function firstPoints({win, $, run, settle, source}) {
   assert.equal($(".screen-heading h2").textContent, "Waterverdeling");
   const files = [...win.document.querySelectorAll(".point-files button")];
-  assert.deepEqual(files.map(button => button.textContent), ["Bestand openen…", "Opslaan als…"]);
-  assert.equal($(".point-files").firstElementChild.id, "distribution-file");
-  assert.ok(files[0].classList.contains('primary'));
+  assert.deepEqual(files.map(button => button.textContent), ["Importeren…"]);
   assert.match(files[0].title, /\.shp.*\.gdb.*\.gpkg/);
   assert.equal($(".point-screen .point-menu"), null);
-  assert.ok(files[1].disabled);
-  assert.match($("#" + files[1].getAttribute("aria-describedby")).textContent, /voeg invoer toe om op te slaan/i);
   assert.deepEqual([...win.document.querySelectorAll("[data-place]")].map(b => b.textContent),
     ["＋ Inlaat", "＋ Doorlaat", "＋ Uitlaat", "＋ Verdeelpunt"]);
   assert.match($("#distribution-list").textContent, /Nog geen punten/);
@@ -54,8 +50,8 @@ async function firstPoints({win, $, run, settle, source}) {
   assert.equal(amount.value, "40");
   assert.equal(rule.value, "pct");
   assert.equal(cell.querySelector("[role=alert]").textContent, "");
-  assert.ok(!$("[data-act=savewvas]").disabled);
-  assert.ok(!$("#foot [data-act=savewv]").disabled);
+  assert.equal($("#foot [data-act=savewv]"), null);
+  assert.equal(run("S.run.wvSaved"), false);
   const payload = () => JSON.parse(run("JSON.stringify(inputData())"));
   const firstPointValues = [payload()];
 
@@ -68,8 +64,6 @@ async function firstPoints({win, $, run, settle, source}) {
   firstPointValues.push(payload());
   assert.equal(cell.querySelector(".point-value-status").textContent, "dicht");
   assert.equal(cell.querySelector("input"), amount);
-  $("#foot [data-act=savewv]").click();
-  await settle();
   return firstPointValues;
 }
 
@@ -117,8 +111,6 @@ async function additionalPoints({win, $, run, settle, source, target}) {
   assert.equal($("#pf-van").value, source);
   assert.equal($("#pf-naar").value, target);
 
-  $("#foot [data-act=savewv]").click();
-  await settle();
 }
 
 function largePointList({win, $, run}) {

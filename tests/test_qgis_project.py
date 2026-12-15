@@ -57,8 +57,9 @@ with (project.parent / "writer-started").open("w"):
 
 
 @pytest.mark.parametrize("multiple_source_layers", [False, True])
+@pytest.mark.parametrize("portable_model", [False, True])
 def test_qgis_project_contains_only_linked_structures_and_quiet_basemaps(
-    tmp_path, monkeypatch, multiple_source_layers, pyqgis
+    tmp_path, monkeypatch, multiple_source_layers, portable_model, pyqgis
 ):
     start = Point(175_000, 410_000)
     end = Point(175_020, 410_000)
@@ -128,7 +129,9 @@ def test_qgis_project_contains_only_linked_structures_and_quiet_basemaps(
         bronmelding=["", "Geen kunstwerk binnen 2,83 m.", ""],
         **provenance,
     )
-    waters = base / "watersysteem.gpkg"
+    waters = base / (
+        "afwateringseenheden.gpkg" if portable_model else "watersysteem.gpkg"
+    )
     culvert = "duikersifonhevel:38.Duikersifonhevel.123"
     _write(
         waters,

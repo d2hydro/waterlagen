@@ -8,13 +8,13 @@ import rasterio
 
 from waterlagen._filesystem import replace_file
 from waterlagen.logger import get_logger
+from waterlagen.raster.gti import MosaicTile, create_gti_file
 from waterlagen.raster.legenda import (
     PaletteEntry,
     build_palette_rat,
     publish_cog_with_rat,
     write_palette_qml,
 )
-from waterlagen.raster.vrt import create_vrt_file
 
 logger = get_logger(__name__)
 VERSION = "1"
@@ -58,16 +58,24 @@ def original_codes(
     return codes
 
 
+def publish_provenance_index(target: Path, tiles: list[Path]) -> Path:
+    """Publish the provenance tiles as one mosaic in the project CRS, without NAP."""
+    return create_gti_file(target, [MosaicTile(tile) for tile in tiles])
+
+
 def publish_provenance(output: Path, tiles: list[Path]) -> None:
     """Publish the categorical mosaic and style the resulting COG."""
-    vrt = create_vrt_file(output / "dem_bron.publish.vrt", files=tiles)
-    style_provenance(vrt, output / "dem_bron.tif", overwrite=True)
-    replace_file(vrt, output / "dem_bron.vrt")
+    index = publish_provenance_index(output / "dem_bron.publish.gti.gpkg", tiles)
+    try:
+        style_provenance(index, output / "dem_bron.tif", overwrite=True)
+        replace_file(index, output / "dem_bron.gti.gpkg")
+    finally:
+        index.unlink(missing_ok=True)
 
 
-def style_provenance(vrt: Path, cog: Path, *, overwrite: bool = False) -> None:
+def style_provenance(mosaic: Path, cog: Path, *, overwrite: bool = False) -> None:
     """Write or repair the origin legend with the stable HydroDEM codes."""
-    publish_cog_with_rat(vrt, cog, build_palette_rat(PALETTE), overwrite=overwrite)
+    publish_cog_with_rat(mosaic, cog, build_palette_rat(PALETTE), overwrite=overwrite)
     with rasterio.open(cog) as dataset:
         palette = dataset.colormap(1)
         if any(palette.get(code) != color for code, color in COLORMAP.items()):

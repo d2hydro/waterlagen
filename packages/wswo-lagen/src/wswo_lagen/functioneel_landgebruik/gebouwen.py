@@ -135,9 +135,15 @@ def validate_buildings(target: Path, min_context_m: float = 0.0) -> None:
     import pyogrio
 
     ids_path, geometry_path = building_paths(target)
-    if not ids_path.is_file() or not geometry_path.is_file():
+    missing = [path.name for path in (ids_path, geometry_path) if not path.is_file()]
+    if missing:
+        # A tile folder holds one tile; older runs keep all tiles in one folder.
+        own_folder = target.name == "functioneel_landgebruik.tif"
+        remove = f"de tegelmap {target.parent}" if own_folder else f"de tegel {target}"
         raise ValueError(
-            "Building companions missing; rebuild land use with building_index_path"
+            f"Gebouwbestanden ontbreken bij tegel {target}: {', '.join(missing)}. "
+            f"Verwijder {remove} en hervat de landgebruikrun; alleen deze tegel "
+            "wordt dan opnieuw berekend."
         )
     with (
         rasterio.open(target) as landuse,

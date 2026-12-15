@@ -17,6 +17,7 @@ from shapely.geometry import Point
 from test_discharge import DischargeWorkspace
 from test_import_water_supply import Dialogs
 from test_management_input import _write_points
+from tools.runscript_maken import drainage_import
 
 CRS = "EPSG:28992"
 
@@ -200,7 +201,7 @@ def test_oude_beheerlagen_openen_met_zelfde_rasterfactor_en_groepsregels(tmp_pat
                 ("RWS", "Uit", "percentage", "%", 100.0),
             ],
         )
-    workspace = DischargeWorkspace(tmp_path, Dialogs(package))
+    workspace = DischargeWorkspace(Dialogs(package))
 
     chosen = workspace.dispatch("choose", {"kind": "distribution"})
     data = managed_input(package)
@@ -213,6 +214,36 @@ def test_oude_beheerlagen_openen_met_zelfde_rasterfactor_en_groepsregels(tmp_pat
         ("berekend", None),
         ("percentage", 100.0),
     ]
+    with closing(connect(package)) as db, db:
+        db.execute("ALTER TABLE inlaten_doorlaten RENAME COLUMN winter TO winter_bron")
+        db.execute("ALTER TABLE inlaten_doorlaten RENAME COLUMN winter_bron TO WINTER")
+        db.execute("UPDATE scenario SET scenario='WINTER'")
+        db.execute("UPDATE verdeelgroepen SET scenario='WINTER'")
+    original = package.read_bytes()
+    preview = drainage_import.inspect_input(package)
+    assert preview["columns"] == ["WINTER"]
+    imported = drainage_import.import_input(
+        package,
+        preview
+        | {
+            "scenarios": ["winter", "eigen"],
+            "mapping": [
+                {"field": "WINTER", "scenario": code} for code in ("winter", "eigen")
+            ],
+        },
+    )
+    (group,) = imported["groups"]
+    assert group["ins"] == ["IN1"]
+    assert group["bindings"]["RWS"]["bestemming"] == "rws"
+    assert group["rules"]["winter"] == group["rules"]["eigen"]
+    group["rules"]["eigen"]["r"]["RWS"]["v"] = 55
+    assert group["rules"]["winter"]["r"]["RWS"]["v"] == 100
+    assert package.read_bytes() == original
+    with closing(connect(package)) as db, db:
+        db.execute("ALTER TABLE inlaten_doorlaten RENAME COLUMN WINTER TO winter_bron")
+        db.execute("ALTER TABLE inlaten_doorlaten RENAME COLUMN winter_bron TO winter")
+        db.execute("UPDATE scenario SET scenario='winter'")
+        db.execute("UPDATE verdeelgroepen SET scenario='winter'")
     with pytest.raises(ValueError, match="Onbekend scenario.*winter"):
         data.select("verwijderd", package)
 
@@ -248,7 +279,7 @@ def test_invoerfouten_noemen_het_te_herstellen_kunstwerk(tmp_path, edits, messag
         "winter": 25.0,
     }
     _write_points(package, [point | edits])
-    workspace = DischargeWorkspace(tmp_path, Dialogs(package))
+    workspace = DischargeWorkspace(Dialogs(package))
 
     with pytest.raises(ValueError, match=message):
         workspace.dispatch("choose", {"kind": "distribution"})

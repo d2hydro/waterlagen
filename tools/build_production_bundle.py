@@ -64,6 +64,9 @@ RUNSCRIPT_FILES = (
     "tools/runscript_maken/web/favicon.png",
     "tools/runscript_maken/web/index.html",
     "tools/runscript_maken/drainage_design.py",
+    "tools/runscript_maken/drainage_reuse.py",
+    "tools/runscript_maken/drainage_runfile.py",
+    "tools/runscript_maken/run_execution.py",
     "tools/runscript_maken/drainage_import.py",
     "tools/runscript_maken/drainage_input.py",
     "tools/runscript_maken/web/drainage_design.html",
@@ -83,7 +86,6 @@ RUNSCRIPT_FILES = (
     "tools/runscript_maken/waterlagen_options.py",
     "tools/runscript_maken/waterlagen_runfile.py",
     "tools/runscript_maken/brandlagen.py",
-    "docs/reference/voorbeelden/brandlagen.toml",
     "docs/icons/logo.png",
     "docs/icons/favicon.png",
 )

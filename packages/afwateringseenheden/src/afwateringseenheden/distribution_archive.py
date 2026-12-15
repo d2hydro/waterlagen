@@ -4,7 +4,6 @@ import json
 from contextlib import closing
 from hashlib import file_digest, sha256
 from pathlib import Path
-from shutil import copy2
 from sqlite3 import DatabaseError, connect
 
 import rasterio
@@ -18,6 +17,16 @@ def checksum(path: Path) -> str:
     """Bereken de SHA-256 van het bestand."""
     with path.open("rb") as stream:
         return file_digest(stream, "sha256").hexdigest()
+
+
+def copy_with_checksum(source: Path, target: Path) -> str:
+    """Kopieer een bestand en bereken de SHA-256 van dezelfde bytes."""
+    digest = sha256()
+    with source.open("rb") as original, target.open("xb") as saved:
+        while chunk := original.read(1024 * 1024):
+            saved.write(chunk)
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def snapshot_package(source: Path, destination: Path) -> None:
@@ -71,38 +80,55 @@ def verify_raster_georeference(source: Path, target: Path) -> None:
 
 def snapshot_raster(source: Path, target: Path) -> Path:
     """Kopieer het GeoTIFF en controleer of raster en zijbestanden gelijk bleven."""
-    files = raster_file_pairs(source, target)
+    capture_raster(source, target)
+    return target
+
+
+def capture_raster(
+    source: Path, target: Path, *, include_overviews: bool = False
+) -> dict[str, str]:
+    """Kopieer het raster met zijn zijbestanden en geef hun gecontroleerde hashes."""
+    files = raster_file_pairs(source, target, include_overviews=include_overviews)
+    # Leg alle bronbestanden vast voordat de eerste kopie begint.
     before = {key: checksum(path) for key, (path, _) in files.items()}
-    for suffix, (path, saved) in files.items():
-        copy2(path, saved)
-        if checksum(saved) != before[suffix]:
-            raise ValueError(f"Afvoerraster gewijzigd tijdens vastleggen: {path}")
+    copied = {
+        key: copy_with_checksum(path, saved) for key, (path, saved) in files.items()
+    }
     after = {
         key: checksum(path)
-        for key, (path, _) in raster_file_pairs(source, target).items()
+        for key, (path, _) in raster_file_pairs(
+            source, target, include_overviews=include_overviews
+        ).items()
     }
-    if before != after:
+    if before != copied or copied != after:
         raise ValueError(
             f"Afvoerraster of zijbestand gewijzigd tijdens vastleggen: {source}"
         )
     verify_raster_georeference(source, target)
-    return target
+    return copied
 
 
-def basis_manifest(path: Path) -> dict[str, str]:
+def basis_manifest(
+    path: Path, *, include_classifications: bool = True
+) -> dict[str, str]:
     """Leg de inhoud vast van de basisbestanden die de berekening lezen."""
-    names = [
-        "run.json",
-        "watersysteem.gpkg",
-        "afwateringseenheden.gpkg",
-        "berekening/tegels/tiles.gpkg",
-    ]
-    metadata = json.loads((path / "run.json").read_text(encoding="utf-8-sig"))
-    if (
-        metadata.get("kunstwerkclassificaties") is not None
-        or (path / BASIS_BESTAND).is_file()
-    ):
-        names.append(BASIS_BESTAND)
+    if path.is_file():
+        names = [path.name]
+        path = path.parent
+    else:
+        names = [
+            "run.json",
+            "watersysteem.gpkg",
+            "afwateringseenheden.gpkg",
+            "berekening/tegels/tiles.gpkg",
+        ]
+        if include_classifications:
+            metadata = json.loads((path / "run.json").read_text(encoding="utf-8-sig"))
+            if (
+                metadata.get("kunstwerkclassificaties") is not None
+                or (path / BASIS_BESTAND).is_file()
+            ):
+                names.append(BASIS_BESTAND)
     manifest = {}
     for name in names:
         source = path / name

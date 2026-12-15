@@ -95,11 +95,15 @@ def assert_layer(
     keys: list[str],
     *,
     pair: str | None = None,
+    added_attributes: dict[str, str] | None = None,
 ) -> None:
     result = read_file(actual, layer=layer).sort_values(keys).reset_index(drop=True)
     reference = (
         read_file(expected, layer=layer).sort_values(keys).reset_index(drop=True)
     )
+    if added_attributes is not None:
+        assert not reference.columns.intersection(added_attributes).size
+        reference = reference.assign(**added_attributes)
     assert result.crs == reference.crs
     attribute_columns_to_drop = ["geometry"]
     if pair is not None:
@@ -143,17 +147,31 @@ def assert_drainage_run(
         if wider_run is not None:
             wider_tile = wider_run / "berekening" / "tegels" / DRAINAGE_TILE
             assert_raster(tile / filename, wider_tile / filename, DRAINAGE_INTERIOR)
-    for filename, layer, keys in (
-        ("watersysteem.gpkg", "hydroobject_segment", ["segment_id"]),
+    for filename, reference, layer, keys in (
         (
+            "afwateringseenheden.gpkg",
             "watersysteem.gpkg",
-            "hydroobject_verbinding",
-            ["van_segment", "naar_segment", "objecttype", "kunstwerk_bron_id"],
+            "hydroobject_segment",
+            ["segment_id"],
         ),
-        ("controle.gpkg", "duikers_waternet", ["bron_id"]),
-        ("afwateringseenheden.gpkg", "afvoergebiedaanvoergebied", ["segment_id"]),
+        ("controle.gpkg", "controle.gpkg", "duikers_waternet", ["bron_id"]),
+        (
+            "afwateringseenheden.gpkg",
+            "afwateringseenheden.gpkg",
+            "afvoergebiedaanvoergebied",
+            ["segment_id"],
+        ),
     ):
-        assert_layer(run / filename, expected / "afwatering" / filename, layer, keys)
+        assert_layer(run / filename, expected / "afwatering" / reference, layer, keys)
+    # All nine historical connection points coincide with the source segment's
+    # end and receiving segment's start, including the pumping station.
+    assert_layer(
+        run / "afwateringseenheden.gpkg",
+        expected / "afwatering" / "watersysteem.gpkg",
+        "hydroobject_verbinding",
+        ["van_segment", "naar_segment", "objecttype", "kunstwerk_bron_id"],
+        added_attributes={"van_eindzijde": "eind", "naar_eindzijde": "begin"},
+    )
     bgt = "bgt_duikers.gpkg"
     assert_layer(
         run / "berekening" / "signaalkaart" / bgt,

@@ -11,9 +11,12 @@ import sys
 import tempfile
 import zlib
 from collections.abc import Callable, Mapping, Sequence
+from io import BytesIO
 from pathlib import Path
+from typing import BinaryIO
 from xml.etree import ElementTree
-from zipfile import BadZipFile, ZipFile
+from xml.sax.saxutils import escape
+from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
 
 _QGIS_TIMEOUT_SECONDS = 300
 
@@ -165,6 +168,100 @@ def create_discharge_project(area: Path) -> Path:
     return create_discharge_overview(
         [area], area.with_suffix(".qgz"), distribution=origin
     )
+
+
+def create_run_project(
+    project: Path,
+    model: Path,
+    *,
+    owner: str,
+    title: str,
+    areas: Sequence[Path],
+    discharge: Sequence[Path],
+    distribution: Path | None,
+) -> Path:
+    """Schrijf de Runmaker-kaart voor het model en de bewezen actueel gekozen uitvoer."""
+    data = {
+        "name": project.name,
+        "owner": owner,
+        "title": title,
+        "folder": str(project.parent),
+        "model": str(model),
+        "areas": list(map(str, areas)),
+        "discharge": list(map(str, discharge)),
+        "distribution": str(distribution) if distribution else None,
+    }
+
+    def verify_sources(candidate: Path, _area: Path) -> None:
+        # QGIS maakt ook bronnen buiten de runmap relatief. Houd de
+        # gevalideerde verwijzing naar het externe model op zijn eigen locatie.
+        with ZipFile(candidate) as archive:
+            (definition,) = [
+                name for name in archive.namelist() if name.endswith(".qgs")
+            ]
+            xml = archive.read(definition).decode("utf-8")
+            replacements = {}
+            for layer in ElementTree.fromstring(xml).findall(
+                "./projectlayers/maplayer"
+            ):
+                uri = layer.findtext("datasource") or ""
+                file, separator, options = uri.partition("|")
+                source = (project.parent / file).resolve(strict=True)
+                if source.is_relative_to(project.parent):
+                    if Path(file).is_absolute():
+                        raise ValueError(f"Lokale kaartbron is niet relatief: {file}")
+                elif source != model:
+                    raise ValueError(f"Onverwachte externe kaartbron: {source}")
+                else:
+                    replacements[uri] = source.as_posix() + separator + options
+            if not replacements:
+                return
+            with BytesIO() as output:
+                write_project_sources(archive, definition, xml, replacements, output)
+                contents = output.getvalue()
+        candidate.write_bytes(contents)
+
+    with tempfile.TemporaryDirectory(prefix="waterlagen-qgis-") as directory:
+        config = Path(directory) / "run.json"
+        config.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        return _create_project(
+            model,
+            "_runmaker_project_writer.py",
+            verify_sources,
+            project=project,
+            extra_env={
+                "WATERLAGEN_QGIS_RUN": str(config),
+                "WATERLAGEN_QGIS_WRITER_DIR": str(Path(__file__).resolve().parent),
+                "PYTHONDONTWRITEBYTECODE": "1",
+            },
+        )
+
+
+def write_project_sources(
+    original: ZipFile,
+    definition: str,
+    xml: str,
+    replacements: Mapping[str, str],
+    output: Path | BinaryIO,
+) -> None:
+    """Schrijf een QGZ met gewijzigde bronverwijzingen in lagen en lagenboom."""
+    if replacements:
+        escaped = {}
+        for uri, value in replacements.items():
+            escaped[escape(uri)] = escape(value)
+            escaped[escape(uri, {'"': "&quot;"})] = escape(value, {'"': "&quot;"})
+        pattern = "|".join(map(re.escape, sorted(escaped, key=len, reverse=True)))
+        xml = re.sub(
+            r'(?<=[">])(?:' + pattern + r')(?=["<])',
+            lambda match: escaped[match[0]],
+            xml,
+        )
+    with ZipFile(output, "w", ZIP_DEFLATED) as portable:
+        for entry in original.infolist():
+            portable.writestr(
+                entry,
+                xml.encode() if entry.filename == definition else original.read(entry),
+            )
 
 
 def create_discharge_overview(

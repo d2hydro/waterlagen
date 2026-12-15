@@ -15,7 +15,7 @@ import pytest
 from afwateringseenheden.discharge_input import read_rule_source
 from afwateringseenheden.distribution_cli import create_example_distribution
 from afwateringseenheden.import_water_supply import convert_water_supply
-from afwateringseenheden.management_input import managed_input
+from afwateringseenheden.management_input import create_management_input, managed_input
 from afwateringseenheden.water_distribution import read_water_distribution
 from shapely.geometry import Point
 from test_discharge import DischargeWorkspace
@@ -103,8 +103,23 @@ def test_import_gebruikt_gerichte_regels_en_behoudt_brongegevens(tmp_path):
         for row in negative
     )
 
+    preview = drainage_import.inspect_input(gdb)
+    assert preview["format"] == "aa-en-maas"
+    before = {p.name: p.read_bytes() for p in gdb.iterdir()}
+    scenarios = ["winter", "zomer", "zomer_droog", "eigen"]
     imported = drainage_import.import_input(
-        gdb, tmp_path / "runmaker.gpkg", drainage_import.inspect_input(gdb)
+        gdb,
+        preview
+        | {
+            "scenarios": scenarios,
+            "mapping": [
+                {
+                    "field": ("zomer" if code == "eigen" else code).upper(),
+                    "scenario": code,
+                }
+                for code in scenarios
+            ],
+        },
     )
     points = {p["code"]: p for p in imported["points"]}
     assert points["P1"]["aansl"] == ""
@@ -113,6 +128,11 @@ def test_import_gebruikt_gerichte_regels_en_behoudt_brongegevens(tmp_path):
     assert points["P1"]["vals"]["winter"]["v"] is None
     assert points["WSD_WK"]["vals"]["zomer"]["status"] == "te beoordelen"
     assert points["BRON"]["vals"]["zomer_droog"]["v"] == 0.5
+    assert points["BRON"]["vals"]["eigen"] == points["BRON"]["vals"]["zomer"]
+    locations = drainage_import.import_input(gdb, preview | {"scenarios": scenarios})
+    assert len(locations["points"]) == len(imported["points"])
+    assert all(not p["vals"] for p in locations["points"])
+    assert {p.name: p.read_bytes() for p in gdb.iterdir()} == before
 
     with closing(connect(target)) as db, db:
         db.execute("UPDATE scenario SET naam='Gewijzigd' WHERE code='zomer'")
@@ -136,11 +156,11 @@ class Dialogs:
         return self.path
 
 
-def test_runmaker_maakt_leeg_en_kiest_generiek_scenario(tmp_path):
-    empty = tmp_path / "nieuw.gpkg"
+def test_runmaker_opent_leeg_beheerbestand_en_kiest_generiek_scenario(tmp_path):
+    empty = create_management_input(tmp_path / "nieuw.gpkg")
     dialogs = Dialogs(empty)
-    workspace = DischargeWorkspace(tmp_path, dialogs)
-    created = workspace.dispatch("new-distribution", {})
+    workspace = DischargeWorkspace(dialogs)
+    created = workspace.dispatch("choose", {"kind": "distribution"})
     assert created["path"] == str(empty)
     assert created["requiresSupply"] is True
     assert list(managed_input(empty).scenarios.index) == [
@@ -161,9 +181,22 @@ def test_runmaker_maakt_leeg_en_kiest_generiek_scenario(tmp_path):
     )
     assert options.raster == tmp_path / "aanvoer.tif" and options.constant is None
     with pytest.raises(FileExistsError):
-        workspace.dispatch("new-distribution", {})
+        create_management_input(empty)
 
     dialogs.path = create_example_distribution(tmp_path / "voorbeeld.gpkg")
+    preview = drainage_import.inspect_input(dialogs.path)
+    assert preview["format"] == "historisch"
+    data = drainage_import.import_input(
+        dialogs.path,
+        preview
+        | {
+            "scenarios": ["winter", "zomer_droog"],
+            "mapping": [{"field": "half", "scenario": "zomer_droog"}],
+        },
+    )
+    (point,) = data["points"]
+    assert point["vals"]["zomer_droog"]["v"] == 50
+    assert "winter" not in point["vals"]
     assert (
         read_water_distribution(dialogs.path).points.at["punt-1", "soortverdeelpunt"]
         == "doorlaat"

@@ -471,6 +471,17 @@ def prepare_bgt_signal_source(
     return _bgt_culverts(layer, store, selection, preparation, reuse_only, scope)
 
 
+def bgt_kunstwerkdeel_source(duikers: Path, bounds: tuple) -> Path | None:
+    """Find the validated mixed-geometry source used for the culvert selection."""
+    manifest = _read_json(_manifest(duikers))
+    for path in map(Path, manifest.get("sources", {})):
+        if path.suffix == ".gpkg" and _reusable(
+            path, "bgt_kunstwerkdeel", "bgt_kunstwerkdeel", bounds
+        ):
+            return path
+    return None
+
+
 def _osm_reusable(path: Path, layer: str, bounds: tuple) -> bool:
     metadata = _read_json(path.with_suffix(".json"))
     selection = metadata.get("selection", {})

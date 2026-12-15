@@ -382,7 +382,7 @@ def test_landgebruik_en_hydrodem(reference_dirs, tmp_path, monkeypatch):
     ):
         assert_raster(landuse_run / filename, expected / "landgebruik" / filename)
         assert_raster(landuse_run / filename, wider_landuse / filename, WSWO_INTERIOR)
-    building_ids = "functioneel_landgebruik_gebouw_ids.vrt"
+    building_ids = "functioneel_landgebruik_gebouw_ids.gti.gpkg"
     assert_raster(
         landuse_run / building_ids, expected / "landgebruik" / "gebouw_ids.tif"
     )

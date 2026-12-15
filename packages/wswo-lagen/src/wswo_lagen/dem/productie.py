@@ -1,4 +1,4 @@
-"""Core-only DEM tiles, reusable building heights and ordered VRT/COG assembly."""
+"""Core-only DEM tiles, reusable building heights and ordered GTI/COG assembly."""
 
 import json
 import sqlite3
@@ -48,6 +48,7 @@ from wswo_lagen.functioneel_landgebruik.gebouwen import (
 )
 from wswo_lagen.functioneel_landgebruik.paths import source_path
 from waterlagen.logger import get_logger, tile_logging
+from waterlagen.raster.gti import same_nodata
 from waterlagen.raster.hoogtestijl import (
     ElevationStyle,
     build_elevation_rat,
@@ -61,7 +62,12 @@ from waterlagen.settings import settings
 
 from . import exports, herkomst
 from .config import DemConfig
-from .exports import _create_dem_vrt, _validate_dem_metadata, create_float_dem
+from .exports import (
+    _create_dem_gti,
+    _validate_dem_metadata,
+    create_float_dem,
+    nap_label_path,
+)
 from .gebouwen import _AhnWindow, aligned_window, calculate_building_elevations
 
 logger = get_logger(__name__)
@@ -1181,10 +1187,10 @@ def _publish_elevation_style(
     previous: dict[str, object],
 ) -> dict[str, object]:
     """Publish the height COG and repair its presentation files independently."""
-    dem_vrt = target_dir / "dem.vrt"
+    mosaic = target_dir / "dem.gti.gpkg"
     cog = target_dir / "dem.tif"
     publish_cog_with_rat(
-        dem_vrt,
+        mosaic,
         cog,
         rat,
         overwrite=previous.get("cog") != _file_identity(cog),
@@ -1208,6 +1214,131 @@ def _publish_float_style(
     write_elevation_qml(float_path, style)
 
 
+def _read_checkpoint(target_dir: Path) -> tuple[Path, dict] | None:
+    """Read the full or base completion checkpoint of a DEM run, if any."""
+    completion = target_dir / "dem_complete.json"
+    checkpoint = (
+        completion
+        if completion.exists()
+        else completion.with_name("dem_base_complete.json")
+    )
+    if not checkpoint.exists():
+        return None
+    previous = json.loads(checkpoint.read_text(encoding="utf-8"))
+    # Older checkpoints included style files that can be restored independently.
+    previous["products"] = [
+        product
+        for product in previous.get("products", [])
+        if Path(product["path"]).name not in {"dem.tif", "dem_bron.tif.aux.xml"}
+    ]
+    return checkpoint, previous
+
+
+def _published_products(target_dir: Path, paths: list[DemTilePaths]) -> list[Path]:
+    """List the published files whose identity the completion checkpoint records."""
+    return [
+        target_dir / "dem.gti.gpkg",
+        target_dir / "dem_bron.gti.gpkg",
+        target_dir / "dem_bron.tif",
+        target_dir / "nodata.gpkg",
+        *(
+            nap_label_path(tile)
+            for group in paths
+            for tile in (group.terrain, group.buildings)
+        ),
+    ]
+
+
+def _same_mosaic(first: Path, second: Path) -> bool:
+    """Compare grid, band metadata and all cells of two mosaics block by block."""
+    with rasterio.open(first) as left, rasterio.open(second) as right:
+        if (
+            left.shape,
+            left.transform,
+            left.crs,
+            left.dtypes,
+            left.scales,
+            left.offsets,
+            left.units,
+        ) != (
+            right.shape,
+            right.transform,
+            right.crs,
+            right.dtypes,
+            right.scales,
+            right.offsets,
+            right.units,
+        ) or not same_nodata(left.nodata, right.nodata):
+            return False
+        for _, window in left.block_windows(1):
+            if not np.array_equal(
+                left.read(1, window=window),
+                right.read(1, window=window),
+                equal_nan=True,
+            ):
+                return False
+    return True
+
+
+def _adopt_legacy_mosaics(
+    target_dir: Path, paths: list[DemTilePaths], expected: dict[str, object]
+) -> None:
+    """Add GTI mosaics to a complete run from before #174 without recalculation.
+
+    Applies only when the checkpoint still lists ``dem.vrt`` and
+    ``dem_bron.vrt`` and ``expected`` (coverage, versions and tile identities)
+    matches. Each new mosaic must equal its VRT cell by cell before it is
+    published. The VRTs, tiles and COGs are left as they are, so the COGs are
+    reused afterwards.
+    """
+    found = _read_checkpoint(target_dir)
+    if found is None:
+        return
+    checkpoint, previous = found
+    legacy = [
+        target_dir / name
+        for name in (
+            "dem.vrt",
+            "dem_bron.vrt",
+            "dem_bron.tif",
+            "nodata.gpkg",
+        )
+    ]
+    if previous.get("products") != [_file_identity(path) for path in legacy] or any(
+        previous.get(key) != value for key, value in expected.items()
+    ):
+        return
+    logger.info("DEM: GTI-mozaïeken toevoegen aan bestaande VRT-run %s", target_dir)
+    staged = {
+        "dem": target_dir / "dem.publish.gti.gpkg",
+        "dem_bron": target_dir / "dem_bron.publish.gti.gpkg",
+    }
+    try:
+        _create_dem_gti(
+            staged["dem"],
+            terrain=[group.terrain for group in paths],
+            buildings=[group.buildings for group in paths],
+        )
+        herkomst.publish_provenance_index(
+            staged["dem_bron"], [group.provenance for group in paths]
+        )
+        for name, index in staged.items():
+            if not _same_mosaic(index, target_dir / f"{name}.vrt"):
+                raise ValueError(
+                    f"{name}.gti.gpkg wijkt af van de bestaande {name}.vrt in "
+                    f"{target_dir}; de VRT-publicatie blijft staan"
+                )
+        for name, index in staged.items():
+            replace_file(index, target_dir / f"{name}.gti.gpkg")
+    finally:
+        for index in staged.values():
+            index.unlink(missing_ok=True)
+    previous["products"] = [
+        _file_identity(path) for path in _published_products(target_dir, paths)
+    ]
+    _save_json(checkpoint, previous)
+
+
 def _reuse_complete_products(
     target_dir: Path, scale: float, expected: dict[str, object]
 ) -> bool:
@@ -1219,21 +1350,16 @@ def _reuse_complete_products(
     completion = target_dir / "dem_complete.json"
     base_completion = target_dir / "dem_base_complete.json"
     float_path = target_dir / "dem_float.tif"
-    checkpoint = completion if completion.exists() else base_completion
-    if not checkpoint.exists():
+    found = _read_checkpoint(target_dir)
+    if found is None:
         return False
-    previous = json.loads(checkpoint.read_text(encoding="utf-8"))
-    # Older checkpoints listed styles or the height COG with the base products.
-    previous["products"] = [
-        product
-        for product in previous.get("products", [])
-        if Path(product["path"]).name not in {"dem.tif", "dem_bron.tif.aux.xml"}
-    ]
+    _, previous = found
     if any(previous.get(key) != value for key, value in expected.items()):
         return False
-    _validate_dem_metadata(target_dir / "dem.vrt", expected_scale=scale)
+    mosaic = target_dir / "dem.gti.gpkg"
+    _validate_dem_metadata(mosaic, expected_scale=scale)
     style = configured_elevation_style()
-    rat = build_elevation_rat(style, exports.elevation_bounds_m(target_dir / "dem.vrt"))
+    rat = build_elevation_rat(style, exports.elevation_bounds_m(mosaic))
     height_style = _publish_elevation_style(
         target_dir, style, rat, previous.get("height_style", {})
     )
@@ -1253,11 +1379,14 @@ def _reuse_complete_products(
         exports.validate_float_dem(target_dir / "dem.tif", float_path)
     _validate_dem_metadata(float_path, expected_scale=1.0)
     previous["float_export"] = _file_identity(float_path)
-    herkomst.style_provenance(target_dir / "dem_bron.vrt", target_dir / "dem_bron.tif")
+    herkomst.style_provenance(
+        target_dir / "dem_bron.gti.gpkg", target_dir / "dem_bron.tif"
+    )
     previous["products"] = [
         _file_identity(Path(product["path"])) for product in previous["products"]
     ]
-    _save_json(completion, previous)
+    if not completion.is_file() or json.loads(completion.read_bytes()) != previous:
+        _save_json(completion, previous)
     logger.info("Reusing complete DEM mosaics and COGs in %s", target_dir)
     return True
 
@@ -1331,13 +1460,17 @@ def bouw_dem_tiles(
     -------
     pathlib.Path
         ``dem.tif`` COG with a continuous RAT, PAM and QGIS style, accompanied by
-        dem.vrt, dem_bron.vrt/tif with RAT
-        sidecar, nodata.gpkg, persistent gebouwhoogten.gpkg and core-only rasters.
+        the relocatable mosaics dem.gti.gpkg and dem_bron.gti.gpkg, dem_bron.tif
+        with RAT sidecar, nodata.gpkg, persistent gebouwhoogten.gpkg and
+        core-only rasters. Each height tile has a ``.nap.vrt`` label that
+        assigns RD + NAP without changing the tile.
         ``dem_float.tif`` contains decoded Float32 heights in metres.
         Published DEMs declare unit ``m`` and NAP as the vertical CRS
         (EPSG:7415 for the default RD grid). Stored dtype, scale, offset and
         NoData are retained: standard Int16 input uses scale 0.01, offset 0.
         Older mosaics are republished with this metadata, reusing valid tiles.
+        A complete run with VRT mosaics gets GTI mosaics on resume; its VRTs,
+        tiles and COGs stay unchanged.
         Failed building estimates retain the underlying terrain.
 
     Raises
@@ -1413,27 +1546,20 @@ def bouw_dem_tiles(
         core_identity = [
             _file_identity(path) for group in paths for path in group.files
         ]
-        products = [
-            target_dir / name
-            for name in (
-                "dem.vrt",
-                "dem_bron.vrt",
-                "dem_bron.tif",
-                "nodata.gpkg",
-            )
-        ]
+        products = _published_products(target_dir, paths)
         float_path = target_dir / "dem_float.tif"
         base_completion = target_dir / "dem_base_complete.json"
+        expected: dict[str, object] = {
+            "coverage": coverage_identity,
+            "metadata_version": METADATA_VERSION,
+            "diagnostics_version": DIAGNOSTICS_VERSION,
+            "cores": core_identity,
+        }
+        if not overwrite:
+            _adopt_legacy_mosaics(target_dir, paths, expected)
+        expected["products"] = [_file_identity(path) for path in products]
         if not overwrite and _reuse_complete_products(
-            target_dir,
-            ahn.scales[0],
-            {
-                "coverage": coverage_identity,
-                "metadata_version": METADATA_VERSION,
-                "diagnostics_version": DIAGNOSTICS_VERSION,
-                "cores": core_identity,
-                "products": [_file_identity(path) for path in products],
-            },
+            target_dir, ahn.scales[0], expected
         ):
             verify_snapshot(ahn_vrt_path)
             herkomst.archive_legacy_products(target_dir)
@@ -1444,15 +1570,18 @@ def bouw_dem_tiles(
         _merge_diagnostics(paths, height_path, ahn.crs, target_dir / "nodata.gpkg")
     counts = _check_coverage(paths, landuse_tiles, landgebied_path)
     _save_json(target_dir / "dem_coverage.json", asdict(counts))
-    logger.info("DEM: VRT's en COG-eindbestanden samenstellen")
-    _create_dem_vrt(
-        target_dir / "dem.vrt",
-        files=[p.terrain for p in paths] + [p.buildings for p in paths],
+    logger.info("DEM: GTI-mozaïeken en COG-eindbestanden samenstellen")
+    _create_dem_gti(
+        target_dir / "dem.gti.gpkg",
+        terrain=[p.terrain for p in paths],
+        buildings=[p.buildings for p in paths],
     )
     herkomst.publish_provenance(target_dir, [p.provenance for p in paths])
     dem_cog = target_dir / "dem.tif"
     style = configured_elevation_style()
-    rat = build_elevation_rat(style, exports.elevation_bounds_m(target_dir / "dem.vrt"))
+    rat = build_elevation_rat(
+        style, exports.elevation_bounds_m(target_dir / "dem.gti.gpkg")
+    )
     height_style = _publish_elevation_style(target_dir, style, rat, {})
     _validate_dem_metadata(dem_cog)
     base_identity = {

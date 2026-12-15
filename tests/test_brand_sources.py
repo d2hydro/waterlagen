@@ -11,7 +11,6 @@ import requests
 from afwateringseenheden import (
     Brandlaag,
     BrandlagenConfig,
-    read_brandlagen_config,
 )
 from afwateringseenheden import brand_sources as module
 from afwateringseenheden.brandlagen import _brand_identity
@@ -135,51 +134,6 @@ def bgt_requests(monkeypatch):
         module, "poll_downloadstatus", lambda request_id: "https://example.test/bgt.zip"
     )
     return calls
-
-
-def test_schema_is_explicit_and_keeps_relative_paths(tmp_path):
-    toml = tmp_path / "invoer" / "brandlagen.toml"
-    toml.parent.mkdir()
-    toml.write_text(
-        '[[lagen]]\npath="../data/osm.gpkg"\nlayer="osm_canals"\n'
-        '[[lagen]]\nbron="bgt_duikers"\n'
-    )
-    parsed = read_brandlagen_config(toml)
-    assert parsed.lagen[0].path == tmp_path / "data/osm.gpkg"
-    assert parsed.lagen[0].openbare_bron is None
-    assert parsed.lagen[1].bron == "bgt_duikers"
-    assert parsed.lagen[1].path is None
-    assert parsed.lagen[1].layer == "bgt_duiker"
-    with pytest.raises(ValueError, match="Onbekende openbare"):
-        Brandlaag(bron="bgt")
-
-
-@pytest.mark.parametrize(
-    "extra, message",
-    [
-        ('rol="duiker"', "Verouderd brandlagenbestand"),
-        ('openbare_bron="bgt"', "Verouderd brandlagenbestand"),
-        ('path="duikers.gpkg"', "path en layer zijn voor lokale"),
-        ('layer="bgt_duiker"', "path en layer zijn voor lokale"),
-    ],
-)
-def test_public_config_rejects_legacy_and_local_options(tmp_path, extra, message):
-    toml = tmp_path / "brandlagen.toml"
-    toml.write_text('[[lagen]]\nbron="bgt_duikers"\n' + extra)
-    with pytest.raises(ValueError, match=message):
-        read_brandlagen_config(toml)
-
-
-def test_path_based_public_toml_is_rejected_without_changing_the_file(tmp_path):
-    path = tmp_path / "brandlagen.toml"
-    original = (
-        '[[lagen]]\npath="top10nl.gpkg"\nlayer="top10nl_waterdeel_vlak"\n'
-        'rol="water"\nbrandwaarde=-5.0\nprioriteit=0\nopenbare_bron="top10nl"\n'
-    ).encode()
-    path.write_bytes(original)
-    with pytest.raises(ValueError, match="Verouderd brandlagenbestand"):
-        read_brandlagen_config(path)
-    assert path.read_bytes() == original
 
 
 def test_public_source_without_path_is_resolved_and_reused(store, osm_download):
@@ -516,10 +470,8 @@ def test_bgt_refresh_downloads_archive_once_and_rebuilds_layer(
         prepare(selected, store, refresh=True, reuse_only=True)
 
 
-def test_public_road_toml_requires_no_path_or_role(tmp_path):
-    toml = tmp_path / "brandlagen.toml"
-    toml.write_text('[[lagen]]\nbron="bgt_wegdelen"\nbrandwaarde=2\nprioriteit=3\n')
-    layer = read_brandlagen_config(toml).lagen[0]
+def test_public_road_requires_no_path():
+    layer = Brandlaag(bron="bgt_wegdelen", brandwaarde=2, prioriteit=3)
     assert layer.layer == "bgt_wegdeel"
     assert layer.brandwaarde == 2 and layer.prioriteit == 3
     assert layer.path is None

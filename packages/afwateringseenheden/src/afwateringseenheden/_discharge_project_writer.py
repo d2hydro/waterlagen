@@ -722,6 +722,11 @@ def _base(project, attached, base, closed, excluded):
     system = root.addGroup("02 Watersysteem")
     system.setExpanded(False)
     ways = load(
+        base / "afwateringseenheden.gpkg",
+        "hydroobject_segment",
+        "Waterlopen",
+        read_only=True,
+    ) or load(
         base / "watersysteem.gpkg", "hydroobject_segment", "Waterlopen", read_only=True
     )
     structures = None

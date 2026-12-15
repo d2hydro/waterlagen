@@ -184,11 +184,12 @@ def test_float_validation_checks_unit(tmp_path):
 
 
 @pytest.mark.parametrize("crs", [28992, 7415, 3857])
-def test_dem_vrt_adds_nap_without_changing_horizontal_grid(tmp_path, crs):
+def test_dem_gti_adds_nap_without_changing_horizontal_grid(tmp_path, crs):
+    """02-C: the mosaic declares NAP heights; grid, NoData and values stay put."""
     from pyproj import CRS
 
     source = tmp_path / "terrain.tif"
-    target = tmp_path / "dem.vrt"
+    target = tmp_path / "dem.gti.gpkg"
     with rasterio.open(
         source,
         "w",
@@ -205,17 +206,19 @@ def test_dem_vrt_adds_nap_without_changing_horizontal_grid(tmp_path, crs):
         dst.units = ("m",)
         dst.scales = (0.01,)
     if crs == 7415:
-        # Assign the compound CRS through a VRT, as in the production export.
+        # A tile may already carry the compound CRS, here through a VRT.
         compound_source = source.with_suffix(".vrt")
         with gdal.Translate(
             str(compound_source), str(source), format="VRT", outputSRS="EPSG:7415"
         ):
             pass
         source = compound_source
-    exports._create_dem_vrt(target, [source])
+    exports._create_dem_gti(target, terrain=[source], buildings=[])
     exports._validate_dem_metadata(target, expected_scale=0.01)
     with rasterio.open(source) as original, rasterio.open(target) as result:
+        assert result.driver == "GTI"
         assert CRS(original.crs).to_2d() == CRS(result.crs).to_2d()
+        assert CRS(result.crs).sub_crs_list[-1] == CRS.from_epsg(5709)
         assert result.transform == original.transform
         assert result.nodata == original.nodata
         np.testing.assert_array_equal(result.read(1), original.read(1))
