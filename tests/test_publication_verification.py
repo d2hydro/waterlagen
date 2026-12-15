@@ -19,7 +19,7 @@ from test_publication_package import _assemble, _assemble_without_run, _contents
 from test_software_provenance import release_fixtures as release_fixtures
 
 from waterlagen.datastore import DataStore
-from wswo_lagen import publication_verification
+from wswo_lagen import _publication_paths, publication_verification
 from wswo_lagen.publication_config import Decision, PublicationConfig, Publisher
 from wswo_lagen.publication_package import assemble_publication
 from wswo_lagen.publication_report import PublicationResult
@@ -477,8 +477,8 @@ def test_pub09_r1_non_directory_ancestor_requires_safe_report_location(
 @pytest.mark.parametrize("operation", ["samenstellen", "verificatie"])
 @pytest.mark.parametrize(
     "suffix",
-    ["run", "run.", "run "],
-    ids=["zonder-afsluiting", "punt", "spatie"],
+    ["run", "run.", "run ", "tussen./run"],
+    ids=["zonder-afsluiting", "punt", "spatie", "punt-in-tussenmap"],
 )
 def test_pub09_r2_regular_file_ancestor_with_separate_reports(
     tmp_path: Path, operation: str, suffix: str
@@ -538,4 +538,49 @@ def test_pub09_r2_regular_file_ancestor_with_separate_reports(
     )
     assert not output.exists()
     assert tuple(parent.iterdir()) == (file,)
+    assert file.read_bytes() == b"{}"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows-padbepaling")
+@pytest.mark.parametrize("second", ["gescheiden", "overlap", "onbewijsbaar"])
+def test_pub09_r2_checks_second_boundary_after_regular_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, second: str
+) -> None:
+    file = tmp_path / "bestand.json"
+    file.write_bytes(b"{}")
+    invalid = file / "selectie."
+    normalized = file / "selectie"
+    reports = tmp_path / "controle"
+    examined = []
+    original_boundary = _publication_paths._physical_protection_boundary
+    boundary_error = PermissionError("Tweede fysieke grens onleesbaar")
+
+    def boundary(path: Path) -> Path:
+        if path in (normalized, invalid):
+            examined.append(path)
+        if path == invalid:
+            if second == "onbewijsbaar":
+                raise boundary_error
+            if second == "overlap":
+                return reports / "pakket"
+            return tmp_path / "andere-selectie"
+        return original_boundary(path)
+
+    monkeypatch.setattr(_publication_paths, "_physical_protection_boundary", boundary)
+    if second == "gescheiden":
+        chosen_reports, first_error = _publication_paths.preflight_report_location(
+            reports, invalid
+        )
+        assert chosen_reports == reports
+        assert isinstance(first_error, ValueError)
+        assert "afsluitende punt of spatie" in str(first_error)
+    elif second == "overlap":
+        with pytest.raises(ValueError, match="moeten apart staan"):
+            _publication_paths.preflight_report_location(reports, invalid)
+    else:
+        with pytest.raises(ValueError, match="afsluitende punt of spatie") as first:
+            _publication_paths.preflight_report_location(reports, invalid)
+        assert first.value.__cause__ is boundary_error
+    assert examined == [normalized, invalid]
+    assert not reports.exists()
     assert file.read_bytes() == b"{}"

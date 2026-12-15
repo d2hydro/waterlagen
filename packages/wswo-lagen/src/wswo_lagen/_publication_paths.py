@@ -244,15 +244,13 @@ def preflight_report_location(
         selection: Path | OSError | ValueError = plain_path(protected_directory)
     except (OSError, ValueError) as selection_error:
         selection = selection_error
-    # De opgeloste paden dienen alleen om de fysieke schrijfgrens te bepalen.
+    # Verzamel elke bewezen grens zonder een eerdere selectiefout te vervangen.
     try:
         protected_boundaries = []
         for _, physical in _protection_locations(protected_directory):
             if isinstance(physical, _RegularFileAncestor):
                 if isinstance(selection, Path):
                     selection = physical
-                elif not isinstance(selection, NotADirectoryError):
-                    raise physical
                 protected_boundaries.append(physical.path)
             else:
                 protected_boundaries.append(physical)
