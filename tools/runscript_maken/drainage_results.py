@@ -9,7 +9,6 @@ from collections import deque
 from collections.abc import Callable
 from contextlib import closing
 from dataclasses import asdict, dataclass, field
-from functools import lru_cache
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TextIO
@@ -366,20 +365,15 @@ def raster_identity(path: Path, *, for_status: bool = False) -> dict[str, str]:
     }
 
 
-@lru_cache(maxsize=128)
-def _read_checksum(path: Path, stamp: tuple[int, int, int, int]) -> str:
-    return checksum(path)
-
-
 def status_checksum(path: Path) -> str:
-    """Lees een hash voor statuscontrole en hergebruik die bij dezelfde bestandsstatus."""
+    """Hash de huidige inhoud en controleer de bestandskenmerken tijdens het lezen."""
 
     def stamp_for_file() -> tuple[int, int, int, int]:
         stat = path.stat()
         return stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_ino
 
     stamp = stamp_for_file()
-    digest = _read_checksum(path, stamp)
+    digest = checksum(path)
     if stamp_for_file() != stamp:
         raise ValueError(f"Het bestand is intussen gewijzigd: {path}")
     return digest

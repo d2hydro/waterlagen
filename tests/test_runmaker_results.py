@@ -204,6 +204,22 @@ def test_gewijzigd_belastingsraster_met_bewaarde_schrijftijd(analysis_run, tmp_p
     assert (progress["status"], progress["resultaten"]) == ("gewijzigd", [])
 
 
+def test_statuscontrole_herleest_inhoud_bij_gelijke_bestandskenmerken(tmp_path):
+    source = tmp_path / "invoer"
+    source.write_bytes(b"eerste")
+    path = Mock(spec=Path, wraps=source)
+    path.stat.return_value = source.stat()
+    assert (
+        drainage_results.status_checksum(path) == hashlib.sha256(b"eerste").hexdigest()
+    )
+
+    source.write_bytes(b"andere")
+
+    assert (
+        drainage_results.status_checksum(path) == hashlib.sha256(b"andere").hexdigest()
+    )
+
+
 def test_alleen_gewijzigde_doelen_belasting_en_doorgangen(analysis_run):
     app, form, launcher, folder = analysis_run
     run_execution.execute(*_prepare(app, form, launcher))
