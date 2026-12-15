@@ -25,7 +25,9 @@ from test_software_provenance import release_fixtures as release_fixtures
 
 from waterlagen._filesystem import sha256_file
 from waterlagen._geoparquet import write_geoparquet_atomically
+from waterlagen.datastore import DataStore
 from wswo_lagen._publication_paths import plain_path, require_separate, same_or_below
+from wswo_lagen.publication_config import Decision, PublicationConfig, Publisher
 from wswo_lagen.publication_embedding import embed_publication_file
 from wswo_lagen.publication_inventory import LAYER_DIRECTORIES
 from wswo_lagen import publication_package, publication_report
@@ -1095,3 +1097,52 @@ def test_pub08_f7_reports_ordinary_preflight_errors(publication_productions, tmp
     assert len(tuple(reports.iterdir())) == 4
     assert not (tmp_path / "archief").exists()
     assert _contents(run) == before
+
+
+def test_pub08_f7_missing_run_after_parent_reference_gets_both_reports(
+    tmp_path: Path,
+) -> None:
+    physical_parent = tmp_path / "producties"
+    physical_parent.mkdir()
+    logical_parent = tmp_path / "bestaande-map"
+    logical_parent.mkdir()
+    run = logical_parent / ".." / physical_parent.name / "verdwenen-run"
+    reports = tmp_path / "rapporten"
+    reports.mkdir()
+    output = tmp_path / "uitgifte"
+    assert run.parent.resolve(strict=True).samefile(physical_parent)
+    assert reports.parent.samefile(physical_parent.parent)
+    assert not run.exists()
+    config = PublicationConfig(
+        publisher=Publisher(
+            name="Landelijke Voorziening Overstromingsinformatie",
+            abbreviation="LVO",
+            decision=Decision(status="unconfirmed"),
+        ),
+        credits=(),
+        datasets={},
+    )
+
+    options = dict(
+        store=DataStore(_env_file=(), data_dir=tmp_path / "datastore"),
+        config=config,
+        output_directory=output,
+        version="2026.12.0",
+        issued=date(2026, 12, 15),
+        version_notes="Proef.",
+        reports_root=reports,
+    )
+    ordinary = assemble_publication(run_directory=physical_parent / run.name, **options)
+    assert ordinary.report.verdict == "geblokkeerd"
+    assert ordinary.json_report.is_file() and ordinary.html_report.is_file()
+    result = assemble_publication(run_directory=run, **options)
+
+    assert result.report.verdict == "geblokkeerd"
+    assert not result.report.published and result.package is None
+    assert "Ouderverwijzing in pad" in result.report.findings[-1].message
+    assert result.json_report.is_relative_to(reports)
+    assert json.loads(result.json_report.read_bytes())["verdict"] == "geblokkeerd"
+    assert result.html_report.is_relative_to(reports)
+    assert "geblokkeerd" in result.html_report.read_text(encoding="utf-8")
+    assert list(physical_parent.iterdir()) == []
+    assert not output.exists()
