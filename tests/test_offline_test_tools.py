@@ -158,8 +158,12 @@ def test_gdal_proxy_rejects_external_http():
         pytest.skip("This check requires the offline test task")
     from osgeo import gdal
 
-    with (
-        gdal.ExceptionMgr(),
-        pytest.raises(RuntimeError, match=r"127\.0\.0\.1(?::1\b|.*port 1\b)"),
-    ):
-        gdal.Open("/vsicurl/http://192.0.2.1/offline.tif")
+    for protocol in ("http", "https"):
+        with (
+            gdal.ExceptionMgr(),
+            pytest.raises(
+                RuntimeError,
+                match=r"(?:over proxy 127\.0\.0\.1|127\.0\.0\.1(?::1\b|.*port 1\b))",
+            ),
+        ):
+            gdal.Open(f"/vsicurl/{protocol}://192.0.2.1/offline.tif")

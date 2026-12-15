@@ -106,10 +106,17 @@ def pyqgis(_available_pyqgis, _pyqgis_coverage, tmp_path, monkeypatch, pytestcon
         if os.environ.get("WATERLAGEN_REQUIRE_PYQGIS") == "1":
             pytest.fail(_available_pyqgis)
         pytest.skip(_available_pyqgis)
-    if _pyqgis_coverage is None:
+    offline = os.environ.get("WATERLAGEN_OFFLINE_TESTS") == "1"
+    if _pyqgis_coverage is None and not offline:
         return
 
-    coverage, active, library = _pyqgis_coverage
+    guard = "from contextlib import nullcontext as network_guard"
+    if offline:
+        guard_path = pytestconfig.rootpath / "tools/offline_test_guard/pyqgis_guard.py"
+        guard = (
+            "from runpy import run_path\n"
+            f"network_guard = run_path({str(guard_path)!r})['block_external_qgis_requests']"
+        )
     writers = Path(qgis_project.__file__).resolve().parent
     writer_sources = {
         path.read_bytes(): path
@@ -127,6 +134,18 @@ def pyqgis(_available_pyqgis, _pyqgis_coverage, tmp_path, monkeypatch, pytestcon
     ) -> None:
         writer = writer_sources.get(script)
         filename = str(writer) if writer else "<test PyQGIS>"
+        if offline:
+            env = env | {"QGIS_CUSTOM_CONFIG_PATH": str(tmp_path / "qgis-profile")}
+        guarded_script = f"""
+{guard}
+with network_guard():
+    exec(compile({script!r}, {filename!r}, "exec"), {{"__name__": "__main__"}})
+"""
+        if _pyqgis_coverage is None:
+            launch(command, env, directory, guarded_script.encode("utf-8"))
+            return
+
+        coverage, active, library = _pyqgis_coverage
         trace_file = tmp_path / f".coverage.qgis.{next(invocation)}"
         wrapper = f"""
 import sys
@@ -144,7 +163,7 @@ measurement = Coverage(
 measurement.set_option("run:patch", ["_exit"])
 measurement.start()
 try:
-    exec(compile({script!r}, {filename!r}, "exec"), {{"__name__": "__main__"}})
+    exec({guarded_script!r})
 finally:
     measurement.stop()
     measurement.save()

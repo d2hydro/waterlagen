@@ -34,7 +34,37 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - run: npm ci --ignore-scripts --no-audit --no-fund
-      - run: node run_maken_verdeelpunt.cjs
+      - name: Run Edge checks with loopback only
+        shell: pwsh
+        run: |
+          $edgePaths = @($env:LOCALAPPDATA, ${env:ProgramFiles(x86)}, $env:ProgramFiles) |
+            ForEach-Object { Join-Path $_ 'Microsoft\Edge\Application\msedge.exe' } |
+            Where-Object { Test-Path -LiteralPath $_ -PathType Leaf }
+          if (-not $edgePaths) { throw 'Microsoft Edge executable not found.' }
+          $programs = @((Get-Command node.exe).Source) + @($edgePaths)
+          $externalAddresses = @(
+            '0.0.0.0-126.255.255.255',
+            '128.0.0.0-255.255.255.255',
+            '::2-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff'
+          )
+          $rules = @()
+          try {
+            foreach ($program in $programs) {
+              $name = "WaterlagenOffline-$([guid]::NewGuid())"
+              $rules += $name
+              New-NetFirewallRule -Name $name -DisplayName 'Waterlagen offline Edge tests' `
+                -Direction Outbound -Action Block -Program $program -RemoteAddress $externalAddresses |
+                Out-Null
+            }
+            node check_offline_edge.cjs
+            if ($LASTEXITCODE -ne 0) { throw 'Offline Edge network probe failed.' }
+            node run_maken_verdeelpunt.cjs
+            if ($LASTEXITCODE -ne 0) { throw 'Offline Runmaker Edge test failed.' }
+          } finally {
+            $rules | ForEach-Object {
+              Get-NetFirewallRule -Name $_ -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+            }
+          }
 
   tests:
     if: ${{ inputs.configuration || github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false }}
@@ -119,6 +149,8 @@ jobs:
               result=0
               curl --noproxy "*" --connect-timeout 2 http://192.0.2.1/ || result=$?
               test "$result" -eq 7
+              pixi run --no-install --locked --environment afwateringseenheden \
+                python tests/check_pyqgis_offline.py
               exec xvfb-run -a /usr/bin/time -v -o test-results/resources.txt \
                 pixi run --no-install --locked --environment afwateringseenheden test-cov \
                 --cov-report= --cov-fail-under=0 \
@@ -133,6 +165,7 @@ jobs:
           path: coverage-data/
           include-hidden-files: true
           if-no-files-found: error
+          overwrite: true
 
       - name: Save test timings and resource usage
         if: always()
@@ -141,6 +174,7 @@ jobs:
           name: test-results-${{ env.TEST_CONFIGURATION }}-shard-${{ matrix.shard }}
           path: test-results/
           if-no-files-found: error
+          overwrite: true
 
   test-cov:
     needs: tests
@@ -192,6 +226,7 @@ jobs:
           name: coverage-report-${{ env.TEST_CONFIGURATION }}
           path: coverage.xml
           if-no-files-found: error
+          overwrite: true
 
       - name: Upload coverage to Codecov
         if: ${{ !inputs.configuration }}

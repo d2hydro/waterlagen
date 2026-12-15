@@ -18,6 +18,7 @@ def main() -> int:
     # GDAL's HTTP drivers use libcurl directly. PROJ has its own network switch.
     env.update(
         GDAL_HTTP_PROXY="127.0.0.1:1",
+        GDAL_HTTPS_PROXY="127.0.0.1:1",
         NO_PROXY="localhost,127.0.0.1,::1",
         no_proxy="localhost,127.0.0.1,::1",
         PROJ_NETWORK="OFF",

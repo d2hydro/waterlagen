@@ -1,9 +1,9 @@
 const assert = require("node:assert/strict");
-const { chromium } = require("playwright-core");
+const { launchOfflineEdge } = require("./offline_edge.cjs");
 
 async function main() {
   const url = process.argv[2];
-  const browser = await chromium.launch({channel: "msedge", headless: true});
+  const browser = await launchOfflineEdge();
   try {
     const page = await browser.newPage();
     const errors = [], requests = [];
