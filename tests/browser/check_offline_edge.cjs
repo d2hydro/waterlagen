@@ -13,6 +13,11 @@ async function main() {
       const page = await browser.newPage();
       const local = await page.goto("http://127.0.0.1:" + server.address().port);
       assert.equal(await local.text(), "loopback");
+      assert.equal(await page.evaluate(async () => (await fetch("/")).text()), "loopback");
+      await assert.rejects(
+        page.evaluate(url => fetch(url), "https://offline-probe.invalid/fetch"),
+        /Failed to fetch/,
+      );
 
       await page.route("https://offline-probe.invalid/mocked", route =>
         route.fulfill({ body: "mocked" }));
@@ -21,7 +26,11 @@ async function main() {
 
       await assert.rejects(page.goto("https://offline-probe.invalid/external"), /ERR_BLOCKED_BY_CLIENT/);
     } finally {
-      await assert.rejects(browser.close(), /Offline tests prohibit external browser requests/);
+      await assert.rejects(browser.close(), error => {
+        assert.match(error.message, /Offline tests prohibit external browser requests/);
+        assert.match(error.message, /offline-probe\.invalid\/fetch/);
+        return true;
+      });
     }
   } finally {
     server.close();
