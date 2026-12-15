@@ -143,6 +143,24 @@ def build_colormap(table: LanduseTable) -> dict[int, tuple[int, int, int, int]]:
     return colors
 
 
+def build_landuse_palette(table: LanduseTable) -> list[PaletteEntry]:
+    """Bepaal labels en kleuren voor de codes uit de gebruikte landgebruikstabel."""
+    labels = {0: "0 — NoData / niet ingedeeld"}
+    for row in table.rows:
+        labels[row.inside] = f"{row.inside} — {row.description}"
+    for code in sorted({row.outside for row in table.rows}):
+        rows = [row for row in table.rows if row.outside == code]
+        preferred = [row for row in rows if row.outside == row.inside + 128]
+        descriptions = sorted({row.description for row in preferred or rows})
+        labels[code] = f"{code} — {'; '.join(descriptions)} (buitendijks)"
+
+    colors = build_colormap(table)
+    return [
+        PaletteEntry(code, label, *colors[code])
+        for code, label in sorted(labels.items())
+    ]
+
+
 def write_qgis_style(raster_path: Path, table: LanduseTable) -> Path:
     """Write a QGIS palette with category labels beside an existing raster.
 
@@ -159,23 +177,7 @@ def write_qgis_style(raster_path: Path, table: LanduseTable) -> Path:
     pathlib.Path
         Style file, written atomically. Keep it beside the raster when copying.
     """
-    labels = {0: "0 — NoData / niet ingedeeld"}
-    for row in table.rows:
-        labels[row.inside] = f"{row.inside} — {row.description}"
-    for code in sorted({row.outside for row in table.rows}):
-        rows = [row for row in table.rows if row.outside == code]
-        preferred = [row for row in rows if row.outside == row.inside + 128]
-        descriptions = sorted({row.description for row in preferred or rows})
-        labels[code] = f"{code} — {'; '.join(descriptions)} (buitendijks)"
-
-    colors = build_colormap(table)
-    return write_palette_qml(
-        raster_path,
-        [
-            PaletteEntry(code, label, *colors[code])
-            for code, label in sorted(labels.items())
-        ],
-    )
+    return write_palette_qml(raster_path, build_landuse_palette(table))
 
 
 _SOURCE_PALETTE = (

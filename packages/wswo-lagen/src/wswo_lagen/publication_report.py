@@ -10,7 +10,11 @@ from typing import Literal
 from pydantic import BaseModel
 
 from waterlagen._filesystem import write_json
-from wswo_lagen._publication_paths import promote_new_directory
+from wswo_lagen._publication_paths import (
+    directory_was_promoted,
+    promote_new_directory,
+    publication_write_path,
+)
 
 
 class PublicationFinding(BaseModel):
@@ -49,6 +53,7 @@ class PublicationResult:
 
 def reserve_reports(root: Path) -> Path:
     """Reserveer een unieke poging met een herkenbare datum."""
+    root = publication_write_path(root)
     root.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     return Path(mkdtemp(prefix=f".{stamp}-", dir=root))
@@ -101,11 +106,13 @@ def expose_publication_reports(result: PublicationResult) -> PublicationResult:
     """Maak de complete rapportmap zichtbaar met één verplaatsing."""
     directory = result.json_report.parent
     visible = directory.with_name(directory.name.removeprefix("."))
+    original = directory.stat()
     try:
         promote_new_directory(directory, visible)
-    except OSError:
-        # Both reports are already readable at the reserved path.
-        return result
+    except (OSError, ValueError, KeyboardInterrupt):
+        if not directory_was_promoted(directory, visible, original):
+            # Beide rapporten zijn al leesbaar op het gereserveerde pad.
+            return result
     return PublicationResult(
         result.report,
         visible / result.json_report.name,

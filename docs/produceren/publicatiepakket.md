@@ -33,7 +33,8 @@ print(resultaat.report.verdict, resultaat.json_report, resultaat.html_report)
 In het voorbeeld verschijnt de nieuwe versie in
 `uitgiften/hydrodem/2026.12.0/`. De andere laagmappen heten
 `functioneel_landgebruik`, `inwoners` en `autos`. Een bestaande versie
-blijft behouden. Geef een correctie een nieuwe revisie.
+blijft behouden. Geef een correctie een nieuwe revisie. Kies een uitvoermap,
+rapportmap en bronarchief buiten de mappen van eerdere versies.
 
 De [bestandsmetadata](publicatiemetadata.md), rechtenverklaring, README en
 controlekaart beschrijven dezelfde uitgifte. De SHA-256-controlelijst omvat
@@ -47,6 +48,8 @@ geen nieuwe laagversie. Een waarschuwing kan samengaan met vrijgave.
 Per poging staan `publicatiecontrole.html` en `publicatiecontrole.json`
 onder `Waterlagen/publicatiecontroles` in de persoonlijke gebruikersmap.
 Het resultaat geeft de exacte paden van beide rapporten. Bekijk daar de
-bevindingen en de herstelactie. Een later uitgevoerde controle kan de
-bestandschecksums vergelijken. Die vergelijking bewijst geen
-authenticiteit van de uitgever.
+bevindingen en de herstelactie. Na verplaatsing naar de versiemap is het
+pakket vrijgegeven. Bij onderbreking vóór het zichtbaar maken staan de
+rapporten in de gereserveerde map. Een latere controle kan de
+bestandschecksums vergelijken. Die vergelijking bewijst geen authenticiteit
+van de uitgever.

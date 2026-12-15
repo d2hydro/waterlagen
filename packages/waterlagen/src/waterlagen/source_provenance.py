@@ -543,6 +543,7 @@ def _checked_source_groups(
     groups: Mapping[str, Mapping[str, SourceFile]],
     *,
     store: DataStore | None,
+    check_archive_path: Callable[[Path], Path] | None = None,
 ) -> dict[str, dict[str, SourceFile]]:
     if not groups:
         raise ValueError("In deze run ontbreekt bronbewijs. Maak een nieuwe productie.")
@@ -610,6 +611,8 @@ def _checked_source_groups(
         if reference.sha256 not in verified_archive:
             archived = _archive_path(store, reference.sha256)
             if not archived.is_file() or sha256_file(archived) != reference.sha256:
+                if check_archive_path is not None:
+                    check_archive_path(archived)
                 path = resolve_source_file(store, reference)
                 _archive_file(store, path, reference.sha256)
             verified_archive.add(reference.sha256)
@@ -628,13 +631,18 @@ def validate_public_source_fields(
 def prepare_public_source_files(
     store: DataStore,
     groups: Mapping[str, Mapping[str, SourceFile]],
+    *,
+    check_archive_path: Callable[[Path], Path] | None = None,
 ) -> dict[str, dict[str, dict[str, object]]]:
     """Controleer bronbewijs offline en geef de openbare gegevens bij volledig bewijs.
 
     Ontbrekende verklaringen mogen worden aangevuld voor de geregistreerde SHA-256.
     Herstel archiefkopieën alleen uit een lokale, inhoudelijk geverifieerde vindplaats.
+    Een opgegeven padcontrole kan het schrijven van een archiefkopie weigeren.
     """
     return {
         group: {name: public_source_file(source) for name, source in files.items()}
-        for group, files in _checked_source_groups(groups, store=store).items()
+        for group, files in _checked_source_groups(
+            groups, store=store, check_archive_path=check_archive_path
+        ).items()
     }

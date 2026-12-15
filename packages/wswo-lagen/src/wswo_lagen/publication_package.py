@@ -14,9 +14,13 @@ from pydantic import TypeAdapter
 from waterlagen._filesystem import sha256_file
 from waterlagen._run_lock import run_is_locked
 from waterlagen.datastore import DataStore
+from waterlagen.logger import get_logger
+from waterlagen.source_provenance import archive_directory
 from wswo_lagen._publication_paths import (
+    directory_was_promoted,
     plain_path,
     promote_new_directory,
+    publication_write_path,
     require_separate,
 )
 from wswo_lagen.publication_config import Dataset, PublicationConfig
@@ -49,6 +53,8 @@ from wswo_lagen.publication_report import (
     write_publication_reports,
 )
 from wswo_lagen.publication_rights import PublicationVersion, write_rights_file
+
+logger = get_logger(__name__)
 
 _SUMS = "SHA256SUMS.txt"
 _SPLIT_SUM = re.compile(r"([0-9a-f]{64})  ([a-zA-Z0-9_.]+)")
@@ -229,16 +235,24 @@ def assemble_publication(
         Oordeel, vindplaatsen van de twee rapporten en eventueel de vrijgegeven map.
     """
     started = datetime.now(timezone.utc)
-    reports = plain_path(
+    reports = publication_write_path(
         reports_root or (Path.home() / "Waterlagen/publicatiecontroles")
     )
     require_separate(reports, run_directory.resolve())
-    if output_directory.resolve().is_relative_to(reports):
+    output = output_directory.absolute()
+    if output.is_relative_to(reports):
         raise ValueError("Plaats de uitvoermap buiten de persoonlijke rapportmap.")
+    location_error: OSError | ValueError | None = None
+    try:
+        output = publication_write_path(output_directory)
+        publication_write_path(archive_directory(store))
+    except (OSError, ValueError) as error:
+        location_error = error
     attempt = reserve_reports(reports)
     findings: list[PublicationFinding] = []
-    target = output_directory.absolute()
+    target = output
     checks_complete = False
+    published: PublicationResult | None = None
     phase = "productie"
     recovery = "Kies een afgeronde landelijke run en controleer het bron-, release- en kwaliteitsbewijs."
 
@@ -259,8 +273,12 @@ def assemble_publication(
         )
 
     try:
+        if location_error is not None:
+            recovery = (
+                "Plaats uitvoer en bronarchief buiten bestaande publicatiepakketten."
+            )
+            raise location_error
         run = plain_path(run_directory)
-        output = plain_path(output_directory)
         run_metadata = plain_path(run / "run.json")
         if not run_metadata.is_file():
             raise FileNotFoundError("Regulier productiebestand run.json ontbreekt.")
@@ -275,6 +293,9 @@ def assemble_publication(
             phase = "promotie"
             recovery = "Kies een nieuwe revisie. Een bestaande versie blijft behouden."
             raise FileExistsError(f"Versie bestaat al: {target}")
+        logger.info(
+            "Productie, bronnen, releases en kwaliteit controleren voor %s", target
+        )
         original = _snapshot(run, dataset)
         with (
             rasterio.Env(**_GDAL_READ_OPTIONS),
@@ -308,7 +329,10 @@ def assemble_publication(
         )
         phase = "schrijven"
         recovery = "Controleer vrije ruimte, bestandsrechten en de uitvoermap en probeer opnieuw."
-        plain_path(target.parent).mkdir(parents=True, exist_ok=True)
+        logger.info(
+            "Publicatiebestanden schrijven naar een tijdelijke map voor %s", target
+        )
+        publication_write_path(target.parent).mkdir(parents=True, exist_ok=True)
         plain_path(target.parent)
         with TemporaryDirectory(prefix=f".{version}-", dir=target.parent) as temp:
             stage = Path(temp)
@@ -316,6 +340,9 @@ def assemble_publication(
             phase = "pakketcontrole"
             recovery = (
                 "Controleer de genoemde uitvoer en maak zo nodig een nieuwe productie."
+            )
+            logger.info(
+                "Inventaris, geobestanden en controlekaart controleren voor %s", target
             )
             check_publication_package(stage)
             if _snapshot(run, dataset) != original:
@@ -332,23 +359,35 @@ def assemble_publication(
             )
             phase = "rapporten"
             recovery = "Controleer de persoonlijke rapportmap en de schrijfrechten."
+            logger.info("JSON- en HTML-controleverslag schrijven voor %s", target)
             result = write_publication_reports(attempt, report(published=True), target)
             phase = "promotie"
             recovery = "Controleer de uitvoermap. Kies een nieuwe revisie als de versie al bestaat."
-            promote_new_directory(stage, target)
-            # De twee rapportbestanden zijn al volledig geschreven. Als het
-            # zichtbaar maken mislukt, zijn ze op hun tijdelijke pad leesbaar.
-            return expose_publication_reports(result)
+            logger.info("Gecontroleerde pakketmap vrijgeven op %s", target)
+            original_stage = stage.stat()
+            try:
+                promote_new_directory(stage, target)
+                published = result
+            except (Exception, KeyboardInterrupt):
+                # Controleer vóór het opruimen of juist deze poging is vrijgegeven.
+                if not directory_was_promoted(stage, target, original_stage):
+                    raise
+                published = result
     except (Exception, KeyboardInterrupt) as error:
-        findings.append(
-            PublicationFinding(
-                code=phase,
-                status="ontbrekend"
-                if isinstance(error, FileNotFoundError)
-                else "afwijkend",
-                severity="blokkade",
-                message=str(error) or "De uitgifte is afgebroken.",
-                recovery=recovery,
+        if published is None:
+            findings.append(
+                PublicationFinding(
+                    code=phase,
+                    status="ontbrekend"
+                    if isinstance(error, FileNotFoundError)
+                    else "afwijkend",
+                    severity="blokkade",
+                    message=str(error) or "De uitgifte is afgebroken.",
+                    recovery=recovery,
+                )
             )
-        )
+    if published is not None:
+        result = expose_publication_reports(published)
+        logger.info("Publicatiepakket vrijgegeven: %s", target)
+        return result
     return expose_publication_reports(write_publication_reports(attempt, report()))

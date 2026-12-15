@@ -30,7 +30,7 @@ from wswo_lagen.publication_package import (
 )
 from wswo_lagen.publication_metadata import write_publication_metadata
 from wswo_lagen.publication_provenance import PublicationInputs
-from wswo_lagen.publication_quality import _paired_batches
+from wswo_lagen.publication_quality import _paired_batches, verify_raster_presentation
 from wswo_lagen.publication_readme import _quantity
 
 
@@ -297,14 +297,94 @@ def test_pub08_f1_previous_version_stays_valid(
     check_publication_package(previous)
 
 
+def test_pub08_f1_blocks_write_locations_in_moved_and_incomplete_packages(
+    publication_productions, tmp_path
+):
+    output = tmp_path / "uitgifte"
+    reports = tmp_path / "controles"
+    moved = tmp_path / "verplaatst"
+    moved.mkdir()
+    (moved / "SHA256SUMS.txt").write_text("Bestaand pakket", encoding="utf-8")
+    before = _contents(moved)
+    future = output / "hydrodem" / "2026.12.3"
+
+    for package in (moved, future):
+        nested = package / "nieuwe-map" / "verder"
+        with pytest.raises(
+            ValueError, match="Schrijflocatie ligt in een publicatiepakket"
+        ):
+            _assemble(publication_productions, "inwoners", tmp_path, reports=nested)
+        output_result = _assemble(
+            publication_productions,
+            "inwoners",
+            tmp_path,
+            reports=reports,
+            output=nested,
+        )
+        store = publication_productions.store.model_copy(
+            update={"source_archive_dir": nested}
+        )
+        archive_result = _assemble(
+            replace(publication_productions, store=store),
+            "inwoners",
+            tmp_path,
+            reports=reports,
+        )
+        for result in (output_result, archive_result):
+            assert result.report.verdict == "geblokkeerd"
+            assert (
+                "Schrijflocatie ligt in een publicatiepakket"
+                in result.report.findings[-1].message
+            )
+            assert result.json_report.is_file() and result.html_report.is_file()
+        assert not nested.parent.exists()
+    assert _contents(moved) == before
+    assert not future.exists()
+
+
+def test_pub08_f1_archive_repair_respects_moved_package_inside_archive(
+    publication_productions, tmp_path
+):
+    run = publication_productions.runs["inwoners"]
+    metadata = json.loads((run / "run.json").read_bytes())
+    digest = metadata["source_files"]["cbs_inputs"]["bag"]["reference"]["sha256"]
+    archive = tmp_path / "archief"
+    original_archive = publication_productions.store.source_archive_dir
+    assert original_archive is not None
+    copytree(original_archive, archive)
+    moved = archive / digest[:2]
+    (moved / digest).write_bytes(b"afwijkende archiefkopie")
+    (moved / "PROVENANCE.json").write_text("{}", encoding="utf-8")
+    before = _contents(moved)
+    store = publication_productions.store.model_copy(
+        update={"source_archive_dir": archive}
+    )
+    result = _assemble(
+        replace(publication_productions, store=store), "inwoners", tmp_path
+    )
+    assert result.report.verdict == "geblokkeerd"
+    assert (
+        "Schrijflocatie ligt in een publicatiepakket"
+        in result.report.findings[-1].message
+    )
+    assert _contents(moved) == before
+
+
 @pytest.mark.parametrize(
-    "style", ["functioneel_landgebruik", "functioneel_landgebruik_bronnen"]
+    ("dataset", "style"),
+    [
+        ("functioneel_landgebruik", "functioneel_landgebruik"),
+        ("functioneel_landgebruik", "functioneel_landgebruik_bronnen"),
+        ("dem", "dem_bron"),
+    ],
 )
-def test_pub08_f2_blocks_invisible_qgis_style(publication_productions, tmp_path, style):
+def test_pub08_f2_blocks_invisible_qgis_style(
+    publication_productions, tmp_path, dataset, style
+):
     """Weiger een categorisch palet waarvan de QGIS-renderer onzichtbaar is."""
     production = publication_productions
     run = tmp_path / "run"
-    copytree(production.runs["functioneel_landgebruik"], run)
+    copytree(production.runs[dataset], run)
     qml = run / f"{style}.qml"
     tree = ElementTree.parse(qml)
     renderer = tree.find("./pipe/rasterrenderer")
@@ -314,14 +394,49 @@ def test_pub08_f2_blocks_invisible_qgis_style(publication_productions, tmp_path,
     output = tmp_path / "uitgifte"
     result = _assemble(
         production,
-        "functioneel_landgebruik",
+        dataset,
         tmp_path,
         output=output,
         reports=tmp_path / "controles",
         run=run,
     )
     assert result.report.verdict == "geblokkeerd", result.report
-    assert not (output / "functioneel_landgebruik" / "2026.12.0").exists()
+    assert not (output / LAYER_DIRECTORIES[dataset] / "2026.12.0").exists()
+
+
+def test_pub08_f2_qgis_style_checks_settings_without_comparing_xml_layout(
+    publication_productions, tmp_path
+):
+    for dataset, style in (
+        ("functioneel_landgebruik", "functioneel_landgebruik"),
+        ("functioneel_landgebruik", "functioneel_landgebruik_bronnen"),
+        ("dem", "dem_bron"),
+    ):
+        run = publication_productions.runs[dataset]
+        target = tmp_path / style
+        copytree(run, target)
+        qml = target / f"{style}.qml"
+        tif = target / f"{style}.tif"
+        tree = ElementTree.parse(qml)
+        for element in tree.iter():
+            attributes = list(element.attrib.items())
+            element.attrib.clear()
+            element.attrib.update(reversed(attributes))
+        ElementTree.indent(tree, space="\t")
+        tree.write(qml, encoding="utf-8")
+        verify_raster_presentation(tif)
+        renderer = tree.find("./pipe/rasterrenderer")
+        for name, value in (("band", "2"), ("alphaBand", "1")):
+            original = renderer.get(name)
+            renderer.set(name, value)
+            tree.write(qml, encoding="utf-8")
+            with pytest.raises(ValueError, match="Categorische QGIS-stijl wijkt af"):
+                verify_raster_presentation(tif)
+            renderer.set(name, original)
+        ElementTree.SubElement(renderer, "rasterTransparency")
+        tree.write(qml, encoding="utf-8")
+        with pytest.raises(ValueError, match="Categorische QGIS-stijl wijkt af"):
+            verify_raster_presentation(tif)
 
 
 def test_pub08_f3_reports_published_package_after_interrupt(
@@ -359,6 +474,46 @@ def test_pub08_f3_reports_published_package_after_interrupt(
     ), (package, summary)
     if package.exists():
         check_publication_package(package)
+
+
+def test_pub08_f3_distinguishes_interrupts_at_each_directory_promotion(
+    publication_productions, tmp_path, monkeypatch
+):
+    promote = publication_package.promote_new_directory
+
+    def interrupt_before(stage, target):
+        raise KeyboardInterrupt
+
+    def interrupt_after(stage, target):
+        promote(stage, target)
+        raise KeyboardInterrupt
+
+    def competing_promotion(stage, target):
+        copytree(stage, target)
+        raise KeyboardInterrupt
+
+    for name, module, interrupt, published, target_exists, visible_reports in (
+        ("pakket-voor", publication_package, interrupt_before, False, False, True),
+        ("concurrent", publication_package, competing_promotion, False, True, True),
+        ("rapport-voor", publication_report, interrupt_before, True, True, False),
+        ("rapport-na", publication_report, interrupt_after, True, True, True),
+    ):
+        directory = tmp_path / name
+        with monkeypatch.context() as patch:
+            patch.setattr(module, "promote_new_directory", interrupt)
+            result = _assemble(publication_productions, "inwoners", directory)
+        target = directory / "uitgifte" / "inwoners" / "2026.12.0"
+        assert result.package == (target if published else None)
+        assert result.report.published is published
+        assert target.exists() is target_exists
+        if target_exists:
+            check_publication_package(target)
+        assert result.json_report.parent.name.startswith(".") is (not visible_reports)
+        assert result.json_report.parent == result.html_report.parent
+        assert json.loads(result.json_report.read_bytes()) == result.report.model_dump(
+            mode="json"
+        )
+        assert result.report.verdict in result.html_report.read_text(encoding="utf-8")
 
 
 def test_pub08_f4_logs_publication_progress(publication_productions, tmp_path, caplog):

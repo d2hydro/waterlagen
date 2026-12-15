@@ -27,10 +27,13 @@ from wswo_lagen.publication_config import (
     WebAddress,
     validate_web_address,
 )
-from wswo_lagen.publication_inventory import LAYER_DIRECTORIES
+from wswo_lagen.publication_inventory import (
+    LAYER_DIRECTORIES,
+    PUBLICATION_VERSION_PATTERN,
+)
 
 PublicationVersion = Annotated[
-    str, StringConstraints(pattern=r"^[0-9]{4}\.(0[1-9]|1[0-2])\.(0|[1-9][0-9]*)$")
+    str, StringConstraints(pattern=PUBLICATION_VERSION_PATTERN)
 ]
 _SOURCE_GROUPS = TypeAdapter(dict[str, dict[str, SourceFile]])
 

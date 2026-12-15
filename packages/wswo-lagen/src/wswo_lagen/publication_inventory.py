@@ -11,6 +11,7 @@ LAYER_DIRECTORIES: dict[Dataset, str] = {
     "inwoners": "inwoners",
     "autos": "autos",
 }
+PUBLICATION_VERSION_PATTERN = r"^[0-9]{4}\.(0[1-9]|1[0-2])\.(0|[1-9][0-9]*)$"
 
 
 @dataclass(frozen=True)

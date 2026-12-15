@@ -124,8 +124,8 @@ def write_rat_sidecar(
     return sidecar
 
 
-def write_palette_qml(raster_path: Path, entries: Sequence[PaletteEntry]) -> Path:
-    """Write a QGIS palette from the exact-value definitions used in a RAT."""
+def palette_qml_content(entries: Sequence[PaletteEntry]) -> str:
+    """Serialize the QGIS renderer for the exact-value definitions used in a RAT."""
     root = ET.Element("qgis", version="3.30", styleCategories="Symbology")
     pipe = ET.SubElement(root, "pipe")
     renderer = ET.SubElement(
@@ -142,8 +142,13 @@ def write_palette_qml(raster_path: Path, entries: Sequence[PaletteEntry]) -> Pat
             alpha=str(entry.alpha),
         )
     ET.indent(root)
+    return ET.tostring(root, encoding="unicode", xml_declaration=True)
+
+
+def write_palette_qml(raster_path: Path, entries: Sequence[PaletteEntry]) -> Path:
+    """Write a QGIS palette from the exact-value definitions used in a RAT."""
     target = raster_path.with_suffix(".qml")
-    content = ET.tostring(root, encoding="utf-8", xml_declaration=True)
+    content = palette_qml_content(entries).encode("utf-8")
     if target.is_file() and target.read_bytes() == content:
         return target
     with NamedTemporaryFile(dir=target.parent, delete=False) as file:

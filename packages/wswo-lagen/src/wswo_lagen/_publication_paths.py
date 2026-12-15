@@ -2,9 +2,18 @@
 
 import ctypes
 import os
+import re
 import stat
 import sys
 from pathlib import Path
+
+from wswo_lagen.publication_inventory import (
+    LAYER_DIRECTORIES,
+    PUBLICATION_VERSION_PATTERN,
+)
+
+_PACKAGE_MARKERS = ("PROVENANCE.json", "METADATA.jsonld", "SHA256SUMS.txt")
+_VERSION_DIRECTORY = re.compile(PUBLICATION_VERSION_PATTERN)
 
 
 def plain_path(path: Path) -> Path:
@@ -32,6 +41,31 @@ def require_separate(*paths: Path) -> None:
                 raise ValueError(
                     f"Run, uitvoer en rapporten moeten apart staan: {first}, {second}"
                 )
+
+
+def publication_write_path(path: Path) -> Path:
+    """Weiger schrijflocaties in versie- en pakketmappen, ook bij onvolledige pakketten."""
+    path = plain_path(path)
+    for folder in (path, *path.parents):
+        version_folder = (
+            folder.parent.name.casefold() in LAYER_DIRECTORIES.values()
+            and _VERSION_DIRECTORY.fullmatch(folder.name) is not None
+        )
+        if version_folder or any(
+            os.path.lexists(folder / marker) for marker in _PACKAGE_MARKERS
+        ):
+            raise ValueError(f"Schrijflocatie ligt in een publicatiepakket: {folder}")
+    return path
+
+
+def directory_was_promoted(stage: Path, target: Path, original: os.stat_result) -> bool:
+    """Herken dezelfde map na een onderbroken exclusieve verplaatsing."""
+    if os.path.lexists(stage):
+        return False
+    try:
+        return os.path.samestat(original, target.lstat())
+    except FileNotFoundError:
+        return False
 
 
 def promote_new_directory(stage: Path, target: Path) -> None:

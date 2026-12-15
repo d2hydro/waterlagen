@@ -7,6 +7,7 @@ from pydantic import TypeAdapter
 from waterlagen.datastore import DataStore
 from waterlagen.software_provenance import SoftwareStep, verify_software_steps
 from waterlagen.source_provenance import SourceFile, prepare_public_source_files
+from wswo_lagen._publication_paths import publication_write_path
 from wswo_lagen.production_chain import validate_production_links
 
 _SOURCE_GROUPS = TypeAdapter(dict[str, dict[str, SourceFile]])
@@ -51,5 +52,7 @@ def verify_production_evidence(
     verified = verify_software_steps(store, software)
     return {
         "software": verified,
-        "source_files": prepare_public_source_files(store, groups),
+        "source_files": prepare_public_source_files(
+            store, groups, check_archive_path=publication_write_path
+        ),
     }

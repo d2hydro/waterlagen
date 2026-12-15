@@ -27,6 +27,7 @@ from waterlagen.raster.hoogtestijl import (
     _qml_content,
     build_elevation_rat,
 )
+from waterlagen.raster.legenda import build_palette_rat, palette_qml_content
 from waterlagen.raster.vrt import _run_cog_validator, validate_raster_attribute_table
 from wswo_lagen._publication_formats import _gdal_file
 from wswo_lagen.cbs_quality import (
@@ -40,11 +41,11 @@ from wswo_lagen.dem.exports import (
     elevation_bounds_m,
     validate_float_dem,
 )
-from wswo_lagen.dem.herkomst import LABELS
+from wswo_lagen.dem.herkomst import LABELS, PALETTE
+from wswo_lagen.functioneel_landgebruik.landgebruikstabel import load_landuse_table
 from wswo_lagen.functioneel_landgebruik.legenda import (
     _SOURCE_PALETTE,
-    _build_raster_attribute_table,
-    _read_qgis_palette,
+    build_landuse_palette,
     build_landuse_source_rat,
 )
 from wswo_lagen.quality import (
@@ -102,6 +103,26 @@ def _validate_pam(sidecar: Path, rat: gdal.RasterAttributeTable) -> None:
                 raise ValueError(f"PAM-waarden wijken af: {sidecar.name}")
 
 
+def _categorical_style_rat(path: Path, style_path: Path) -> gdal.RasterAttributeTable:
+    if path.name == "functioneel_landgebruik.tif":
+        table = load_landuse_table(path.with_name("landgebruik_met_code.csv"))
+        palette = tuple(build_landuse_palette(table))
+    elif path.name == "functioneel_landgebruik_bronnen.tif":
+        palette = _SOURCE_PALETTE
+    elif path.name == "dem_bron.tif":
+        palette = PALETTE
+    else:
+        raise ValueError(f"Geen categorische QGIS-stijldefinitie voor {path.name}")
+    style = style_path.read_text(encoding="utf-8")
+    if ET.canonicalize(style, strip_text=True) != ET.canonicalize(
+        palette_qml_content(palette), strip_text=True
+    ):
+        raise ValueError(f"Categorische QGIS-stijl wijkt af: {style_path.name}")
+    if path.name == "functioneel_landgebruik_bronnen.tif":
+        return build_landuse_source_rat()
+    return build_palette_rat(palette)
+
+
 def verify_raster_presentation(path: Path) -> None:
     """Controleer COG, interne attribuuttabel, PAM en bijbehorende QGIS-stijl."""
     style_path = path.with_suffix(".qml")
@@ -129,12 +150,8 @@ def verify_raster_presentation(path: Path) -> None:
             dem = path.with_name("dem.tif")
             rat = build_elevation_rat(elevation, elevation_bounds_m(dem))
             _validate_dem_metadata(path)
-        elif path.name == "functioneel_landgebruik_bronnen.tif":
-            if tuple(_read_qgis_palette(style_path)) != _SOURCE_PALETTE:
-                raise ValueError(f"QGIS-bronlegenda wijkt af: {style_path.name}")
-            rat = build_landuse_source_rat()
         else:
-            rat = _build_raster_attribute_table(style_path)
+            rat = _categorical_style_rat(path, style_path)
         validate_raster_attribute_table(path, rat, embedded=True)
         _validate_pam(path.with_name(path.name + ".aux.xml"), rat)
 
