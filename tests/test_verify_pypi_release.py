@@ -32,10 +32,14 @@ def distributions(tmp_path):
 
 
 @pytest.mark.parametrize("version", ["2027.1.0", "2027.1.0rc1", "2027.1.0.dev1"])
+@pytest.mark.parametrize("attestations", [False, True])
 def test_pypi_hashes_accept_an_exact_wheel_and_sdist_after_upload(
-    distributions, monkeypatch, version
+    distributions, monkeypatch, version, attestations
 ):
     tag, directory, hashes = distributions(version)
+    if attestations:
+        for name in hashes:
+            (directory / f"{name}.publish.attestation").write_bytes(b"attestation")
 
     def response(request, *, timeout):
         assert request.full_url == f"https://pypi.org/pypi/wswo-lagen/{version}/json"
@@ -56,7 +60,33 @@ def test_pypi_hashes_accept_an_exact_wheel_and_sdist_after_upload(
         )
 
     monkeypatch.setattr(verifier, "urlopen", response)
-    verifier.verify_release("wswo-lagen", tag, directory, after_upload=True)
+    assert verifier.verify_release("wswo-lagen", tag, directory, after_upload=True)
+
+
+@pytest.mark.parametrize(
+    "case", ["unrelated", "missing wheel", "directory", "preflight"]
+)
+def test_invalid_local_attestations_or_missing_distribution_are_rejected(
+    distributions, monkeypatch, case
+):
+    tag, directory, hashes = distributions("2027.1.0rc1")
+    wheel = next(name for name in hashes if name.endswith(".whl"))
+    attestation = directory / f"{wheel}.publish.attestation"
+    if case == "directory":
+        attestation.mkdir()
+    else:
+        attestation.write_bytes(b"attestation")
+    if case == "unrelated":
+        (directory / "other.whl.publish.attestation").write_bytes(b"attestation")
+    if case == "missing wheel":
+        (directory / wheel).unlink()
+    monkeypatch.setattr(
+        verifier, "_published_hashes", lambda *args: pytest.fail("Invalid local files")
+    )
+    with pytest.raises(ValueError, match="requires exactly the wheel and sdist"):
+        verifier.verify_release(
+            "wswo-lagen", tag, directory, after_upload=case != "preflight"
+        )
 
 
 def test_preflight_allows_a_missing_version_and_a_matching_partial_upload(
@@ -82,6 +112,8 @@ def test_conflicting_files_fail_without_waiting(
 ):
     tag, directory, hashes = distributions("2027.1.0")
     filename = next(iter(hashes))
+    if after_upload:
+        (directory / f"{filename}.publish.attestation").write_bytes(b"attestation")
     expected_error = "different SHA-256"
     if unexpected_filename:
         filename = "wswo_lagen-2027.1.0-py3-none-win_amd64.whl"
