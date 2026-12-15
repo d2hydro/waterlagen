@@ -81,7 +81,7 @@ def test_csv_mismatch_explains_runfolder_and_recovery(tmp_path, monkeypatch):
 @pytest.mark.parametrize("configured_default", [False, True])
 @pytest.mark.parametrize("prepared_bgt", [False, True])
 @pytest.mark.parametrize("missing_bgt", [False, True])
-def test_landgebruik_script_builds_tiles_vrt_and_cog_in_order(
+def test_landgebruik_script_builds_tiles_gti_and_cog_in_order(
     tmp_path,
     monkeypatch,
     capsys,
@@ -125,9 +125,15 @@ def test_landgebruik_script_builds_tiles_vrt_and_cog_in_order(
         events.append(("build_landgebruik_tiles", kwargs))
         return tile_files
 
-    def fake_create_vrt_file(**kwargs):
-        events.append(("create_vrt_file", kwargs))
-        return kwargs["vrt_file"]
+    def fake_create_gti_file(gti_file, tiles):
+        events.append(
+            (
+                "create_gti_file",
+                {"gti_file": gti_file, "files": [t.path for t in tiles]},
+            )
+        )
+        gti_file.touch()
+        return gti_file
 
     def fake_create_cog_file(**kwargs):
         events.append(("create_cog_file", kwargs))
@@ -170,7 +176,7 @@ def test_landgebruik_script_builds_tiles_vrt_and_cog_in_order(
         "bouw_functioneel_landgebruik_tiles",
         fake_build_landgebruik_tiles,
     )
-    monkeypatch.setattr(landgebruik, "create_vrt_file", fake_create_vrt_file)
+    monkeypatch.setattr(landgebruik, "create_gti_file", fake_create_gti_file)
     monkeypatch.setattr(landgebruik, "create_cog_file", fake_create_cog_file)
     monkeypatch.setattr(landgebruik, "create_landuse_cog", fake_create_landuse_cog)
 
@@ -203,17 +209,24 @@ def test_landgebruik_script_builds_tiles_vrt_and_cog_in_order(
 
     data_dir = processed_dir / "functioneel_landgebruik" / "nederland" / "test"
     tiles_dir = data_dir / "tiles"
-    vrt_file = data_dir / "functioneel_landgebruik.vrt"
+    staged = {
+        name: data_dir / f"{name}.publish.gti.gpkg"
+        for name in (
+            "functioneel_landgebruik",
+            "functioneel_landgebruik_bronnen",
+            "functioneel_landgebruik_gebouw_ids",
+        )
+    }
     cog_file = data_dir / "functioneel_landgebruik.tif"
 
     assert [event for event, _kwargs in events] == [
         "build_tiles",
         "build_landgebruik_tiles",
-        "create_vrt_file",
+        "create_gti_file",
+        "create_gti_file",
+        "create_gti_file",
         "create_landuse_cog",
-        "create_vrt_file",
         "create_cog_file",
-        "create_vrt_file",
     ]
     assert events[0][1] == {
         "target_path": tiles_path.with_name("grid.gpkg"),
@@ -231,19 +244,31 @@ def test_landgebruik_script_builds_tiles_vrt_and_cog_in_order(
     assert events[1][1]["overwrite"] is False
     assert events[1][1]["diagnostics_path"] == data_dir / "nodata.gpkg"
     assert events[1][1]["download_missing_sources"] is False
-    assert events[2][1] == {"vrt_file": vrt_file, "files": tile_files}
-    assert events[3][1] == {
-        "vrt_file": vrt_file,
+    assert events[2][1] == {
+        "gti_file": staged["functioneel_landgebruik"],
+        "files": tile_files,
+    }
+    assert events[5][1] == {
+        "vrt_file": staged["functioneel_landgebruik"],
         "cog_file": cog_file,
         "style_path": cog_file.with_suffix(".qml"),
         "overwrite": False,
     }
     assert events[1][1]["gap_fill_distance_m"] == 1.0
-    assert events[4][1] == {
-        "vrt_file": data_dir / "functioneel_landgebruik_bronnen.vrt",
+    assert events[3][1] == {
+        "gti_file": staged["functioneel_landgebruik_bronnen"],
         "files": [path.parent / "bronnen" / path.name for path in tile_files],
     }
-    assert events[5][1]["cog_file"] == data_dir / "functioneel_landgebruik_bronnen.tif"
+    assert events[4][1] == {
+        "gti_file": staged["functioneel_landgebruik_gebouw_ids"],
+        "files": [path.parent / "gebouw_ids" / path.name for path in tile_files],
+    }
+    assert events[6][1]["vrt_file"] == staged["functioneel_landgebruik_bronnen"]
+    assert events[6][1]["cog_file"] == data_dir / "functioneel_landgebruik_bronnen.tif"
+    for name, index in staged.items():
+        assert not index.exists()
+        assert (data_dir / f"{name}.gti.gpkg").is_file()
+    assert not list(data_dir.glob("*.vrt"))
     assert (data_dir / "functioneel_landgebruik_bronnen.json").is_file()
     assert result == cog_file
     assert cog_file.with_suffix(".qml").is_file()
@@ -269,7 +294,7 @@ def test_landgebruik_script_builds_tiles_vrt_and_cog_in_order(
         )
         assert events[0][1]["overwrite"] is (mode == "overwrite")
         assert events[1][1]["overwrite"] is (mode == "overwrite")
-        assert events[3][1]["overwrite"] is (mode == "overwrite")
+        assert events[5][1]["overwrite"] is (mode == "overwrite")
         assert (
             data_dir / "landgebruik_met_code.csv"
         ).stat().st_mtime_ns == mapping_modified

@@ -169,7 +169,7 @@ def check_production(work: Path) -> None:
         landuse_log = (cli_landuse / "productie.log").read_text(encoding="utf-8")
         dem_log = (cli_dem / "productie.log").read_text(encoding="utf-8")
         assert "Productie-uitvoermap:" in landuse_log
-        assert "voltooid: identieke VRT/COG-pixels" in dem_log
+        assert "voltooid: identieke GTI/COG-pixels" in dem_log
         for log in (landuse_log, dem_log):
             assert "Productie voltooid:" in log
 

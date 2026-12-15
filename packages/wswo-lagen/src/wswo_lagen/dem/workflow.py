@@ -269,7 +269,7 @@ def main(
         if use_ahn:
             folders = {f"AHN{v}": str(store.ahn_tiles(v)) for v in versions}
             _write_ahn_summary(run, counts, ahn_version, folders)
-        logger.info("DEM %s voltooid: identieke VRT/COG-pixels", area)
+        logger.info("DEM %s voltooid: identieke GTI/COG-pixels", area)
         return result
 
 
@@ -455,19 +455,19 @@ def _verify_products(run_path: Path, area_geometry: BaseGeometry) -> np.ndarray:
     boundary = prep(area_geometry)
     valid_codes = [code for code in herkomst.LABELS if code != herkomst.BATHYMETRY]
     with (
-        rasterio.open(run_path / "dem.vrt") as height_vrt,
+        rasterio.open(run_path / "dem.gti.gpkg") as height_mosaic,
         rasterio.open(run_path / "dem.tif") as height_cog,
-        rasterio.open(run_path / "dem_bron.vrt") as source_vrt,
+        rasterio.open(run_path / "dem_bron.gti.gpkg") as source_mosaic,
         rasterio.open(run_path / "dem_bron.tif") as source_cog,
     ):
-        for vrt, cog in ((height_vrt, height_cog), (source_vrt, source_cog)):
+        for mosaic, cog in ((height_mosaic, height_cog), (source_mosaic, source_cog)):
             if (
-                vrt.shape,
-                vrt.transform,
-                vrt.crs,
-                vrt.scales,
-                vrt.offsets,
-                vrt.units,
+                mosaic.shape,
+                mosaic.transform,
+                mosaic.crs,
+                mosaic.scales,
+                mosaic.offsets,
+                mosaic.units,
             ) != (
                 cog.shape,
                 cog.transform,
@@ -476,7 +476,7 @@ def _verify_products(run_path: Path, area_geometry: BaseGeometry) -> np.ndarray:
                 cog.offsets,
                 cog.units,
             ):
-                raise ValueError(f"VRT/COG metadata wijkt af: {cog.name}")
+                raise ValueError(f"GTI/COG metadata wijkt af: {cog.name}")
         if (height_cog.shape, height_cog.transform) != (
             source_cog.shape,
             source_cog.transform,
@@ -495,18 +495,18 @@ def _verify_products(run_path: Path, area_geometry: BaseGeometry) -> np.ndarray:
         for _, window in tqdm(
             height_cog.block_windows(1),
             total=block_count,
-            desc="Controle DEM en herkomst (VRT/COG)",
+            desc="Controle DEM en herkomst (GTI/COG)",
             unit="blok",
         ):
             heights = height_cog.read(1, window=window, masked=True)
             sources = source_cog.read(1, window=window, masked=True)
             if not np.array_equal(
-                height_vrt.read(1, window=window), heights.data, equal_nan=True
+                height_mosaic.read(1, window=window), heights.data, equal_nan=True
             ):
-                raise ValueError("VRT/COG pixels wijken af: dem")
+                raise ValueError("GTI/COG pixels wijken af: dem")
             values = sources.data
-            if not np.array_equal(source_vrt.read(1, window=window), values):
-                raise ValueError("VRT/COG pixels wijken af: dem_bron")
+            if not np.array_equal(source_mosaic.read(1, window=window), values):
+                raise ValueError("GTI/COG pixels wijken af: dem_bron")
             if not np.isin(values, valid_codes).all():
                 raise ValueError(f"Ongeldige herkomstcodes: {source_cog.name}")
             missing = np.ma.getmaskarray(heights) | ~np.isfinite(heights.data)

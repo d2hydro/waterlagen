@@ -664,7 +664,10 @@ async function runWaterverdeling(){
     assert.ok(!$('#step-'+id).hidden);
   };
   assert.equal($('header [data-act=new], #openrun'),null);
-  assert.deepEqual([...win.document.querySelectorAll('[data-step]')].map(b=>b.dataset.step),['1','2','water','3A','3B']);
+  assert.deepEqual(
+    [...win.document.querySelectorAll('.run-summary .step-heading')].map(b=>b.dataset.step||b.dataset.go),
+    ['1','scenarios','water','3A','3B'],
+  );
   assert.equal(requests.some(r=>['drainage-design-save-run','drainage-design-network'].includes(r.action)),false);
   assert.equal(run('S.run.status'),'nieuw');
   const initialId=run('S.run.name');
