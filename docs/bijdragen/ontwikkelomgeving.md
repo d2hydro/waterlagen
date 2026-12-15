@@ -32,7 +32,21 @@ Vervang bij het testen het voorbeeldpad door uw testbestand. Gebruik voor tests 
 
 Voor de Run Maker-bedieningstest hebt u Node.js nodig. Installeer de testpakketten met `npm ci --prefix tests/browser` en voer `pixi run pytest tests/test_runscript_dom.py` uit.
 
-Draai de volledige testsuite parallel met dekkingscontrole via `pixi run --environment afwateringseenheden test-cov`. Voeg `-n 0` toe om dezelfde taak serieel te draaien.
+Draai de offline tests met dekkingscontrole.
+
+```powershell
+pixi run --environment afwateringseenheden test-cov
+```
+
+Standaard kiest pytest automatisch het aantal workers. Stel in PowerShell bijvoorbeeld twee workers in. Gebruik `0` om serieel te testen.
+
+```powershell
+$env:PYTEST_WORKERS = '2'
+pixi run --environment afwateringseenheden test-cov
+Remove-Item Env:PYTEST_WORKERS
+```
+
+De offline taak blokkeert externe netwerkverzoeken vanuit Python, GDAL, PyQGIS en de Edge-browsertests. Lokale testservers en mocks blijven bereikbaar. In de Linux-CI geldt netwerkisolatie voor de hele testprocesboom. Lokaal kunnen native programma's buiten deze controles en Python-subprocessen die de normale opstart overslaan nog eigen netwerkverbindingen openen.
 
 Bij een pull request naar `main` draaien de offline tests, inclusief de productiereferenties, parallel zodra de PR klaar is voor beoordeling. De verplichte check `test-cov` vereist minimaal 90% dekking van de offline suite, inclusief subprocessen. De volledige online tests downloaden serieel AHN-, BAG- en BGT-gegevens via de afzonderlijke workflow **Tests (Online)**, elke maandag om 04.17 UTC op `main`. Lokaal kiest u met `pytest -m "not online"` of `pytest -m online` dezelfde groepen.
 

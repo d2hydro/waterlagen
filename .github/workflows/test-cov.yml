@@ -23,14 +23,51 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - run: npm ci --ignore-scripts --no-audit --no-fund
-      - run: node run_maken_verdeelpunt.cjs
+      - name: Run Edge checks with loopback only
+        shell: pwsh
+        run: |
+          $edgePaths = @($env:LOCALAPPDATA, ${env:ProgramFiles(x86)}, $env:ProgramFiles) |
+            ForEach-Object { Join-Path $_ 'Microsoft\Edge\Application\msedge.exe' } |
+            Where-Object { Test-Path -LiteralPath $_ -PathType Leaf }
+          if (-not $edgePaths) { throw 'Microsoft Edge executable not found.' }
+          $programs = @((Get-Command node.exe).Source) + @($edgePaths)
+          $externalAddresses = @(
+            '0.0.0.0-126.255.255.255',
+            '128.0.0.0-255.255.255.255',
+            '::2-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff'
+          )
+          $rules = @()
+          try {
+            foreach ($program in $programs) {
+              $name = "WaterlagenOffline-$([guid]::NewGuid())"
+              $rules += $name
+              New-NetFirewallRule -Name $name -DisplayName 'Waterlagen offline Edge tests' `
+                -Direction Outbound -Action Block -Program $program -RemoteAddress $externalAddresses |
+                Out-Null
+            }
+            node check_offline_edge.cjs
+            if ($LASTEXITCODE -ne 0) { throw 'Offline Edge network probe failed.' }
+            node run_maken_verdeelpunt.cjs
+            if ($LASTEXITCODE -ne 0) { throw 'Offline Runmaker Edge test failed.' }
+          } finally {
+            $rules | ForEach-Object {
+              Remove-NetFirewallRule -Name $_ -ErrorAction SilentlyContinue
+            }
+          }
 
   tests:
     if: ${{ github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false }}
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3]
+    outputs:
+      shard_count: ${{ strategy.job-total }}
     env:
-      PYTEST_WORKERS: auto
-      COVERAGE_FILE: ${{ github.workspace }}/coverage-data/.coverage.offline
+      PYTEST_WORKERS: '2'
+      WATERLAGEN_TEST_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+      SHARD_INDEX: ${{ matrix.shard }}
     steps:
       - uses: actions/checkout@v6
 
@@ -84,37 +121,68 @@ jobs:
           PY
           echo "WATERLAGEN_REQUIRE_PYQGIS=1" >> "$GITHUB_ENV"
 
-      - name: Run tests with coverage
+      - name: Run tests with coverage and loopback only
         run: |
-          mkdir -p coverage-data test-results
-          xvfb-run -a /usr/bin/time -v -o test-results/resources.txt \
-            pixi run --environment afwateringseenheden pytest -n "$PYTEST_WORKERS" \
-            -m "not online" --strict-markers \
-            --cov --cov-report= --cov-fail-under=0 \
-            --durations=30 --junitxml=test-results/pytest.xml
+          # Store each shard under its own directory inside the artifact archive.
+          shard_name="offline-shard-$SHARD_INDEX"
+          export COVERAGE_FILE="$PWD/coverage-data/coverage-$shard_name/.coverage.$SHARD_INDEX"
+          export TEST_RESULTS_DIR="test-results/test-results-$shard_name"
+          export WATERLAGEN_TEST_SELECTION="$TEST_RESULTS_DIR/selection.json"
+          mkdir -p "$(dirname "$COVERAGE_FILE")" "$TEST_RESULTS_DIR"
+          sudo --preserve-env /usr/bin/env "PATH=$PATH" "HOME=$HOME" \
+            unshare --net --mount --propagation private bash -euc '
+              ip link set dev lo up
+              test "$(ip -o link show | wc -l)" -eq 1
+              # Hide host resolver sockets that could resolve names across the network namespace.
+              for resolver in /run/systemd/resolve /run/nscd /run/avahi-daemon; do
+                if test -d "$resolver"; then mount -t tmpfs none "$resolver"; fi
+              done
+              exec setpriv --reuid "$SUDO_UID" --regid "$SUDO_GID" --init-groups "$@"
+            ' bash bash -euc '
+              test "$(id -u)" -ne 0
+              result=0
+              curl --noproxy "*" --connect-timeout 2 http://192.0.2.1/ || result=$?
+              test "$result" -eq 7
+              pixi run --no-install --locked --environment afwateringseenheden \
+                python tests/check_pyqgis_offline.py
+              exec xvfb-run -a /usr/bin/time -v -o "$TEST_RESULTS_DIR/resources.txt" \
+                pixi run --no-install --locked --environment afwateringseenheden test-cov \
+                --cov-report= --cov-fail-under=0 \
+                --durations=30 --junitxml="$TEST_RESULTS_DIR/pytest.xml"
+            '
 
       - name: Save coverage data
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: coverage-offline
+          name: coverage-offline-shard-${{ matrix.shard }}
           path: coverage-data/
           include-hidden-files: true
           if-no-files-found: error
+          overwrite: true
 
       - name: Save test timings and resource usage
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: test-results-offline
+          name: test-results-offline-shard-${{ matrix.shard }}
           path: test-results/
           if-no-files-found: error
+          overwrite: true
 
   test-cov:
     needs: tests
     if: ${{ always() && needs.tests.result != 'skipped' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    env:
+      SHARD_COUNT: ${{ needs.tests.outputs.shard_count }}
     steps:
+      - name: Require all offline test jobs to pass
+        if: ${{ needs.tests.result != 'success' }}
+        run: |
+          echo "At least one offline test job failed or was cancelled."
+          exit 1
+
       - uses: actions/checkout@v6
 
       - name: Set up Pixi
@@ -127,21 +195,33 @@ jobs:
       - name: Download coverage data
         uses: actions/download-artifact@v8
         with:
-          name: coverage-offline
+          pattern: coverage-offline-shard-*
           path: coverage-data
+          merge-multiple: true
 
-      - name: Combine coverage and enforce the project threshold
-        run: |
-          test -s coverage-data/.coverage.offline
-          pixi run --environment afwateringseenheden coverage combine coverage-data
-          pixi run --environment afwateringseenheden coverage report --show-missing
-          pixi run --environment afwateringseenheden coverage xml -o coverage.xml
+      - name: Download test results
+        uses: actions/download-artifact@v8
+        with:
+          pattern: test-results-offline-shard-*
+          path: test-results
+          merge-multiple: true
 
-      - name: Require the offline tests to pass
-        if: ${{ always() && needs.tests.result != 'success' }}
+      - name: Verify the offline collection and enforce the coverage threshold
         run: |
-          echo "The offline tests failed or were cancelled."
-          exit 1
+          pixi run --no-install --locked --environment afwateringseenheden \
+            python -m tools.test_shards verify test-results coverage-data offline "$SHARD_COUNT"
+          pixi run --no-install --locked --environment afwateringseenheden \
+            coverage combine coverage-data/coverage-*
+          pixi run --no-install --locked --environment afwateringseenheden coverage report --show-missing
+          pixi run --no-install --locked --environment afwateringseenheden coverage xml -o coverage.xml
+
+      - name: Save aggregate coverage report
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-report-offline
+          path: coverage.xml
+          if-no-files-found: error
+          overwrite: true
 
       - name: Upload coverage to Codecov
         uses: codecov/codecov-action@v6

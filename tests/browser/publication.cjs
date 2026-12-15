@@ -1,9 +1,9 @@
 const assert = require("node:assert/strict");
-const { chromium } = require("playwright-core");
+const { launchOfflineEdge } = require("./offline_edge.cjs");
 
 async function main() {
   const url = process.argv[2];
-  const browser = await chromium.launch({channel: "msedge", headless: true});
+  const browser = await launchOfflineEdge();
   try {
     const page = await browser.newPage();
     const errors = [], requests = [];
@@ -58,9 +58,13 @@ async function main() {
     assert.match(await page.locator("#pub-findings").textContent(), /niet controleerbaar/);
     const html = await page.getByRole("link", {name: "HTML-rapport"}).getAttribute("href");
     const json = await page.getByRole("link", {name: "JSON-rapport"}).getAttribute("href");
-    assert.match(await (await page.request.get(url + html)).text(), /Publicatiecontrole: geldig/);
-    assert.equal((await (await page.request.get(url + json)).json()).verdict, "geldig");
-    assert.equal((await page.request.get(url + "reports/" + "0".repeat(32) + "/html")).status(), 404);
+    const fetchReport = address => page.evaluate(async path => {
+      const response = await fetch(path);
+      return { status: response.status, text: await response.text() };
+    }, address);
+    assert.match((await fetchReport(url + html)).text, /Publicatiecontrole: geldig/);
+    assert.equal(JSON.parse((await fetchReport(url + json)).text).verdict, "geldig");
+    assert.equal((await fetchReport(url + "reports/" + "0".repeat(32) + "/html")).status, 404);
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();
