@@ -127,13 +127,32 @@ _CHECK = r"""
 import os
 import sys
 from pathlib import Path
-from qgis.core import QgsApplication, QgsFeatureRequest, QgsProject, QgsVectorLayer
+from qgis.PyQt.QtCore import Qt
+from qgis.core import (
+    QgsApplication, QgsFeatureRequest, QgsLayerTreeModel, QgsProject,
+    QgsSymbolLayer, QgsVectorLayer,
+)
 
 app = QgsApplication([], False)
 app.initQgis()
 project = QgsProject.instance()
 assert project.read(os.environ["TEST_PROJECT"])
 root = project.layerTreeRoot()
+units_node, = root.findGroup("01 Afwateringseenheden").findLayers()
+units = units_node.layer()
+assert units.isValid()
+edge = units.renderer().symbol().symbolLayer(0)
+assert edge.dataDefinedProperties().isActive(QgsSymbolLayer.PropertyStrokeColor)
+assert edge.dataDefinedProperties().isActive(QgsSymbolLayer.PropertyStrokeWidth)
+legend_model = QgsLayerTreeModel(root)
+icon = legend_model.data(legend_model.node2index(units_node), Qt.ItemDataRole.DecorationRole)
+preview = icon.pixmap(16, 16).toImage()
+assert any(
+    pixel.alpha() >= 180 and pixel.lightness() <= 130
+    for x in range(preview.width())
+    for y in range(preview.height())
+    if (pixel := preview.pixelColor(x, y))
+)
 control_group = root.findGroup("Controle basisrun")
 assert control_group and not control_group.itemVisibilityChecked()
 control, = control_group.findLayers()

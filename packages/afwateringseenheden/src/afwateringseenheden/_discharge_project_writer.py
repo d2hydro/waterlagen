@@ -769,7 +769,8 @@ def _add_drainage_units(project, units):
     group = project.layerTreeRoot().addGroup("01 Afwateringseenheden")
     group.setExpanded(False)
     units.setReadOnly(True)
-    symbol = _polygon("135,165,148,3", "70,94,86,24", "0.09")
+    # The layer tree preview uses the base stroke without a map scale.
+    symbol = _polygon("135,165,148,3", "70,94,86", "0.30")
     edge = symbol.symbolLayer(0)
     # Keep regional boundaries quiet. Increase contrast mostly at detail scales.
     zoom = "log10(250000 / clamp(5000, @map_scale, 250000)), 0, log10(50)"
