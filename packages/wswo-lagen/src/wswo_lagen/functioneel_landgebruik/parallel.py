@@ -4,6 +4,7 @@ import json
 from collections.abc import Collection
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import dataclass
+from multiprocessing import get_context
 from pathlib import Path
 from typing import Any
 from time import perf_counter
@@ -463,8 +464,11 @@ def bouw_functioneel_landgebruik_tiles(
                 )
 
             worker_count = min(worker_count, len(jobs_to_submit))
+            # Start workers without inheriting the parent's GDAL or logging state.
             with ProcessPoolExecutor(
-                max_workers=worker_count, **executor_logging()
+                max_workers=worker_count,
+                mp_context=get_context("spawn"),
+                **executor_logging(),
             ) as executor:
                 futures = {
                     executor.submit(_build_tile_worker, job): job

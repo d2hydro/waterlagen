@@ -65,11 +65,14 @@ class _FakeFuture:
 def _patch_executor(monkeypatch, *, reverse_completed: bool = False):
     class FakeExecutor:
         max_workers_seen: ClassVar[list[int]] = []
+        start_methods_seen: ClassVar[list[str]] = []
         submitted_jobs: ClassVar[list[FunctioneelLandgebruikTileJob]] = []
 
-        def __init__(self, *, max_workers):
+        def __init__(self, *, max_workers, mp_context=None):
             self.max_workers = max_workers
             self.max_workers_seen.append(max_workers)
+            if mp_context is not None:
+                self.start_methods_seen.append(mp_context.get_start_method())
 
         def __enter__(self):
             return self
@@ -442,7 +445,9 @@ def test_parallel_build_rejects_invalid_worker_count(tmp_path, workers):
         bouw_functioneel_landgebruik_tiles(target_dir=tmp_path, workers=workers)
 
 
-def test_parallel_build_uses_requested_multiple_workers(tmp_path, monkeypatch):
+def test_parallel_build_uses_spawn_and_limits_workers_to_available_tiles(
+    tmp_path, monkeypatch
+):
     _patch_read_tiles(monkeypatch, _tiles_gdf().iloc[:1].copy())
     _patch_sources(monkeypatch)
     executor = _patch_executor(monkeypatch)
@@ -451,6 +456,7 @@ def test_parallel_build_uses_requested_multiple_workers(tmp_path, monkeypatch):
     bouw_functioneel_landgebruik_tiles(target_dir=tmp_path, workers=3)
 
     assert executor.max_workers_seen == [1]
+    assert executor.start_methods_seen == ["spawn"]
 
 
 def test_parallel_build_returns_paths_in_tile_index_order(tmp_path, monkeypatch):
@@ -503,7 +509,7 @@ def test_parallel_build_prepares_sources_once_before_pool_starts(
     events = []
 
     class FakeExecutor:
-        def __init__(self, *, max_workers):
+        def __init__(self, *, max_workers, **_):
             self.max_workers = max_workers
 
         def __enter__(self):
