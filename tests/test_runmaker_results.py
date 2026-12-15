@@ -12,8 +12,11 @@ from xml.etree import ElementTree
 from zipfile import ZipFile
 
 import geopandas as gpd
+import numpy as np
 import pytest
+import rasterio
 from pyproj import Transformer
+from rasterio.transform import from_origin
 from shapely.geometry import Point
 from test_afwateringseenheden_watersysteem import standalone_model as standalone_model
 from tools.runscript_maken import (
@@ -160,6 +163,45 @@ def test_gewijzigde_opslag_toont_eerder_resultaat_als_gewijzigd(analysis_run):
     assert saved["config_sha256"] != calculated["revisie"]
     assert _versions(_files(folder)) == initial
     assert reopened["analysis_progress"]["status"] == "gewijzigd"
+
+
+def test_gewijzigd_belastingsraster_met_bewaarde_schrijftijd(analysis_run, tmp_path):
+    app, form, launcher, folder = analysis_run
+    raster = tmp_path / "belasting.tif"
+    with rasterio.open(
+        raster,
+        "w",
+        driver="GTiff",
+        height=10,
+        width=10,
+        count=1,
+        transform=from_origin(-5, 5, 1, 1),
+        crs=28992,
+        dtype="float32",
+    ) as dataset:
+        dataset.write(np.full((10, 10), 2, dtype="float32"), 1)
+
+    run = form["run"]
+    run["analyses"]["sets"] = []
+    run["scenarios"][0].update(load={"type": "kaart", "file": str(raster)}, factor=100)
+    run["scenarios"][1]["calc"] = False
+    run_execution.execute(*_prepare(app, form, launcher))
+    status_request = {"path": str(folder / "run.toml")}
+    progress = drainage_design.dispatch(app, "analysis-progress", status_request)
+    assert progress["status"] == "voltooid"
+    result = _files(folder)[1]
+    original_result = result.read_bytes()
+    original_raster = raster.read_bytes()
+    before = raster.stat()
+    with rasterio.open(raster, "r+") as dataset:
+        dataset.write(np.full((10, 10), 4, dtype="float32"), 1)
+    os.utime(raster, ns=(before.st_atime_ns, before.st_mtime_ns))
+    after = raster.stat()
+    assert (after.st_size, after.st_mtime_ns) == (before.st_size, before.st_mtime_ns)
+    assert raster.read_bytes() != original_raster
+    assert result.read_bytes() == original_result
+    progress = drainage_design.dispatch(app, "analysis-progress", status_request)
+    assert (progress["status"], progress["resultaten"]) == ("gewijzigd", [])
 
 
 def test_alleen_gewijzigde_doelen_belasting_en_doorgangen(analysis_run):
