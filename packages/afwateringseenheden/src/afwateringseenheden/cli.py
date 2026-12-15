@@ -82,6 +82,12 @@ def cli() -> None:
         help="Maximale koppelafstand per duikeruiteinde in meters (0.5)",
     )
     parser.add_argument(
+        "--waterloop-snapafstand",
+        type=float,
+        metavar="M",
+        help="Maximaal gat tussen vrije primaire waterloopeinden (nieuwe run: 1 m; 0: uit)",
+    )
+    parser.add_argument(
         "--max-aansluitlengte",
         type=float,
         default=None,

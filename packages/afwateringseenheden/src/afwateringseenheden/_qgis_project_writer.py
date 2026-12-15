@@ -394,6 +394,56 @@ def add_model_structures(
     node.setExpanded(False)
 
 
+def add_waterloop_aansluitingen(project: QgsProject, base: Path) -> None:
+    """Toon de aansluitcontrole van de basisrun op aanvraag."""
+    layer = _optional_layer(
+        base / "controle.gpkg", "waterloop_aansluitingen", read_only=True
+    )
+    if (
+        layer is None
+        or next(layer.getFeatures(QgsFeatureRequest().setLimit(1)), None) is None
+    ):
+        return
+
+    layer.setName("Aansluitingen waterlopen")
+    layer.setCustomProperty("waterlagen/rol", "waterloop-aansluitingen")
+    categories = []
+    for state, title, shape, color in (
+        ("verbonden", "Verbonden", "circle", "#21834f"),
+        ("te beoordelen", "Te beoordelen", "triangle", "#c26a19"),
+    ):
+        marker = QgsMarkerSymbol.createSimple(
+            {"name": shape, "color": color, "outline_color": "#ffffff", "size": "3.2"}
+        )
+        categories.append(QgsRendererCategory(state, marker, title))
+    layer.setRenderer(QgsCategorizedSymbolRenderer("status", categories))
+    for field, alias in (
+        ("van_segment", "Van segment"),
+        ("naar_segment", "Naar segment"),
+        ("afstand_m", "Afstand (m)"),
+        ("status", "Status"),
+        ("kandidaten", "Kandidaten"),
+        ("reden", "Reden"),
+    ):
+        layer.setFieldAlias(layer.fields().indexFromName(field), alias)
+
+    description = """concat("van_segment", if("naar_segment" IS NULL, '', ' → ' || "naar_segment"),
+        ' · ', if("afstand_m" < 0.001, '< 0,001', replace(to_string(round("afstand_m", 3)), '.', ',')), ' m')"""
+    layer.setDisplayExpression(description)
+    labels = QgsPalLayerSettings()
+    labels.fieldName = description
+    labels.isExpression = True
+    labels.scaleVisibility = True
+    labels.minimumScale = 10000
+    layer.setLabeling(QgsVectorLayerSimpleLabeling(labels))
+    layer.setLabelsEnabled(True)
+    project.addMapLayer(layer, False)
+    group = project.layerTreeRoot().addGroup("Controle basisrun")
+    group.addLayer(layer).setExpanded(False)
+    group.setItemVisibilityChecked(False)
+    group.setExpanded(False)
+
+
 def style_model_waterways(layer: QgsVectorLayer) -> None:
     """Toon de tekenrichting van modelsegmenten bij detailzoom."""
     waterway = QgsLineSymbol.createSimple(
@@ -1079,6 +1129,7 @@ def main() -> None:
     inlet_ids = base_inlet_ids(base)
     _model_waterways(project, base, destination.parent, inlet_ids)
     _load_applied_inlets(project, source, goals)
+    add_waterloop_aansluitingen(project, base)
 
     style_goals(goals, inlet_ids)
     name = 'coalesce("kunstwerkcode", "naam")'

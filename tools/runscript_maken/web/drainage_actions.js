@@ -123,7 +123,7 @@ async function openScript(){
   const r=d.run||freshRun("new");
   if(d.production){
     const v=d.production;
-    const known={"dem-resampling":"dem","duiker-tolerance":"duiker",
+    const known={"dem-resampling":"dem","duiker-tolerance":"duiker","waterloop-snapafstand":"snapafstand",
       "max-aansluitlengte":"aansluit","max-complex-routelengte":"complex","rijkswateren-url":"rws",
       "met-rijkswateren":"metRws","overige-waterschappen":"overige"};
     r.name=v.run_id;r.outputRoot=v.output_root;
@@ -518,6 +518,7 @@ function payload(){
   }
   if(usesBrandConfig(r.brand))set("brandlagen-config",r.brand.file);
   if(st.dem!=="min")set("dem-resampling",st.dem);if(st.duiker!=="0.5")set("duiker-tolerance",st.duiker);
+  if(Number(st.snapafstand??1)!==1)set("waterloop-snapafstand",st.snapafstand);
   set("max-aansluitlengte",st.aansluit);if(st.complex!=="100")set("max-complex-routelengte",st.complex);
   set("rijkswateren-url",st.rws);
   if(a.mode==="waterschap"){
@@ -641,6 +642,9 @@ function runReviewErrors(run){
   if(distributionErrors.length)issues.push({target:"points",messages:distributionErrors});
   if(willRunBasis(run)){
     const area=run.area;
+    const distance=Number(run.settings.snapafstand??1);
+    if(!Number.isFinite(distance)||distance<0)
+      issues.push({target:"settings",messages:["Kies een snapafstand van minimaal 0 m."]});
     if(area.mode==="eigen"&&area.how==="teken"&&!area.closed)
       issues.push({target:"area",messages:["Sluit de getekende polygoon."]});
     if(run.network.source==="eigen"&&!run.network.hydamo)

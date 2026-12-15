@@ -7,7 +7,7 @@ import pyogrio
 import test_afwateringseenheden_upstream
 from afwateringseenheden import discharge_cli, qgis_project
 from afwateringseenheden.discharge_delivery import package_project
-from shapely.geometry import LineString, box
+from shapely.geometry import LineString, Point, box
 
 completed_run = test_afwateringseenheden_upstream.completed_run
 
@@ -49,6 +49,21 @@ def test_klantkaart_behoudt_geselecteerde_waterlopen_en_referentiegebieden(
     waterways.to_file(waters, layer=table, index=False)
     waterways.iloc[[0, 3]].to_file(
         waters, layer="hydroobject_secundair_niet_verbonden", index=False
+    )
+
+    gpd.GeoDataFrame(
+        {
+            "van_segment": [10, 20],
+            "naar_segment": [30, None],
+            "afstand_m": [0.188, 0.35],
+            "status": ["verbonden", "te beoordelen"],
+            "kandidaten": [None, "30 (0.35 m), 40 (0.60 m)"],
+            "reden": ["Eén passende aansluiting.", "Meer dan één kandidaat."],
+        },
+        geometry=[Point(1, 0), Point(4, 0)],
+        crs=28992,
+    ).to_file(
+        completed_run / "controle.gpkg", layer="waterloop_aansluitingen", index=False
     )
 
     references = {}
@@ -119,6 +134,15 @@ app.initQgis()
 project = QgsProject.instance()
 assert project.read(os.environ["TEST_PROJECT"])
 root = project.layerTreeRoot()
+control_group = root.findGroup("Controle basisrun")
+assert control_group and not control_group.itemVisibilityChecked()
+control, = control_group.findLayers()
+layer = control.layer()
+assert layer.isValid() and layer.name() == "Aansluitingen waterlopen"
+assert layer.labeling().settings().minimumScale == 10000
+assert {category.value() for category in layer.renderer().categories()} == {"verbonden", "te beoordelen"}
+assert {feature["van_segment"] for feature in layer.getFeatures()} == {10, 20}
+assert Path(layer.source().split("|", 1)[0]).is_relative_to(Path(os.environ["TEST_PROJECT"]).parent)
 flow, = project.mapLayersByName("Totale afvoer (m³/s)")
 assert flow.isValid() and flow.featureCount() > 0
 assert Path(flow.source().split("|", 1)[0]).is_relative_to(Path(os.environ["TEST_PROJECT"]).parent)

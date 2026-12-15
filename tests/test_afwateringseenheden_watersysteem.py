@@ -18,6 +18,8 @@ from afwateringseenheden import (
     write_watersysteem,
 )
 from afwateringseenheden.lines import create_hydroobject_verbindingen
+from afwateringseenheden.specific_discharge import downstream
+from afwateringseenheden.waterloop_aansluitingen import connect_waterloop_ends
 from afwateringseenheden.upstream_classes import lees_opgeslagen_classificaties
 from afwateringseenheden.upstream_network import DrainageNetwork
 from shapely.geometry import LineString, MultiLineString, Point, box
@@ -520,7 +522,13 @@ def test_stuw_211mor_bewaart_exacte_aansluiting_naast_de_stuw(stuw_x, expected_n
     )
     stuw = _puntobjecten([Point(stuw_x, 0)]).assign(code="211MOR")
 
-    connections = create_hydroobject_verbindingen(segments, stuw, tolerance=2)
+    exact = create_hydroobject_verbindingen(
+        segments, stuw, tolerance=2, recover_legacy_gaps=False
+    )
+    connections, controls = connect_waterloop_ends(
+        segments, exact, stuw, 1, structure_tolerance=2
+    )
+    assert controls.empty
     numbered = connections.assign(
         van_segment=connections.van_segment_key.astype(int),
         naar_segment=connections.naar_segment_key.astype(int),
@@ -537,7 +545,7 @@ def test_stuw_211mor_bewaart_exacte_aansluiting_naast_de_stuw(stuw_x, expected_n
     assert tagged.geometry.tolist() == (
         [] if expected_node is None else [Point(expected_node, 0)]
     )
-    network = DrainageNetwork(segments, numbered)
+    network = DrainageNetwork(segments, numbered, recover_legacy_gaps=False)
     assert network.parents[21392] == {21409}
     assert set(network.select([21392], set())) == {21407, 21408, 21409, 21392}
 
@@ -1202,3 +1210,150 @@ def test_optional_hydamo_sluis_connects_both_channel_segments(hydamo_path):
     assert passage.iloc[0].van_segment_key != passage.iloc[0].naar_segment_key
     weirs = read_puntobjecten(hydamo_path, layers=("stuw",))
     assert set(weirs.objecttype) == {"stuw"}
+
+
+@pytest.mark.parametrize(
+    ("distance", "gap", "opens"),
+    [
+        (0, 0.0005, False),
+        (1, 0.188, True),
+        (1, 1, True),
+        (1, 1.001, False),
+        (2, 2, True),
+    ],
+)
+def test_basisrun_slaat_waterloopaansluiting_en_controlepunt_op(
+    tmp_path, distance, gap, opens
+):
+    segments = _segmenten(
+        ["voor", "na"],
+        [LineString([(-5, 0), (0, 0)]), LineString([(gap, 0), (gap + 0.1, 0)])],
+    )
+    points = _puntobjecten([])
+    network = prepare_watersysteem(segments, points, waterloop_snapafstand=distance)
+    path = write_watersysteem(
+        hydroobject_primair=segments,
+        hydroobject_secundair=segments.iloc[:0],
+        watersysteem=network,
+        output_path=tmp_path / "watersysteem.gpkg",
+    )
+    lines = gpd.read_file(path, layer="hydroobject_segment")
+    connections = gpd.read_file(path, layer="hydroobject_verbinding")
+    controls = gpd.read_file(
+        tmp_path / "controle.gpkg", layer="waterloop_aansluitingen"
+    )
+    assert lines.geometry.tolist() == segments.geometry.tolist()
+    result = DrainageNetwork(lines, connections, recover_legacy_gaps=False)
+    assert downstream(result) == {1: {2} if opens else set(), 2: set()}
+    assert result.select([2], set()) == ({1: 2, 2: None} if opens else {2: None})
+    assert result.select([2], {(1, 2)}) == {2: None}
+    if opens:
+        assert connections.verbindingstype.tolist() == ["waterloop_aansluiting"]
+        assert controls[["van_segment", "naar_segment", "status"]].values.tolist() == [
+            [1, 2, "verbonden"]
+        ]
+        assert controls.afstand_m.iloc[0] == pytest.approx(gap)
+        assert controls.geometry.tolist() == [Point(0, 0)]
+    else:
+        assert controls.empty
+
+
+@pytest.mark.parametrize("afstand", [-0.01, float("inf"), float("nan")])
+def test_basisrun_weigert_ongeldige_waterloop_snapafstand(afstand):
+    with pytest.raises(ValueError, match="snapafstand.*minimaal 0 m"):
+        connect_waterloop_ends(
+            _segmenten([], []),
+            gpd.GeoDataFrame(),
+            _puntobjecten([]),
+            afstand,
+            structure_tolerance=2,
+        )
+
+
+@pytest.mark.parametrize(
+    ("next_lines", "structures", "status", "reason"),
+    [
+        ([LineString([(5, 0), (0.25, 0)])], [], [], None),
+        (
+            [LineString([(0.25, 0), (5, 0)]), LineString([(0.5, 0.25), (5, 1)])],
+            [],
+            ["te beoordelen"],
+            "Meerdere passende beginnen",
+        ),
+        (
+            [LineString([(0.25, 0), (5, 0)])],
+            [Point(0.125, 0.2)],
+            ["te beoordelen"],
+            "Mogelijke kunstwerkpassage",
+        ),
+    ],
+)
+def test_waterloopeinde_blijft_onverbonden_bij_tegengestelde_richting_of_onzekerheid(
+    next_lines, structures, status, reason
+):
+    segments = _segmenten(
+        ["voor", *(str(i) for i in range(len(next_lines)))],
+        [LineString([(-5, 0), (0, 0)]), *next_lines],
+    )
+    points = _puntobjecten([])
+    previous = create_hydroobject_verbindingen(segments, points, tolerance=0)
+    links, controls = connect_waterloop_ends(
+        segments,
+        previous,
+        _puntobjecten(structures),
+        1,
+        structure_tolerance=2,
+    )
+    assert links.empty
+    assert controls.status.tolist() == status
+    if reason:
+        assert controls.naar_segment.isna().all()
+        assert controls.reden.iloc[0].startswith(reason)
+        assert controls.kandidaten.iloc[0].startswith("2 (0,25 m)")
+
+
+def test_waterloopaansluiting_laat_een_bestaande_knoop_intact():
+    segments = _segmenten(
+        ["voor", "na", "los"],
+        [
+            LineString([(-3, 0), (0, 0)]),
+            LineString([(0, 0), (3, 0)]),
+            LineString([(0.5, 0), (1, 3)]),
+        ],
+    )
+    points = _puntobjecten([])
+    previous = create_hydroobject_verbindingen(segments, points, tolerance=0)
+    links, controls = connect_waterloop_ends(
+        segments,
+        previous,
+        points,
+        1,
+        structure_tolerance=0,
+    )
+    assert len(links) == 1
+    assert links.naar_segment_key.tolist() == previous.naar_segment_key.tolist()
+    assert controls.empty
+
+
+def test_twee_vrije_einden_naar_hetzelfde_begin_staan_ter_beoordeling():
+    segments = _segmenten(
+        ["voor", "zijtak", "na"],
+        [
+            LineString([(-5, 0), (0, 0)]),
+            LineString([(-5, 0.5), (0, 0.5)]),
+            LineString([(0.5, 0), (5, 0)]),
+        ],
+    )
+    points = _puntobjecten([])
+    previous = create_hydroobject_verbindingen(segments, points, tolerance=0)
+    links, controls = connect_waterloop_ends(
+        segments,
+        previous,
+        points,
+        1,
+        structure_tolerance=0,
+    )
+    assert links.empty
+    assert controls.status.tolist() == ["te beoordelen", "te beoordelen"]
+    assert controls.naar_segment.isna().all()
+    assert controls.reden.str.startswith("Meerdere vrije uiteinden").all()

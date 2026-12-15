@@ -20,7 +20,7 @@ function freshRun(kind){
   const base={
     kind, name:"aa-en-maas-basis", status:"nieuw", area:{mode:"waterschap",codes:["38"],label:"Aa en Maas",how:"teken",draw:[],closed:false,bounds:{xmin:150000,ymin:375000,xmax:175000,ymax:395000},file:null,layer:"gebied"},
     network:{source:"gkw",hydamo:null}, brand:{file:"brandlagen.toml",saved:true,iso:10,layers:brandDefaults().map(l=>({...l,on:false})),own:[]},
-    settings:{workers:4,offline:false,refresh:false,debug:false,dem:"min",duiker:"0.5",aansluit:"",complex:"100",rws:"",metRws:false,overige:false},
+    settings:{workers:4,offline:false,refresh:false,debug:false,dem:"min",duiker:"0.5",snapafstand:"1",aansluit:"",complex:"100",rws:"",metRws:false,overige:false},
     analyses:{upstream:false,upstreamTargets:"alle-stuwen",withLines:true,withSub:false,inlets:"allebei",goals:[]},
     discharge:{qgis:false,references:true,zip:false,accept:false,root:"",replay:[]},
     wvFile:"waterverdeling.gpkg", wvLayer:"inlaten_doorlaten", wvField:"classificatie", wvSaved:true, points:[], groups:[], scenarios:[],
@@ -812,6 +812,7 @@ function basisSummary(run){
   if(settings.dem_resampling)calculation.push("DEM "+settings.dem_resampling);
   if(settings.resolution_m!=null)calculation.push(nl(settings.resolution_m)+" m resolutie");
   if(settings.duiker_tolerance!=null)calculation.push(nl(settings.duiker_tolerance)+" m duikertolerantie");
+  if(settings.waterloop_snapafstand!=null)calculation.push(nl(settings.waterloop_snapafstand)+" m snapafstand voor waterlopen");
   return {network:network.join(" · ")||unknown,brand:brand||unknown,calculation:calculation.join(" · ")||unknown};
 }
 V.start=()=>{
@@ -959,9 +960,10 @@ V.settings=()=>{
   <div class="field"><label><input type="checkbox" id="off" ${s.offline?"checked":""}> Offline werken</label><div class="h">Alleen bronnen uit de datastore gebruiken.</div></div>
   <div class="field"><label><input type="checkbox" id="ref" ${s.refresh?"checked":""}> Bronnen opnieuw ophalen</label></div>
   <div class="field"><label><input type="checkbox" id="dbg" ${s.debug?"checked":""}> Debug-informatie in het log</label></div>
-  <details ${s.dem!=="min"||s.duiker!=="0.5"||s.aansluit||s.complex!=="100"||s.rws||s.metRws||s.overige?"open":""}><summary style="cursor:pointer;font-weight:600;margin-top:16px">Geavanceerd ${hlp(SCREEN_HELP.settings,"Handleiding · Geavanceerde instellingen",true)}</summary>
+  <details ${s.dem!=="min"||s.duiker!=="0.5"||Number(s.snapafstand??1)!==1||s.aansluit||s.complex!=="100"||s.rws||s.metRws||s.overige?"open":""}><summary style="cursor:pointer;font-weight:600;margin-top:16px">Geavanceerd ${hlp(SCREEN_HELP.settings,"Handleiding · Geavanceerde instellingen",true)}</summary>
   <div class="field"><label class="l">DEM-resampling ${hlp("afwateringseenheden-instellen/#dem-resampling-kiezen","Handleiding · DEM-resampling",true)}</label><select id="dem">${["min","average","nearest","bilinear","cubic","cubic_spline","lanczos","max","med","q1","q3"].map(v=>`<option ${v===s.dem?"selected":""}>${v}</option>`).join("")}</select><div class="h">Standaard min: smalle watergangen blijven zichtbaar in de grovere hoogtekaart.</div></div>
   <div class="field"><label class="l">Duikertolerantie (m)</label><input type="number" step="any" id="dk" value="${s.duiker}"><div class="h">Afstand waarbinnen een duiker aan een waterloop wordt gekoppeld. Standaard 0,5.</div></div>
+  <div class="field"><label class="l" for="snapafstand">Waterlopen verbinden tot (m) ${hlp("afwateringseenheden-instellen/#waterlopen-verbinden","Handleiding · Waterlopen verbinden",true)}</label><input type="number" min="0" step="any" id="snapafstand" value="${esc(s.snapafstand??"1")}"><div class="h">Standaard 1 m voor een nieuwe basisrun. Kies 0 om alleen exacte aansluitingen te gebruiken.</div></div>
   <div class="field"><label class="l">Maximale aansluitlengte (m)</label><input type="number" id="al" value="${s.aansluit}" placeholder="geen maximum"></div>
   <div class="field"><label class="l">Maximale complexroute (m)</label><input type="number" id="cx" value="${s.complex}"><div class="h">Parallelle route met een eigen kunstwerk; 0 schakelt de controle uit. Standaard 100.</div></div>
   <div class="field"><label class="l">Rijkswateren-URL</label><input type="text" id="rws" value="${esc(s.rws)}" placeholder="standaardbron" style="width:100%"></div>
@@ -970,7 +972,7 @@ V.settings=()=>{
   ${S.run.area.mode==="waterschap"?`<div class="field"><label><input type="checkbox" id="ow" ${s.overige?"checked":""}> Ook afwateren naar waterlopen van andere waterschappen</label></div>`:""}
   </details>`;
   const bind=(id,k,f)=>$(id).onchange=e=>{s[k]=f(e.target);};
-  bind("w","workers",t=>Math.max(1,+t.value||4));bind("off","offline",t=>t.checked);bind("ref","refresh",t=>t.checked);bind("dbg","debug",t=>t.checked);bind("dk","duiker",t=>t.value);bind("al","aansluit",t=>t.value);bind("dem","dem",t=>t.value);bind("cx","complex",t=>t.value);bind("rws","rws",t=>t.value.trim());if($("metrws"))bind("metrws","metRws",t=>t.checked);if($("ow"))bind("ow","overige",t=>t.checked);
+  bind("w","workers",t=>Math.max(1,+t.value||4));bind("off","offline",t=>t.checked);bind("ref","refresh",t=>t.checked);bind("dbg","debug",t=>t.checked);bind("dk","duiker",t=>t.value);bind("snapafstand","snapafstand",t=>t.value);bind("al","aansluit",t=>t.value);bind("dem","dem",t=>t.value);bind("cx","complex",t=>t.value);bind("rws","rws",t=>t.value.trim());if($("metrws"))bind("metrws","metRws",t=>t.checked);if($("ow"))bind("ow","overige",t=>t.checked);
   foot(`<button class="btn" data-act="resetsettings">Standaard herstellen</button><button class="btn primary" data-go="home">Gereed</button>`);
 };
 function changePointKind(point,kind){

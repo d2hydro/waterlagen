@@ -431,6 +431,7 @@ def _network(path: Path) -> dict:
                 "dem_resampling",
                 "resolution_m",
                 "duiker_tolerance",
+                "waterloop_snapafstand",
             )
             if name in parameters
         },
