@@ -3,6 +3,7 @@ import os
 import subprocess
 import sys
 from collections import Counter
+from datetime import date
 from html import escape
 from importlib import import_module
 from pathlib import Path
@@ -16,7 +17,10 @@ from publication_fixtures import (
 from test_publication_package import _assemble, _contents
 from test_software_provenance import release_fixtures as release_fixtures
 
+from waterlagen.datastore import DataStore
 from wswo_lagen import publication_verification
+from wswo_lagen.publication_config import Decision, PublicationConfig, Publisher
+from wswo_lagen.publication_package import assemble_publication
 from wswo_lagen.publication_verification import verify_publication
 
 
@@ -306,3 +310,87 @@ def test_default_datastore_exports_keep_the_same_real_instance(
         text=True,
     )
     assert completed.returncode == 0, completed.stderr
+
+
+@pytest.fixture
+def dem_package(publication_productions, tmp_path):
+    result = _assemble(publication_productions, "dem", tmp_path)
+    assert result.package is not None, result.report
+    return result.package, publication_productions
+
+
+def test_pub09_r1_missing_release_indicates_affected_reused_step(dem_package, tmp_path):
+    package, productions = dem_package
+    profile = _profile(productions, tmp_path / "intern")
+    release = profile.parent / "releases" / "wheels" / "wswo-lagen" / "2026.1.2"
+    next(release.glob("*.whl")).unlink()
+
+    result = verify_publication(
+        package, datastore_profile=profile, reports_root=tmp_path / "controle"
+    )
+
+    assert result.report.verdict == "geblokkeerd"
+    missing = [
+        finding.message
+        for finding in result.report.findings
+        if finding.code == "releasebestand" and finding.status == "ontbrekend"
+    ]
+    assert any("dem/functioneel_landgebruik" in message for message in missing), missing
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows-laagmap is hoofdletterongevoelig")
+def test_pub09_r1_recognizes_wrong_layer_in_windows_directory(dem_package, tmp_path):
+    package, _ = dem_package
+    wrong_layer = tmp_path / "verplaatst" / "INWONERS" / package.name
+    copytree(package, wrong_layer)
+    assert wrong_layer.samefile(wrong_layer.parent.with_name("inwoners") / package.name)
+
+    result = verify_publication(wrong_layer, reports_root=tmp_path / "controle")
+
+    assert result.report.verdict == "geblokkeerd", result.report.model_dump_json()
+
+
+def test_pub09_r1_non_directory_ancestor_still_gets_both_reports(tmp_path: Path):
+    regular_file = tmp_path / "bestand.json"
+    regular_file.write_text("{}", encoding="utf-8")
+    reports = tmp_path / "controle"
+
+    result = verify_publication(regular_file / "uitgifte", reports_root=reports)
+
+    assert result.report.verdict == "geblokkeerd"
+    assert result.html_report.is_file()
+    assert json.loads(result.json_report.read_bytes())["verdict"] == "geblokkeerd"
+    assert regular_file.read_bytes() == b"{}"
+
+
+def test_pub09_r1_assembly_reports_a_non_directory_run_ancestor(tmp_path: Path):
+    regular_file = tmp_path / "bestand.json"
+    regular_file.write_text("{}", encoding="utf-8")
+    reports = tmp_path / "controle"
+    output = tmp_path / "publicaties"
+    config = PublicationConfig(
+        publisher=Publisher(
+            name="Landelijke Voorziening Overstromingsinformatie",
+            abbreviation="LVO",
+            decision=Decision(status="unconfirmed"),
+        ),
+        credits=(),
+        datasets={},
+    )
+
+    result = assemble_publication(
+        regular_file / "run",
+        DataStore(_env_file=(), data_dir=tmp_path / "datastore"),
+        config,
+        output,
+        version="2026.12.0",
+        issued=date(2026, 12, 15),
+        version_notes="Proef.",
+        reports_root=reports,
+    )
+
+    assert result.report.verdict == "geblokkeerd"
+    assert result.html_report.is_file()
+    assert json.loads(result.json_report.read_bytes())["verdict"] == "geblokkeerd"
+    assert not output.exists()
+    assert regular_file.read_bytes() == b"{}"
