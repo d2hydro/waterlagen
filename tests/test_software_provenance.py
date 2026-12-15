@@ -566,6 +566,27 @@ def test_pub02_ahn_mosaic_preserves_required_normalizations(dem_with_ahn_normali
         verify_production_evidence(store, metadata)
 
 
+def test_pub02_r3_rejects_ahn_sheet_without_acquisition(dem_with_ahn_normalization):
+    store, metadata, _ = dem_with_ahn_normalization
+    role = "ahn4_M_01AA2_tif"
+    source = metadata["source_files"]["ahn_selection"][role]
+    proof = metadata["software_provenance"]
+    key = f"ahn_selection/{role}/ontvangst-1"
+
+    assert source["parents"]["acquisition"]["operation"] == "conversion"
+    assert proof["inputs"][f"ahn_selection/{role}"] == source["reference"]["sha256"]
+    assert key in proof["required_dependencies"]
+    verify_production_evidence(store, metadata)
+
+    del source["parents"]["acquisition"]
+    del proof["dependencies"][key]
+    del proof["dependency_inputs"][key]
+    proof["required_dependencies"].remove(key)
+
+    with pytest.raises(ValueError):
+        verify_production_evidence(store, metadata)
+
+
 @pytest.fixture
 def cbs_cache_run(release_fixtures):
     store, _ = release_fixtures

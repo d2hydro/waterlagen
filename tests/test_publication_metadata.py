@@ -925,6 +925,64 @@ def test_pub06_rejects_version_address_with_empty_dns_label(tmp_path):
         assert urlsplit(metadata["@id"]).hostname == "www.rijkswaterstaat.nl.."
 
 
+def _update_package(directory, proof):
+    raw = proof.model_dump_json().encode("utf-8")
+    (directory / "PROVENANCE.json").write_bytes(raw)
+    document = render_publication_metadata(proof, sha256(raw).hexdigest())
+    (directory / "METADATA.jsonld").write_text(json.dumps(document), encoding="utf-8")
+    return document
+
+
+def test_pub06_r3_cbs_cache_matches_published_year(tmp_path):
+    inputs = prepare_metadata_fixture(tmp_path, "inwoners")
+    software = inputs.software.model_dump()
+    year = inputs.quality.measurement.year
+    cbs_step = software["dependencies"]["vbo_buurt"]
+    software["parameters"]["cbs_year"] = year
+    cbs_step["parameters"]["cbs_year"] = year
+    inputs = inputs.model_copy(
+        update={"software": type(inputs.software).model_validate(software)}
+    )
+    proof = write_publication_metadata(tmp_path, inputs)
+    assert validate_publication_metadata(tmp_path) == proof
+
+    cbs_step["parameters"]["cbs_year"] = year - 1
+    inconsistent = proof.model_copy(
+        update={"software": type(proof.software).model_validate(software)}
+    )
+    document = _update_package(tmp_path, inconsistent)
+    assert document["dct:temporal"]["dcat:startDate"]["@value"] == f"{year}-01-01"
+    with pytest.raises(ValueError):
+        validate_publication_metadata(tmp_path)
+
+
+def test_pub06_r3_rejects_private_use_character_in_version_path(tmp_path):
+    inputs = prepare_metadata_fixture(tmp_path, "autos")
+    proof = write_publication_metadata(tmp_path, inputs)
+    assert validate_publication_metadata(tmp_path) == proof
+
+    # RFC 3987 §2.2 laat U+E000 toe in iquery, buiten ipath en ifragment.
+    address = inputs.rights.base_url.rstrip("/") + "/\ue000"
+    rights = inputs.rights.model_copy(update={"base_url": address})
+    rendered_rights = write_rights_file(tmp_path, rights).read_bytes()
+    files = tuple(
+        file.model_copy(
+            update={
+                "size_bytes": len(rendered_rights),
+                "sha256": sha256(rendered_rights).hexdigest(),
+            }
+        )
+        if file.name == "RIGHTS.txt"
+        else file
+        for file in proof.files
+    )
+    amended = proof.model_copy(update={"rights": rights, "files": files})
+    document = _update_package(tmp_path, amended)
+    assert "\ue000" in document["@id"]
+    with pytest.raises(ValueError):
+        validate_publication_metadata(tmp_path)
+
+
 def test_dem_keeps_equal_tile_hashes_tied_to_all_output_roles(tmp_path):
     inputs = prepare_metadata_fixture(tmp_path, "dem")
     group = inputs.source_files["landuse_dependency"]
