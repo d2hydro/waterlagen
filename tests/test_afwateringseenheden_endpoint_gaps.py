@@ -57,7 +57,7 @@ def test_basis_repairs_only_directed_gaps_up_to_two_metres(
     assert list(zip(links.van_bron_id, links.naar_bron_id, strict=True)) == expected
     assert links.van_eindzijde.tolist() == ["eind"] * len(expected)
     assert links.naar_eindzijde.tolist() == ["begin"] * len(expected)
-    assert result.endpoint_gap_controls.empty
+    assert result.endpoint_gap_controls.status.tolist() == ["verbonden"] * len(expected)
 
 
 @pytest.mark.parametrize("converging", [False, True])
@@ -100,9 +100,12 @@ def test_competing_gaps_are_reported_on_both_sides(tmp_path, converging):
         output_path=target,
     )
     assert len(gpd.read_file(target, layer=CONNECTIONS_LAYER)) == 1
-    assert gpd.read_file(
-        tmp_path / "controle.gpkg", layer="primaire_aansluitingen"
-    ).empty
+    controls = gpd.read_file(tmp_path / "controle.gpkg", layer="primaire_aansluitingen")
+    source, target = (2, 1) if converging else (1, 2)
+    assert controls[["van_segment", "naar_segment", "status"]].values.tolist() == [
+        [source, target, "verbonden"]
+    ]
+    assert controls.reden.isna().all()
 
 
 @pytest.mark.parametrize("with_structure", [False, True])
@@ -134,15 +137,20 @@ def test_gap_preserves_existing_node_and_reports_possible_structure(with_structu
         assert controls.naar_segment_key.tolist() == ["b:0001"]
 
 
-@pytest.mark.parametrize("kind", ["stuw", "duiker"])
-def test_unlinked_structure_prevents_automatic_gap(kind):
-    lines = _lines([(-10, 0), (0, 0)], [(1, 0), (10, 0)])
+@pytest.mark.parametrize(
+    ("kind", "gap", "point_x", "tolerance", "snap_distance"),
+    [("stuw", 1, 0, 0.1, 2), ("stuw", 6, 3, 2, 7), ("duiker", 1, None, 0.1, 2)],
+)
+def test_unlinked_structure_prevents_automatic_gap(
+    kind, gap, point_x, tolerance, snap_distance
+):
+    lines = _lines([(-10, 0), (0, 0)], [(gap, 0), (10, 0)])
     points = _no_works()
     culverts = None
     if kind == "stuw":
         points = gpd.GeoDataFrame(
             {"bron_id": ["stuw:1"], "objecttype": ["stuw"]},
-            geometry=[Point(0, 0)],
+            geometry=[Point(point_x, 0)],
             crs=CRS,
         )
     else:
@@ -152,10 +160,15 @@ def test_unlinked_structure_prevents_automatic_gap(kind):
             crs=CRS,
         )
     result = prepare_watersysteem(
-        lines, points, tolerance=0.1, duikersifonhevel=culverts
+        lines,
+        points,
+        tolerance=tolerance,
+        duikersifonhevel=culverts,
+        waterloop_snapafstand=snap_distance,
     )
 
     assert result.hydroobject_verbinding.empty
+    assert result.endpoint_gap_controls.status.tolist() == ["te beoordelen"]
     assert result.endpoint_gap_controls.reden.tolist() == ["mogelijke_kunstwerkpassage"]
 
 
@@ -178,9 +191,12 @@ def test_basis_preserves_unambiguous_submillimetre_confluence(gap, competing):
         expected.append(("a", "b"))
     assert list(zip(links.van_bron_id, links.naar_bron_id, strict=True)) == expected
     assert links.geometry.tolist() == [Point(0, 0)] * len(expected)
-    assert result.endpoint_gap_controls.reden.tolist() == (
+    controls = result.endpoint_gap_controls
+    disputed = controls.loc[controls.status.eq("te beoordelen")]
+    assert disputed.reden.tolist() == (
         ["meerdere_passende_aansluitingen"] * 2 if competing else []
     )
+    assert controls.status.eq("verbonden").sum() == len(expected) - 1
 
 
 def test_basis_adds_one_link_from_existing_node_with_two_connected_ends(tmp_path):
@@ -200,7 +216,7 @@ def test_basis_adds_one_link_from_existing_node_with_two_connected_ends(tmp_path
     network = DrainageNetwork(gpd.read_file(target, layer=SEGMENTS_LAYER), links)
     assert network.parents[3] == {1, 2}
     assert links.geometry.tolist() == [Point(0, 0)] * 2
-    assert result.endpoint_gap_controls.empty
+    assert result.endpoint_gap_controls.status.tolist() == ["verbonden"]
 
 
 def test_discharge_and_upstream_use_saved_gap_and_respect_closure(

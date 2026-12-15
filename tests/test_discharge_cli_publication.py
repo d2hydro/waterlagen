@@ -152,7 +152,7 @@ def test_aflever_cli_weigert_ongeldige_aanroep_zonder_project_te_schrijven(
             "    archive.writestr('kaart.qgs', '<qgis><projectlayers><maplayer>'\n"
             "        '<datasource>./andere/kaartlagen.gpkg</datasource>'\n"
             "        '</maplayer></projectlayers></qgis>')",
-            "verwijzing naar het GeoPackage met kaartlagen ontbreekt",
+            r"verwijzing naar kaartlaagbestand kaartlagen\.gpkg ontbreekt",
         ),
     ],
 )

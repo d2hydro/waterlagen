@@ -503,12 +503,18 @@ const checks=process.argv.includes('--product-only') ? `
  assert(!rekeninstellingen.open && !bronnen.open);
  window.loadedRun={...window.loadedRun,layers:['afwateringseenheden'],
    extra_options:[{layer:'afwateringseenheden',flag:'duiker-tolerance',value:'2'},
+     {layer:'afwateringseenheden',flag:'waterloop-snapafstand',value:'2'},
      {layer:'afwateringseenheden',flag:'ahn-version',value:'4'}]};
  q('#rm-load').click();await settle();
  assert(rekeninstellingen.open && !bronnen.open);
  rekeninstellingen.querySelector('summary').click();
  assert(!rekeninstellingen.open);
  assert(collectValues().extra_options.some(o=>o.flag==='duiker-tolerance'&&o.value==='2'));
+ const snapDistance=q('[data-flag="waterloop-snapafstand"]');
+ assert.equal(snapDistance.value,'2');
+ assert(collectValues().extra_options.some(o=>o.flag==='waterloop-snapafstand'&&o.value==='2'));
+ snapDistance.value='0';
+ assert(collectValues().extra_options.some(o=>o.flag==='waterloop-snapafstand'&&o.value==='0'));
  const drainageTerrain=q('[data-layer="afwateringseenheden"][data-flag="ahn-version"]');
  assert.equal(drainageTerrain.value,'4');
  assert(collectValues().extra_options.some(o=>o.layer==='afwateringseenheden'&&o.flag==='ahn-version'&&o.value==='4'));
@@ -705,6 +711,17 @@ async function runWaterverdeling(){
   assert.equal(run('hasUnsavedRunChanges()'),false);
   $('[data-go=settings]').click();
   $('#off').click();
+  const snap=$('#snapafstand');
+  assert.equal(snap.value,'2');
+  assert.equal(run("payload().production.extra_options.some(o=>o.flag==='waterloop-snapafstand')"),false);
+  snap.value='1';
+  snap.dispatchEvent(new win.Event('change'));
+  assert.ok(run("payload().production.extra_options.some(o=>o.flag==='waterloop-snapafstand'&&o.value==='1')"));
+  snap.value='-1';
+  snap.dispatchEvent(new win.Event('change'));
+  assert.ok(run("runReviewErrors(S.run).some(issue=>issue.target==='settings')"));
+  snap.value='2';
+  snap.dispatchEvent(new win.Event('change'));
   $('#body .back').click();
   expand('3A');
   expand('1');

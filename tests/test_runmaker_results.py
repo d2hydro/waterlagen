@@ -204,6 +204,186 @@ def test_gewijzigd_belastingsraster_met_bewaarde_schrijftijd(analysis_run, tmp_p
     assert (progress["status"], progress["resultaten"]) == ("gewijzigd", [])
 
 
+def test_kaart_raster_publiceert_identieke_inhoud_een_keer(
+    analysis_run, tmp_path, pyqgis, monkeypatch
+):
+    from afwateringseenheden import qgis_project
+
+    app, form, launcher, folder = analysis_run
+    raster = tmp_path / "belasting.tif"
+    profile = {
+        "driver": "GTiff",
+        "width": 10,
+        "height": 10,
+        "count": 1,
+        "dtype": "float32",
+        "crs": 28992,
+        "transform": from_origin(-5, 5, 1, 1),
+    }
+    with rasterio.open(raster, "w", **profile) as dataset:
+        dataset.write(np.full((10, 10), 4, dtype="float32"), 1)
+    run = form["run"]
+    run["analyses"]["sets"] = []
+    run["scenarios"][0].update(load={"type": "kaart", "file": str(raster)}, factor=25)
+    run["scenarios"][1]["calc"] = False
+    project = folder / "proef.qgz"
+    cache = folder / "kaartlagen-rasters"
+
+    run_execution.execute(*_prepare(app, form, launcher))
+    first_source = _qgis_raster_source(project)
+    assert not Path(first_source).is_absolute()
+    original = folder / first_source
+    assert set(cache.iterdir()) == {original}
+    original_bytes = original.read_bytes()
+    earlier = project.with_name("eerdere-kaart.qgz")
+    earlier.write_bytes(project.read_bytes())
+    run_execution.execute(*_prepare(app, form, launcher))
+    assert _qgis_raster_source(project) == first_source
+    assert set(cache.iterdir()) == {original}
+
+    def failed_raster(_source, target, _factor):
+        target.write_bytes(b"afgebroken uitvoer")
+        raise RuntimeError("Proeffout bij kaartraster")
+
+    run["scenarios"][0]["factor"] = 50
+    with monkeypatch.context() as patch:
+        patch.setattr(qgis_project, "_write_effective_raster", failed_raster)
+        run_execution.execute(*_prepare(app, form, launcher))
+    assert not project.exists()
+    assert "Proeffout bij kaartraster" in (folder / "analyse.log").read_text(
+        encoding="utf-8"
+    )
+    assert set(cache.iterdir()) == {original}
+    assert not list(folder.glob("raster-*"))
+
+    run_execution.execute(*_prepare(app, form, launcher))
+    new_source = folder / _qgis_raster_source(project)
+    assert new_source != original
+    assert set(cache.iterdir()) == {original, new_source}
+    assert _qgis_raster_source(earlier) == first_source
+    assert original.read_bytes() == original_bytes
+    with rasterio.open(new_source) as dataset:
+        assert dataset.read(1)[0, 0] == 2
+
+
+_PAM_STATISTICS = """<PAMDataset><PAMRasterBand band="1"><Metadata>
+<MDI key="STATISTICS_MINIMUM">0</MDI>
+<MDI key="STATISTICS_MAXIMUM">24.75</MDI>
+<MDI key="STATISTICS_MEAN">12.375</MDI>
+<MDI key="STATISTICS_STDDEV">7.2165176854212</MDI>
+<MDI key="STATISTICS_VALID_PERCENT">100</MDI>
+<MDI key="STATISTICS_APPROXIMATE">YES</MDI>
+</Metadata></PAMRasterBand></PAMDataset>"""
+
+
+@pytest.mark.parametrize(
+    ("suffix", "content", "allowed"),
+    [
+        pytest.param(".aux.xml", _PAM_STATISTICS, True, id="statistieken"),
+        pytest.param(
+            ".aux.xml",
+            _PAM_STATISTICS.replace(
+                "</Metadata>", "</Metadata><NoDataValue>-9999</NoDataValue>"
+            ),
+            False,
+            id="nodata",
+        ),
+        pytest.param(
+            ".aux.xml",
+            _PAM_STATISTICS.replace(
+                "</PAMDataset>", "<GeoTransform>0,1,0,0,0,1</GeoTransform></PAMDataset>"
+            ),
+            False,
+            id="georeferentie",
+        ),
+        pytest.param(
+            ".aux.xml",
+            _PAM_STATISTICS.replace(
+                "<Metadata>", '<Metadata domain="IMAGE_STRUCTURE">'
+            ),
+            False,
+            id="metadatadomein",
+        ),
+        pytest.param(
+            ".aux.xml",
+            _PAM_STATISTICS.replace("STATISTICS_MINIMUM", "STATISTICS_ANDERS"),
+            False,
+            id="onbekende-sleutel",
+        ),
+        pytest.param(
+            ".aux.xml",
+            _PAM_STATISTICS.replace("24.75", "nan"),
+            False,
+            id="ongeldig-getal",
+        ),
+        pytest.param(".aux.xml", "<PAMDataset", False, id="ongeldige-xml"),
+        pytest.param(".msk", "masker", False, id="los-masker"),
+        pytest.param(".rrd", "overzichten", False, id="onverwacht-formaat"),
+    ],
+)
+def test_kaart_raster_negeert_alleen_pam_statistieken(
+    tmp_path, suffix, content, allowed
+):
+    from afwateringseenheden.qgis_project import _share_effective_rasters
+
+    staged = tmp_path / "genormaliseerd.tif"
+    payload = b"identieke rasterinhoud"
+    staged.write_bytes(payload)
+    shared = tmp_path / "kaartlagen-rasters"
+    shared.mkdir()
+    target = shared / f"{hashlib.sha256(payload).hexdigest()}.tif"
+    target.write_bytes(payload)
+    pam = Path(f"{target}{suffix}")
+    pam.write_text(content, encoding="ascii")
+
+    if allowed:
+        assert _share_effective_rasters([staged], shared) == {str(staged): str(target)}
+    else:
+        with pytest.raises(ValueError, match="onverwachte zijbestanden"):
+            _share_effective_rasters([staged], shared)
+    assert target.read_bytes() == payload
+    assert pam.read_text(encoding="ascii") == content
+
+
+def test_kaart_raster_publiceert_geen_zijbestanden_uit_staging(tmp_path):
+    from afwateringseenheden.qgis_project import _share_effective_rasters
+
+    staged = tmp_path / "genormaliseerd.tif"
+    staged.write_bytes(b"rasterinhoud")
+    staged.with_suffix(".tif.aux.xml").write_text(_PAM_STATISTICS, encoding="ascii")
+    shared = tmp_path / "kaartlagen-rasters"
+
+    with pytest.raises(ValueError, match="onverwachte zijbestanden"):
+        _share_effective_rasters([staged], shared)
+    assert not list(shared.iterdir())
+
+
+def test_kaart_raster_weigert_pam_verwijzing(tmp_path):
+    from afwateringseenheden.qgis_project import _share_effective_rasters
+
+    staged = tmp_path / "genormaliseerd.tif"
+    payload = b"identieke rasterinhoud"
+    staged.write_bytes(payload)
+    shared = tmp_path / "kaartlagen-rasters"
+    shared.mkdir()
+    target = shared / f"{hashlib.sha256(payload).hexdigest()}.tif"
+    target.write_bytes(payload)
+    statistics = tmp_path / "statistieken.xml"
+    statistics.write_text(_PAM_STATISTICS, encoding="ascii")
+    try:
+        target.with_suffix(".tif.aux.xml").symlink_to(statistics)
+    except OSError as error:
+        if (
+            not isinstance(error, PermissionError)
+            and getattr(error, "winerror", None) != 1314
+        ):
+            raise
+        pytest.skip("De omgeving staat symbolische links niet toe.")
+
+    with pytest.raises(ValueError, match="onverwachte zijbestanden"):
+        _share_effective_rasters([staged], shared)
+
+
 def test_statuscontrole_herleest_inhoud_bij_gelijke_bestandskenmerken(tmp_path):
     source = tmp_path / "invoer"
     source.write_bytes(b"eerste")
@@ -315,7 +495,7 @@ def test_kaartselectie_vernieuwt_met_eigen_naam_en_behoudt_bestanden(
     assert not project.exists()
     run_execution.execute(*_prepare(app, form, launcher))
     assert _versions(paths) == initial
-    assert _qgis_groups(project) >= {"Afwateringseenheden"}
+    assert _qgis_groups(project) >= {"01 Afwateringseenheden"}
     assert not _qgis_groups(project) & {"Afwateringsgebieden", "Stationaire afvoer"}
     assert copied.read_bytes() == original
 
@@ -352,10 +532,22 @@ def test_kaartselectie_vernieuwt_met_eigen_naam_en_behoudt_bestanden(
 
 
 def _qgis_groups(project):
+    return {node.get("name") for node in _qgis_xml(project).iter("layer-tree-group")}
+
+
+def _qgis_raster_source(project):
+    (source,) = [
+        value.text
+        for value in _qgis_xml(project).findall("./projectlayers/maplayer/datasource")
+        if value.text and value.text.endswith(".tif")
+    ]
+    return source
+
+
+def _qgis_xml(project):
     with ZipFile(project) as archive:
         (definition,) = [name for name in archive.namelist() if name.endswith(".qgs")]
-        root = ElementTree.fromstring(archive.read(definition))
-    return {node.get("name") for node in root.iter("layer-tree-group")}
+        return ElementTree.fromstring(archive.read(definition))
 
 
 def test_model_opnieuw_aanwijzen_en_zelfstandige_kopie(analysis_run, tmp_path):

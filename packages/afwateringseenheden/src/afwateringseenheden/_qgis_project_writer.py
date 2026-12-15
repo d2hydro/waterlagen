@@ -399,6 +399,60 @@ def add_model_structures(
     node.setExpanded(False)
 
 
+def add_waterloop_aansluitingen(project: QgsProject, base: Path) -> None:
+    """Toon de aansluitcontrole van de basisrun op aanvraag."""
+    control = base / "controle.gpkg"
+    layer = _optional_layer(control, "primaire_aansluitingen", read_only=True)
+    if layer is None:
+        layer = _optional_layer(control, "waterloop_aansluitingen", read_only=True)
+    if (
+        layer is None
+        or next(layer.getFeatures(QgsFeatureRequest().setLimit(1)), None) is None
+    ):
+        return
+
+    layer.setName("Aansluitingen waterlopen")
+    layer.setCustomProperty("waterlagen/rol", "waterloop-aansluitingen")
+    categories = []
+    for state, title, shape, color in (
+        ("verbonden", "Verbonden", "circle", "#21834f"),
+        ("te beoordelen", "Te beoordelen", "triangle", "#c26a19"),
+    ):
+        marker = QgsMarkerSymbol.createSimple(
+            {"name": shape, "color": color, "outline_color": "#ffffff", "size": "3.2"}
+        )
+        categories.append(QgsRendererCategory(state, marker, title))
+    status = "status" if "status" in layer.fields().names() else "'te beoordelen'"
+    layer.setRenderer(QgsCategorizedSymbolRenderer(status, categories))
+    for field, alias in (
+        ("van_segment", "Van segment"),
+        ("naar_segment", "Naar segment"),
+        ("afstand_m", "Afstand (m)"),
+        ("status", "Status"),
+        ("kandidaten", "Kandidaten"),
+        ("reden", "Reden"),
+    ):
+        index = layer.fields().indexFromName(field)
+        if index >= 0:
+            layer.setFieldAlias(index, alias)
+
+    description = """concat("van_segment", if("naar_segment" IS NULL, '', ' → ' || "naar_segment"),
+        ' · ', if("afstand_m" < 0.001, '< 0,001', replace(to_string(round("afstand_m", 3)), '.', ',')), ' m')"""
+    layer.setDisplayExpression(description)
+    labels = QgsPalLayerSettings()
+    labels.fieldName = description
+    labels.isExpression = True
+    labels.scaleVisibility = True
+    labels.minimumScale = 10000
+    layer.setLabeling(QgsVectorLayerSimpleLabeling(labels))
+    layer.setLabelsEnabled(True)
+    project.addMapLayer(layer, False)
+    group = project.layerTreeRoot().addGroup("Controle basisrun")
+    group.addLayer(layer).setExpanded(False)
+    group.setItemVisibilityChecked(False)
+    group.setExpanded(False)
+
+
 def style_model_waterways(layer: QgsVectorLayer) -> None:
     """Toon de tekenrichting van modelsegmenten bij detailzoom."""
     waterway = QgsLineSymbol.createSimple(
@@ -447,11 +501,9 @@ def organize_analysis_layers(
     """Groepeer de resultaatlagen en toon de afwateringseenheden als achtergrond."""
     root = project.layerTreeRoot()
     order = root.layerOrder()
-    group = root.insertGroup(0, "Bovenstrooms afvoergebied")
+    group = root.insertGroup(0, "Afwateringsgebieden")
     group.setExpanded(True)
-    _show_polygon_area(
-        areas, "oppervlak_bovenstrooms_ha", "Oppervlak bovenstrooms (ha)"
-    )
+    _show_polygon_area(areas, "oppervlak_bovenstrooms_ha", "Aanvoerend oppervlak (ha)")
     for result in (goals, areas):
         node = root.findLayer(result.id())
         group.addChildNode(node.clone())
@@ -730,7 +782,7 @@ def _load_original_inlet_sources(project: QgsProject, path: Path) -> None:
                 "size": "3",
             }
         )
-        symbol.setDataDefinedSize(_property_by_scale(3.0, 1.5))
+        symbol.setDataDefinedSize(size_by_scale(3.0, 1.5))
         layer.setRenderer(QgsSingleSymbolRenderer(symbol))
         fields = layer.fields().names()
         for code in ("kunstwerkcode", "CODE_1", "code"):
@@ -749,18 +801,21 @@ def _load_original_inlet_sources(project: QgsProject, path: Path) -> None:
         original.setExpanded(False)
 
 
+WEIR_MARKER_SIZES = (5.4, 2.5)
+
+
 _STRUCTURE_TYPE = """coalesce(nullif(lower(trim("kunstwerktype")), ''), 'punt')"""
 
 
-def _structure_types(layer: QgsVectorLayer) -> list[str]:
-    index = layer.fields().indexFromName("kunstwerktype")
+def _structure_types(layer: QgsVectorLayer, field: str = "kunstwerktype") -> list[str]:
+    index = layer.fields().indexFromName(field)
     if index < 0:
         return []
     types = {_structure_kind(value) for value in layer.uniqueValues(index)}
     return sorted(types)
 
 
-def _property_by_scale(detail: float, overview: float) -> QgsProperty:
+def size_by_scale(detail: float, overview: float) -> QgsProperty:
     # Interpolate on a logarithmic scale so zoom steps change size gradually.
     return QgsProperty.fromExpression(
         "scale_linear(log10(clamp(20000, @map_scale, 200000)), "
@@ -858,15 +913,15 @@ def _structure_marker(kind: str, *, inlet: bool, goal: bool) -> QgsMarkerSymbol:
     elif kind in {"gemaal", "gemaal beheerregister"}:
         size, overview_size = 6.0, 2.9
     elif kind == "stuw":
-        size, overview_size = 5.4, 2.5
+        size, overview_size = WEIR_MARKER_SIZES
     else:
         size, overview_size = 5.4, 1.5
 
     marker = QgsMarkerSymbol([QgsSvgMarkerSymbolLayer(embedded, size)])
-    marker.setDataDefinedSize(_property_by_scale(size, overview_size))
+    marker.setDataDefinedSize(size_by_scale(size, overview_size))
     if culvert:
         marker.dataDefinedProperties().setProperty(
-            QgsSymbol.PropertyOpacity, _property_by_scale(100, 40)
+            QgsSymbol.PropertyOpacity, size_by_scale(100, 40)
         )
     return marker
 
@@ -922,14 +977,22 @@ def _style_structure_markers(
     goal: bool = False,
     goals: QgsVectorLayer | None = None,
 ) -> None:
-    types = _structure_types(layer)
+    field = (
+        "objecttype"
+        if "kunstwerktype" not in layer.fields().names()
+        else "kunstwerktype"
+    )
+    types = _structure_types(layer, field)
     if not types:
         layer.setRenderer(
             QgsSingleSymbolRenderer(_structure_marker("punt", inlet=inlet, goal=goal))
         )
         return
 
-    expression = _STRUCTURE_TYPE
+    structure_type = _STRUCTURE_TYPE.replace(
+        '"kunstwerktype"', QgsExpression.quotedColumnRef(field)
+    )
+    expression = structure_type
     categories = {(kind, goal) for kind in types}
     if inlet and goals is not None:
         expression, inlet_categories = _inlet_goal_categories(layer, goals)
@@ -957,7 +1020,7 @@ def _style_structure_markers(
 
     renderer = QgsCategorizedSymbolRenderer(expression, symbols)
     ordered_types = ", ".join(f"'{kind}'" for kind in priority)
-    priority_expression = f"array_find(array({ordered_types}), {_STRUCTURE_TYPE})"
+    priority_expression = f"array_find(array({ordered_types}), {structure_type})"
     renderer.setOrderBy(
         QgsFeatureRequest.OrderBy(
             [QgsFeatureRequest.OrderByClause(priority_expression)]
@@ -1050,9 +1113,9 @@ def main() -> None:
     source = Path(os.environ["WATERLAGEN_QGIS_AREA"])
     destination = Path(os.environ["WATERLAGEN_QGIS_PROJECT"])
     project = QgsProject.instance()
-    project.setTitle("Bovenstrooms afvoergebied")
+    project.setTitle("Afwateringsgebieden")
     project.setFilePathStorage(Qgis.FilePathType.Relative)
-    areas = _layer(source, "afvoergebied", "Afvoergebied bij gekozen doel")
+    areas = _layer(source, "afvoergebied", "Afwateringsgebied bij gekozen doel")
     goals = _layer(source, "doelen", "Afwateringsdoelen")
     project.setCrs(goals.crs())
     extent = QgsRectangle(goals.extent())
@@ -1083,6 +1146,7 @@ def main() -> None:
     inlet_ids = base_inlet_ids(base)
     _model_waterways(project, base, destination.parent, inlet_ids)
     _load_applied_inlets(project, source, goals)
+    add_waterloop_aansluitingen(project, base)
 
     style_goals(goals, inlet_ids)
     name = 'coalesce("kunstwerkcode", "naam")'

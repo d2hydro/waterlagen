@@ -367,18 +367,21 @@ def _nearest_puntobject(
     point_index,
     *,
     tolerance: float,
+    assigned_junctions: dict[int, bytes | None],
 ) -> pd.Series | None:
-    """Return the nearest pointobject that is within the configured tolerance."""
+    """Return the nearest point object available for this junction."""
     if puntobjecten.empty:
         return None
     query_geometry = (
         connection_point if tolerance == 0 else connection_point.buffer(tolerance)
     )
     candidate_positions = point_index.query(query_geometry, predicate="intersects")
+    junction = connection_point.wkb
     candidates = [
         (connection_point.distance(puntobjecten.geometry.iloc[position]), position)
         for position in candidate_positions
-        if connection_point.distance(puntobjecten.geometry.iloc[position]) <= tolerance
+        if assigned_junctions.get(position, junction) == junction
+        and connection_point.distance(puntobjecten.geometry.iloc[position]) <= tolerance
     ]
     if not candidates:
         return None
@@ -684,6 +687,10 @@ def create_hydroobject_verbindingen(
     connection. Geometric crossings without shared endpoints or a supporting
     pointobject do not create a connection. Internal line cuts and max-length
     cuts are therefore represented without creating all pairwise combinations.
+    For flow routing, a point near a junction shared by different source
+    hydroobjects can label the nearest existing junction, without merging it
+    with neighbouring endpoints. Equidistant junctions remain unlabelled.
+    A point can still connect loose endpoints when no such junction exists.
     Complex detection uses the original grouping to select drainage targets.
     Flow routing keeps exact junctions on either end of a connector distinct.
     With ``connect_legacy_gaps``, it also connects gaps of at most 1 mm.
@@ -787,8 +794,9 @@ def create_hydroobject_verbindingen(
 
     point_nodes: list[tuple[list[int], pd.Series]] = []
     point_node_positions: set[int] = set()
+    assigned_junctions: dict[int, bytes | None] = {}
     if point_index is not None:
-        for _, puntobject in punten.iterrows():
+        for point_position, puntobject in punten.iterrows():
             point = puntobject.geometry
             query_geometry = point if tolerance == 0 else point.buffer(tolerance)
             candidate_positions = endpoint_index.query(
@@ -807,10 +815,32 @@ def create_hydroobject_verbindingen(
             }
             if len(source_ids) < 2:
                 continue
-            endpoint_locations = {
-                endpoints.geometry.iloc[position].wkb for position in matching_positions
-            }
-            if len(endpoint_locations) == 1:
+            locations: dict[bytes, list[int]] = defaultdict(list)
+            for position in matching_positions:
+                locations[endpoints.geometry.iloc[position].wkb].append(position)
+
+            # A point object can identify an existing junction, but must not
+            # subsume its neighbouring junctions or the short pieces between them.
+            if not for_complex_detection and any(
+                endpoints.iloc[positions]["bron_id"].nunique() > 1
+                for positions in locations.values()
+                if len(positions) > 1
+            ):
+                nearby = sorted(
+                    (point.distance(endpoints.geometry.iloc[positions[0]]), location)
+                    for location, positions in locations.items()
+                    if len(positions) > 1
+                )
+                nearest_distance, nearest_location = nearby[0]
+                tied = len(nearby) > 1 and math.isclose(
+                    nearest_distance,
+                    nearby[1][0],
+                    rel_tol=0.0,
+                    abs_tol=POSITION_TOLERANCE,
+                )
+                assigned_junctions[point_position] = None if tied else nearest_location
+                continue
+            if len(locations) == 1:
                 continue
             point_nodes.append((matching_positions, puntobject))
             point_node_positions.update(matching_positions)
@@ -830,6 +860,7 @@ def create_hydroobject_verbindingen(
                 punten,
                 point_index,
                 tolerance=tolerance,
+                assigned_junctions=assigned_junctions,
             )
             if point_index is not None
             else None

@@ -5,8 +5,8 @@ editorial_status: ai
 # Afwateringseenheden controleren in QGIS
 
 Kies **Runmap openen** in de Runmaker en open het QGZ-project. Onder
-**Afwateringseenheden** staan de vlakken, modelwaterlopen, gekoppelde kunstwerken
-en beschikbare basiscontroles. De berekende sets en scenario’s staan in hun
+**01 Afwateringseenheden** staan de vlakken. Onder **02 Watersysteem** staan de
+modelwaterlopen, gekoppelde kunstwerken en overige basiscontroles. De berekende sets en scenario’s staan in hun
 eigen groepen. Bekijk de controle van een set in het eigen resultaatbestand
 onder `afwateringsgebieden/`. Debieten en de waterbalans staan per scenario
 onder `stationaire_afvoer/`. [Afwateringsgebieden](afstroomgebieden.md) · [Stationaire afvoer](afvoerkaarten-qgis.md)
@@ -29,15 +29,14 @@ gegevens te delen. Pak de ZIP uit en open de QGZ in de uitgepakte map.
 ## Aansluitingen tussen primaire waterlopen controleren
 
 Bij de basisberekening wordt een vrij einde met een vrij begin verbonden als
-er binnen 2 m aan beide kanten één passende aansluiting is. Een vrij uiteinde
-kan ook binnen 1 mm op een bestaande gewone knoop aansluiten. Afvoer en
+er binnen de [gekozen afstand](afwateringseenheden-instellen.md#waterlopen-verbinden)
+aan beide kanten één passende aansluiting is. De standaard is 2 m. Een vrij uiteinde
+kan ook binnen 1 mm op een bestaande gewone knoop aansluiten, binnen de gekozen afstand. Afvoer en
 bovenstroomse selectie gebruiken de opgeslagen verbinding. Een afsluiting in
 het scenario blijft gelden.
 
-Open onder **Afwateringseenheden → Controle** de laag
-`primaire_aansluitingen` als die aanwezig is. Bij meerdere aansluitingen of
-een mogelijke kunstwerkpassage blijft de routering behouden. De laag toont per
-kandidaat de afstand in meters, de reden en de segmentnummers in
-`van_segment` en `naar_segment`.
+Open **Controle basisrun → Aansluitingen waterlopen**. Groen markeert een gelegde
+verbinding. Oranje markeert meerdere kandidaten of een mogelijke kunstwerkpassage.
+Klik op een punt om de afstand, reden en segmentnummers te zien.
 
 [Betekenis van de uitvoerlagen](../bewerkte-lagen/afwateringseenheden.md#uitvoer)

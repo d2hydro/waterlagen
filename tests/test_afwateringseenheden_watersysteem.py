@@ -18,6 +18,7 @@ from afwateringseenheden import (
     workflow,
     write_watersysteem,
 )
+from afwateringseenheden.endpoint_gaps import repair_primary_endpoint_gaps
 from afwateringseenheden.lines import (
     WatersysteemResult,
     create_hydroobject_verbindingen,
@@ -30,6 +31,7 @@ from afwateringseenheden.model import (
     append_model_data,
     read_model,
 )
+from afwateringseenheden.specific_discharge import downstream
 from afwateringseenheden.upstream_classes import lees_opgeslagen_classificaties
 from afwateringseenheden.upstream_network import DrainageNetwork
 from shapely.geometry import LineString, MultiLineString, Point, box
@@ -745,6 +747,64 @@ def test_gemaal_bewaart_beide_aansluitingen_van_kort_segment(legacy, tmp_path):
         )
         assert blocked == {(13016, 13058)}
         assert json.loads(points.passages.iloc[0]) == [[13016, 13058]]
+
+
+@pytest.mark.parametrize(
+    "stuw_x, expected_node",
+    [(0, 0), (0.10, 0), (0.345, None)],
+    ids=["exact-op-knoop", "eenduidig-dichtstbij", "gelijke-afstand"],
+)
+def test_stuw_211mor_bewaart_exacte_aansluiting_naast_de_stuw(stuw_x, expected_node):
+    # GKW Aa en Maas: twee knopen op 69 cm, met drie korte segmenten ertussen.
+    ids = [21363, 21392, 21393, 21407, 21408, 21409]
+    a, b = (0, 0), (0.69, 0)
+    segments = _segmenten(
+        [str(identifier) for identifier in ids],
+        [
+            LineString(coords)
+            for coords in [
+                (a, (0, -50)),
+                (b, (1.15, 0)),
+                ((1.15, 0), (30, 0)),
+                (a, (0.07, 0)),
+                ((0.07, 0), (0.44, 0)),
+                ((0.44, 0), b),
+            ]
+        ],
+    ).assign(
+        segment_id=ids,
+        bron_id=["1581", "6689", "6689", "6692", "6692", "6692"],
+        duiker_knip_start=[False, False, True, False, True, True],
+        duiker_knip_eind=[False, True, False, True, True, False],
+    )
+    stuw = _puntobjecten([Point(stuw_x, 0)]).assign(code="211MOR")
+
+    exact = create_hydroobject_verbindingen(
+        segments, stuw, tolerance=2, connect_legacy_gaps=False
+    )
+    connections, _controls = repair_primary_endpoint_gaps(
+        segments, exact, stuw, distance_m=1, tolerance=2
+    )
+    assert not _controls.status.eq("verbonden").any()
+    numbered = connections.assign(
+        van_segment=connections.van_segment_key.astype(int),
+        naar_segment=connections.naar_segment_key.astype(int),
+    ).rename(
+        columns={"punt_code": "kunstwerk_code", "punt_bron_id": "kunstwerk_bron_id"}
+    )
+
+    continuation = numbered.loc[
+        numbered.van_segment.eq(21409) & numbered.naar_segment.eq(21392)
+    ]
+    assert continuation.geometry.tolist() == [Point(b)]
+    assert continuation.kunstwerk_code.isna().all()
+    tagged = numbered.loc[numbered.kunstwerk_code.eq("211MOR")]
+    assert tagged.geometry.tolist() == (
+        [] if expected_node is None else [Point(expected_node, 0)]
+    )
+    network = DrainageNetwork(segments, numbered, recover_legacy_gaps=False)
+    assert network.parents[21392] == {21409}
+    assert set(network.select([21392], set())) == {21407, 21408, 21409, 21392}
 
 
 def test_adjacent_structures_tag_their_own_connection_once():
@@ -1567,3 +1627,83 @@ def test_optional_hydamo_sluis_connects_both_channel_segments(hydamo_path):
     assert passage.iloc[0].van_segment_key != passage.iloc[0].naar_segment_key
     weirs = read_puntobjecten(hydamo_path, layers=("stuw",))
     assert set(weirs.objecttype) == {"stuw"}
+
+
+@pytest.mark.parametrize(
+    ("distance", "gap", "opens"),
+    [
+        (0, 0.0005, False),
+        (1, 0.188, True),
+        (1, 1, True),
+        (1, 1.001, False),
+        (2, 2, True),
+    ],
+)
+def test_basisrun_slaat_waterloopaansluiting_en_controlepunt_op(
+    tmp_path, distance, gap, opens
+):
+    segments = _segmenten(
+        ["voor", "na"],
+        [LineString([(-5, 0), (0, 0)]), LineString([(gap, 0), (gap + 0.1, 0)])],
+    )
+    points = _puntobjecten([])
+    network = prepare_watersysteem(segments, points, waterloop_snapafstand=distance)
+    path = write_watersysteem(
+        hydroobject_primair=segments,
+        hydroobject_secundair=segments.iloc[:0],
+        watersysteem=network,
+        output_path=tmp_path / "watersysteem.gpkg",
+    )
+    lines = gpd.read_file(path, layer="hydroobject_segment")
+    connections = gpd.read_file(path, layer="hydroobject_verbinding")
+    control_path = tmp_path / "controle.gpkg"
+    assert lines.geometry.tolist() == segments.geometry.tolist()
+    result = DrainageNetwork(lines, connections)
+    assert downstream(result) == {1: {2} if opens else set(), 2: set()}
+    assert result.select([2], set()) == ({1: 2, 2: None} if opens else {2: None})
+    assert result.select([2], {(1, 2)}) == {2: None}
+    if opens:
+        controls = gpd.read_file(control_path, layer="primaire_aansluitingen")
+        assert connections[["van_eindzijde", "naar_eindzijde"]].values.tolist() == [
+            ["eind", "begin"]
+        ]
+        assert controls[["van_segment", "naar_segment", "status"]].values.tolist() == [
+            [1, 2, "verbonden"]
+        ]
+        assert controls.afstand_m.iloc[0] == pytest.approx(gap)
+        assert controls.geometry.tolist() == [Point(gap / 2, 0)]
+    else:
+        assert (
+            not control_path.exists()
+            or "primaire_aansluitingen"
+            not in gpd.list_layers(control_path).name.tolist()
+        )
+
+
+@pytest.mark.parametrize("afstand", [-0.01, float("inf"), float("nan")])
+def test_basisrun_weigert_ongeldige_waterloop_snapafstand(afstand):
+    with pytest.raises(ValueError, match="snapafstand.*minimaal 0 m"):
+        prepare_watersysteem(
+            _segmenten([], []),
+            _puntobjecten([]),
+            waterloop_snapafstand=afstand,
+        )
+
+
+def test_legacy_aansluiting_uses_saved_direction_at_upstream_endpoint():
+    segments = _segmenten(
+        ["voor", "na"],
+        [LineString([(-5, 0), (0, 0)]), LineString([(-1, 0), (-0.75, 0)])],
+    ).assign(segment_id=[1, 2])
+    stored = gpd.GeoDataFrame(
+        {
+            "van_segment": [1],
+            "naar_segment": [2],
+            "verbindingstype": ["waterloop_aansluiting"],
+        },
+        geometry=[Point(0, 0)],
+        crs=CRS,
+    )
+    network = DrainageNetwork(segments, stored, recover_legacy_gaps=False)
+    assert downstream(network) == {1: {2}, 2: set()}
+    assert network.select([2], set()) == {1: 2, 2: None}

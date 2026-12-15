@@ -1,5 +1,6 @@
 """Connect unambiguous gaps between primary hydroobject segments."""
 
+import math
 from collections import Counter, defaultdict
 
 import geopandas as gpd
@@ -20,6 +21,13 @@ logger = get_logger(__name__)
 
 PRIMARY_ENDPOINT_GAP_M = 2.0
 ENDPOINT_GAP_CONTROLS = "primaire_aansluitingen"
+LEGACY_GAP_CONNECTION = "waterloop_aansluiting"
+
+
+def validate_snapafstand(distance: float) -> None:
+    """Require a finite, nonnegative snap distance in metres."""
+    if not math.isfinite(distance) or distance < 0:
+        raise ValueError("Kies een waterloop-snapafstand van minimaal 0 m.")
 
 
 def repair_primary_endpoint_gaps(
@@ -28,15 +36,17 @@ def repair_primary_endpoint_gaps(
     points: gpd.GeoDataFrame,
     *,
     tolerance: float,
+    distance_m: float = PRIMARY_ENDPOINT_GAP_M,
     unmatched_culverts: gpd.GeoDataFrame | None = None,
     culvert_tolerance: float = 0.5,
 ) -> tuple[gpd.GeoDataFrame, gpd.GeoDataFrame]:
-    """Connect unique free ends and report disputed end-to-start candidates."""
+    """Connect unique gaps and report each inspected end-to-start candidate."""
     connections, attached, structures = _record_endpoint_sides(segments, connections)
     findings: list[dict[str, object]] = []
     additions: list[dict[str, object]] = []
     if (
-        not segments.empty
+        distance_m > 0
+        and not segments.empty
         and segments.crs
         and segments.crs.is_projected
         and segments.crs.axis_info[0].unit_conversion_factor == 1
@@ -54,7 +64,7 @@ def repair_primary_endpoint_gaps(
         # Inspect nearby starts from each end. Either endpoint can have a
         # competing connection, even if its own opposite candidate is unique.
         end_rows, start_rows = starts.sindex.query(
-            ends, predicate="dwithin", distance=PRIMARY_ENDPOINT_GAP_M
+            ends, predicate="dwithin", distance=distance_m
         )
         at_structure = _structure_endpoints(segments, starts, ends, structures)
         for i, j in zip(end_rows, start_rows, strict=True):
@@ -72,11 +82,12 @@ def repair_primary_endpoint_gaps(
             ):
                 continue
             if not protected:
-                protected = any(
+                protected = bool(
                     point_index.query(
-                        endpoint, predicate="dwithin", distance=tolerance
+                        LineString([end, start]),
+                        predicate="dwithin",
+                        distance=tolerance,
                     ).size
-                    for endpoint in (end, start)
                 )
             if not protected and culvert_index is not None:
                 protected = bool(
@@ -110,6 +121,7 @@ def repair_primary_endpoint_gaps(
                         "van_segment_key": keys[i],
                         "naar_segment_key": keys[j],
                         "afstand_m": distance,
+                        "status": "te beoordelen",
                         "reden": (
                             "mogelijke_kunstwerkpassage"
                             if protected
@@ -119,6 +131,16 @@ def repair_primary_endpoint_gaps(
                     }
                 )
                 continue
+            findings.append(
+                {
+                    "van_segment_key": keys[i],
+                    "naar_segment_key": keys[j],
+                    "afstand_m": distance,
+                    "status": "verbonden",
+                    "reden": None,
+                    "geometry": midpoint,
+                }
+            )
             # Preserve the former submillimetre junction repair. Put its
             # connection at the existing node so the branches stay grouped.
             anchor = midpoint
@@ -147,6 +169,7 @@ def repair_primary_endpoint_gaps(
             "van_segment_key",
             "naar_segment_key",
             "afstand_m",
+            "status",
             "reden",
             "geometry",
         ],
@@ -154,9 +177,10 @@ def repair_primary_endpoint_gaps(
         crs=segments.crs,
     ).astype({"afstand_m": "float64"})
     logger.info(
-        "Verbonden primaire aansluitingen binnen 2 m: %s. Voor controle: %s.",
+        "Verbonden primaire aansluitingen binnen %s m: %s. Voor controle: %s.",
+        distance_m,
         len(additions),
-        len(controls),
+        len(controls) - len(additions),
     )
     return connections, controls
 

@@ -1,11 +1,14 @@
 """Style the visible layers in the stationaire afvoerkaart."""
 
+from base64 import b64encode
+
 from qgis.core import (
     Qgis,
     QgsCategorizedSymbolRenderer,
     QgsEditorWidgetSetup,
     QgsExpression,
     QgsFeatureRequest,
+    QgsField,
     QgsLineSymbol,
     QgsMarkerLineSymbolLayer,
     QgsMarkerSymbol,
@@ -15,34 +18,238 @@ from qgis.core import (
     QgsRuleBasedRenderer,
     QgsSimpleLineCallout,
     QgsSingleSymbolRenderer,
+    QgsSvgMarkerSymbolLayer,
     QgsTextBufferSettings,
     QgsTextFormat,
     QgsVectorLayer,
     QgsVectorLayerSimpleLabeling,
 )
+from qgis.PyQt.QtCore import QMetaType
 from qgis.PyQt.QtGui import QColor, QFont
 
-Q = """format_number("q_m3s", 3, 'nl')"""
-CONTROL_SYMBOLS = {
-    "Aansluiting": ("circle", "#b04c04"),
-    "Gebiedsgrens": ("square", "#b04c04"),
-    "Dubbeltelling": ("triangle", "#ce331c"),
-    "Mogelijke dubbeltelling": ("triangle", "#ce331c"),
-    "Stroomrichting": ("triangle", "#b04c04"),
-    "Ligging": ("circle", "#b04c04"),
-    "Externe aanvoer": ("square", "#b04c04"),
-    "Ongeldige opgave": ("diamond", "#ce331c"),
-    "Verdeling": ("diamond", "#b04c04"),
-    "Bestemming onbekend": ("circle", "#b04c04"),
-    "Bij rijkswater": ("circle", "#b04c04"),
-    "Onverdeelde afvoer op segment": ("square", "#ba2246"),
-    "Niet alles verdeeld": ("diamond", "#ba2246"),
-    "Lokale afvoer vóór inlaat": ("square", "#ba2246"),
-    "Onverdeelde afvoer na begrensde inlaat": ("triangle", "#ba2246"),
-    "Lus zonder open uitgang": ("hexagon", "#584694"),
-    "Inlaat dicht of begrensd": ("triangle", "#ba2246"),
-    "Afvoer uit lus onzeker": ("hexagon", "#584694"),
+_MIN_DISPLAY_FLOW = 0.0001
+_FLOW_DISPLAY_PREFIX = "weergave_"
+
+
+def discharge_expression(value: str) -> str:
+    """Format a discharge field for a QGIS label, map tip or results table."""
+    return (
+        f"CASE WHEN {value} IS NULL THEN NULL "
+        f"WHEN {value} > 0 AND {value} < {_MIN_DISPLAY_FLOW} THEN '< 0,0001' "
+        f"WHEN {value} < 0 AND {value} > {-_MIN_DISPLAY_FLOW} THEN '> -0,0001' "
+        f"ELSE format_number({value}, 4, 'nl') END"
+    )
+
+
+def discharge_number(value: float) -> str:
+    """Format a discharge in a legend without exponential notation."""
+    if 0 < value < _MIN_DISPLAY_FLOW:
+        return "< 0,0001"
+    if -_MIN_DISPLAY_FLOW < value < 0:
+        return "> -0,0001"
+    return f"{value:,.4f}".translate(str.maketrans(",.", ".,"))
+
+
+def _is_discharge_field(field: QgsField) -> bool:
+    return field.type() == QMetaType.Type.Double and field.name().endswith("_m3s")
+
+
+def format_discharge_fields(layer: QgsVectorLayer) -> None:
+    """Show readable result fields while retaining exact numeric source fields."""
+    formatted = {}
+    has_opgave = {"waarde", "eenheid"}.issubset(layer.fields().names())
+    for field in layer.fields():
+        name = field.name()
+        is_opgave = (
+            has_opgave and name == "waarde" and field.type() == QMetaType.Type.Double
+        )
+        if not (_is_discharge_field(field) or is_opgave):
+            continue
+        index = layer.fields().indexFromName(name)
+        if layer.editorWidgetSetup(index).type() == "Hidden":
+            continue
+        shown = _FLOW_DISPLAY_PREFIX + name
+        column = QgsExpression.quotedColumnRef(name)
+        expression = discharge_expression(column)
+        if is_opgave:
+            expression = f"""if(trim("eenheid") = '%', format_number({column}, 3, 'nl'), {expression})"""
+        shown_index = layer.addExpressionField(
+            expression, QgsField(shown, QMetaType.Type.QString)
+        )
+        if shown_index < 0:
+            raise ValueError(f"Kan debietveld {name} niet opmaken in {layer.name()}.")
+        title = layer.attributeAlias(index) or name
+        layer.setFieldAlias(shown_index, title)
+        layer.setEditorWidgetSetup(index, QgsEditorWidgetSetup("Hidden", {}))
+        formatted[name] = shown
+    if not formatted:
+        return
+    config = layer.attributeTableConfig()
+    config.update(layer.fields())
+    columns = config.columns()
+    display_columns = {c.name: c for c in columns if c.name in formatted.values()}
+    ordered = []
+    for column in columns:
+        if column.name in formatted:
+            column.hidden = True
+            ordered.append(display_columns[formatted[column.name]])
+        if column.name not in display_columns:
+            ordered.append(column)
+    config.setColumns(ordered)
+    layer.setAttributeTableConfig(config)
+
+
+STRUCTURE_SIZE_FACTOR = 1.08
+_CANVAS_FACTOR = (
+    "CASE WHEN coalesce(@map_scale, 0) > 0 THEN "
+    "coalesce(clamp(0.70, 1000 * min(@map_extent_width, @map_extent_height) / @map_scale / 180, 1), 1) "
+    "ELSE 1 END"
+)
+
+
+def responsive_size(expression: str) -> QgsProperty:
+    """Scale a size in millimetres using the short side of the RD map canvas."""
+    return QgsProperty.fromExpression(f"({expression}) * ({_CANVAS_FACTOR})")
+
+
+def responsive_waterway(
+    color: str, detail: float, overview: float, *, stroke: str = "solid"
+) -> QgsLineSymbol:
+    """Give waterways a lighter line at overview scales and on smaller canvases."""
+    symbol = QgsLineSymbol.createSimple(
+        {"line_color": color, "line_width": str(detail), "line_style": stroke}
+    )
+    zoom = "log10(clamp(10000, @map_scale, 250000))"
+    symbol.setDataDefinedWidth(
+        responsive_size(f"scale_linear({zoom}, 4, log10(250000), {detail}, {overview})")
+    )
+    return symbol
+
+
+# The outline identifies the family. The inset identifies the finding
+# independently of color, including in the small QGIS layer-tree swatch.
+_CONTROL_OUTLINES = {
+    "invoer": "M6 2H18Q22 2 22 6V18Q22 22 18 22H6Q2 22 2 18V6Q2 2 6 2Z",
+    "afvoer": "M9 2H15L22 9V15L15 22H9L2 15V9Z",
+    "lus": "M12 2A10 10 0 1 1 12 22A10 10 0 1 1 12 2Z",
+    "aanname": "M12 2A10 10 0 1 1 12 22A10 10 0 1 1 12 2Z",
 }
+_CONTROL_MARKS = {
+    "Aansluiting": (
+        "invoer",
+        "#a94c0d",
+        "M9 9L11 7Q14 5 17 8Q19 11 16 13L14 15 M10 9L8 11Q5 13 7 16Q10 19 13 17L15 15 M9 15L15 9",
+    ),
+    "Gebiedsgrens": ("invoer", "#06756a", "M12 6V8M12 11V13M12 16V18 M5 12H8M16 12H19"),
+    "Dubbeltelling": ("invoer", "#a62e29", "M6 9H14V17H6Z M9 6H17V14"),
+    "Mogelijke dubbeltelling": (
+        "invoer",
+        "#a62e29",
+        "M6 10V17H14 M9 7H17V13 M9.5 10H11.5M10.5 10V14 M15 17H17",
+    ),
+    "Stroomrichting": ("invoer", "#a94c0d", "M5 10H18L14 6 M18 14H5L9 18"),
+    "Ligging": ("invoer", "#a94c0d", "M12 19L7.5 13A5.2 5.2 0 1 1 16.5 13Z M12 9.5V10"),
+    "Externe aanvoer": (
+        "invoer",
+        "#06756a",
+        "M13 6H18V18H13 M5 12H15L11 8 M15 12L11 16",
+    ),
+    "Ongeldige opgave": ("invoer", "#a62e29", "M6.5 6.5L17.5 17.5 M17.5 6.5L6.5 17.5"),
+    "Verdeling": (
+        "invoer",
+        "#a94c0d",
+        "M5 12H10L16 6 M13 6H17V10 M10 12L16 18 M13 18H17V14",
+    ),
+    "Bestemming onbekend": (
+        "afvoer",
+        "#9d3b20",
+        "M8 9Q8 6.5 12 6.5Q16 6.5 16 9Q16 11 13.5 12Q12 13 12 14 M12 17.5V18",
+    ),
+    "Bij rijkswater": (
+        "afvoer",
+        "#06756a",
+        "M5 9Q8 6 12 9T19 9 M5 13Q8 10 12 13T19 13 M5 17Q8 14 12 17T19 17",
+    ),
+    "Onverdeelde afvoer op segment": (
+        "afvoer",
+        "#a62e29",
+        "M6 12H15L11 8 M15 12L11 16 M18 7V17",
+    ),
+    "Niet alles verdeeld": (
+        "afvoer",
+        "#9d3b20",
+        "M12 6A6 6 0 1 0 18 12H12V6Z M15 6.5L18 9.5",
+    ),
+    "Lokale afvoer v\u00f3\u00f3r inlaat": (
+        "afvoer",
+        "#9d3b20",
+        "M9 5V13L6 10 M9 13L12 10 M5 16H15 M16 9V19",
+    ),
+    "Onverdeelde afvoer na begrensde inlaat": (
+        "afvoer",
+        "#a62e29",
+        "M8 7V17 M11 12H18L15 9 M18 12L15 15 M5 10V14",
+    ),
+    "Inlaat dicht of begrensd": (
+        "afvoer",
+        "#a62e29",
+        "M7 11H17V18H7Z M9 11V8A3 3 0 0 1 15 8V11",
+    ),
+    "Aanvoer deels onbekend": (
+        "afvoer",
+        "#9d3b20",
+        "M6 6L12 12M6 17L12 12H18L15 9M18 12L15 15",
+    ),
+    "Lus zonder open uitgang": (
+        "lus",
+        "#584694",
+        "M16.5 7.5A6.4 6.4 0 1 0 17 16 M10 10L14 14 M14 10L10 14",
+    ),
+    "Afvoer uit lus onzeker": (
+        "lus",
+        "#584694",
+        "M12 6A5 5 0 1 0 12 16 M13 11H19 M16 8L19 11L16 14 M17 17V18",
+    ),
+    "Lustak zonder bekende bestemming": (
+        "lus",
+        "#584694",
+        "M13 6A5 5 0 1 0 13 16 M12 11L17 16 M18 14V19",
+    ),
+    "Lussen met onzekere stroomroute": (
+        "lus",
+        "#584694",
+        "M16.8 8.5A6 6 0 1 0 18 12 M17 5.5V9.5H13",
+    ),
+    "Automatisch gelijk verdeelde afvoer": ("aanname", "#536272", "M7 10H17 M7 14H17"),
+}
+_DEFAULT_CONTROL_MARK = ("invoer", "#59636f", "M12 6V13 M12 17V18")
+
+
+def control_marker(kind: str) -> QgsMarkerSymbol:
+    """Embed a legible marker with the same pictogram on the map and in the legend."""
+    family, color, mark = _CONTROL_MARKS.get(kind, _DEFAULT_CONTROL_MARK)
+    outline = _CONTROL_OUTLINES[family]
+    svg = (
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
+        f'<path d="{outline}" fill="{color}" stroke="#fff" stroke-width="1.25"/>'
+        f'<path d="{mark}" fill="none" stroke="#fff" stroke-width="1.65" '
+        'stroke-linecap="round" stroke-linejoin="round"/></svg>'
+    )
+    legend_size = 3.8 if family == "aanname" else 4.8
+    detail, overview = (4.6, 3.4) if family == "aanname" else (6.2, 4.4)
+    symbol = QgsMarkerSymbol(
+        [
+            QgsSvgMarkerSymbolLayer(
+                "base64:" + b64encode(svg.encode("ascii")).decode("ascii"), legend_size
+            )
+        ]
+    )
+    symbol.setDataDefinedSize(
+        responsive_size(
+            f"coalesce(scale_linear(@map_scale, 26000, 250000, {detail}, {overview}), {legend_size})"
+        )
+    )
+    return symbol
 
 
 def _discharge_fields(layer: QgsVectorLayer) -> None:
@@ -69,7 +276,7 @@ def _discharge_fields(layer: QgsVectorLayer) -> None:
         "q_lokaal_m3s": "Lokale afvoer (m³/s)",
         "q_lokaal_bekend_m3s": "Lokale afvoer uit cellen met rasterwaarde (m³/s)",
         "oppervlak_ha": "Lokale oppervlakte (ha)",
-        "oppervlak_bovenstrooms_ha": "Bovenstroomse oppervlakte (ha)",
+        "oppervlak_bovenstrooms_ha": "Aanvoerend oppervlak (ha)",
         "zonder_bronterm_ha": "Oppervlakte zonder rasterwaarde (ha)",
     }
     for field, alias in aliases.items():
@@ -131,12 +338,14 @@ def style_discharge(layer: QgsVectorLayer) -> None:
         rule.setFilterExpression(expression)
         root.appendChild(rule)
     layer.setRenderer(renderer)
+    total = discharge_expression('"q_m3s"')
     layer.setDisplayExpression(
-        f"concat({status}, coalesce({Q} || ' m³/s', 'Onbekend debiet'))"
+        f"concat({status}, coalesce(({total}) || ' m³/s', 'Onbekend debiet'))"
     )
     tip = "<b>Totale afvoer</b> · [% " + layer.displayExpression() + " %]"
     if "q_lokaal_m3s" in layer.fields().names():
-        tip += """<br>Lokale afvoer · [% coalesce(format_number("q_lokaal_m3s", 3, 'nl') || ' m³/s', 'Onbekend') %]"""
+        local = discharge_expression('"q_lokaal_m3s"')
+        tip += f"<br>Lokale afvoer · [% coalesce(({local}) || ' m³/s', 'Onbekend') %]"
     layer.setMapTipTemplate(tip)
 
 
@@ -250,9 +459,7 @@ def style_feature_details(
 def style_issue_points(layer, *, labels=True):
     """Distinguish source checks and residual-water checks by shape and color."""
     classes = [
-        QgsRendererCategory(
-            name, marker(*CONTROL_SYMBOLS.get(name, ("circle", "#a40d61")), 5.6), name
-        )
+        QgsRendererCategory(name, control_marker(name), name)
         for name in sorted(layer.uniqueValues(layer.fields().indexFromName("soort")))
     ]
     layer.setRenderer(QgsCategorizedSymbolRenderer("soort", classes))
@@ -264,6 +471,11 @@ def style_issue_points(layer, *, labels=True):
             ELSE concat("code" || ' · ', "soort") END""",
             """<b>[% "soort" %]</b>[% ' · ' || nullif("code", '') %]<br>[% "reden" %]""",
         )
+
+
+def style_control_point(layer, kind, label, tip, *, through_scale=26000):
+    layer.setRenderer(QgsSingleSymbolRenderer(control_marker(kind)))
+    style_feature_details(layer, label, tip, through_scale=through_scale)
 
 
 def style_point(

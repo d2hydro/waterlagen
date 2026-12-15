@@ -1771,6 +1771,8 @@ def write_stationary_discharge(analysis: DischargeAnalysis, *, confirmed: bool) 
     output = options.output or base / STATIONARY_DISCHARGE_DIR / f"{scenario}.gpkg"
     _validate_stationary_output(output)
 
+    from .discharge_project_data import stationary_raster_identity
+
     distribution = options.distribution_origin or options.distribution
     raster = capture.raster_origin if capture is not None else options.raster
     metadata = {
@@ -1782,6 +1784,9 @@ def write_stationary_discharge(analysis: DischargeAnalysis, *, confirmed: bool) 
         "waterverdeling": str(distribution.resolve()) if distribution else None,
         "waterverdeling_sha256": _checksum(capture.package) if capture else None,
         "afvoerraster": str(raster.resolve()) if raster else None,
+        "afvoerraster_sha256": stationary_raster_identity(options.raster)
+        if options.raster
+        else None,
         "mm_per_dag": options.constant,
         "rasterpercentage": options.raster_percentage if raster else None,
         "doorgaande_lusroute": options.prefer_loop_main_route,

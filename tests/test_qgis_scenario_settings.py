@@ -26,7 +26,10 @@ def _check_qgis(tmp_path, script, **settings):
 
 
 def test_qgis_formulier_accepteert_geldige_verdeelregels(tmp_path, pyqgis):
-    distribution = create_management_input(tmp_path / "waterverdeling.gpkg")
+    distribution = create_management_input(
+        tmp_path / "waterverdeling.gpkg",
+        scenarios=("zomer", "maatgevend", "droge_winter"),
+    )
     scenario = tmp_path / "afvoerkaart.gpkg"
     gpd.GeoDataFrame(
         {"segment_id": [10], "q_m3s": [0.1]},
@@ -55,6 +58,12 @@ app = QgsApplication([], False)
 app.initQgis()
 project = QgsProject.instance()
 assert project.read(os.environ["TEST_PROJECT"])
+points, = project.mapLayersByName("Inlaten, doorlaten en uitlaten")
+expected = ["eenheid", "zomer", "maatgevend", "droge_winter"]
+visible = [col.name for col in points.attributeTableConfig().columns() if not col.hidden]
+offset = visible.index("eenheid")
+assert visible[offset:offset + 4] == expected
+
 layer, = project.mapLayersByName("Verdeelgroepen")
 assert layer.supportsEditing()
 index = layer.fields().indexFromName("regel")
@@ -111,11 +120,14 @@ import sys
 from pathlib import Path
 from qgis.core import (
     QgsApplication, QgsExpressionContext, QgsExpressionContextScope, QgsExpressionContextUtils,
-    QgsFeature, QgsGeometry, QgsProject, QgsSymbolLayer, QgsVectorLayer,
+    QgsCoordinateReferenceSystem, QgsFeature, QgsGeometry, QgsMapSettings,
+    QgsProject, QgsRectangle, QgsSymbolLayer, QgsVectorLayer,
 )
+from qgis.PyQt.QtCore import QSize
 
 sys.path.insert(0, os.environ["WATERLAGEN_QGIS_WRITER_DIR"])
 from _discharge_project_selection import configure_selector, selector_layer
+from _discharge_project_styles import responsive_waterway
 
 app = QgsApplication([], False)
 app.initQgis()
@@ -152,7 +164,7 @@ for name in names:
     group.addLayer(layer)
     groups.append(group)
     flows.append(layer)
-configure_selector(selector, groups, project)
+configure_selector(selector, groups)
 enabled = selector.renderer().symbol().symbolLayer(0).dataDefinedProperties().property(
     QgsSymbolLayer.Property.LayerEnabled
 )
@@ -169,5 +181,30 @@ for flow, expected in zip(flows, ({"S1"}, {"S1", "S2"})):
         if enabled.valueAsBool(context)[0]:
             shown.add(feature["code"])
     assert shown == expected, (flow.name(), shown)
+
+size = selector.renderer().symbol().symbolLayer(0).dataDefinedProperties().property(
+    QgsSymbolLayer.Property.Size
+)
+width = responsive_waterway("#008477", 1.05, 0.42).dataDefinedWidth()
+
+def evaluate(prop, w, h, metres_per_pixel):
+    settings = QgsMapSettings()
+    settings.setDestinationCrs(QgsCoordinateReferenceSystem("EPSG:28992"))
+    settings.setOutputSize(QSize(w, h))
+    settings.setOutputDpi(96)
+    settings.setExtent(QgsRectangle(140000, 370000, 140000 + w * metres_per_pixel,
+                                    370000 + h * metres_per_pixel))
+    context = QgsExpressionContext()
+    context.appendScope(QgsExpressionContextUtils.mapSettingsScope(settings))
+    value, ok = prop.valueAsDouble(context)
+    assert ok
+    return value
+
+for prop in (size, width):
+    overview = evaluate(prop, 1500, 850, 65)
+    laptop = evaluate(prop, 950, 550, 65)
+    detail = evaluate(prop, 1500, 850, 5)
+    assert 0.79 < laptop / overview < 0.82
+    assert detail > overview
 os._exit(0)
 """

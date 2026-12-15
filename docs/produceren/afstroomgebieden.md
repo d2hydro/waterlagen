@@ -25,4 +25,8 @@ De lagen staan ook in `afwateringsgebieden/<setnaam>.gpkg`. Bekijk de lagen
 `doelen`, `afvoergebied` en `controle`. Met `doel_id` vind je het gebied
 en de eventuele extra kaartlagen bij een doel.
 
+Open in de QGZ **Afwateringsgebieden** en kies een set. Selecteer een doel met het
+QGIS-selectiegereedschap. Bekijk de controlelagen onder **Controle** of open het
+GeoPackage van de set.
+
 [Betekenis van de lagen](../bewerkte-lagen/bovenstrooms-afvoergebied.md) · [Berekenen via de terminal](afwateringseenheden-terminal.md#afwateringsgebieden-in-de-terminal-berekenen)

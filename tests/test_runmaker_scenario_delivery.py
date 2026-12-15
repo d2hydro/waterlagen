@@ -9,12 +9,15 @@ from xml.etree import ElementTree
 from zipfile import ZipFile
 
 import geopandas as gpd
+import numpy as np
 import pyogrio
 import pytest
+import rasterio
 import test_afwateringseenheden_upstream
 from afwateringseenheden import qgis_project
 from afwateringseenheden.analysis_plan import execute_plan
 from afwateringseenheden.management_input import create_management_input
+from rasterio.transform import from_origin
 from shapely.geometry import Point
 from test_afwateringseenheden_watersysteem import standalone_model as standalone_model
 from test_discharge import _raster
@@ -30,16 +33,34 @@ completed_run = test_afwateringseenheden_upstream.completed_run
 @pytest.mark.parametrize(
     ("mode", "groups"),
     [
-        ("basis", ["Afwateringseenheden"]),
-        ("sets", ["Afwateringsgebieden", "Afwateringseenheden"]),
-        ("afvoer", ["Stationaire afvoer", "Afwateringseenheden"]),
+        ("basis", ["01 Afwateringseenheden", "02 Watersysteem", "Achtergrondkaarten"]),
+        (
+            "sets",
+            [
+                "01 Afwateringseenheden",
+                "Afwateringsgebieden",
+                "02 Watersysteem",
+                "Achtergrondkaarten",
+            ],
+        ),
+        (
+            "afvoer",
+            [
+                "01 Afwateringseenheden",
+                "Stationaire afvoer",
+                "02 Watersysteem",
+                "Achtergrondkaarten",
+            ],
+        ),
         (
             "gemengd",
             [
+                "01 Afwateringseenheden",
                 "Afwateringsgebieden",
                 "Stationaire afvoer",
+                "02 Watersysteem",
                 "Waterverdeling",
-                "Afwateringseenheden",
+                "Achtergrondkaarten",
             ],
         ),
     ],
@@ -86,6 +107,24 @@ def test_runmaker_project_opent_met_exact_de_gekozen_resultaten(
         "discharge": {"accept": True, "zip": mode == "gemengd"},
     }
     if mode == "gemengd":
+        raster = tmp_path / "belasting.tif"
+        values = np.full((10, 10), 4, dtype="float32")
+        values[0, 0] = -9999
+        with rasterio.open(
+            raster,
+            "w",
+            driver="GTiff",
+            count=1,
+            width=10,
+            height=10,
+            dtype="float32",
+            crs="EPSG:28992",
+            nodata=-9999,
+            transform=from_origin(-5, 5, 1, 1),
+        ) as dataset:
+            dataset.write(values, 1)
+        scenarios[1]["load"] = {"type": "kaart", "file": str(raster)}
+        scenarios[1]["factor"] = 25
         distribution = create_management_input(
             tmp_path / "invoer.gpkg", scenarios=("alles_open", "winter")
         )
@@ -132,6 +171,7 @@ def test_runmaker_project_opent_met_exact_de_gekozen_resultaten(
         archive.extractall(destination)
     (copied_model,) = destination.rglob(basis.name)
     assert copied_model.read_bytes() == original_model
+    raster.unlink()
     # Een losse runverplaatsing laat de gecontroleerde externe bron op zijn plek.
     moved = tmp_path / "verplaatste-run"
     directory.rename(moved)
@@ -194,14 +234,20 @@ def test_basisproductie_levert_herkenbare_kaart_met_beschikbare_basislagen(
     )
     execute(content, sha256(content).hexdigest(), None, Path.cwd())
     (project,) = folder.glob("Aa en Maas ????-??-?? ??-??-??.qgz")
-    assert _project_groups(project) == ["Afwateringseenheden"]
+    assert _project_groups(project) == [
+        "01 Afwateringseenheden",
+        "02 Watersysteem",
+        "03 Signaalkaart",
+        "Achtergrondkaarten",
+    ]
     assert not list(folder.glob("*.zip"))
     with ZipFile(project) as archive:
         (definition,) = [name for name in archive.namelist() if name.endswith(".qgs")]
         xml = ElementTree.fromstring(archive.read(definition))
     sources = {
-        node.text.split("|")[0]
-        for node in xml.findall("./projectlayers/maplayer/datasource")
+        layer.findtext("datasource").split("|")[0]
+        for layer in xml.findall("./projectlayers/maplayer")
+        if layer.findtext("provider") != "wms"
     }
     assert sources == {
         "./afwateringseenheden.gpkg",
@@ -260,7 +306,7 @@ _CHECK_RUN = r"""
 import os
 from pathlib import Path
 
-from qgis.core import Qgis, QgsApplication, QgsExpression, QgsExpressionContext, QgsExpressionContextUtils, QgsProject
+from qgis.core import Qgis, QgsApplication, QgsExpression, QgsExpressionContext, QgsExpressionContextUtils, QgsPointXY, QgsProject
 
 app = QgsApplication([], False)
 app.initQgis()
@@ -272,10 +318,13 @@ assert all(layer.isValid() for layer in layers), [layer.name() for layer in laye
 assert project.crs().authid() == "EPSG:28992"
 portable = os.environ.get("RUNMAKER_PORTABLE") == "1"
 for layer in layers:
+    if layer.providerType() == "wms":
+        assert "type=xyz" in layer.source()
+        continue
     source = Path(layer.source().split("|")[0]).resolve(strict=True)
     if portable:
         assert source.is_relative_to(Path.cwd()), source
-    elif layer.name() in {"Waterlopen in het model", "Gekoppelde kunstwerken"}:
+    elif layer.name() in {"hydroobject_segment", "Gekoppelde kunstwerken"}:
         assert source == Path(os.environ["RUNMAKER_EXTERNAL"]), source
 structures, = project.mapLayersByName("Gekoppelde kunstwerken")
 assert {row["kunstwerk_code"] for row in structures.getFeatures()} == {"S1"}
@@ -334,6 +383,11 @@ if mode in {"afvoer", "gemengd"}:
         assert any("q_m3s" in rule.filterExpression() for rule in flow.renderer().rootRule().children())
         balance, = [node.layer() for node in branch.findLayers() if node.name() == "waterbalans"]
         assert balance.featureCount() == 1
+if mode == "gemengd":
+    raster, = project.mapLayersByName("Specifieke afvoer (mm/dag) · 25%")
+    assert raster.customProperty("waterlagen/rasterpercentage") == 25
+    assert raster.dataProvider().sample(QgsPointXY(-3.5, 4.5), 1) == (1.0, True)
+    assert not raster.dataProvider().sample(QgsPointXY(-4.5, 4.5), 1)[1]
 print(Qgis.QGIS_VERSION, mode, "uitgepakt" if portable else "QGZ", len(layers), flush=True)
 os._exit(0)
 """
@@ -556,7 +610,9 @@ def test_eigen_doelen_blijven_selecteerbaar_in_losse_en_verplaatste_kaart(
         )
     groups = {node.get("name") for node in xml.iter("layer-tree-group")}
     assert {"laag", "hoog"} <= groups
-    assert "Afstroomgebieden bij eigen punten" in groups
+    assert "--inlaten-open" not in steps[-1]
+    assert "--inlaten-dicht" not in steps[-1]
+    assert "Afwateringsgebieden bij eigen punten" in groups
     assert "03 Afvoergebied met inlaten open of dicht" not in groups
 
     results = {}
@@ -610,7 +666,7 @@ portable = os.environ.get("RUNMAKER_PORTABLE") == "1"
 
 def select_action(project_path, extents):
     assert project.read(project_path)
-    group = project.layerTreeRoot().findGroup("Bovenstrooms afvoergebied")
+    group = project.layerTreeRoot().findGroup("Afwateringsgebieden")
     selector, area, lines, units = [node.layer() for node in group.findLayers()]
     action = selector.actions().defaultAction("Canvas")
     assert action.name() == "Toon afvoergebied"
@@ -644,7 +700,7 @@ if portable:
         if layer.providerType() in {"ogr", "gdal"}:
             assert Path(layer.source().split("|")[0]).resolve().is_relative_to(Path.cwd())
 
-group = project.layerTreeRoot().findGroup("Afstroomgebieden bij eigen punten")
+group = project.layerTreeRoot().findGroup("Afwateringsgebieden bij eigen punten")
 for state, source in results.items():
     branch = group.findGroup(f"Inlaten {state}")
     selector, area, lines, units = [node.layer() for node in branch.findLayers()]
