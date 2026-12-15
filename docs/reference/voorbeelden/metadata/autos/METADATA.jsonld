@@ -1,0 +1,998 @@
+{
+  "@context": {
+    "adms": "http://www.w3.org/ns/adms#",
+    "dcat": "http://www.w3.org/ns/dcat#",
+    "dcatap": "http://data.europa.eu/r5r/",
+    "dct": "http://purl.org/dc/terms/",
+    "dqv": "http://www.w3.org/ns/dqv#",
+    "eli": "http://data.europa.eu/eli/ontology#",
+    "foaf": "http://xmlns.com/foaf/0.1/",
+    "owl": "http://www.w3.org/2002/07/owl#",
+    "prov": "http://www.w3.org/ns/prov#",
+    "rdfs": "http://www.w3.org/2000/01/rdf-schema#",
+    "sdmx-attribute": "http://purl.org/linked-data/sdmx/2009/attribute#",
+    "skos": "http://www.w3.org/2004/02/skos/core#",
+    "spdx": "http://spdx.org/rdf/terms#",
+    "vcard": "http://www.w3.org/2006/vcard/ns#",
+    "wswo": "https://d2hydro.github.io/waterlagen/produceren/publicatiemetadata/#",
+    "xsd": "http://www.w3.org/2001/XMLSchema#"
+  },
+  "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/",
+  "@type": "dcat:Dataset",
+  "dct:identifier": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/",
+  "dct:title": {
+    "@value": "Personenauto’s Nederland",
+    "@language": "nl"
+  },
+  "dct:description": {
+    "@value": "Geschatte aantallen personenauto’s per woonverblijfsobject.",
+    "@language": "nl"
+  },
+  "dct:conformsTo": {
+    "@id": "https://docs.geostandaarden.nl/dcat/def-st-dcat-ap-nl30-20250526",
+    "@type": "dct:Standard"
+  },
+  "dct:accessRights": {
+    "@id": "http://publications.europa.eu/resource/authority/access-right/PUBLIC",
+    "@type": "dct:RightsStatement",
+    "skos:inScheme": {
+      "@id": "http://publications.europa.eu/resource/authority/access-right",
+      "@type": "skos:ConceptScheme",
+      "dct:title": {
+        "@value": "Toegangsrechten",
+        "@language": "nl"
+      }
+    }
+  },
+  "dct:creator": {
+    "@id": "https://www.rijkswaterstaat.nl/",
+    "@type": "foaf:Agent",
+    "foaf:name": {
+      "@value": "Landelijke Voorziening Overstromingsinformatie",
+      "@language": "nl"
+    }
+  },
+  "dct:publisher": {
+    "@id": "https://www.rijkswaterstaat.nl/",
+    "@type": "foaf:Agent",
+    "foaf:name": {
+      "@value": "Landelijke Voorziening Overstromingsinformatie",
+      "@language": "nl"
+    }
+  },
+  "dcat:contactPoint": {
+    "@id": "https://www.rijkswaterstaat.nl/contact",
+    "@type": "vcard:Kind",
+    "vcard:fn": {
+      "@value": "Landelijke Voorziening Overstromingsinformatie",
+      "@language": "nl"
+    },
+    "vcard:hasURL": {
+      "@id": "https://www.rijkswaterstaat.nl/contact"
+    }
+  },
+  "dcat:theme": [
+    {
+      "@id": "http://publications.europa.eu/resource/authority/data-theme/TRAN",
+      "@type": "skos:Concept",
+      "skos:inScheme": {
+        "@id": "http://publications.europa.eu/resource/authority/data-theme",
+        "@type": "skos:ConceptScheme",
+        "dct:title": {
+          "@value": "Gegevensthema’s",
+          "@language": "nl"
+        }
+      },
+      "skos:prefLabel": {
+        "@value": "Vervoer",
+        "@language": "nl"
+      }
+    }
+  ],
+  "dcat:keyword": [
+    {
+      "@value": "WSWO",
+      "@language": "nl"
+    },
+    {
+      "@value": "WaterSchadeSchatter",
+      "@language": "nl"
+    },
+    {
+      "@value": "overstromingsschade",
+      "@language": "nl"
+    },
+    {
+      "@value": "waterveiligheid",
+      "@language": "nl"
+    },
+    {
+      "@value": "Nederland",
+      "@language": "nl"
+    },
+    {
+      "@value": "personenauto’s",
+      "@language": "nl"
+    },
+    {
+      "@value": "autobezit",
+      "@language": "nl"
+    }
+  ],
+  "dcat:version": "2026.12.0",
+  "adms:versionNotes": {
+    "@value": "Synthetisch voorbeeld voor validatie van het publicatiecontract.",
+    "@language": "nl"
+  },
+  "dct:issued": {
+    "@value": "2026-12-15",
+    "@type": "xsd:date"
+  },
+  "dct:language": {
+    "@id": "http://publications.europa.eu/resource/authority/language/NLD",
+    "@type": "dct:LinguisticSystem",
+    "skos:inScheme": {
+      "@id": "http://publications.europa.eu/resource/authority/language",
+      "@type": "skos:ConceptScheme",
+      "dct:title": {
+        "@value": "Talen",
+        "@language": "nl"
+      }
+    }
+  },
+  "dct:spatial": {
+    "@id": "http://publications.europa.eu/resource/authority/country/NLD",
+    "@type": "dct:Location",
+    "skos:inScheme": {
+      "@id": "http://publications.europa.eu/resource/authority/country",
+      "@type": "skos:ConceptScheme",
+      "dct:title": {
+        "@value": "Landen",
+        "@language": "nl"
+      }
+    }
+  },
+  "dcat:landingPage": {
+    "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/",
+    "@type": "foaf:Document"
+  },
+  "foaf:page": {
+    "@id": "https://d2hydro.github.io/waterlagen/bewerkte-lagen/autos/",
+    "@type": "foaf:Document"
+  },
+  "dct:bibliographicCitation": {
+    "@value": "Landelijke Voorziening Overstromingsinformatie (2026). Personenauto’s Nederland (versie 2026.12.0) [Dataset]. https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/",
+    "@language": "nl"
+  },
+  "prov:qualifiedAttribution": [
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/#toeschrijving-1",
+      "@type": "prov:Attribution",
+      "prov:agent": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/#ontwikkelaar-1",
+        "@type": "foaf:Agent",
+        "foaf:name": {
+          "@value": "D2Hydro",
+          "@language": "nl"
+        }
+      },
+      "dcat:hadRole": [
+        {
+          "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/#rol-1-1",
+          "@type": "dcat:Role",
+          "rdfs:label": {
+            "@value": "methodiek",
+            "@language": "nl"
+          }
+        },
+        {
+          "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/#rol-1-2",
+          "@type": "dcat:Role",
+          "rdfs:label": {
+            "@value": "software",
+            "@language": "nl"
+          }
+        }
+      ]
+    },
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/#toeschrijving-2",
+      "@type": "prov:Attribution",
+      "prov:agent": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/#ontwikkelaar-2",
+        "@type": "foaf:Agent",
+        "foaf:name": {
+          "@value": "Hoes Wateradvies",
+          "@language": "nl"
+        }
+      },
+      "dcat:hadRole": [
+        {
+          "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/#rol-2-1",
+          "@type": "dcat:Role",
+          "rdfs:label": {
+            "@value": "methodiek",
+            "@language": "nl"
+          }
+        },
+        {
+          "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/#rol-2-2",
+          "@type": "dcat:Role",
+          "rdfs:label": {
+            "@value": "software",
+            "@language": "nl"
+          }
+        }
+      ]
+    }
+  ],
+  "prov:wasGeneratedBy": {
+    "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/#productie",
+    "@type": "prov:Activity",
+    "dct:identifier": "test_metadata",
+    "prov:startedAtTime": {
+      "@value": "2026-12-14T00:00:00+00:00",
+      "@type": "xsd:dateTime"
+    },
+    "wswo:recordedAt": {
+      "@value": "2026-12-14T00:00:00+00:00",
+      "@type": "xsd:dateTime"
+    },
+    "prov:wasAssociatedWith": [
+      {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/#software-waterlagen",
+        "@type": "prov:SoftwareAgent",
+        "foaf:name": "waterlagen",
+        "wswo:softwareVersion": "2026.12.0",
+        "rdfs:seeAlso": {
+          "@id": "https://github.com/d2hydro/waterlagen/releases/tag/waterlagen-v2026.12.0"
+        }
+      },
+      {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/#software-wswo-lagen",
+        "@type": "prov:SoftwareAgent",
+        "foaf:name": "wswo-lagen",
+        "wswo:softwareVersion": "2026.12.0",
+        "rdfs:seeAlso": {
+          "@id": "https://github.com/d2hydro/waterlagen/releases/tag/wswo-lagen-v2026.12.0"
+        }
+      }
+    ]
+  },
+  "prov:wasDerivedFrom": [
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/#bron-1",
+      "@type": "prov:Entity",
+      "dct:title": {
+        "@value": "Testbron",
+        "@language": "nl"
+      },
+      "wswo:supplier": "Fictieve bronhouder",
+      "wswo:sourceVersion": "testlevering-A",
+      "wswo:referenceDate": "2025-01-01"
+    }
+  ],
+  "dct:provenance": {
+    "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/PROVENANCE.json",
+    "@type": "dct:ProvenanceStatement"
+  },
+  "dcat:distribution": [
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/autos.gpkg#distributie",
+      "@type": "dcat:Distribution",
+      "dct:title": {
+        "@value": "Geschatte personenauto’s per woonverblijfsobject (GeoPackage)",
+        "@language": "nl"
+      },
+      "dct:description": {
+        "@value": "Geschatte personenauto’s per woonverblijfsobject (GeoPackage)",
+        "@language": "nl"
+      },
+      "dcat:accessURL": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/"
+      },
+      "dcat:downloadURL": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/autos.gpkg"
+      },
+      "dct:format": {
+        "@id": "http://publications.europa.eu/resource/authority/file-type/GPKG",
+        "@type": "dct:MediaTypeOrExtent",
+        "skos:inScheme": {
+          "@id": "http://publications.europa.eu/resource/authority/file-type",
+          "@type": "skos:ConceptScheme",
+          "dct:title": {
+            "@value": "Bestandsformaten",
+            "@language": "nl"
+          }
+        }
+      },
+      "dcat:mediaType": {
+        "@id": "https://www.iana.org/assignments/media-types/application/geopackage+sqlite3",
+        "@type": "dct:MediaType"
+      },
+      "dcat:byteSize": {
+        "@value": "71",
+        "@type": "xsd:decimal"
+      },
+      "spdx:checksum": {
+        "@type": "spdx:Checksum",
+        "spdx:algorithm": {
+          "@id": "https://spdx.org/rdf/terms#checksumAlgorithm_sha256",
+          "@type": "spdx:ChecksumAlgorithm",
+          "owl:sameAs": {
+            "@id": "http://spdx.org/rdf/terms#checksumAlgorithm_sha256"
+          }
+        },
+        "spdx:checksumValue": {
+          "@value": "87247a4164b84496bf75285e8deb124ab4a8864c0406372cb9691fc0826de259",
+          "@type": "xsd:hexBinary"
+        }
+      },
+      "dct:license": {
+        "@id": "https://creativecommons.org/licenses/by/4.0/",
+        "@type": "dct:LicenseDocument"
+      },
+      "dct:rights": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/RIGHTS.txt",
+        "@type": "dct:RightsStatement"
+      }
+    },
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/autos.parquet#distributie",
+      "@type": "dcat:Distribution",
+      "dct:title": {
+        "@value": "Geschatte personenauto’s per woonverblijfsobject (GeoParquet)",
+        "@language": "nl"
+      },
+      "dct:description": {
+        "@value": "Geschatte personenauto’s per woonverblijfsobject (GeoParquet)",
+        "@language": "nl"
+      },
+      "dcat:accessURL": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/"
+      },
+      "dcat:downloadURL": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/autos.parquet"
+      },
+      "dct:format": {
+        "@id": "http://publications.europa.eu/resource/authority/file-type/GEOPARQUET",
+        "@type": "dct:MediaTypeOrExtent",
+        "skos:inScheme": {
+          "@id": "http://publications.europa.eu/resource/authority/file-type",
+          "@type": "skos:ConceptScheme",
+          "dct:title": {
+            "@value": "Bestandsformaten",
+            "@language": "nl"
+          }
+        }
+      },
+      "dcat:mediaType": {
+        "@id": "https://www.iana.org/assignments/media-types/application/vnd.apache.parquet",
+        "@type": "dct:MediaType"
+      },
+      "dcat:byteSize": {
+        "@value": "74",
+        "@type": "xsd:decimal"
+      },
+      "spdx:checksum": {
+        "@type": "spdx:Checksum",
+        "spdx:algorithm": {
+          "@id": "https://spdx.org/rdf/terms#checksumAlgorithm_sha256",
+          "@type": "spdx:ChecksumAlgorithm",
+          "owl:sameAs": {
+            "@id": "http://spdx.org/rdf/terms#checksumAlgorithm_sha256"
+          }
+        },
+        "spdx:checksumValue": {
+          "@value": "e5ce3047a5a79c0d9b51452b00a8838644dddcaad807c40e1e1e7b9998734706",
+          "@type": "xsd:hexBinary"
+        }
+      },
+      "dct:license": {
+        "@id": "https://creativecommons.org/licenses/by/4.0/",
+        "@type": "dct:LicenseDocument"
+      },
+      "dct:rights": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/RIGHTS.txt",
+        "@type": "dct:RightsStatement"
+      }
+    }
+  ],
+  "dct:relation": [
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/controle.gpkg",
+      "dct:title": {
+        "@value": "Ruimtelijke onderbouwing van de kwaliteitscontrole",
+        "@language": "nl"
+      }
+    },
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/README.md",
+      "dct:title": {
+        "@value": "Toelichting op deze versie",
+        "@language": "nl"
+      }
+    },
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/RIGHTS.txt",
+      "dct:title": {
+        "@value": "Rechtenverklaring van deze versie",
+        "@language": "nl"
+      }
+    },
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/PROVENANCE.json",
+      "@type": "dct:ProvenanceStatement",
+      "dct:title": {
+        "@value": "Productieherkomst en bestandsidentiteiten",
+        "@language": "nl"
+      },
+      "spdx:checksum": {
+        "@type": "spdx:Checksum",
+        "spdx:algorithm": {
+          "@id": "https://spdx.org/rdf/terms#checksumAlgorithm_sha256",
+          "@type": "spdx:ChecksumAlgorithm",
+          "owl:sameAs": {
+            "@id": "http://spdx.org/rdf/terms#checksumAlgorithm_sha256"
+          }
+        },
+        "spdx:checksumValue": {
+          "@value": "35fd4969e0bc1a282054ff17b440d7167301ab4fbf67fbab750fff49f0c85d96",
+          "@type": "xsd:hexBinary"
+        }
+      }
+    },
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/SHA256SUMS.txt",
+      "dct:title": {
+        "@value": "SHA-256-controlelijst van de uitgifte",
+        "@language": "nl"
+      }
+    }
+  ],
+  "dqv:hasQualityMeasurement": [
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/#meting-personenautos-reference",
+      "@type": "dqv:QualityMeasurement",
+      "dqv:computedOn": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/"
+      },
+      "dqv:isMeasurementOf": {
+        "@id": "wswo:metriek-personenautos-reference",
+        "@type": "dqv:Metric",
+        "skos:prefLabel": {
+          "@value": "Oorspronkelijk CBS-totaal",
+          "@language": "nl"
+        },
+        "sdmx-attribute:unitMeasure": {
+          "@id": "wswo:eenheid-personenautos",
+          "@type": "skos:Concept",
+          "skos:prefLabel": {
+            "@value": "personenauto’s",
+            "@language": "nl"
+          }
+        }
+      },
+      "prov:wasDerivedFrom": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/controle.gpkg"
+      },
+      "wswo:controlLayer": "cbs_buurtcontrole",
+      "wswo:explanation": {
+        "@value": "Verdeel het oorspronkelijke CBS-autototaal over woonverblijfsobjecten.",
+        "@language": "nl"
+      },
+      "wswo:status": "gemeten",
+      "dqv:value": {
+        "@value": "3.0",
+        "@type": "xsd:double"
+      },
+      "wswo:method": "personenautos"
+    },
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/#meting-personenautos-result",
+      "@type": "dqv:QualityMeasurement",
+      "dqv:computedOn": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/"
+      },
+      "dqv:isMeasurementOf": {
+        "@id": "wswo:metriek-personenautos-result",
+        "@type": "dqv:Metric",
+        "skos:prefLabel": {
+          "@value": "Berekend totaal",
+          "@language": "nl"
+        },
+        "sdmx-attribute:unitMeasure": {
+          "@id": "wswo:eenheid-personenautos",
+          "@type": "skos:Concept",
+          "skos:prefLabel": {
+            "@value": "personenauto’s",
+            "@language": "nl"
+          }
+        }
+      },
+      "prov:wasDerivedFrom": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/controle.gpkg"
+      },
+      "wswo:controlLayer": "cbs_buurtcontrole",
+      "wswo:explanation": {
+        "@value": "Verdeel het oorspronkelijke CBS-autototaal over woonverblijfsobjecten.",
+        "@language": "nl"
+      },
+      "wswo:status": "gemeten",
+      "dqv:value": {
+        "@value": "2.0",
+        "@type": "xsd:double"
+      },
+      "wswo:referenceValue": {
+        "@value": "2.0",
+        "@type": "xsd:double"
+      },
+      "wswo:referenceUnit": {
+        "@id": "wswo:eenheid-personenautos",
+        "@type": "skos:Concept",
+        "skos:prefLabel": {
+          "@value": "personenauto’s",
+          "@language": "nl"
+        }
+      },
+      "wswo:method": "personenautos"
+    },
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/#meting-personenautos-comparable_reference",
+      "@type": "dqv:QualityMeasurement",
+      "dqv:computedOn": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/"
+      },
+      "dqv:isMeasurementOf": {
+        "@id": "wswo:metriek-personenautos-comparable_reference",
+        "@type": "dqv:Metric",
+        "skos:prefLabel": {
+          "@value": "Vergelijkbare CBS-referentie",
+          "@language": "nl"
+        },
+        "sdmx-attribute:unitMeasure": {
+          "@id": "wswo:eenheid-personenautos",
+          "@type": "skos:Concept",
+          "skos:prefLabel": {
+            "@value": "personenauto’s",
+            "@language": "nl"
+          }
+        }
+      },
+      "prov:wasDerivedFrom": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/controle.gpkg"
+      },
+      "wswo:controlLayer": "cbs_buurtcontrole",
+      "wswo:explanation": {
+        "@value": "Verdeel het oorspronkelijke CBS-autototaal over woonverblijfsobjecten.",
+        "@language": "nl"
+      },
+      "wswo:status": "gemeten",
+      "dqv:value": {
+        "@value": "2.0",
+        "@type": "xsd:double"
+      },
+      "wswo:method": "personenautos"
+    },
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/#meting-personenautos-shortage",
+      "@type": "dqv:QualityMeasurement",
+      "dqv:computedOn": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/"
+      },
+      "dqv:isMeasurementOf": {
+        "@id": "wswo:metriek-personenautos-shortage",
+        "@type": "dqv:Metric",
+        "skos:prefLabel": {
+          "@value": "Tekort",
+          "@language": "nl"
+        },
+        "sdmx-attribute:unitMeasure": {
+          "@id": "wswo:eenheid-personenautos",
+          "@type": "skos:Concept",
+          "skos:prefLabel": {
+            "@value": "personenauto’s",
+            "@language": "nl"
+          }
+        }
+      },
+      "prov:wasDerivedFrom": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/controle.gpkg"
+      },
+      "wswo:controlLayer": "cbs_buurtcontrole",
+      "wswo:explanation": {
+        "@value": "Verdeel het oorspronkelijke CBS-autototaal over woonverblijfsobjecten.",
+        "@language": "nl"
+      },
+      "wswo:status": "gemeten",
+      "dqv:value": {
+        "@value": "0.0",
+        "@type": "xsd:double"
+      },
+      "wswo:referenceValue": {
+        "@value": "2.0",
+        "@type": "xsd:double"
+      },
+      "wswo:referenceUnit": {
+        "@id": "wswo:eenheid-personenautos",
+        "@type": "skos:Concept",
+        "skos:prefLabel": {
+          "@value": "personenauto’s",
+          "@language": "nl"
+        }
+      },
+      "wswo:method": "personenautos"
+    },
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/#meting-personenautos-excess",
+      "@type": "dqv:QualityMeasurement",
+      "dqv:computedOn": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/"
+      },
+      "dqv:isMeasurementOf": {
+        "@id": "wswo:metriek-personenautos-excess",
+        "@type": "dqv:Metric",
+        "skos:prefLabel": {
+          "@value": "Overschot",
+          "@language": "nl"
+        },
+        "sdmx-attribute:unitMeasure": {
+          "@id": "wswo:eenheid-personenautos",
+          "@type": "skos:Concept",
+          "skos:prefLabel": {
+            "@value": "personenauto’s",
+            "@language": "nl"
+          }
+        }
+      },
+      "prov:wasDerivedFrom": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/controle.gpkg"
+      },
+      "wswo:controlLayer": "cbs_buurtcontrole",
+      "wswo:explanation": {
+        "@value": "Verdeel het oorspronkelijke CBS-autototaal over woonverblijfsobjecten.",
+        "@language": "nl"
+      },
+      "wswo:status": "gemeten",
+      "dqv:value": {
+        "@value": "0.0",
+        "@type": "xsd:double"
+      },
+      "wswo:referenceValue": {
+        "@value": "2.0",
+        "@type": "xsd:double"
+      },
+      "wswo:referenceUnit": {
+        "@id": "wswo:eenheid-personenautos",
+        "@type": "skos:Concept",
+        "skos:prefLabel": {
+          "@value": "personenauto’s",
+          "@language": "nl"
+        }
+      },
+      "wswo:method": "personenautos"
+    },
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/#meting-personenautos-difference",
+      "@type": "dqv:QualityMeasurement",
+      "dqv:computedOn": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/"
+      },
+      "dqv:isMeasurementOf": {
+        "@id": "wswo:metriek-personenautos-difference",
+        "@type": "dqv:Metric",
+        "skos:prefLabel": {
+          "@value": "Netto verschil",
+          "@language": "nl"
+        },
+        "sdmx-attribute:unitMeasure": {
+          "@id": "wswo:eenheid-personenautos",
+          "@type": "skos:Concept",
+          "skos:prefLabel": {
+            "@value": "personenauto’s",
+            "@language": "nl"
+          }
+        }
+      },
+      "prov:wasDerivedFrom": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/controle.gpkg"
+      },
+      "wswo:controlLayer": "cbs_buurtcontrole",
+      "wswo:explanation": {
+        "@value": "Verdeel het oorspronkelijke CBS-autototaal over woonverblijfsobjecten.",
+        "@language": "nl"
+      },
+      "wswo:status": "gemeten",
+      "dqv:value": {
+        "@value": "0.0",
+        "@type": "xsd:double"
+      },
+      "wswo:referenceValue": {
+        "@value": "2.0",
+        "@type": "xsd:double"
+      },
+      "wswo:referenceUnit": {
+        "@id": "wswo:eenheid-personenautos",
+        "@type": "skos:Concept",
+        "skos:prefLabel": {
+          "@value": "personenauto’s",
+          "@language": "nl"
+        }
+      },
+      "wswo:method": "personenautos"
+    },
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/#meting-personenautos-shortage_percentage",
+      "@type": "dqv:QualityMeasurement",
+      "dqv:computedOn": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/"
+      },
+      "dqv:isMeasurementOf": {
+        "@id": "wswo:metriek-personenautos-shortage_percentage",
+        "@type": "dqv:Metric",
+        "skos:prefLabel": {
+          "@value": "Tekortpercentage",
+          "@language": "nl"
+        },
+        "sdmx-attribute:unitMeasure": {
+          "@id": "wswo:eenheid-procent",
+          "@type": "skos:Concept",
+          "skos:prefLabel": {
+            "@value": "procent",
+            "@language": "nl"
+          }
+        }
+      },
+      "prov:wasDerivedFrom": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/controle.gpkg"
+      },
+      "wswo:controlLayer": "cbs_buurtcontrole",
+      "wswo:explanation": {
+        "@value": "Verdeel het oorspronkelijke CBS-autototaal over woonverblijfsobjecten.",
+        "@language": "nl"
+      },
+      "wswo:status": "gemeten",
+      "dqv:value": {
+        "@value": "0.0",
+        "@type": "xsd:double"
+      },
+      "wswo:referenceValue": {
+        "@value": "2.0",
+        "@type": "xsd:double"
+      },
+      "wswo:referenceUnit": {
+        "@id": "wswo:eenheid-personenautos",
+        "@type": "skos:Concept",
+        "skos:prefLabel": {
+          "@value": "personenauto’s",
+          "@language": "nl"
+        }
+      },
+      "wswo:method": "personenautos"
+    },
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/#meting-personenautos-excess_percentage",
+      "@type": "dqv:QualityMeasurement",
+      "dqv:computedOn": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/"
+      },
+      "dqv:isMeasurementOf": {
+        "@id": "wswo:metriek-personenautos-excess_percentage",
+        "@type": "dqv:Metric",
+        "skos:prefLabel": {
+          "@value": "Overschotpercentage",
+          "@language": "nl"
+        },
+        "sdmx-attribute:unitMeasure": {
+          "@id": "wswo:eenheid-procent",
+          "@type": "skos:Concept",
+          "skos:prefLabel": {
+            "@value": "procent",
+            "@language": "nl"
+          }
+        }
+      },
+      "prov:wasDerivedFrom": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/controle.gpkg"
+      },
+      "wswo:controlLayer": "cbs_buurtcontrole",
+      "wswo:explanation": {
+        "@value": "Verdeel het oorspronkelijke CBS-autototaal over woonverblijfsobjecten.",
+        "@language": "nl"
+      },
+      "wswo:status": "gemeten",
+      "dqv:value": {
+        "@value": "0.0",
+        "@type": "xsd:double"
+      },
+      "wswo:referenceValue": {
+        "@value": "2.0",
+        "@type": "xsd:double"
+      },
+      "wswo:referenceUnit": {
+        "@id": "wswo:eenheid-personenautos",
+        "@type": "skos:Concept",
+        "skos:prefLabel": {
+          "@value": "personenauto’s",
+          "@language": "nl"
+        }
+      },
+      "wswo:method": "personenautos"
+    },
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/#meting-personenautos-difference_percentage",
+      "@type": "dqv:QualityMeasurement",
+      "dqv:computedOn": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/"
+      },
+      "dqv:isMeasurementOf": {
+        "@id": "wswo:metriek-personenautos-difference_percentage",
+        "@type": "dqv:Metric",
+        "skos:prefLabel": {
+          "@value": "Netto verschilpercentage",
+          "@language": "nl"
+        },
+        "sdmx-attribute:unitMeasure": {
+          "@id": "wswo:eenheid-procent",
+          "@type": "skos:Concept",
+          "skos:prefLabel": {
+            "@value": "procent",
+            "@language": "nl"
+          }
+        }
+      },
+      "prov:wasDerivedFrom": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/controle.gpkg"
+      },
+      "wswo:controlLayer": "cbs_buurtcontrole",
+      "wswo:explanation": {
+        "@value": "Verdeel het oorspronkelijke CBS-autototaal over woonverblijfsobjecten.",
+        "@language": "nl"
+      },
+      "wswo:status": "gemeten",
+      "dqv:value": {
+        "@value": "0.0",
+        "@type": "xsd:double"
+      },
+      "wswo:referenceValue": {
+        "@value": "2.0",
+        "@type": "xsd:double"
+      },
+      "wswo:referenceUnit": {
+        "@id": "wswo:eenheid-personenautos",
+        "@type": "skos:Concept",
+        "skos:prefLabel": {
+          "@value": "personenauto’s",
+          "@language": "nl"
+        }
+      },
+      "wswo:method": "personenautos"
+    },
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/#meting-personenautos-different_neighbourhoods",
+      "@type": "dqv:QualityMeasurement",
+      "dqv:computedOn": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/"
+      },
+      "dqv:isMeasurementOf": {
+        "@id": "wswo:metriek-personenautos-different_neighbourhoods",
+        "@type": "dqv:Metric",
+        "skos:prefLabel": {
+          "@value": "Buurten met een afwijking",
+          "@language": "nl"
+        },
+        "sdmx-attribute:unitMeasure": {
+          "@id": "wswo:eenheid-buurten",
+          "@type": "skos:Concept",
+          "skos:prefLabel": {
+            "@value": "buurten",
+            "@language": "nl"
+          }
+        }
+      },
+      "prov:wasDerivedFrom": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/controle.gpkg"
+      },
+      "wswo:controlLayer": "cbs_buurtcontrole",
+      "wswo:explanation": {
+        "@value": "Verdeel het oorspronkelijke CBS-autototaal over woonverblijfsobjecten.",
+        "@language": "nl"
+      },
+      "wswo:status": "gemeten",
+      "dqv:value": {
+        "@value": "0",
+        "@type": "xsd:integer"
+      },
+      "wswo:method": "personenautos"
+    },
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/#meting-personenautos-unknown_reference_neighbourhoods",
+      "@type": "dqv:QualityMeasurement",
+      "dqv:computedOn": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/"
+      },
+      "dqv:isMeasurementOf": {
+        "@id": "wswo:metriek-personenautos-unknown_reference_neighbourhoods",
+        "@type": "dqv:Metric",
+        "skos:prefLabel": {
+          "@value": "Buurten zonder CBS-referentie",
+          "@language": "nl"
+        },
+        "sdmx-attribute:unitMeasure": {
+          "@id": "wswo:eenheid-buurten",
+          "@type": "skos:Concept",
+          "skos:prefLabel": {
+            "@value": "buurten",
+            "@language": "nl"
+          }
+        }
+      },
+      "prov:wasDerivedFrom": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/controle.gpkg"
+      },
+      "wswo:controlLayer": "cbs_buurtcontrole",
+      "wswo:explanation": {
+        "@value": "Verdeel het oorspronkelijke CBS-autototaal over woonverblijfsobjecten.",
+        "@language": "nl"
+      },
+      "wswo:status": "gemeten",
+      "dqv:value": {
+        "@value": "1",
+        "@type": "xsd:integer"
+      },
+      "wswo:method": "personenautos"
+    },
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/#meting-personenautos-unusable_neighbourhoods",
+      "@type": "dqv:QualityMeasurement",
+      "dqv:computedOn": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/"
+      },
+      "dqv:isMeasurementOf": {
+        "@id": "wswo:metriek-personenautos-unusable_neighbourhoods",
+        "@type": "dqv:Metric",
+        "skos:prefLabel": {
+          "@value": "Onvergelijkbare buurten",
+          "@language": "nl"
+        },
+        "sdmx-attribute:unitMeasure": {
+          "@id": "wswo:eenheid-buurten",
+          "@type": "skos:Concept",
+          "skos:prefLabel": {
+            "@value": "buurten",
+            "@language": "nl"
+          }
+        }
+      },
+      "prov:wasDerivedFrom": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/autos/2026.12.0/controle.gpkg"
+      },
+      "wswo:controlLayer": "cbs_buurtcontrole",
+      "wswo:explanation": {
+        "@value": "Verdeel het oorspronkelijke CBS-autototaal over woonverblijfsobjecten.",
+        "@language": "nl"
+      },
+      "wswo:status": "gemeten",
+      "dqv:value": {
+        "@value": "0",
+        "@type": "xsd:integer"
+      },
+      "wswo:method": "personenautos"
+    }
+  ],
+  "dct:temporal": {
+    "@type": "dct:PeriodOfTime",
+    "dcat:startDate": {
+      "@value": "2025-01-01",
+      "@type": "xsd:date"
+    },
+    "dcat:endDate": {
+      "@value": "2025-12-31",
+      "@type": "xsd:date"
+    },
+    "rdfs:label": {
+      "@value": "CBS-verslagjaar 2025",
+      "@language": "nl"
+    }
+  }
+}

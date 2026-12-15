@@ -1,0 +1,556 @@
+{
+  "rights": {
+    "dataset": "dem",
+    "version": "2026.12.0",
+    "issued": "2026-12-15",
+    "base_url": "https://www.rijkswaterstaat.nl/wswo-proeffixture/",
+    "publisher": {
+      "name": "Landelijke Voorziening Overstromingsinformatie",
+      "abbreviation": "LVO",
+      "uri": "https://www.rijkswaterstaat.nl/",
+      "contact_point": "https://www.rijkswaterstaat.nl/contact"
+    },
+    "credits": [
+      {
+        "name": "D2Hydro",
+        "roles": [
+          "methodiek",
+          "software"
+        ],
+        "uri": null
+      },
+      {
+        "name": "Hoes Wateradvies",
+        "roles": [
+          "methodiek",
+          "software"
+        ],
+        "uri": null
+      }
+    ],
+    "title": "HydroDEM Nederland",
+    "description": "Landsdekkend hoogteraster voor hydrologische toepassingen.",
+    "themes": [
+      "http://publications.europa.eu/resource/authority/data-theme/ENVI"
+    ],
+    "keywords": [
+      "WSWO",
+      "WaterSchadeSchatter",
+      "overstromingsschade",
+      "waterveiligheid",
+      "Nederland",
+      "hoogte",
+      "maaiveld",
+      "vloerpeil",
+      "AHN"
+    ],
+    "license": {
+      "identifier": "CC-BY-4.0",
+      "uri": "https://creativecommons.org/licenses/by/4.0/"
+    },
+    "rights_statement": "Synthetische gegevens voor de metadataproef.",
+    "attribution": [],
+    "processing": [
+      "Maaiveldhoogte overnemen, gaten interpoleren en vloerpeilen schatten."
+    ],
+    "citation_preference": "Citeer de uitgifte met de vaste versie-URL.",
+    "applicable_legislation": [],
+    "hvd_categories": [],
+    "sources": [
+      {
+        "source": "Testbron",
+        "supplier": "Fictieve bronhouder",
+        "version": "testlevering-A",
+        "reference_date": "2025-01-01",
+        "sha256": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e",
+        "license": {
+          "identifier": "CC-BY-4.0",
+          "uri": "https://creativecommons.org/licenses/by/4.0/"
+        },
+        "attribution": [
+          "Vermeld dat dit een fictieve bron is."
+        ],
+        "conditions": [],
+        "operations": [],
+        "via_landuse": true
+      }
+    ]
+  },
+  "production": {
+    "run_id": "test_metadata",
+    "scope": "nederland",
+    "created": "2026-12-14T00:00:00Z",
+    "recorded_at": "2026-12-14T00:00:00Z"
+  },
+  "version_notes": "Synthetisch voorbeeld voor validatie van het publicatiecontract.",
+  "software": {
+    "name": "dem",
+    "software": {
+      "packages": {
+        "waterlagen": {
+          "version": "2026.12.0",
+          "content_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+          "release": {
+            "package": "waterlagen",
+            "version": "2026.12.0",
+            "filename": "waterlagen-2026.12.0-py3-none-any.whl",
+            "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+            "release_url": "https://github.com/d2hydro/waterlagen/releases/tag/waterlagen-v2026.12.0"
+          },
+          "problem": null
+        },
+        "wswo-lagen": {
+          "version": "2026.12.0",
+          "content_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+          "release": {
+            "package": "wswo-lagen",
+            "version": "2026.12.0",
+            "filename": "wswo-lagen-2026.12.0-py3-none-any.whl",
+            "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+            "release_url": "https://github.com/d2hydro/waterlagen/releases/tag/wswo-lagen-v2026.12.0"
+          },
+          "problem": null
+        }
+      },
+      "runtime": {
+        "python": "1.0",
+        "gdal": "1.0",
+        "proj": "1.0",
+        "rasterio_gdal": "1.0",
+        "rasterio_proj": "1.0"
+      },
+      "bundle": null
+    },
+    "parameters": {},
+    "inputs": {
+      "ahn_mosaic/mosaic": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e",
+      "dem_boundaries/land": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e",
+      "landuse_upstream/landuse_inputs/bag_gpkg": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e",
+      "landuse_dependency/tile_index": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e",
+      "landuse_dependency/mapping": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e",
+      "landuse_dependency/grid": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e",
+      "landuse_dependency/landuse_0": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e"
+    },
+    "outputs": {
+      "dem.tif": "022b68adce500dd494cdb96bfade9672d3e22ae592cd1ddf219b04b4be634d82",
+      "dem_float.tif": "5eb8bf03b05fe007da387886019b927e6a306c36bc5fa44de12d6b88bb08835a",
+      "dem_bron.tif": "1cec81b38e6fc77e9e2c9a3ffa32d1ca51cfbd41a31c0d82a7e7676c0a7e6989",
+      "gebouwhoogten.gpkg": "7b3fed8f4c293340431dc81bf2ee08583b0a605b82172398db615768473003f5"
+    },
+    "dependencies": {},
+    "dependency_inputs": {},
+    "required_dependencies": []
+  },
+  "source_files": {
+    "ahn_mosaic": {
+      "mosaic": {
+        "operation": "use",
+        "reference": {
+          "datastore_key": "source_archive",
+          "relative_path": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e",
+          "sha256": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e"
+        },
+        "origin": {
+          "source": "Testbron",
+          "supplier": "Fictieve bronhouder",
+          "version": "testlevering-A",
+          "reference_date": "2025-01-01",
+          "original_filename": "testbron.bin",
+          "download_url": null,
+          "downloaded_at": null,
+          "license": "CC-BY-4.0",
+          "rights": "Voorwaarden in de fixture"
+        },
+        "details": {},
+        "parents": {}
+      }
+    },
+    "dem_boundaries": {
+      "land": {
+        "operation": "use",
+        "reference": {
+          "datastore_key": "source_archive",
+          "relative_path": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e",
+          "sha256": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e"
+        },
+        "origin": {
+          "source": "Testbron",
+          "supplier": "Fictieve bronhouder",
+          "version": "testlevering-A",
+          "reference_date": "2025-01-01",
+          "original_filename": "testbron.bin",
+          "download_url": null,
+          "downloaded_at": null,
+          "license": "CC-BY-4.0",
+          "rights": "Voorwaarden in de fixture"
+        },
+        "details": {},
+        "parents": {}
+      }
+    },
+    "landuse_upstream": {
+      "landuse_inputs/bag_gpkg": {
+        "operation": "use",
+        "reference": {
+          "datastore_key": "source_archive",
+          "relative_path": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e",
+          "sha256": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e"
+        },
+        "origin": {
+          "source": "Testbron",
+          "supplier": "Fictieve bronhouder",
+          "version": "testlevering-A",
+          "reference_date": "2025-01-01",
+          "original_filename": "testbron.bin",
+          "download_url": null,
+          "downloaded_at": null,
+          "license": "CC-BY-4.0",
+          "rights": "Voorwaarden in de fixture"
+        },
+        "details": {},
+        "parents": {}
+      }
+    },
+    "landuse_dependency": {
+      "tile_index": {
+        "operation": "use",
+        "reference": {
+          "datastore_key": "source_archive",
+          "relative_path": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e",
+          "sha256": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e"
+        },
+        "origin": {
+          "source": "Testbron",
+          "supplier": "Fictieve bronhouder",
+          "version": "testlevering-A",
+          "reference_date": "2025-01-01",
+          "original_filename": "testbron.bin",
+          "download_url": null,
+          "downloaded_at": null,
+          "license": "CC-BY-4.0",
+          "rights": "Voorwaarden in de fixture"
+        },
+        "details": {},
+        "parents": {}
+      },
+      "mapping": {
+        "operation": "use",
+        "reference": {
+          "datastore_key": "source_archive",
+          "relative_path": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e",
+          "sha256": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e"
+        },
+        "origin": {
+          "source": "Testbron",
+          "supplier": "Fictieve bronhouder",
+          "version": "testlevering-A",
+          "reference_date": "2025-01-01",
+          "original_filename": "testbron.bin",
+          "download_url": null,
+          "downloaded_at": null,
+          "license": "CC-BY-4.0",
+          "rights": "Voorwaarden in de fixture"
+        },
+        "details": {},
+        "parents": {}
+      },
+      "grid": {
+        "operation": "use",
+        "reference": {
+          "datastore_key": "source_archive",
+          "relative_path": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e",
+          "sha256": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e"
+        },
+        "origin": {
+          "source": "Testbron",
+          "supplier": "Fictieve bronhouder",
+          "version": "testlevering-A",
+          "reference_date": "2025-01-01",
+          "original_filename": "testbron.bin",
+          "download_url": null,
+          "downloaded_at": null,
+          "license": "CC-BY-4.0",
+          "rights": "Voorwaarden in de fixture"
+        },
+        "details": {},
+        "parents": {}
+      },
+      "landuse_0": {
+        "operation": "use",
+        "reference": {
+          "datastore_key": "source_archive",
+          "relative_path": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e",
+          "sha256": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e"
+        },
+        "origin": {
+          "source": "Testbron",
+          "supplier": "Fictieve bronhouder",
+          "version": "testlevering-A",
+          "reference_date": "2025-01-01",
+          "original_filename": "testbron.bin",
+          "download_url": null,
+          "downloaded_at": null,
+          "license": "CC-BY-4.0",
+          "rights": "Voorwaarden in de fixture"
+        },
+        "details": {},
+        "parents": {}
+      }
+    }
+  },
+  "quality": {
+    "schema_version": 1,
+    "dataset": "dem",
+    "scope": "nederland",
+    "run_id": "test_metadata",
+    "products": {
+      "dem.tif": "022b68adce500dd494cdb96bfade9672d3e22ae592cd1ddf219b04b4be634d82",
+      "dem_float.tif": "5eb8bf03b05fe007da387886019b927e6a306c36bc5fa44de12d6b88bb08835a"
+    },
+    "inputs": {},
+    "control_sha256": "9e422eddde5ffeb66515904e3afc617ac42566517be96a841f15419a3b37d320",
+    "layers": {
+      "raster_nodata": 1
+    },
+    "measurement": {
+      "kind": "raster",
+      "cell_area_m2": 0.25,
+      "total": {
+        "cells": 4,
+        "nodata_cells": 1,
+        "nodata_denominator_cells": 4,
+        "nodata_percentage": 25.0,
+        "area_m2": 1.0,
+        "nodata_area_m2": 0.25
+      },
+      "inside_landgebied": {
+        "cells": 4,
+        "nodata_cells": 1,
+        "nodata_denominator_cells": 4,
+        "nodata_percentage": 25.0,
+        "area_m2": 1.0,
+        "nodata_area_m2": 0.25
+      },
+      "outside_landgebied": {
+        "cells": 0,
+        "nodata_cells": 0,
+        "nodata_denominator_cells": 0,
+        "nodata_percentage": null,
+        "area_m2": 0.0,
+        "nodata_area_m2": 0.0
+      },
+      "open_water": {
+        "cells": 0,
+        "nodata_cells": 0,
+        "nodata_denominator_cells": 0,
+        "nodata_percentage": null,
+        "area_m2": 0.0,
+        "nodata_area_m2": 0.0
+      },
+      "other_land": {
+        "cells": 4,
+        "nodata_cells": 1,
+        "nodata_denominator_cells": 4,
+        "nodata_percentage": 25.0,
+        "area_m2": 1.0,
+        "nodata_area_m2": 0.25
+      },
+      "same_dem_coverage": true
+    },
+    "findings": []
+  },
+  "schema_version": 1,
+  "profile": "https://docs.geostandaarden.nl/dcat/def-st-dcat-ap-nl30-20250526",
+  "applicability": {
+    "legislation_applies": false,
+    "hvd_applies": false
+  },
+  "files": [
+    {
+      "name": "dem.tif",
+      "meaning": "HydroDEM met schaalfactor",
+      "size_bytes": 68,
+      "sha256": "16e78bbbd21e3245021567c50488122359758ed673e72f5226fc957ae585a55d",
+      "production_sha256": "022b68adce500dd494cdb96bfade9672d3e22ae592cd1ddf219b04b4be634d82",
+      "source_inputs": [
+        "ahn_mosaic/mosaic",
+        "dem_boundaries/land",
+        "landuse_dependency/grid",
+        "landuse_dependency/landuse_0",
+        "landuse_dependency/mapping",
+        "landuse_dependency/tile_index",
+        "landuse_upstream/landuse_inputs/bag_gpkg"
+      ],
+      "derived_from_files": [],
+      "software_step": "dem",
+      "license": "https://creativecommons.org/licenses/by/4.0/"
+    },
+    {
+      "name": "dem.tif.aux.xml",
+      "meaning": "Rasterattribuuttabel bij HydroDEM met schaalfactor",
+      "size_bytes": 76,
+      "sha256": "2ef1ff79c29bb4f57765481ff73fc6898ebeb8bcbbc6cbaf0f09a8960dc0a9f8",
+      "production_sha256": null,
+      "source_inputs": [],
+      "derived_from_files": [],
+      "software_step": null,
+      "license": null
+    },
+    {
+      "name": "dem.qml",
+      "meaning": "QGIS-stijl bij HydroDEM met schaalfactor",
+      "size_bytes": 68,
+      "sha256": "2f9262f3f714dd37df29aa839fca0532d21aa5340898461cb7a652991e148a4b",
+      "production_sha256": null,
+      "source_inputs": [],
+      "derived_from_files": [],
+      "software_step": null,
+      "license": null
+    },
+    {
+      "name": "dem_float.tif",
+      "meaning": "HydroDEM in meters NAP (Float32)",
+      "size_bytes": 74,
+      "sha256": "d9d77a80579d79765b876cf5c1a7c80180d100d1e8e5f9a907813e5c15277f72",
+      "production_sha256": "5eb8bf03b05fe007da387886019b927e6a306c36bc5fa44de12d6b88bb08835a",
+      "source_inputs": [
+        "ahn_mosaic/mosaic",
+        "dem_boundaries/land",
+        "landuse_dependency/grid",
+        "landuse_dependency/landuse_0",
+        "landuse_dependency/mapping",
+        "landuse_dependency/tile_index",
+        "landuse_upstream/landuse_inputs/bag_gpkg"
+      ],
+      "derived_from_files": [],
+      "software_step": "dem",
+      "license": "https://creativecommons.org/licenses/by/4.0/"
+    },
+    {
+      "name": "dem_float.tif.aux.xml",
+      "meaning": "Rasterattribuuttabel bij HydroDEM in meters NAP (Float32)",
+      "size_bytes": 82,
+      "sha256": "78d7c9313ca4c0b4bb32582457ebe279c5bddfc6e7981a0ec50e262be0cc9b6d",
+      "production_sha256": null,
+      "source_inputs": [],
+      "derived_from_files": [],
+      "software_step": null,
+      "license": null
+    },
+    {
+      "name": "dem_float.qml",
+      "meaning": "QGIS-stijl bij HydroDEM in meters NAP (Float32)",
+      "size_bytes": 74,
+      "sha256": "e98b4ecee69352fa9aeea33d62978cce3b228d82e42fde102efef14c20c8de6d",
+      "production_sha256": null,
+      "source_inputs": [],
+      "derived_from_files": [],
+      "software_step": null,
+      "license": null
+    },
+    {
+      "name": "dem_bron.tif",
+      "meaning": "Herkomst van de HydroDEM-hoogte per cel",
+      "size_bytes": 73,
+      "sha256": "1cec81b38e6fc77e9e2c9a3ffa32d1ca51cfbd41a31c0d82a7e7676c0a7e6989",
+      "production_sha256": "1cec81b38e6fc77e9e2c9a3ffa32d1ca51cfbd41a31c0d82a7e7676c0a7e6989",
+      "source_inputs": [
+        "ahn_mosaic/mosaic",
+        "dem_boundaries/land",
+        "landuse_dependency/grid",
+        "landuse_dependency/landuse_0",
+        "landuse_dependency/mapping",
+        "landuse_dependency/tile_index",
+        "landuse_upstream/landuse_inputs/bag_gpkg"
+      ],
+      "derived_from_files": [],
+      "software_step": "dem",
+      "license": "https://creativecommons.org/licenses/by/4.0/"
+    },
+    {
+      "name": "dem_bron.tif.aux.xml",
+      "meaning": "Rasterattribuuttabel bij Herkomst van de HydroDEM-hoogte per cel",
+      "size_bytes": 81,
+      "sha256": "8c113d84e292181528f6fe89832727e6770094f0b441da021e709ba9d695a7a4",
+      "production_sha256": null,
+      "source_inputs": [],
+      "derived_from_files": [],
+      "software_step": null,
+      "license": null
+    },
+    {
+      "name": "dem_bron.qml",
+      "meaning": "QGIS-stijl bij Herkomst van de HydroDEM-hoogte per cel",
+      "size_bytes": 73,
+      "sha256": "69ff74cab7a3e7b6957bdddb5db414f2571280f7d7c82964777642a357709e9e",
+      "production_sha256": null,
+      "source_inputs": [],
+      "derived_from_files": [],
+      "software_step": null,
+      "license": null
+    },
+    {
+      "name": "gebouwhoogten.gpkg",
+      "meaning": "Gebouwen en geschatte vloerpeilen",
+      "size_bytes": 79,
+      "sha256": "7b3fed8f4c293340431dc81bf2ee08583b0a605b82172398db615768473003f5",
+      "production_sha256": "7b3fed8f4c293340431dc81bf2ee08583b0a605b82172398db615768473003f5",
+      "source_inputs": [
+        "ahn_mosaic/mosaic",
+        "dem_boundaries/land",
+        "landuse_dependency/grid",
+        "landuse_dependency/landuse_0",
+        "landuse_dependency/mapping",
+        "landuse_dependency/tile_index",
+        "landuse_upstream/landuse_inputs/bag_gpkg"
+      ],
+      "derived_from_files": [],
+      "software_step": "dem",
+      "license": "https://creativecommons.org/licenses/by/4.0/"
+    },
+    {
+      "name": "controle.gpkg",
+      "meaning": "Ruimtelijke onderbouwing van de kwaliteitscontrole",
+      "size_bytes": 74,
+      "sha256": "9e422eddde5ffeb66515904e3afc617ac42566517be96a841f15419a3b37d320",
+      "production_sha256": "9e422eddde5ffeb66515904e3afc617ac42566517be96a841f15419a3b37d320",
+      "source_inputs": [
+        "ahn_mosaic/mosaic",
+        "dem_boundaries/land",
+        "landuse_dependency/grid",
+        "landuse_dependency/landuse_0",
+        "landuse_dependency/mapping",
+        "landuse_dependency/tile_index",
+        "landuse_upstream/landuse_inputs/bag_gpkg"
+      ],
+      "derived_from_files": [
+        "dem.tif",
+        "dem_float.tif"
+      ],
+      "software_step": "dem",
+      "license": "https://creativecommons.org/licenses/by/4.0/"
+    },
+    {
+      "name": "README.md",
+      "meaning": "Toelichting op deze versie",
+      "size_bytes": 70,
+      "sha256": "c9bd2d888e884a9aa025c72b7351f67af64cdbd2348dc4c95c1b414e4a1a14ed",
+      "production_sha256": null,
+      "source_inputs": [],
+      "derived_from_files": [],
+      "software_step": null,
+      "license": null
+    },
+    {
+      "name": "RIGHTS.txt",
+      "meaning": "Rechtenverklaring van deze versie",
+      "size_bytes": 678,
+      "sha256": "66d10527af30b0d388ded33d7079cf1d5959c0c898a46e4bdc5cb661e770e28f",
+      "production_sha256": null,
+      "source_inputs": [],
+      "derived_from_files": [],
+      "software_step": null,
+      "license": null
+    }
+  ]
+}

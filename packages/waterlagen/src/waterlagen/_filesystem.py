@@ -17,13 +17,15 @@ def sha256_file(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def write_json(path: Path, payload: object) -> None:
+def write_json(path: Path, payload: object, *, newline: str | None = None) -> None:
     """Schrijf een manifest atomair naast het doelbestand."""
     with NamedTemporaryFile(dir=path.parent, delete=False) as stream:
         temporary = Path(stream.name)
     try:
         temporary.write_text(
-            json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
+            json.dumps(payload, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+            newline=newline,
         )
         replace_file(temporary, path)
     finally:

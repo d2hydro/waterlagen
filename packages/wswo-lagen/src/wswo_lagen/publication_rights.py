@@ -25,17 +25,12 @@ from wswo_lagen.publication_config import (
     Text,
     WebAddress,
 )
+from wswo_lagen.publication_inventory import LAYER_DIRECTORIES
 
 PublicationVersion = Annotated[
     str, StringConstraints(pattern=r"^[0-9]{4}\.(0[1-9]|1[0-2])\.(0|[1-9][0-9]*)$")
 ]
 _SOURCE_GROUPS = TypeAdapter(dict[str, dict[str, SourceFile]])
-_SLUGS: dict[Dataset, str] = {
-    "dem": "hydrodem",
-    "functioneel_landgebruik": "functioneel-landgebruik",
-    "inwoners": "inwoners",
-    "autos": "autos",
-}
 
 
 class PublicationRightsError(ValueError):
@@ -99,7 +94,7 @@ class ResolvedPublicationRights(_PublicModel):
     @property
     def version_uri(self) -> str:
         """Geef de vaste URI van de uitgifte."""
-        return f"{self.base_url.rstrip('/')}/{_SLUGS[self.dataset]}/{self.version}/"
+        return f"{self.base_url.rstrip('/')}/{LAYER_DIRECTORIES[self.dataset]}/{self.version}/"
 
     @property
     def citation(self) -> str:
@@ -557,6 +552,55 @@ def verify_publication_rights(
     return resolve_publication_rights(
         config, dataset, version, issued, evidence["source_files"]
     )
+
+
+def validate_resolved_source_rights(
+    rights: ResolvedPublicationRights, source_files: object
+) -> None:
+    """Controleer dat gepubliceerde verklaringen precies de gebruikte bronnen dekken."""
+    claims, findings = _source_claims(_SOURCE_GROUPS.validate_python(source_files))
+    expected = {
+        (
+            claim.origin.source,
+            claim.origin.supplier,
+            claim.origin.version,
+            claim.origin.reference_date,
+            claim.sha256,
+        ): claim
+        for claim in claims
+    }
+    checked = set()
+    for source in rights.sources:
+        key = (
+            source.source,
+            source.supplier,
+            source.version,
+            source.reference_date,
+            source.sha256,
+        )
+        claim = expected.get(key)
+        if (
+            claim is None
+            or key in checked
+            or _license_key(claim.origin.license)
+            not in {
+                _license_key(source.license.identifier),
+                _license_key(source.license.uri),
+            }
+            or tuple(sorted(claim.operations)) != source.operations
+            or claim.via_landuse != source.via_landuse
+        ):
+            findings.append(
+                f"Openbare bronrechten wijken af voor {source.source} ({source.sha256})."
+            )
+        checked.add(key)
+        findings.extend(_license_findings(source.license, source.source))
+    if checked != expected.keys():
+        findings.append(
+            "De openbare bronrechten dekken niet alle gebruikte bronbestanden."
+        )
+    if findings:
+        raise PublicationRightsError(findings)
 
 
 def render_rights_text(rights: ResolvedPublicationRights) -> str:

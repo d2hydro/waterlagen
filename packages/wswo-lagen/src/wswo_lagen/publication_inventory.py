@@ -1,0 +1,113 @@
+"""Vaste namen, betekenissen en distributies van de WSWO-pakketten."""
+
+from dataclasses import dataclass
+from typing import Literal
+
+from wswo_lagen.publication_config import Dataset
+
+LAYER_DIRECTORIES: dict[Dataset, str] = {
+    "functioneel_landgebruik": "functioneel_landgebruik",
+    "dem": "hydrodem",
+    "inwoners": "inwoners",
+    "autos": "autos",
+}
+
+
+@dataclass(frozen=True)
+class PublicationFile:
+    """Eén bestand en de functie ervan in het publicatiepakket."""
+
+    name: str
+    title: str
+    role: Literal["distribution", "data", "support", "manifest"]
+    format: str | None = None
+    media_type: str | None = None
+
+
+def _raster(
+    name: str, title: str, *, distribution: bool
+) -> tuple[PublicationFile, ...]:
+    return (
+        PublicationFile(
+            name + ".tif",
+            title,
+            "distribution" if distribution else "data",
+            "GEOTIFF",
+            "image/tiff",
+        ),
+        PublicationFile(
+            name + ".tif.aux.xml", f"Rasterattribuuttabel bij {title}", "support"
+        ),
+        PublicationFile(name + ".qml", f"QGIS-stijl bij {title}", "support"),
+    )
+
+
+def _vector(name: str, title: str) -> tuple[PublicationFile, ...]:
+    return (
+        PublicationFile(
+            name + ".gpkg",
+            f"{title} (GeoPackage)",
+            "distribution",
+            "GPKG",
+            "application/geopackage+sqlite3",
+        ),
+        PublicationFile(
+            name + ".parquet",
+            f"{title} (GeoParquet)",
+            "distribution",
+            "GEOPARQUET",
+            "application/vnd.apache.parquet",
+        ),
+    )
+
+
+_LAYER_FILES = {
+    "functioneel_landgebruik": (
+        *_raster(
+            "functioneel_landgebruik", "Functioneel landgebruik", distribution=True
+        ),
+        *_raster(
+            "functioneel_landgebruik_bronnen",
+            "Herkomst van landgebruikscellen",
+            distribution=False,
+        ),
+        PublicationFile(
+            "landgebruik_met_code.csv", "Gebruikte landgebruikscodetabel", "data"
+        ),
+    ),
+    "dem": (
+        *_raster("dem", "HydroDEM met schaalfactor", distribution=True),
+        *_raster("dem_float", "HydroDEM in meters NAP (Float32)", distribution=True),
+        *_raster(
+            "dem_bron", "Herkomst van de HydroDEM-hoogte per cel", distribution=False
+        ),
+        PublicationFile(
+            "gebouwhoogten.gpkg", "Gebouwen en geschatte vloerpeilen", "data"
+        ),
+    ),
+    "inwoners": _vector("inwoners", "Geschatte inwoners per woonverblijfsobject"),
+    "autos": _vector("autos", "Geschatte personenauto’s per woonverblijfsobject"),
+}
+_COMMON_FILES = (
+    PublicationFile(
+        "controle.gpkg", "Ruimtelijke onderbouwing van de kwaliteitscontrole", "data"
+    ),
+    PublicationFile("README.md", "Toelichting op deze versie", "support"),
+    PublicationFile("RIGHTS.txt", "Rechtenverklaring van deze versie", "support"),
+    PublicationFile(
+        "METADATA.jsonld", "Datasetmetadata volgens DCAT-AP-NL", "manifest"
+    ),
+    PublicationFile(
+        "PROVENANCE.json",
+        "Productiebewijs en definitieve bestandsidentiteiten",
+        "manifest",
+    ),
+    PublicationFile(
+        "SHA256SUMS.txt", "SHA-256-controlelijst van de uitgifte", "manifest"
+    ),
+)
+
+
+def publication_inventory(dataset: Dataset) -> tuple[PublicationFile, ...]:
+    """Geef de exacte inventaris en distributies van een laag."""
+    return (*_LAYER_FILES[dataset], *_COMMON_FILES)

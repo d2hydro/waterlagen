@@ -1,0 +1,372 @@
+{
+  "rights": {
+    "dataset": "autos",
+    "version": "2026.12.0",
+    "issued": "2026-12-15",
+    "base_url": "https://www.rijkswaterstaat.nl/wswo-proeffixture/",
+    "publisher": {
+      "name": "Landelijke Voorziening Overstromingsinformatie",
+      "abbreviation": "LVO",
+      "uri": "https://www.rijkswaterstaat.nl/",
+      "contact_point": "https://www.rijkswaterstaat.nl/contact"
+    },
+    "credits": [
+      {
+        "name": "D2Hydro",
+        "roles": [
+          "methodiek",
+          "software"
+        ],
+        "uri": null
+      },
+      {
+        "name": "Hoes Wateradvies",
+        "roles": [
+          "methodiek",
+          "software"
+        ],
+        "uri": null
+      }
+    ],
+    "title": "Personenauto’s Nederland",
+    "description": "Geschatte aantallen personenauto’s per woonverblijfsobject.",
+    "themes": [
+      "http://publications.europa.eu/resource/authority/data-theme/TRAN"
+    ],
+    "keywords": [
+      "WSWO",
+      "WaterSchadeSchatter",
+      "overstromingsschade",
+      "waterveiligheid",
+      "Nederland",
+      "personenauto’s",
+      "autobezit"
+    ],
+    "license": {
+      "identifier": "CC-BY-4.0",
+      "uri": "https://creativecommons.org/licenses/by/4.0/"
+    },
+    "rights_statement": "Synthetische gegevens voor de metadataproef.",
+    "attribution": [],
+    "processing": [
+      "CBS-buurttotalen aan woonverblijfsobjecten koppelen en over de woonverblijfsobjecten verdelen."
+    ],
+    "citation_preference": "Citeer de uitgifte met de vaste versie-URL.",
+    "applicable_legislation": [],
+    "hvd_categories": [],
+    "sources": [
+      {
+        "source": "Testbron",
+        "supplier": "Fictieve bronhouder",
+        "version": "testlevering-A",
+        "reference_date": "2025-01-01",
+        "sha256": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e",
+        "license": {
+          "identifier": "CC-BY-4.0",
+          "uri": "https://creativecommons.org/licenses/by/4.0/"
+        },
+        "attribution": [
+          "Vermeld dat dit een fictieve bron is."
+        ],
+        "conditions": [],
+        "operations": [],
+        "via_landuse": false
+      }
+    ]
+  },
+  "production": {
+    "run_id": "test_metadata",
+    "scope": "nederland",
+    "created": "2026-12-14T00:00:00Z",
+    "recorded_at": "2026-12-14T00:00:00Z"
+  },
+  "version_notes": "Synthetisch voorbeeld voor validatie van het publicatiecontract.",
+  "software": {
+    "name": "autos",
+    "software": {
+      "packages": {
+        "waterlagen": {
+          "version": "2026.12.0",
+          "content_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+          "release": {
+            "package": "waterlagen",
+            "version": "2026.12.0",
+            "filename": "waterlagen-2026.12.0-py3-none-any.whl",
+            "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+            "release_url": "https://github.com/d2hydro/waterlagen/releases/tag/waterlagen-v2026.12.0"
+          },
+          "problem": null
+        },
+        "wswo-lagen": {
+          "version": "2026.12.0",
+          "content_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+          "release": {
+            "package": "wswo-lagen",
+            "version": "2026.12.0",
+            "filename": "wswo-lagen-2026.12.0-py3-none-any.whl",
+            "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+            "release_url": "https://github.com/d2hydro/waterlagen/releases/tag/wswo-lagen-v2026.12.0"
+          },
+          "problem": null
+        }
+      },
+      "runtime": {
+        "python": "1.0",
+        "gdal": "1.0",
+        "proj": "1.0",
+        "rasterio_gdal": "1.0",
+        "rasterio_proj": "1.0"
+      },
+      "bundle": null
+    },
+    "parameters": {},
+    "inputs": {
+      "cbs_inputs/bag": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e",
+      "cbs_inputs/buurtkaart": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e",
+      "cbs_inputs/cbs": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e",
+      "vbo_buurt/bag_vbo": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e",
+      "vbo_buurt/cbs_buurt": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e"
+    },
+    "outputs": {
+      "autos.gpkg": "c259ff4b1db2284fa0129f60ca556358ff12d342f8efd5766ebe53bc675bd0bb",
+      "autos.parquet": "7356b357c330a49f5bc72998409e0350dd94caeeaccf5ffb8ca897e523734496"
+    },
+    "dependencies": {},
+    "dependency_inputs": {},
+    "required_dependencies": []
+  },
+  "source_files": {
+    "cbs_inputs": {
+      "bag": {
+        "operation": "use",
+        "reference": {
+          "datastore_key": "source_archive",
+          "relative_path": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e",
+          "sha256": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e"
+        },
+        "origin": {
+          "source": "Testbron",
+          "supplier": "Fictieve bronhouder",
+          "version": "testlevering-A",
+          "reference_date": "2025-01-01",
+          "original_filename": "testbron.bin",
+          "download_url": null,
+          "downloaded_at": null,
+          "license": "CC-BY-4.0",
+          "rights": "Voorwaarden in de fixture"
+        },
+        "details": {},
+        "parents": {}
+      },
+      "buurtkaart": {
+        "operation": "use",
+        "reference": {
+          "datastore_key": "source_archive",
+          "relative_path": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e",
+          "sha256": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e"
+        },
+        "origin": {
+          "source": "Testbron",
+          "supplier": "Fictieve bronhouder",
+          "version": "testlevering-A",
+          "reference_date": "2025-01-01",
+          "original_filename": "testbron.bin",
+          "download_url": null,
+          "downloaded_at": null,
+          "license": "CC-BY-4.0",
+          "rights": "Voorwaarden in de fixture"
+        },
+        "details": {},
+        "parents": {}
+      },
+      "cbs": {
+        "operation": "use",
+        "reference": {
+          "datastore_key": "source_archive",
+          "relative_path": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e",
+          "sha256": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e"
+        },
+        "origin": {
+          "source": "Testbron",
+          "supplier": "Fictieve bronhouder",
+          "version": "testlevering-A",
+          "reference_date": "2025-01-01",
+          "original_filename": "testbron.bin",
+          "download_url": null,
+          "downloaded_at": null,
+          "license": "CC-BY-4.0",
+          "rights": "Voorwaarden in de fixture"
+        },
+        "details": {},
+        "parents": {}
+      }
+    },
+    "vbo_buurt": {
+      "bag_vbo": {
+        "operation": "use",
+        "reference": {
+          "datastore_key": "source_archive",
+          "relative_path": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e",
+          "sha256": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e"
+        },
+        "origin": {
+          "source": "Testbron",
+          "supplier": "Fictieve bronhouder",
+          "version": "testlevering-A",
+          "reference_date": "2025-01-01",
+          "original_filename": "testbron.bin",
+          "download_url": null,
+          "downloaded_at": null,
+          "license": "CC-BY-4.0",
+          "rights": "Voorwaarden in de fixture"
+        },
+        "details": {},
+        "parents": {}
+      },
+      "cbs_buurt": {
+        "operation": "use",
+        "reference": {
+          "datastore_key": "source_archive",
+          "relative_path": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e",
+          "sha256": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e"
+        },
+        "origin": {
+          "source": "Testbron",
+          "supplier": "Fictieve bronhouder",
+          "version": "testlevering-A",
+          "reference_date": "2025-01-01",
+          "original_filename": "testbron.bin",
+          "download_url": null,
+          "downloaded_at": null,
+          "license": "CC-BY-4.0",
+          "rights": "Voorwaarden in de fixture"
+        },
+        "details": {},
+        "parents": {}
+      }
+    }
+  },
+  "quality": {
+    "schema_version": 1,
+    "dataset": "autos",
+    "scope": "nederland",
+    "run_id": "test_metadata",
+    "products": {
+      "autos.gpkg": "c259ff4b1db2284fa0129f60ca556358ff12d342f8efd5766ebe53bc675bd0bb",
+      "autos.parquet": "7356b357c330a49f5bc72998409e0350dd94caeeaccf5ffb8ca897e523734496"
+    },
+    "inputs": {},
+    "control_sha256": "9e422eddde5ffeb66515904e3afc617ac42566517be96a841f15419a3b37d320",
+    "layers": {
+      "cbs_buurtcontrole": 2
+    },
+    "measurement": {
+      "kind": "cbs",
+      "year": 2025,
+      "neighbourhoods": 2,
+      "absolute_tolerance": 1e-09,
+      "relative_tolerance": 1e-09,
+      "methods": {
+        "personenautos": {
+          "reference": 3.0,
+          "result": 2.0,
+          "comparable_reference": 2.0,
+          "shortage": 0.0,
+          "excess": 0.0,
+          "difference": 0.0,
+          "shortage_percentage": 0.0,
+          "excess_percentage": 0.0,
+          "difference_percentage": 0.0,
+          "different_neighbourhoods": 0,
+          "unknown_reference_neighbourhoods": 1,
+          "unusable_neighbourhoods": 0
+        }
+      }
+    },
+    "findings": []
+  },
+  "schema_version": 1,
+  "profile": "https://docs.geostandaarden.nl/dcat/def-st-dcat-ap-nl30-20250526",
+  "applicability": {
+    "legislation_applies": false,
+    "hvd_applies": false
+  },
+  "files": [
+    {
+      "name": "autos.gpkg",
+      "meaning": "Geschatte personenauto’s per woonverblijfsobject (GeoPackage)",
+      "size_bytes": 71,
+      "sha256": "87247a4164b84496bf75285e8deb124ab4a8864c0406372cb9691fc0826de259",
+      "production_sha256": "c259ff4b1db2284fa0129f60ca556358ff12d342f8efd5766ebe53bc675bd0bb",
+      "source_inputs": [
+        "cbs_inputs/bag",
+        "cbs_inputs/buurtkaart",
+        "cbs_inputs/cbs",
+        "vbo_buurt/bag_vbo",
+        "vbo_buurt/cbs_buurt"
+      ],
+      "derived_from_files": [],
+      "software_step": "autos",
+      "license": "https://creativecommons.org/licenses/by/4.0/"
+    },
+    {
+      "name": "autos.parquet",
+      "meaning": "Geschatte personenauto’s per woonverblijfsobject (GeoParquet)",
+      "size_bytes": 74,
+      "sha256": "e5ce3047a5a79c0d9b51452b00a8838644dddcaad807c40e1e1e7b9998734706",
+      "production_sha256": "7356b357c330a49f5bc72998409e0350dd94caeeaccf5ffb8ca897e523734496",
+      "source_inputs": [
+        "cbs_inputs/bag",
+        "cbs_inputs/buurtkaart",
+        "cbs_inputs/cbs",
+        "vbo_buurt/bag_vbo",
+        "vbo_buurt/cbs_buurt"
+      ],
+      "derived_from_files": [],
+      "software_step": "autos",
+      "license": "https://creativecommons.org/licenses/by/4.0/"
+    },
+    {
+      "name": "controle.gpkg",
+      "meaning": "Ruimtelijke onderbouwing van de kwaliteitscontrole",
+      "size_bytes": 74,
+      "sha256": "9e422eddde5ffeb66515904e3afc617ac42566517be96a841f15419a3b37d320",
+      "production_sha256": "9e422eddde5ffeb66515904e3afc617ac42566517be96a841f15419a3b37d320",
+      "source_inputs": [
+        "cbs_inputs/bag",
+        "cbs_inputs/buurtkaart",
+        "cbs_inputs/cbs",
+        "vbo_buurt/bag_vbo",
+        "vbo_buurt/cbs_buurt"
+      ],
+      "derived_from_files": [
+        "autos.gpkg",
+        "autos.parquet"
+      ],
+      "software_step": "autos",
+      "license": "https://creativecommons.org/licenses/by/4.0/"
+    },
+    {
+      "name": "README.md",
+      "meaning": "Toelichting op deze versie",
+      "size_bytes": 70,
+      "sha256": "c9bd2d888e884a9aa025c72b7351f67af64cdbd2348dc4c95c1b414e4a1a14ed",
+      "production_sha256": null,
+      "source_inputs": [],
+      "derived_from_files": [],
+      "software_step": null,
+      "license": null
+    },
+    {
+      "name": "RIGHTS.txt",
+      "meaning": "Rechtenverklaring van deze versie",
+      "size_bytes": 678,
+      "sha256": "8b31f553c08667be8a63b4e95982c2da8540a62714161b153bcd5f821a3b35d7",
+      "production_sha256": null,
+      "source_inputs": [],
+      "derived_from_files": [],
+      "software_step": null,
+      "license": null
+    }
+  ]
+}
