@@ -1,12 +1,15 @@
 """Kleine landelijke producties via offline bronantwoorden en testreleases."""
 
 import json
+from collections.abc import Callable
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import dataclass
-from functools import partial
+from dataclasses import dataclass, replace
+from datetime import date
+from functools import cache, partial
 from io import BytesIO
 from multiprocessing import get_context
 from pathlib import Path
+from shutil import copytree, ignore_patterns
 from zipfile import ZipFile
 
 import geopandas as gpd
@@ -14,11 +17,12 @@ import numpy as np
 import pytest
 import rasterio
 import requests
+from osgeo import gdal
 from productiereferenties import unpack_reference
 from rasterio.transform import from_origin
 from rasterio.windows import Window
 from shapely import box
-
+from test_software_provenance import make_release_fixtures
 from waterlagen import datastore as default_datastore
 from waterlagen._overpass import OVERPASS_ENDPOINT
 from waterlagen.administratieve_gebieden.download import (
@@ -48,6 +52,12 @@ from wswo_lagen.publication_config import (
     PublicationConfig,
     load_publication_config,
 )
+from wswo_lagen.publication_package import (
+    assemble_publication,
+    check_publication_package,
+)
+from wswo_lagen.publication_provenance import PublicationProvenance
+from wswo_lagen.publication_report import PublicationResult
 
 _BOUNDS = (111420, 515250, 111560, 515360)
 _REVIEW = "2026-09-29"
@@ -69,6 +79,113 @@ class PublicationProductions:
     config: PublicationConfig
     runs: dict[Dataset, Path]
     terrain: Path
+    root: Path
+
+
+def copy_publication_inputs(
+    production: PublicationProductions,
+    directory: Path,
+) -> PublicationProductions:
+    """Kopieer de runs en het lokale bewijs voor een eigen publicatiepoging."""
+    root = production.root
+    copytree(root, directory, ignore=ignore_patterns("brondata", "referentie"))
+
+    store = production.store.model_copy(
+        update={
+            field: directory / path.relative_to(root)
+            for field in DataStore.model_fields
+            if isinstance(path := getattr(production.store, field), Path)
+            and path.is_relative_to(root)
+        }
+    )
+    runs = {
+        dataset: directory / run.relative_to(root)
+        for dataset, run in production.runs.items()
+    }
+    # De verificatieproef legt alle gebruikte bron- en runpaden van deze kopie weg.
+    previous_path = json.dumps(str(root), ensure_ascii=False)[1:-1]
+    copied_path = json.dumps(str(directory), ensure_ascii=False)[1:-1]
+    for run in runs.values():
+        metadata = run / "run.json"
+        metadata.write_text(
+            metadata.read_text(encoding="utf-8").replace(previous_path, copied_path),
+            encoding="utf-8",
+        )
+    return replace(
+        production,
+        store=store,
+        runs=runs,
+        terrain=directory / production.terrain.relative_to(root),
+        root=directory,
+    )
+
+
+@pytest.fixture(name="resumable_raster_productions")
+def build_resumable_raster_productions(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> PublicationProductions:
+    # Hervatten vergelijkt absolute bron- en tegelpaden in de index en controles.
+    return _produce_reference(tmp_path, monkeypatch, include_cbs=False)
+
+
+def assemble_test_publication(
+    production: PublicationProductions,
+    dataset: Dataset,
+    tmp_path: Path,
+    version: str = "2026.12.0",
+    *,
+    output: Path | None = None,
+    reports: Path | None = None,
+    run: Path | None = None,
+) -> PublicationResult:
+    return assemble_publication(
+        production.runs[dataset] if run is None else run,
+        production.store,
+        production.config,
+        tmp_path / "uitgifte" if output is None else output,
+        version=version,
+        issued=date(2026, 12, 15),
+        version_notes="Geslaagde proef voor de vier landelijke producties.",
+        reports_root=tmp_path / "pogingen" if reports is None else reports,
+    )
+
+
+def publication_contents(directory: Path) -> dict[Path, tuple[str, int]]:
+    return {
+        item.relative_to(directory): (sha256_file(item), item.stat().st_mtime_ns)
+        for item in directory.rglob("*")
+        if item.is_file()
+    }
+
+
+@dataclass(frozen=True)
+class ReferencePublication:
+    result: PublicationResult
+    package: Path
+    proof: PublicationProvenance
+
+
+def build_reference_publication(
+    publication_productions: PublicationProductions,
+    directory: Path,
+) -> Callable[[Dataset], ReferencePublication]:
+    @cache
+    def publish(dataset: Dataset) -> ReferencePublication:
+        run = publication_productions.runs[dataset]
+        original = publication_contents(run)
+        options = ("GDAL_PAM_ENABLED", "GDAL_DISABLE_READDIR_ON_OPEN")
+        original_options = [gdal.GetConfigOption(option) for option in options]
+        result = assemble_test_publication(publication_productions, dataset, directory)
+        assert result.package is not None, result.report
+        before_verification = publication_contents(result.package)
+        proof = check_publication_package(result.package)
+        assert original_options == [gdal.GetConfigOption(option) for option in options]
+        assert publication_contents(result.package) == before_verification
+        assert publication_contents(run) == original
+        return ReferencePublication(result, result.package, proof)
+
+    return publish
 
 
 def _zip_file(path: Path, member: str) -> bytes:
@@ -112,21 +229,17 @@ def _json_bytes(payload: object) -> bytes:
 
 
 def _http_sources(
-    directory: Path, sources: Path, monkeypatch: pytest.MonkeyPatch
+    directory: Path,
+    sources: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    include_cbs: bool,
 ) -> set[tuple[str, str]]:
     border = directory / "landgebied.gpkg"
     gpd.GeoDataFrame(geometry=[box(*_BOUNDS)], crs="EPSG:28992").to_file(
         border,
         layer="landgebied",
     )
-    buurtkaart = sources / "administratieve_gebieden/wijkenbuurten_2025_v1.gpkg"
-    stats = json.loads((sources / "cbs/buurtgegevens_2025.json").read_bytes())["rows"]
-    codes = [{"Identifier": row["buurtcode"]} for row in stats]
-    observations = [
-        {"WijkenEnBuurten": row["buurtcode"], "Measure": measure, "Value": row[column]}
-        for row in stats
-        for measure, column in CBS_MEASURES.items()
-    ]
     review = directory / "beoordelingen.json"
     review.write_bytes(
         _json_bytes(
@@ -143,7 +256,6 @@ def _http_sources(
             ]
         )
     )
-    monkeypatch.setattr(osm, "REVIEWS_PATH", review)
     geometry = [
         {"lon": x, "lat": y}
         for x, y in [
@@ -156,11 +268,6 @@ def _http_sources(
     ]
     deliveries = {
         ("GET", bestuurlijke_gebieden_url(2026)): border.read_bytes(),
-        ("GET", CBS_WIJK_BUURTKAART_2025_URL): _zip_file(
-            buurtkaart, CBS_WIJK_BUURTKAART_2025_MEMBER
-        ),
-        ("GET", CBS_STATLINE_CODES_URL): _json_bytes({"value": codes}),
-        ("GET", CBS_STATLINE_OBSERVATIONS_URL): _json_bytes({"value": observations}),
         ("GET", HYDAMO_URL): _zip_file(sources / "hydamo/hydamo.gpkg", "hydamo.gpkg"),
         ("GET", WATERKETEN_DAMO_URL): (
             sources / "waterketen_damo/waterketen_damo.gpkg"
@@ -173,6 +280,32 @@ def _http_sources(
             }
         ),
     }
+    if include_cbs:
+        buurtkaart = sources / "administratieve_gebieden/wijkenbuurten_2025_v1.gpkg"
+        stats = json.loads((sources / "cbs/buurtgegevens_2025.json").read_bytes())[
+            "rows"
+        ]
+        codes = [{"Identifier": row["buurtcode"]} for row in stats]
+        observations = [
+            {
+                "WijkenEnBuurten": row["buurtcode"],
+                "Measure": measure,
+                "Value": row[column],
+            }
+            for row in stats
+            for measure, column in CBS_MEASURES.items()
+        ]
+        deliveries.update(
+            {
+                ("GET", CBS_WIJK_BUURTKAART_2025_URL): _zip_file(
+                    buurtkaart, CBS_WIJK_BUURTKAART_2025_MEMBER
+                ),
+                ("GET", CBS_STATLINE_CODES_URL): _json_bytes({"value": codes}),
+                ("GET", CBS_STATLINE_OBSERVATIONS_URL): _json_bytes(
+                    {"value": observations}
+                ),
+            }
+        )
     remaining = set(deliveries)
 
     def request(session, method, url, **kwargs):
@@ -298,13 +431,20 @@ def _publication_config(
     return PublicationConfig.model_validate(config)
 
 
-@pytest.fixture(name="publication_productions")
-def build_publication_productions(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    release_fixtures: tuple[DataStore, dict[str, str]],
+def build_publication_productions(directory: Path) -> PublicationProductions:
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        # Sessiefixtures gaan vooraf aan de omgevingsisolatie per test.
+        monkeypatch.delenv("WATERLAGEN_DATASTORE", raising=False)
+        monkeypatch.delenv("WATERLAGEN_INTERACTIVE_DOWNLOAD", raising=False)
+        for field in DataStore.model_fields:
+            monkeypatch.delenv(field.upper(), raising=False)
+        return _produce_reference(directory, monkeypatch, include_cbs=True)
+
+
+def _produce_reference(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, include_cbs: bool
 ) -> PublicationProductions:
-    store, _ = release_fixtures
+    store, _ = make_release_fixtures(tmp_path, monkeypatch)
     sources, _ = unpack_reference(tmp_path)
     store.processed_data_dir = tmp_path / "r"
     store.source_data_dir = tmp_path / "d"
@@ -317,7 +457,9 @@ def build_publication_productions(
     store.top10nl_file = sources / "top10nl/top10nl_Compleet.gpkg"
     terrain = sources / "ahn/dtm_05/M_19BZ1.tif"
     mapping = landuse.LANDGEBRUIK_CSV
-    requests_left = _http_sources(tmp_path, sources, monkeypatch)
+    requests_left = _http_sources(
+        tmp_path, sources, monkeypatch, include_cbs=include_cbs
+    )
     config = _publication_config(
         store,
         {
@@ -334,6 +476,7 @@ def build_publication_productions(
     profile = tmp_path / "lege-datastore"
     profile.write_text("DATA_DIR=lege-bronnen", encoding="utf-8")
     monkeypatch.setenv("WATERLAGEN_DATASTORE", str(profile))
+    monkeypatch.setattr(osm, "REVIEWS_PATH", tmp_path / "beoordelingen.json")
     empty_store = DataStore(_env_file=profile)
     for field in DataStore.model_fields:
         monkeypatch.setattr(default_datastore, field, getattr(empty_store, field))
@@ -353,22 +496,20 @@ def build_publication_productions(
         offline=True,
         run_id="proef",
     ).parent
-    cbs_store = store.model_copy(update={"bag_file": cbs_bag})
-    inwoners_run = produce_inwoners(
-        cbs_store, write_geoparquet=True, run_id="proef"
-    ).parent
-    autos_run = produce_autos(
-        cbs_store, write_geoparquet=True, offline=True, run_id="proef"
-    ).parent
+    runs: dict[Dataset, Path] = {"functioneel_landgebruik": landuse_run, "dem": dem_run}
+    if include_cbs:
+        cbs_store = store.model_copy(update={"bag_file": cbs_bag})
+        runs["inwoners"] = produce_inwoners(
+            cbs_store, write_geoparquet=True, run_id="proef"
+        ).parent
+        runs["autos"] = produce_autos(
+            cbs_store, write_geoparquet=True, offline=True, run_id="proef"
+        ).parent
     assert not requests_left, requests_left
     return PublicationProductions(
         store,
         config,
-        {
-            "functioneel_landgebruik": landuse_run,
-            "dem": dem_run,
-            "inwoners": inwoners_run,
-            "autos": autos_run,
-        },
+        runs,
         terrain,
+        tmp_path,
     )
