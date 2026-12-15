@@ -87,6 +87,25 @@ def publication_write_path(path: Path) -> Path:
     return path
 
 
+def preflight_report_location(
+    reports_root: Path, protected_directory: Path
+) -> tuple[Path, Path | OSError | ValueError]:
+    """Bepaal waar gerapporteerd mag worden, ook als het gekozen invoerpad ongeldig is."""
+    reports = publication_write_path(reports_root)
+    try:
+        protected = plain_path(protected_directory)
+    except (OSError, ValueError) as selection_error:
+        # Het opgeloste pad dient alleen om de fysieke schrijfgrens te bepalen.
+        try:
+            physical = plain_path(protected_directory.resolve(strict=True))
+        except (OSError, ValueError, RuntimeError) as resolution_error:
+            raise selection_error from resolution_error
+        require_separate(reports, physical)
+        return reports, selection_error
+    require_separate(reports, protected)
+    return reports, protected
+
+
 def directory_was_promoted(stage: Path, target: Path, original: os.stat_result) -> bool:
     """Herken dezelfde map na een onderbroken exclusieve verplaatsing."""
     if os.path.lexists(stage):

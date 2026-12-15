@@ -59,6 +59,18 @@ def _assemble_windows(production, run, store, output, reports):
     )
 
 
+def _assert_blocked_reports(result, reports, message):
+    assert result.report.verdict == "geblokkeerd" and not result.report.published
+    assert result.package is None and not result.report.checks_complete
+    assert message in result.report.findings[-1].message
+    assert result.json_report.is_relative_to(reports) and result.json_report.is_file()
+    assert result.html_report.is_relative_to(reports) and result.html_report.is_file()
+    assert json.loads(result.json_report.read_bytes()) == result.report.model_dump(
+        mode="json"
+    )
+    assert "geblokkeerd" in result.html_report.read_text(encoding="utf-8")
+
+
 @pytest.mark.skipif(os.name != "nt", reason="Windows-padnotatie")
 @pytest.mark.parametrize("long_run", [False, True])
 def test_pub08_windows_archive_alias_protects_the_production_run(
@@ -163,13 +175,16 @@ def test_pub08_windows_output_and_reports_allow_siblings_after_alias_check(
     production = publication_productions
     run = production.runs["inwoners"]
     reports = _long_path(tmp_path / "rapporten")
-    with pytest.raises(
-        ValueError, match="uitvoermap buiten de persoonlijke rapportmap"
-    ):
-        _assemble_windows(
-            production, run, production.store, tmp_path / "rapporten" / "later", reports
-        )
     assert not reports.exists()
+    nested_output = tmp_path / "rapporten" / "later"
+    blocked = _assemble_windows(
+        production, run, production.store, nested_output, reports
+    )
+    _assert_blocked_reports(
+        blocked, reports, "uitvoermap buiten de persoonlijke rapportmap"
+    )
+    assert not nested_output.exists()
+    original_reports = _contents(blocked.json_report.parent)
 
     output = _long_path(tmp_path / "rapporten-extra")
     result = _assemble_windows(production, run, production.store, output, reports)
@@ -177,23 +192,32 @@ def test_pub08_windows_output_and_reports_allow_siblings_after_alias_check(
         result.report.published and result.package == output / "inwoners" / "2026.12.0"
     )
     assert result.json_report.parent.parent == reports
+    assert _contents(blocked.json_report.parent) == original_reports
     check_publication_package(result.package)
 
 
-def _assert_run_link_rejected(production, tmp_path, spellings):
+def _assert_resolved_run_link_rejected(production, tmp_path, spellings, destination):
     reports = tmp_path / "rapporten"
+    output = tmp_path / "uitgifte"
+    before = _contents(destination)
     for path in spellings:
         with pytest.raises(ValueError, match="symlink of junction"):
             plain_path(path / "nieuw")
-        with pytest.raises(ValueError, match="symlink of junction"):
+        result = _assemble_windows(production, path, production.store, output, reports)
+        _assert_blocked_reports(result, reports, "symlink of junction")
+
+        unsafe_reports = destination / "rapporten"
+        with pytest.raises(ValueError, match="moeten apart staan"):
             _assemble_windows(
-                production, path, production.store, tmp_path / "uitgifte", reports
+                production, path, production.store, output, unsafe_reports
             )
-    assert not reports.exists()
+        assert not unsafe_reports.exists()
+    assert not output.exists()
+    assert _contents(destination) == before
 
 
 @pytest.mark.parametrize("link_kind", ["symlink", "junction"])
-def test_pub08_run_link_is_rejected_before_reports_are_reserved(
+def test_pub08_run_link_report_requires_a_proven_separate_destination(
     publication_productions, tmp_path, monkeypatch, link_kind
 ):
     production = publication_productions
@@ -209,7 +233,26 @@ def test_pub08_run_link_is_rejected_before_reports_are_reserved(
         return original_lstat(path, *args, **kwargs)
 
     monkeypatch.setattr(Path, "lstat", lstat)
-    _assert_run_link_rejected(production, tmp_path, spellings)
+    output = tmp_path / "uitgifte"
+    reports = tmp_path / "rapporten"
+    for path in spellings:
+        with pytest.raises(ValueError, match="symlink of junction"):
+            plain_path(path / "nieuw")
+        with pytest.raises(ValueError, match="symlink of junction"):
+            _assemble_windows(production, path, production.store, output, reports)
+    assert not reports.exists() and not output.exists()
+
+    destination = production.runs["inwoners"]
+    original_resolve = Path.resolve
+
+    def resolve(path, *, strict=False):
+        if path in spellings:
+            assert strict
+            return destination
+        return original_resolve(path, strict=strict)
+
+    monkeypatch.setattr(Path, "resolve", resolve)
+    _assert_resolved_run_link_rejected(production, tmp_path, spellings, destination)
 
 
 @pytest.mark.parametrize("link_kind", ["symlink", "junction"])
@@ -240,7 +283,8 @@ def test_pub08_run_link_on_supported_filesystem_is_rejected(
     assert link.samefile(destination)
     production = request.getfixturevalue("publication_productions")
     spellings = (link, _long_path(link)) if os.name == "nt" else (link,)
-    _assert_run_link_rejected(production, tmp_path, spellings)
+    (destination / "eigen-bestand.txt").write_text("Bestaand bestand", encoding="utf-8")
+    _assert_resolved_run_link_rejected(production, tmp_path, spellings, destination)
 
 
 def _assemble(
@@ -981,6 +1025,7 @@ def test_pub08_f7_rejected_run_path_keeps_both_reports(
     assert run_with_parent.resolve(strict=True).samefile(run)
     output = tmp_path / "uitgifte"
     reports = tmp_path / "rapporten"
+    before = _contents(run)
 
     result = assemble_publication(
         run_directory=run_with_parent,
@@ -999,3 +1044,54 @@ def test_pub08_f7_rejected_run_path_keeps_both_reports(
     assert not output.exists()
     assert result.json_report.is_relative_to(reports) and result.json_report.is_file()
     assert result.html_report.is_relative_to(reports) and result.html_report.is_file()
+
+    unsafe_reports = run / "rapporten"
+    with pytest.raises(ValueError, match="moeten apart staan"):
+        _assemble_windows(
+            production, run_with_parent, production.store, output, unsafe_reports
+        )
+    assert not unsafe_reports.exists()
+    assert _contents(run) == before
+
+
+def test_pub08_f7_reports_ordinary_preflight_errors(publication_productions, tmp_path):
+    production = publication_productions
+    run = production.runs["inwoners"]
+    reports = tmp_path / "rapporten"
+    output = tmp_path / "uitgifte"
+    before = _contents(run)
+    invalid_archive = production.store.model_copy(
+        update={"source_archive_dir": tmp_path / "bron" / ".." / "archief"}
+    )
+    for selected_run, selected_output, store, version, expected in (
+        (
+            tmp_path / "ontbrekende-run",
+            output,
+            production.store,
+            "2026.12.0",
+            "run.json ontbreekt",
+        ),
+        (
+            run,
+            tmp_path / "map" / ".." / "uitgifte",
+            production.store,
+            "2026.12.0",
+            "Ouderverwijzing in pad",
+        ),
+        (run, output, invalid_archive, "2026.12.0", "Ouderverwijzing in pad"),
+        (run, output, production.store, "ongeldige-versie", "ongeldige-versie"),
+    ):
+        result = _assemble(
+            replace(production, store=store),
+            "inwoners",
+            tmp_path,
+            version,
+            output=selected_output,
+            reports=reports,
+            run=selected_run,
+        )
+        _assert_blocked_reports(result, reports, expected)
+        assert not output.exists()
+    assert len(tuple(reports.iterdir())) == 4
+    assert not (tmp_path / "archief").exists()
+    assert _contents(run) == before

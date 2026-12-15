@@ -48,8 +48,12 @@ publiceert geen bestanden online.
 
 De pakketcontrole vindt vóór vrijgave plaats. Bij een blokkade verschijnt
 geen nieuwe laagversie. Een waarschuwing kan samengaan met vrijgave.
-Per poging staan `publicatiecontrole.html` en `publicatiecontrole.json`
-onder `Waterlagen/publicatiecontroles` in de persoonlijke gebruikersmap.
+Ook bij een blokkade komen `publicatiecontrole.html` en
+`publicatiecontrole.json` onder `Waterlagen/publicatiecontroles` in de
+persoonlijke gebruikersmap, of in de opgegeven rapportmap. Kies een
+schrijfbare rapportmap buiten de productierun en bestaande pakketten.
+Als die scheiding niet vaststaat of de rapportmap niet schrijfbaar is, stopt
+de poging zonder rapporten.
 Het resultaat geeft de exacte paden van beide rapporten. Bekijk daar de
 bevindingen en de herstelactie. Na verplaatsing naar de versiemap is het
 pakket vrijgegeven. Bij onderbreking vóór het zichtbaar maken staan de

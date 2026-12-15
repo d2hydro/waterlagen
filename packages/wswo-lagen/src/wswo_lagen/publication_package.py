@@ -19,6 +19,7 @@ from waterlagen.source_provenance import archive_directory
 from wswo_lagen._publication_paths import (
     directory_was_promoted,
     plain_path,
+    preflight_report_location,
     promote_new_directory,
     publication_write_path,
     require_separate,
@@ -236,23 +237,12 @@ def assemble_publication(
         Oordeel, vindplaatsen van de twee rapporten en eventueel de vrijgegeven map.
     """
     started = datetime.now(timezone.utc)
-    reports = publication_write_path(
-        reports_root or (Path.home() / "Waterlagen/publicatiecontroles")
+    reports, run = preflight_report_location(
+        reports_root or (Path.home() / "Waterlagen/publicatiecontroles"), run_directory
     )
-    run = plain_path(run_directory)
-    require_separate(reports, run)
-    output = output_directory.absolute()
-    location_error: OSError | ValueError | None = None
-    try:
-        output = publication_write_path(output_directory)
-        publication_write_path(archive_directory(store))
-    except (OSError, ValueError) as error:
-        location_error = error
-    if location_error is None and same_or_below(output, reports):
-        raise ValueError("Plaats de uitvoermap buiten de persoonlijke rapportmap.")
     attempt = reserve_reports(reports)
     findings: list[PublicationFinding] = []
-    target = output
+    target = output_directory
     checks_complete = False
     published: PublicationResult | None = None
     phase = "productie"
@@ -275,11 +265,15 @@ def assemble_publication(
         )
 
     try:
-        if location_error is not None:
-            recovery = (
-                "Plaats uitvoer en bronarchief buiten bestaande publicatiepakketten."
-            )
-            raise location_error
+        if isinstance(run, (OSError, ValueError)):
+            raise run
+        recovery = "Kies aparte locaties voor uitvoer, rapporten en bronarchief buiten bestaande publicatiepakketten."
+        target = output_directory.absolute()
+        output = publication_write_path(output_directory)
+        if same_or_below(output, reports):
+            raise ValueError("Plaats de uitvoermap buiten de persoonlijke rapportmap.")
+        publication_write_path(archive_directory(store))
+        recovery = "Kies een afgeronde landelijke run en controleer het bron-, release- en kwaliteitsbewijs."
         run_metadata = plain_path(run / "run.json")
         if not run_metadata.is_file():
             raise FileNotFoundError("Regulier productiebestand run.json ontbreekt.")
