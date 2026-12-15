@@ -80,7 +80,7 @@
         "supplier": "Fictieve bronhouder",
         "version": "testlevering-A",
         "reference_date": "2025-01-01",
-        "sha256": "8bbef7a0fc4969a532dba46d4729ce5ff37937a4b55faac591d982ee3c90e2de",
+        "sha256": "8ec14f2179493a970dfe6b0cce92f8ff25e4e807ca5b2d1920a15848060a4a3b",
         "license": {
           "identifier": "CC-BY-4.0",
           "uri": "https://creativecommons.org/licenses/by/4.0/"
@@ -90,7 +90,8 @@
         ],
         "conditions": [],
         "operations": [
-          "Brongegevens omzetten"
+          "Brongegevens omzetten",
+          "Testbron omzetten"
         ],
         "via_landuse": false
       },
@@ -99,7 +100,7 @@
         "supplier": "Fictieve bronhouder",
         "version": "testlevering-A",
         "reference_date": "2025-01-01",
-        "sha256": "9058e09dddb7ab5d60d53193fcd6d8349a0e330e3cf93650f63146ea50d85b98",
+        "sha256": "f273878a0bb00de20cdfccad1576db08aa984ddec9a807cd695cf0c5a9f020d7",
         "license": {
           "identifier": "CC-BY-4.0",
           "uri": "https://creativecommons.org/licenses/by/4.0/"
@@ -109,7 +110,8 @@
         ],
         "conditions": [],
         "operations": [
-          "Brongegevens omzetten"
+          "Brongegevens omzetten",
+          "Testbron omzetten"
         ],
         "via_landuse": false
       }
@@ -160,7 +162,9 @@
       },
       "bundle": null
     },
-    "parameters": {},
+    "parameters": {
+      "cbs_year": 2025
+    },
     "inputs": {
       "cbs_inputs/bag": "4465c1aa917fd733e754e0289ef0c107885779991b2d195e710bfb3e16f4541e",
       "cbs_inputs/buurtkaart": "9058e09dddb7ab5d60d53193fcd6d8349a0e330e3cf93650f63146ea50d85b98",
@@ -211,7 +215,9 @@
           },
           "bundle": null
         },
-        "parameters": {},
+        "parameters": {
+          "cbs_year": 2025
+        },
         "inputs": {
           "bag": "4465c1aa917fd733e754e0289ef0c107885779991b2d195e710bfb3e16f4541e",
           "buurtkaart": "9058e09dddb7ab5d60d53193fcd6d8349a0e330e3cf93650f63146ea50d85b98",
@@ -224,15 +230,101 @@
         "dependencies": {},
         "dependency_inputs": {},
         "required_dependencies": []
+      },
+      "cbs_inputs/buurtkaart/ontvangst-1": {
+        "name": "Ontvangst Testbron",
+        "software": {
+          "packages": {
+            "waterlagen": {
+              "version": "2026.10.0",
+              "content_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+              "release": {
+                "package": "waterlagen",
+                "version": "2026.10.0",
+                "filename": "waterlagen-2026.10.0-py3-none-any.whl",
+                "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+                "release_url": "https://github.com/d2hydro/waterlagen/releases/tag/waterlagen-v2026.10.0"
+              },
+              "problem": null
+            }
+          },
+          "runtime": {
+            "python": "1.0",
+            "gdal": "1.0",
+            "proj": "1.0",
+            "rasterio_gdal": "1.0",
+            "rasterio_proj": "1.0"
+          },
+          "bundle": null
+        },
+        "parameters": {
+          "conversion": "Testbron omzetten"
+        },
+        "inputs": {
+          "input_1": "8ec14f2179493a970dfe6b0cce92f8ff25e4e807ca5b2d1920a15848060a4a3b"
+        },
+        "outputs": {
+          "file": "9058e09dddb7ab5d60d53193fcd6d8349a0e330e3cf93650f63146ea50d85b98"
+        },
+        "dependencies": {},
+        "dependency_inputs": {},
+        "required_dependencies": []
+      },
+      "cbs_inputs/cbs/ontvangst-1": {
+        "name": "Ontvangst Testbron",
+        "software": {
+          "packages": {
+            "waterlagen": {
+              "version": "2026.10.0",
+              "content_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+              "release": {
+                "package": "waterlagen",
+                "version": "2026.10.0",
+                "filename": "waterlagen-2026.10.0-py3-none-any.whl",
+                "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+                "release_url": "https://github.com/d2hydro/waterlagen/releases/tag/waterlagen-v2026.10.0"
+              },
+              "problem": null
+            }
+          },
+          "runtime": {
+            "python": "1.0",
+            "gdal": "1.0",
+            "proj": "1.0",
+            "rasterio_gdal": "1.0",
+            "rasterio_proj": "1.0"
+          },
+          "bundle": null
+        },
+        "parameters": {
+          "conversion": "Testbron omzetten"
+        },
+        "inputs": {
+          "input_1": "f273878a0bb00de20cdfccad1576db08aa984ddec9a807cd695cf0c5a9f020d7"
+        },
+        "outputs": {
+          "file": "8bbef7a0fc4969a532dba46d4729ce5ff37937a4b55faac591d982ee3c90e2de"
+        },
+        "dependencies": {},
+        "dependency_inputs": {},
+        "required_dependencies": []
       }
     },
     "dependency_inputs": {
       "vbo_buurt": {
         "bag_vbo.gpkg": "af6a91f505448e56222233eadcc50d3bf50bed5e2e0aa522d40d259f998783c7",
         "cbs_buurt.gpkg": "cdda8c108463feb4529ea579ed048d6d24547b11740a9be9855867118bb0fdd5"
+      },
+      "cbs_inputs/buurtkaart/ontvangst-1": {
+        "file": "9058e09dddb7ab5d60d53193fcd6d8349a0e330e3cf93650f63146ea50d85b98"
+      },
+      "cbs_inputs/cbs/ontvangst-1": {
+        "file": "8bbef7a0fc4969a532dba46d4729ce5ff37937a4b55faac591d982ee3c90e2de"
       }
     },
     "required_dependencies": [
+      "cbs_inputs/buurtkaart/ontvangst-1",
+      "cbs_inputs/cbs/ontvangst-1",
       "vbo_buurt"
     ]
   },
@@ -256,7 +348,9 @@
           "license": "CC-BY-4.0",
           "rights": "Voorwaarden in de fixture"
         },
-        "details": {},
+        "details": {
+          "acquisition_mode": "local"
+        },
         "parents": {}
       },
       "buurtkaart": {
@@ -277,8 +371,56 @@
           "license": "CC-BY-4.0",
           "rights": "Voorwaarden in de fixture"
         },
-        "details": {},
-        "parents": {}
+        "details": {
+          "acquisition_mode": "conversion"
+        },
+        "parents": {
+          "acquisition": {
+            "operation": "conversion",
+            "reference": {
+              "datastore_key": "source_archive",
+              "relative_path": "9058e09dddb7ab5d60d53193fcd6d8349a0e330e3cf93650f63146ea50d85b98",
+              "sha256": "9058e09dddb7ab5d60d53193fcd6d8349a0e330e3cf93650f63146ea50d85b98"
+            },
+            "origin": {
+              "source": "Testbron",
+              "supplier": "Fictieve bronhouder",
+              "version": "testlevering-A",
+              "reference_date": "2025-01-01",
+              "original_filename": "buurtkaart.bin",
+              "download_url": null,
+              "downloaded_at": null,
+              "license": "CC-BY-4.0",
+              "rights": "Voorwaarden in de fixture"
+            },
+            "details": {
+              "conversion": "Testbron omzetten"
+            },
+            "parents": {
+              "input_1": {
+                "operation": "download",
+                "reference": {
+                  "datastore_key": "source_archive",
+                  "relative_path": "8ec14f2179493a970dfe6b0cce92f8ff25e4e807ca5b2d1920a15848060a4a3b",
+                  "sha256": "8ec14f2179493a970dfe6b0cce92f8ff25e4e807ca5b2d1920a15848060a4a3b"
+                },
+                "origin": {
+                  "source": "Testbron",
+                  "supplier": "Fictieve bronhouder",
+                  "version": "testlevering-A",
+                  "reference_date": "2025-01-01",
+                  "original_filename": "origineel-buurtkaart.bin",
+                  "download_url": "https://example.invalid/bronnen/buurtkaart.bin",
+                  "downloaded_at": "2026-12-14T00:00:00Z",
+                  "license": "CC-BY-4.0",
+                  "rights": "Voorwaarden in de fixture"
+                },
+                "details": {},
+                "parents": {}
+              }
+            }
+          }
+        }
       },
       "cbs": {
         "operation": "use",
@@ -298,8 +440,56 @@
           "license": "CC-BY-4.0",
           "rights": "Voorwaarden in de fixture"
         },
-        "details": {},
-        "parents": {}
+        "details": {
+          "acquisition_mode": "conversion"
+        },
+        "parents": {
+          "acquisition": {
+            "operation": "conversion",
+            "reference": {
+              "datastore_key": "source_archive",
+              "relative_path": "8bbef7a0fc4969a532dba46d4729ce5ff37937a4b55faac591d982ee3c90e2de",
+              "sha256": "8bbef7a0fc4969a532dba46d4729ce5ff37937a4b55faac591d982ee3c90e2de"
+            },
+            "origin": {
+              "source": "Testbron",
+              "supplier": "Fictieve bronhouder",
+              "version": "testlevering-A",
+              "reference_date": "2025-01-01",
+              "original_filename": "cbs.bin",
+              "download_url": null,
+              "downloaded_at": null,
+              "license": "CC-BY-4.0",
+              "rights": "Voorwaarden in de fixture"
+            },
+            "details": {
+              "conversion": "Testbron omzetten"
+            },
+            "parents": {
+              "input_1": {
+                "operation": "download",
+                "reference": {
+                  "datastore_key": "source_archive",
+                  "relative_path": "f273878a0bb00de20cdfccad1576db08aa984ddec9a807cd695cf0c5a9f020d7",
+                  "sha256": "f273878a0bb00de20cdfccad1576db08aa984ddec9a807cd695cf0c5a9f020d7"
+                },
+                "origin": {
+                  "source": "Testbron",
+                  "supplier": "Fictieve bronhouder",
+                  "version": "testlevering-A",
+                  "reference_date": "2025-01-01",
+                  "original_filename": "origineel-cbs.bin",
+                  "download_url": "https://example.invalid/bronnen/cbs.bin",
+                  "downloaded_at": "2026-12-14T00:00:00Z",
+                  "license": "CC-BY-4.0",
+                  "rights": "Voorwaarden in de fixture"
+                },
+                "details": {},
+                "parents": {}
+              }
+            }
+          }
+        }
       }
     },
     "vbo_buurt": {
@@ -341,7 +531,9 @@
               "license": "CC-BY-4.0",
               "rights": "Voorwaarden in de fixture"
             },
-            "details": {},
+            "details": {
+              "acquisition_mode": "local"
+            },
             "parents": {}
           },
           "buurtkaart": {
@@ -362,8 +554,56 @@
               "license": "CC-BY-4.0",
               "rights": "Voorwaarden in de fixture"
             },
-            "details": {},
-            "parents": {}
+            "details": {
+              "acquisition_mode": "conversion"
+            },
+            "parents": {
+              "acquisition": {
+                "operation": "conversion",
+                "reference": {
+                  "datastore_key": "source_archive",
+                  "relative_path": "9058e09dddb7ab5d60d53193fcd6d8349a0e330e3cf93650f63146ea50d85b98",
+                  "sha256": "9058e09dddb7ab5d60d53193fcd6d8349a0e330e3cf93650f63146ea50d85b98"
+                },
+                "origin": {
+                  "source": "Testbron",
+                  "supplier": "Fictieve bronhouder",
+                  "version": "testlevering-A",
+                  "reference_date": "2025-01-01",
+                  "original_filename": "buurtkaart.bin",
+                  "download_url": null,
+                  "downloaded_at": null,
+                  "license": "CC-BY-4.0",
+                  "rights": "Voorwaarden in de fixture"
+                },
+                "details": {
+                  "conversion": "Testbron omzetten"
+                },
+                "parents": {
+                  "input_1": {
+                    "operation": "download",
+                    "reference": {
+                      "datastore_key": "source_archive",
+                      "relative_path": "8ec14f2179493a970dfe6b0cce92f8ff25e4e807ca5b2d1920a15848060a4a3b",
+                      "sha256": "8ec14f2179493a970dfe6b0cce92f8ff25e4e807ca5b2d1920a15848060a4a3b"
+                    },
+                    "origin": {
+                      "source": "Testbron",
+                      "supplier": "Fictieve bronhouder",
+                      "version": "testlevering-A",
+                      "reference_date": "2025-01-01",
+                      "original_filename": "origineel-buurtkaart.bin",
+                      "download_url": "https://example.invalid/bronnen/buurtkaart.bin",
+                      "downloaded_at": "2026-12-14T00:00:00Z",
+                      "license": "CC-BY-4.0",
+                      "rights": "Voorwaarden in de fixture"
+                    },
+                    "details": {},
+                    "parents": {}
+                  }
+                }
+              }
+            }
           },
           "cbs": {
             "operation": "use",
@@ -383,8 +623,56 @@
               "license": "CC-BY-4.0",
               "rights": "Voorwaarden in de fixture"
             },
-            "details": {},
-            "parents": {}
+            "details": {
+              "acquisition_mode": "conversion"
+            },
+            "parents": {
+              "acquisition": {
+                "operation": "conversion",
+                "reference": {
+                  "datastore_key": "source_archive",
+                  "relative_path": "8bbef7a0fc4969a532dba46d4729ce5ff37937a4b55faac591d982ee3c90e2de",
+                  "sha256": "8bbef7a0fc4969a532dba46d4729ce5ff37937a4b55faac591d982ee3c90e2de"
+                },
+                "origin": {
+                  "source": "Testbron",
+                  "supplier": "Fictieve bronhouder",
+                  "version": "testlevering-A",
+                  "reference_date": "2025-01-01",
+                  "original_filename": "cbs.bin",
+                  "download_url": null,
+                  "downloaded_at": null,
+                  "license": "CC-BY-4.0",
+                  "rights": "Voorwaarden in de fixture"
+                },
+                "details": {
+                  "conversion": "Testbron omzetten"
+                },
+                "parents": {
+                  "input_1": {
+                    "operation": "download",
+                    "reference": {
+                      "datastore_key": "source_archive",
+                      "relative_path": "f273878a0bb00de20cdfccad1576db08aa984ddec9a807cd695cf0c5a9f020d7",
+                      "sha256": "f273878a0bb00de20cdfccad1576db08aa984ddec9a807cd695cf0c5a9f020d7"
+                    },
+                    "origin": {
+                      "source": "Testbron",
+                      "supplier": "Fictieve bronhouder",
+                      "version": "testlevering-A",
+                      "reference_date": "2025-01-01",
+                      "original_filename": "origineel-cbs.bin",
+                      "download_url": "https://example.invalid/bronnen/cbs.bin",
+                      "downloaded_at": "2026-12-14T00:00:00Z",
+                      "license": "CC-BY-4.0",
+                      "rights": "Voorwaarden in de fixture"
+                    },
+                    "details": {},
+                    "parents": {}
+                  }
+                }
+              }
+            }
           }
         }
       },
@@ -426,7 +714,9 @@
               "license": "CC-BY-4.0",
               "rights": "Voorwaarden in de fixture"
             },
-            "details": {},
+            "details": {
+              "acquisition_mode": "local"
+            },
             "parents": {}
           },
           "buurtkaart": {
@@ -447,8 +737,56 @@
               "license": "CC-BY-4.0",
               "rights": "Voorwaarden in de fixture"
             },
-            "details": {},
-            "parents": {}
+            "details": {
+              "acquisition_mode": "conversion"
+            },
+            "parents": {
+              "acquisition": {
+                "operation": "conversion",
+                "reference": {
+                  "datastore_key": "source_archive",
+                  "relative_path": "9058e09dddb7ab5d60d53193fcd6d8349a0e330e3cf93650f63146ea50d85b98",
+                  "sha256": "9058e09dddb7ab5d60d53193fcd6d8349a0e330e3cf93650f63146ea50d85b98"
+                },
+                "origin": {
+                  "source": "Testbron",
+                  "supplier": "Fictieve bronhouder",
+                  "version": "testlevering-A",
+                  "reference_date": "2025-01-01",
+                  "original_filename": "buurtkaart.bin",
+                  "download_url": null,
+                  "downloaded_at": null,
+                  "license": "CC-BY-4.0",
+                  "rights": "Voorwaarden in de fixture"
+                },
+                "details": {
+                  "conversion": "Testbron omzetten"
+                },
+                "parents": {
+                  "input_1": {
+                    "operation": "download",
+                    "reference": {
+                      "datastore_key": "source_archive",
+                      "relative_path": "8ec14f2179493a970dfe6b0cce92f8ff25e4e807ca5b2d1920a15848060a4a3b",
+                      "sha256": "8ec14f2179493a970dfe6b0cce92f8ff25e4e807ca5b2d1920a15848060a4a3b"
+                    },
+                    "origin": {
+                      "source": "Testbron",
+                      "supplier": "Fictieve bronhouder",
+                      "version": "testlevering-A",
+                      "reference_date": "2025-01-01",
+                      "original_filename": "origineel-buurtkaart.bin",
+                      "download_url": "https://example.invalid/bronnen/buurtkaart.bin",
+                      "downloaded_at": "2026-12-14T00:00:00Z",
+                      "license": "CC-BY-4.0",
+                      "rights": "Voorwaarden in de fixture"
+                    },
+                    "details": {},
+                    "parents": {}
+                  }
+                }
+              }
+            }
           },
           "cbs": {
             "operation": "use",
@@ -468,8 +806,56 @@
               "license": "CC-BY-4.0",
               "rights": "Voorwaarden in de fixture"
             },
-            "details": {},
-            "parents": {}
+            "details": {
+              "acquisition_mode": "conversion"
+            },
+            "parents": {
+              "acquisition": {
+                "operation": "conversion",
+                "reference": {
+                  "datastore_key": "source_archive",
+                  "relative_path": "8bbef7a0fc4969a532dba46d4729ce5ff37937a4b55faac591d982ee3c90e2de",
+                  "sha256": "8bbef7a0fc4969a532dba46d4729ce5ff37937a4b55faac591d982ee3c90e2de"
+                },
+                "origin": {
+                  "source": "Testbron",
+                  "supplier": "Fictieve bronhouder",
+                  "version": "testlevering-A",
+                  "reference_date": "2025-01-01",
+                  "original_filename": "cbs.bin",
+                  "download_url": null,
+                  "downloaded_at": null,
+                  "license": "CC-BY-4.0",
+                  "rights": "Voorwaarden in de fixture"
+                },
+                "details": {
+                  "conversion": "Testbron omzetten"
+                },
+                "parents": {
+                  "input_1": {
+                    "operation": "download",
+                    "reference": {
+                      "datastore_key": "source_archive",
+                      "relative_path": "f273878a0bb00de20cdfccad1576db08aa984ddec9a807cd695cf0c5a9f020d7",
+                      "sha256": "f273878a0bb00de20cdfccad1576db08aa984ddec9a807cd695cf0c5a9f020d7"
+                    },
+                    "origin": {
+                      "source": "Testbron",
+                      "supplier": "Fictieve bronhouder",
+                      "version": "testlevering-A",
+                      "reference_date": "2025-01-01",
+                      "original_filename": "origineel-cbs.bin",
+                      "download_url": "https://example.invalid/bronnen/cbs.bin",
+                      "downloaded_at": "2026-12-14T00:00:00Z",
+                      "license": "CC-BY-4.0",
+                      "rights": "Voorwaarden in de fixture"
+                    },
+                    "details": {},
+                    "parents": {}
+                  }
+                }
+              }
+            }
           }
         }
       }
@@ -607,8 +993,8 @@
     {
       "name": "RIGHTS.txt",
       "meaning": "Rechtenverklaring van deze versie",
-      "size_bytes": 706,
-      "sha256": "675441a37cca0a7391dccc94aa0656751435b57b06534d43a4c8d3c0ced7b230",
+      "size_bytes": 941,
+      "sha256": "54358b273bd75305f5ca26b4735c68c6a24150a4bbd270a671eed9e67a2ac985",
       "production_sha256": null,
       "source_inputs": [],
       "derived_from_files": [],

@@ -24,10 +24,12 @@ from waterlagen.software_provenance import (
     capture_software,
 )
 from waterlagen.source_provenance import (
+    ACQUISITION_MODE,
     SourceFile,
     SourceOrigin,
     capture_source_file,
     derived_origin,
+    has_conversion_receipt,
     read_evidence,
     sha256_file,
 )
@@ -311,23 +313,21 @@ class ProductionRun:
 
         files = {}
         for name, path in paths.items():
+            file_details = dict((details or {}).get(name, {}))
             if path is None or not path.is_file():
-                files[name] = SourceFile(
-                    operation=operation, details=(details or {}).get(name, {})
-                )
+                files[name] = SourceFile(operation=operation, details=file_details)
                 continue
             chain = dict((parents or {}).get(name, {}))
             local = name in local_sources
             evidence = None if local else read_evidence(path)
             needs_receipt = name in download_conversions and not local
-            missing_conversion = needs_receipt and (
-                evidence is None
-                or evidence.operation != "conversion"
-                or not any(
-                    parent.operation == "download" and parent.reference is not None
-                    for parent in evidence.parents.values()
-                )
-            )
+            missing_conversion = needs_receipt and not has_conversion_receipt(evidence)
+            if local:
+                file_details[ACQUISITION_MODE] = "local"
+            elif needs_receipt:
+                file_details[ACQUISITION_MODE] = "conversion"
+            elif evidence is not None:
+                file_details[ACQUISITION_MODE] = evidence.operation
             if evidence is not None and not missing_conversion:
                 chain["acquisition"] = evidence
             origin = (origins or {}).get(name, SourceOrigin())
@@ -348,7 +348,7 @@ class ProductionRun:
                 origin=origin,
                 operation="conversion" if unknown_conversion else operation,
                 parents=chain,
-                details=(details or {}).get(name),
+                details=file_details,
                 unknown_conversion=unknown_conversion,
             )
         groups[group] = {

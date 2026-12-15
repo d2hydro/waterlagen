@@ -301,6 +301,13 @@ def _verify_inputs(inputs: PublicationInputs) -> None:
             "HVD-categorie en toepasselijke uitvoeringsverordening horen bij elkaar."
         )
     _verify_source_contract(inputs)
+    if isinstance(quality.measurement, CBSQuality) and (
+        quality.measurement.year != inputs.software.parameters.get("cbs_year")
+    ):
+        raise ValueError(
+            "CBS-verslagjaar van de kwaliteitscontrole wijkt af van dat van de productie. "
+            "Bereken de kwaliteitscontrole opnieuw met dezelfde verslagjaargang."
+        )
     validate_quality_input_links(quality, inputs.software.inputs)
     _assert_public_values(inputs.model_dump(mode="json"))
 

@@ -28,7 +28,11 @@ from wswo_lagen.cbs_quality import (
     measure_cbs_quality,
     select_whole_neighbourhoods,
 )
-from wswo_lagen.production_chain import CBS_CACHE_ROLE, CBS_CACHE_STEP
+from wswo_lagen.production_chain import (
+    CBS_CACHE_ROLE,
+    CBS_CACHE_STEP,
+    CONVERTED_SOURCE_ROLES,
+)
 from wswo_lagen.quality import save_quality_control
 from wswo_lagen.vbo_buurt import bouw_vbo_buurt
 from wswo_lagen.vbo_buurt.build import BAG_VBO_LAYER, CBS_BUURT_OUTPUT_LAYER
@@ -151,14 +155,14 @@ def produce(
             "cbs_inputs",
             inputs,
             local_sources=("bag",) if store.bag_file else (),
-            download_conversions=("bag", "buurtkaart", "cbs"),
+            download_conversions=CONVERTED_SOURCE_ROLES["cbs_inputs"],
         )
         area_inputs = run.record_source_files(
             store,
             "area_selection",
             {"boundary": selected_area.boundary_path},
             local_sources={"boundary"} if selected_area.boundary_layer else (),
-            download_conversions=("boundary",),
+            download_conversions=CONVERTED_SOURCE_ROLES["area_selection"],
             details={"boundary": {"layer": selected_area.boundary_layer}}
             if selected_area.boundary_layer
             else None,

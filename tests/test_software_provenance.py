@@ -209,6 +209,7 @@ def mixed_release_dem(release_fixtures):
             store,
             "landuse_inputs",
             {"bag_gpkg": bag, "bgt_gpkg": target, "buitendijks_gpkg": liwo},
+            local_sources={"bag_gpkg"},
             origins={
                 "bag_gpkg": origin.model_copy(
                     update={"source": "BAG-fixture", "original_filename": bag.name}
@@ -587,6 +588,29 @@ def test_pub02_r3_rejects_ahn_sheet_without_acquisition(dem_with_ahn_normalizati
         verify_production_evidence(store, metadata)
 
 
+def test_pub02_managed_ahn_does_not_accept_direct_download(dem_with_ahn_normalization):
+    store, metadata, _ = dem_with_ahn_normalization
+    role = "ahn4_M_01AA2_tif"
+    source = metadata["source_files"]["ahn_selection"][role]
+    receipt = source["parents"]["acquisition"]
+    original = receipt["parents"]["input_1"]
+    source["details"]["acquisition_mode"] = "download"
+    source["origin"] = original["origin"]
+    step = metadata["software_provenance"]["dependencies"][
+        f"ahn_selection/{role}/ontvangst-1"
+    ]
+    step.update(inputs={}, parameters={"conversion": None})
+    receipt.update(
+        operation="download",
+        parents={},
+        details={},
+        origin=original["origin"],
+        software=step,
+    )
+    with pytest.raises(ValueError, match=f"ahn_selection/{role}"):
+        verify_production_evidence(store, metadata)
+
+
 @pytest.fixture
 def cbs_cache_run(release_fixtures):
     store, _ = release_fixtures
@@ -603,37 +627,39 @@ def cbs_cache_run(release_fixtures):
         "inwoners",
         "nederland",
         run_id="cbs",
-        parameters={},
+        parameters={"cbs_year": 2025},
         producer="wswo-lagen",
         track_source_files=True,
         software_store=store,
     ) as run:
         source_paths = {}
+        environment = capture_software(store, "waterlagen")
         for name in ("bag", "buurtkaart", "cbs"):
             path = run.path / f"{name}.bin"
-            path.write_bytes(name.encode())
+            if name == "bag":
+                path.write_bytes(name.encode())
+            else:
+                _install_converted_fixture_source(store, origin, environment, path)
             source_paths[name] = path
         upstream = run.record_source_files(
             store,
             "cbs_inputs",
             source_paths,
+            local_sources={"bag"},
+            download_conversions=("bag", "buurtkaart", "cbs"),
             origins={
                 name: origin.model_copy(update={"original_filename": path.name})
                 for name, path in source_paths.items()
             },
         )
         boundary = run.path / "boundary.gpkg"
-        received = run.path / "received.gpkg"
-        received.write_bytes(b"oorspronkelijke grens")
-        url = "https://example.invalid/boundary.gpkg"
-        with collect_download(store, origin, capture_software(store, "waterlagen")):
-            record_download_input(received, url=url)
-            received.write_bytes(b"omgezette grens")
-            install_download(
-                received, boundary, url=url, conversion="Grensbestand omzetten"
-            )
+        _install_converted_fixture_source(store, origin, environment, boundary)
         run.record_source_files(
-            store, "area_selection", {"boundary": boundary}, operation="selection"
+            store,
+            "area_selection",
+            {"boundary": boundary},
+            operation="selection",
+            download_conversions=("boundary",),
         )
         bag_vbo = run.path / "bag_vbo.gpkg"
         cbs_buurt = run.path / "cbs_buurt.gpkg"
@@ -650,6 +676,7 @@ def cbs_cache_run(release_fixtures):
             software=SoftwareStep(
                 name="BAG-woonverblijfsobjecten aan CBS-buurten koppelen",
                 software=run.software,
+                parameters={"cbs_year": 2025},
             ),
         )
         run.record_source_files(
@@ -664,6 +691,18 @@ def cbs_cache_run(release_fixtures):
     metadata = json.loads((run.path / "run.json").read_bytes())
     verify_production_evidence(store, metadata)
     return store, metadata
+
+
+def _install_converted_fixture_source(store, origin, environment, path):
+    received = path.with_suffix(".source")
+    received.write_bytes(f"Oorspronkelijke versie van {path.name}".encode())
+    url = f"https://example.invalid/{path.name}"
+    with collect_download(store, origin, environment):
+        record_download_input(received, url=url)
+        received.write_bytes(f"Omgezette versie van {path.name}".encode())
+        install_download(
+            received, path, url=url, filename=path.name, conversion="Testbron omzetten"
+        )
 
 
 def test_production_pins_cbs_cache_output_to_actual_source_hash(cbs_cache_run):
@@ -684,6 +723,29 @@ def test_pub02_requires_original_cbs_cache_proof(cbs_cache_run, missing):
     else:
         del metadata["source_files"]["vbo_buurt"]["bag_vbo"]["parents"]["bag"]
     with pytest.raises(ValueError):
+        verify_production_evidence(store, metadata)
+
+
+@pytest.mark.parametrize("defect", ["cache_year", "missing_production_year"])
+def test_pub02_cbs_production_and_cache_share_year(cbs_cache_run, defect):
+    store, metadata = cbs_cache_run
+    proof = metadata["software_provenance"]
+    if defect == "cache_year":
+        proof["dependencies"]["vbo_buurt"]["parameters"]["cbs_year"] = 2024
+    else:
+        del proof["parameters"]["cbs_year"]
+    with pytest.raises(ValueError, match="CBS-verslagjaar"):
+        verify_production_evidence(store, metadata)
+
+
+def test_pub02_cbs_rejects_local_mode_for_managed_input(cbs_cache_run):
+    store, metadata = cbs_cache_run
+    source = metadata["source_files"]["cbs_inputs"]["buurtkaart"]
+    source["details"]["acquisition_mode"] = "local"
+    del source["parents"]["acquisition"]
+    for product in metadata["source_files"]["vbo_buurt"].values():
+        product["parents"]["buurtkaart"] = source
+    with pytest.raises(ValueError, match="cbs_inputs/buurtkaart"):
         verify_production_evidence(store, metadata)
 
 

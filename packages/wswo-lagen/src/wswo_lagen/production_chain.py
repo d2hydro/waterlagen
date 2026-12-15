@@ -9,9 +9,14 @@ from waterlagen.ahn.provenance import (
     AHN_NORMALIZATION_STEP,
     AHN_RASTER_ROLES,
     ahn_role_prefix,
+    is_ahn_tiff_role,
 )
 from waterlagen.software_provenance import SoftwareStep
-from waterlagen.source_provenance import SourceFile
+from waterlagen.source_provenance import (
+    ACQUISITION_MODE,
+    SourceFile,
+    has_conversion_receipt,
+)
 from wswo_lagen.functioneel_landgebruik.paths import building_paths, source_path
 
 SourceGroups = Mapping[str, Mapping[str, SourceFile]]
@@ -22,6 +27,28 @@ BAG_INDEX_ROLE = "bag_zoekindex"
 BAG_INDEX_STEP = "BAG pand-VBO-index"
 BGT_CACHE_STEP = "BGT-vlakken voorbereiden"
 LIWO_CACHE_STEP = "LIWO-klassen polygoniseren"
+
+CONVERTED_SOURCE_ROLES = {
+    "cbs_inputs": ("bag", "buurtkaart", "cbs"),
+    "area_selection": ("boundary",),
+    "dem_boundaries": ("area", "land"),
+    "landuse_selection": ("area_boundary", "land_boundary"),
+    "landuse_inputs": (
+        "bag_gpkg",
+        "brp_gpkg",
+        "rwzi_gpkg",
+        "drinking_water_gpkg",
+        "gemalen_gpkg",
+    ),
+}
+_LOCAL_CONVERSION_ALTERNATIVES = {
+    ("cbs_inputs", "bag"),
+    ("area_selection", "boundary"),
+    ("dem_boundaries", "area"),
+    ("landuse_selection", "area_boundary"),
+    ("landuse_inputs", "bag_gpkg"),
+    ("landuse_inputs", "brp_gpkg"),
+}
 
 _DEM_FIXED_OUTPUTS = {
     "tile_index": "tiles.gpkg",
@@ -95,7 +122,7 @@ def _verify_cache(
     expected_outputs: dict[str, str],
     *,
     wswo: bool = False,
-) -> None:
+) -> SoftwareStep:
     step = _dependency(software, role, name)
     _require_packages(step, role, wswo=wswo)
     if (
@@ -107,6 +134,7 @@ def _verify_cache(
             f"{role}: in- of tussenuitvoer wijkt af van de gebruikte bronbestanden. "
             "Bereken deze stap opnieuw."
         )
+    return step
 
 
 def _verify_conversion(
@@ -120,9 +148,9 @@ def _verify_conversion(
 
 
 def _verify_cbs(software: SoftwareStep, groups: SourceGroups) -> None:
-    inputs = ("bag", "buurtkaart", "cbs")
+    inputs = CONVERTED_SOURCE_ROLES["cbs_inputs"]
     outputs = ("bag_vbo", "cbs_buurt")
-    _verify_cache(
+    cache = _verify_cache(
         software,
         CBS_CACHE_ROLE,
         CBS_CACHE_STEP,
@@ -130,6 +158,18 @@ def _verify_cbs(software: SoftwareStep, groups: SourceGroups) -> None:
         {f"{name}.gpkg": _digest(groups, CBS_CACHE_ROLE, name) for name in outputs},
         wswo=True,
     )
+    year = software.parameters.get("cbs_year")
+    cache_year = cache.parameters.get("cbs_year")
+    if type(year) is not int or not 1 <= year <= 9999 or type(cache_year) is not int:
+        raise ValueError(
+            "CBS-verslagjaar ontbreekt of is ongeldig bij de productie of BAG/CBS-cache. "
+            "Bereken de stap opnieuw met vastgelegd verslagjaar."
+        )
+    if cache_year != year:
+        raise ValueError(
+            "CBS-verslagjaar van de BAG/CBS-cache wijkt af van dat van de hoofdproductie. "
+            "Bereken de BAG/CBS-cache opnieuw met dezelfde verslagjaargang."
+        )
     parents = {name: _file(groups, "cbs_inputs", name) for name in inputs}
     for role in outputs:
         _verify_conversion(
@@ -320,8 +360,8 @@ def _verify_dem(
 def _verify_ahn(software: SoftwareStep, groups: SourceGroups) -> None:
     selected = groups.get("ahn_selection", {})
     normalized = groups.get("ahn_normalization", {})
-    original_tiles = {name for name in selected if name.endswith("_tif")}
-    normalized_tiles = {name for name in normalized if name.endswith("_tif")}
+    original_tiles = {name for name in selected if is_ahn_tiff_role(name)}
+    normalized_tiles = {name for name in normalized if is_ahn_tiff_role(name)}
     mosaic = groups.get("ahn_mosaic", {}).get("mosaic")
     if "ahn_versions" in software.parameters and mosaic is None:
         raise ValueError(
@@ -418,6 +458,37 @@ def _acquisitions(file: SourceFile) -> Iterator[tuple[SourceFile, SourceFile]]:
             yield from _acquisitions(parent)
 
 
+def _verify_acquisition_mode(group: str, role: str, file: SourceFile) -> None:
+    if file.reference is None:
+        return
+    expected_conversion = role in CONVERTED_SOURCE_ROLES.get(group, ()) or (
+        group == "ahn_selection" and is_ahn_tiff_role(role)
+    )
+    mode = file.details.get(ACQUISITION_MODE)
+    receipt = file.parents.get("acquisition")
+    label = f"{group}/{role}"
+    if mode == "local":
+        if receipt is not None or (
+            expected_conversion and (group, role) not in _LOCAL_CONVERSION_ALTERNATIVES
+        ):
+            raise ValueError(
+                f"{label}: eigen invoer past niet bij deze bronrol. Maak een nieuwe run."
+            )
+        return
+    if expected_conversion or mode == "conversion":
+        if mode not in {None, "conversion"} or not has_conversion_receipt(receipt):
+            raise ValueError(
+                f"{label}: originele download ontbreekt in het ontvangst- of omzettingsbewijs. "
+                "Haal de bron opnieuw op en maak een nieuwe run."
+            )
+    elif mode is not None and (
+        mode != "download" or receipt is None or receipt.operation != "download"
+    ):
+        raise ValueError(
+            f"{label}: onbewerkte download ontbreekt in het ontvangstbewijs. Haal de bron opnieuw op."
+        )
+
+
 def _verify_acquisitions(
     software: SoftwareStep, groups: SourceGroups, *, internal_receipts: bool
 ) -> None:
@@ -446,6 +517,7 @@ def _verify_acquisitions(
     checked = set()
     for group, files in groups.items():
         for role, file in files.items():
+            _verify_acquisition_mode(group, role, file)
             for number, (used, acquisition) in enumerate(_acquisitions(file), 1):
                 name = f"{group}/{role}/ontvangst-{number}"
                 original_inputs = {
@@ -466,11 +538,7 @@ def _verify_acquisitions(
                     )
                 conversion = acquisition.details.get("conversion")
                 if acquisition.operation == "conversion" and (
-                    not conversion
-                    or not any(
-                        parent.operation == "download"
-                        for parent in acquisition.parents.values()
-                    )
+                    not conversion or not has_conversion_receipt(acquisition)
                 ):
                     raise ValueError(
                         f"{name}: originele download ontbreekt in het omzettingsbewijs. "

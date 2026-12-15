@@ -2,7 +2,7 @@
 
 import re
 import tomllib
-from ipaddress import ip_address
+from ipaddress import IPv6Address, ip_address
 from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
@@ -14,33 +14,61 @@ from waterlagen.source_provenance import Sha256
 Dataset = Literal["functioneel_landgebruik", "dem", "inwoners", "autos"]
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 
+# RFC 3987 §2.2, inclusief de toegestane gebieden in de aanvullende Unicode-vlakken.
+_UCSCHAR = (
+    r"\u00a0-\ud7ff\uf900-\ufdcf\ufdf0-\uffef"
+    + "".join(
+        f"{chr(plane << 16)}-{chr((plane << 16) + 0xFFFD)}" for plane in range(1, 14)
+    )
+    + r"\U000e1000-\U000efffd"
+)
+_IPCHAR = rf"A-Za-z0-9._~!$&'()*+,;=:@\-{_UCSCHAR}"
+_PCT_ENCODED = r"%[0-9a-fA-F]{2}"
+_IRI_PATH = re.compile(rf"(?:[{_IPCHAR}/]|{_PCT_ENCODED})*")
+_IRI_FRAGMENT = re.compile(rf"(?:[{_IPCHAR}/?]|{_PCT_ENCODED})*")
+_AUTHORITY = re.compile(
+    rf"(?:\[(?P<ipv6>[0-9a-fA-F:.]+)\]|(?P<host>[A-Za-z0-9.\-{_UCSCHAR}]+))"
+    r"(?::(?P<port>[0-9]+))?"
+)
+
 
 def validate_web_address(value: str) -> str:
     """Valideer een absolute openbare HTTP(S)-IRI zonder gegevens weg te filteren."""
-    if re.search(
-        r'[\s\x00-\x1f\x7f-\x9f\ud800-\udfff<>"{}|\^\x60\\]', value
-    ) or re.search(r"%(?![0-9a-fA-F]{2})", value):
+    # urlsplit verwijdert sommige controletekens vóór het splitsen.
+    if re.search(r"[\x00-\x20\x7f-\x9f]", value):
         raise ValueError("Ongeldige openbare IRI: gebruik geldige tekencodering.")
-    parts = urlsplit(value)
-    if re.search(r"[\[\]#]", parts.path + parts.fragment):
-        raise ValueError(
-            "Ongeldige openbare IRI: codeer gereserveerde tekens in het pad of fragment."
-        )
-    host = parts.hostname
-    if (
-        parts.scheme not in {"https", "http"}
-        or not host
-        or "@" in parts.netloc
-        or parts.netloc.endswith(":")
-        or "?" in value.split("#", 1)[0]
-        or (parts.port is not None and parts.port == 0)
+    try:
+        parts = urlsplit(value)
+    except ValueError as error:
+        raise ValueError("Ongeldige openbare IRI: ongeldige host of poort.") from error
+    if not _IRI_PATH.fullmatch(parts.path) or not _IRI_FRAGMENT.fullmatch(
+        parts.fragment
     ):
         raise ValueError(
-            "Gebruik een geldige openbare IRI zonder inlog- of querygegevens."
+            "Ongeldige openbare IRI: gebruik toegestane tekens in het pad en fragment."
         )
+    authority = _AUTHORITY.fullmatch(parts.netloc)
+    if (
+        parts.scheme not in {"https", "http"}
+        or authority is None
+        or "?" in value.split("#", 1)[0]
+    ):
+        raise ValueError(
+            "Ongeldige openbare IRI: gebruik een geldige host zonder inlog- of querygegevens."
+        )
+    if (port := authority["port"]) is not None:
+        digits = port.lstrip("0")
+        if not digits or len(digits) > 5 or int(digits) > 65535:
+            raise ValueError("Ongeldige openbare IRI: gebruik een geldige poort.")
+    ipv6 = authority["ipv6"]
+    host = (ipv6 or authority["host"]).lower()
     try:
         address = ip_address(host)
     except ValueError:
+        if ipv6:
+            raise ValueError(
+                "Ongeldige openbare IRI: gebruik een geldig IPv6-adres."
+            ) from None
         try:
             dns_name = host.encode("idna").decode("ascii").removesuffix(".")
         except UnicodeError:
@@ -58,6 +86,8 @@ def validate_web_address(value: str) -> str:
         ):
             raise ValueError("Gebruik een geldige openbare hostnaam.") from None
     else:
+        if ipv6 and not isinstance(address, IPv6Address):
+            raise ValueError("Ongeldige openbare IRI: gebruik een geldig IPv6-adres.")
         if not address.is_global:
             raise ValueError("Gebruik een openbaar IP-adres.")
     return value

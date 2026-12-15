@@ -65,7 +65,7 @@ class MethodQuality(BaseModel):
 
 class CBSQuality(BaseModel):
     kind: Literal["cbs"] = "cbs"
-    year: int
+    year: int = Field(ge=1, le=9999, strict=True)
     neighbourhoods: int = Field(gt=0)
     absolute_tolerance: float = Field(gt=0)
     relative_tolerance: float = Field(gt=0)
@@ -172,7 +172,9 @@ def _measure_completed_run(
                     findings=findings,
                 )
             )
-            _verify_measurement(report, control)
+            _verify_measurement(
+                report, control, cbs_year=meta.get("parameters", {}).get("cbs_year")
+            )
             report_path = control.with_name("kwaliteit.json")
             write_json(report_path, report.model_dump(mode="json"))
             if any(
@@ -231,7 +233,9 @@ def verify_quality_for_publication(run_directory: Path) -> QualityReport:
             control
         ) or report.layers != _layer_counts(control):
             raise ValueError("Ruimtelijke controle wijkt af")
-        _verify_measurement(report, control)
+        _verify_measurement(
+            report, control, cbs_year=meta.get("parameters", {}).get("cbs_year")
+        )
         if blockers := [
             item.message for item in report.findings if item.severity == "block"
         ]:
@@ -241,7 +245,9 @@ def verify_quality_for_publication(run_directory: Path) -> QualityReport:
     return report
 
 
-def _verify_measurement(report: QualityReport, control: Path) -> None:
+def _verify_measurement(
+    report: QualityReport, control: Path, *, cbs_year: int | None
+) -> None:
     measurement = report.measurement
     if isinstance(measurement, RasterQuality):
         if (
@@ -336,7 +342,8 @@ def _verify_measurement(report: QualityReport, control: Path) -> None:
             table.duplicated([CBS_BUURTCODE_COLUMN, "methode"]).any()
             or table[CBS_BUURTCODE_COLUMN].nunique() != measurement.neighbourhoods
             or set(table["methode"]) != methods
-            or measurement.year != CBS_YEAR
+            or (cbs_year is not None and type(cbs_year) is not int)
+            or measurement.year != (CBS_YEAR if cbs_year is None else cbs_year)
             or measurement.absolute_tolerance != ABSOLUTE_TOLERANCE
             or measurement.relative_tolerance != RELATIVE_TOLERANCE
         ):

@@ -22,6 +22,7 @@ from waterlagen.datastore import DataStore
 from waterlagen.software_provenance import SoftwareStep
 
 Sha256 = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
+ACQUISITION_MODE = "acquisition_mode"
 
 
 class SourceOrigin(BaseModel):
@@ -82,6 +83,18 @@ class SourceFile(BaseModel):
                 },
             }
         )
+
+
+def has_conversion_receipt(receipt: SourceFile | None) -> bool:
+    """Controleer of een omzettingsontvangst het oorspronkelijke downloadbestand aanwijst."""
+    return (
+        receipt is not None
+        and receipt.operation == "conversion"
+        and any(
+            parent.operation == "download" and parent.reference is not None
+            for parent in receipt.parents.values()
+        )
+    )
 
 
 def archive_directory(store: DataStore) -> Path:

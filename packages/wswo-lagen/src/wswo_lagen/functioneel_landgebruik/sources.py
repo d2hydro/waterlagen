@@ -26,7 +26,11 @@ from wswo_lagen import _source_origins as origins
 from wswo_lagen.functioneel_landgebruik.landgebruik_berekenen import (
     FunctioneelLandgebruikSources,
 )
-from wswo_lagen.production_chain import BGT_CACHE_STEP, LIWO_CACHE_STEP
+from wswo_lagen.production_chain import (
+    BGT_CACHE_STEP,
+    CONVERTED_SOURCE_ROLES,
+    LIWO_CACHE_STEP,
+)
 from waterlagen.hydamo import download_hydamo
 from waterlagen.liwo import FILENAME, download_raster, polygonize_selected
 from waterlagen.osm_drinkwater import download_osm_drinkwater
@@ -178,7 +182,7 @@ def register_landuse_inputs(
             "classification": csv_path,
         },
         local_sources={"area_boundary"} if area_layer else (),
-        download_conversions=("area_boundary", "land_boundary"),
+        download_conversions=CONVERTED_SOURCE_ROLES["landuse_selection"],
         details={"area_boundary": {"layer": area_layer}} if area_layer else None,
         origins={"classification": SourceOrigin(original_filename=mapping_csv.name)},
     )
@@ -233,11 +237,5 @@ def register_landuse_inputs(
         local_sources=local_sources,
         parents=parents,
         unknown_conversions=unknown,
-        download_conversions=(
-            "bag_gpkg",
-            "brp_gpkg",
-            "rwzi_gpkg",
-            "drinking_water_gpkg",
-            "gemalen_gpkg",
-        ),
+        download_conversions=CONVERTED_SOURCE_ROLES["landuse_inputs"],
     )

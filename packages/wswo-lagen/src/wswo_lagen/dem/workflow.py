@@ -46,6 +46,7 @@ from wswo_lagen.dem.inputs import register_landuse_dependency, resolve_landuse
 from wswo_lagen.dem.productie import WATER_CODES
 from wswo_lagen.functioneel_landgebruik.gebouwen import building_paths
 from wswo_lagen.functioneel_landgebruik.paths import source_path
+from wswo_lagen.production_chain import CONVERTED_SOURCE_ROLES
 from wswo_lagen.quality import save_quality_control
 from wswo_lagen.raster_quality import measure_raster_quality
 from waterlagen.logger import get_logger
@@ -270,7 +271,7 @@ def main(
                 "accepted_coverage": ahn_coverage_report,
             },
             local_sources={"area"} if area.boundary_layer else (),
-            download_conversions=("area", "land"),
+            download_conversions=CONVERTED_SOURCE_ROLES["dem_boundaries"],
             details={"area": {"layer": area.boundary_layer}}
             if area.boundary_layer
             else None,

@@ -72,8 +72,10 @@ bruikbaar blijven voor berekeningen. Voor publicatie is aantoonbaar bewijs
 nodig, ook van eerdere verwerking en toegestane archivering. Ontbreken de
 originele bytes van een conversie, gebruik dan een nieuwe productie met bronbewijs.
 Voor zelf aangeleverde AHN-rasters kun je een eigen mozaïek kiezen met
-`--ahn-vrt`. Bij automatisch geselecteerde AHN-tegels uit de downloadcache
-wordt ook het ontvangstbewijs van de TIFF of ZIP gecontroleerd.
+`--ahn-vrt`. Automatisch geselecteerde AHN-tegels vereisen per TIFF een
+omzettingsbewijs met de oorspronkelijke download. Dezelfde eis geldt voor
+beheerde BAG- en CBS-bronnen en omgezette gebiedsgrenzen. Bij een expliciet
+gekozen eigen bestand wordt die keuze in de bronrol vastgelegd.
 
 ## Officiële softwarereleases bewijzen
 
@@ -102,7 +104,8 @@ productieparameters en gebruikte tussenproducten onder `software_provenance`
 in `run.json`. Een hergebruikt tussenproduct behoudt het bewijs van de
 oorspronkelijke maker. De controle koppelt de gebruikte bronbestanden en
 tussenuitvoer per bewerking aan hun rollen, namen en hashes. Voor de BAG-index
-en de BAG/CBS-cache zijn de twee gebruikte pakketten vereist. Bij HydroDEM
+en de BAG/CBS-cache zijn de twee gebruikte pakketten vereist. Het CBS-verslagjaar
+moet in de productie, cache en kwaliteitscontrole overeenkomen. Bij HydroDEM
 staat het relatieve pad van ieder landgebruiksbestand in het bewijs en legt
 het AHN-mozaïek vast welke bronbladen zijn gebruikt en welke zijn genormaliseerd.
 Bij een productiezip worden ook de bestanden, revisie, Git-commit en SHA-256

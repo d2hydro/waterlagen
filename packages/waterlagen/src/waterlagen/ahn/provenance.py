@@ -29,6 +29,11 @@ def ahn_role_prefix(generation: int, published_name: str) -> str:
     return f"ahn{generation}_{published_name}_"
 
 
+def is_ahn_tiff_role(role: str) -> bool:
+    """Herken een AHN-hoofdbestand waarvan de omzettingsontvangst verplicht is."""
+    return role.endswith("_tif")
+
+
 class AHNSheet(BaseModel):
     """One selected published sheet and its local source identity."""
 
@@ -176,7 +181,7 @@ class AHNSelection(BaseModel):
             paths,
             details=details,
             operation="selection",
-            download_conversions={name for name in paths if name.endswith("_tif")},
+            download_conversions={name for name in paths if is_ahn_tiff_role(name)},
         )
 
 

@@ -69,6 +69,33 @@ def _fixture_source(name, origin=None, *, parents=None, upstream_output=None):
     )
 
 
+def _converted_source(name, origin, *, operation="use"):
+    source = _fixture_source(name, origin)
+    received = _fixture_source(
+        "origineel-" + name,
+        origin.model_copy(
+            update={
+                "download_url": "https://example.invalid/bronnen/" + name,
+                "downloaded_at": datetime(2026, 12, 14, tzinfo=UTC),
+            }
+        ),
+    ).model_copy(update={"operation": "download"})
+    receipt = source.model_copy(
+        update={
+            "operation": "conversion",
+            "parents": {"input_1": received},
+            "details": {"conversion": "Testbron omzetten"},
+        }
+    )
+    return source.model_copy(
+        update={
+            "operation": operation,
+            "parents": {"acquisition": receipt},
+            "details": {"acquisition_mode": "conversion"},
+        }
+    )
+
+
 _DEM_OUTPUTS = {
     "tile_index": "tiles.gpkg",
     "mapping": "landgebruik_met_code.csv",
@@ -84,12 +111,15 @@ def _source_groups(dataset, origin):
     if dataset == "functioneel_landgebruik":
         bgt = _fixture_source("bgt-light.zip", origin)
         liwo = _fixture_source("liwo.tif", origin)
-        bag = _fixture_source("bag.gpkg", origin)
+        local = {"details": {"acquisition_mode": "local"}}
+        bag = _fixture_source("bag.gpkg", origin).model_copy(update=local)
         bag_index = bag.reference.sha256 + ".sqlite"
         groups = {
             "landuse_selection": {
                 "classification": _fixture_source("landgebruik_met_code.csv", origin),
-                "land_boundary": _fixture_source("landgebied.gpkg", origin),
+                "land_boundary": _converted_source(
+                    "landgebied.gpkg", origin, operation="selection"
+                ),
             },
             "landuse_inputs": {
                 "bag_gpkg": bag,
@@ -101,7 +131,9 @@ def _source_groups(dataset, origin):
                         ),
                     },
                 ).model_copy(update={"operation": "use"}),
-                "brp_gpkg": _fixture_source("brp.gpkg", origin),
+                "brp_gpkg": _fixture_source("brp.gpkg", origin).model_copy(
+                    update=local
+                ),
                 "top10nl_gpkg": _fixture_source("top10nl.gpkg", origin),
                 "buitendijks_gpkg": _fixture_source(
                     "buitendijks_gebied_uit_liwo.gpkg",
@@ -131,7 +163,11 @@ def _source_groups(dataset, origin):
         }
         groups = {
             "ahn_mosaic": {"mosaic": _fixture_source("ahn.tif", origin)},
-            "dem_boundaries": {"land": _fixture_source("landgebied.gpkg", origin)},
+            "dem_boundaries": {
+                "land": _converted_source(
+                    "landgebied.gpkg", origin, operation="selection"
+                )
+            },
             "landuse_upstream": upstream,
             "landuse_dependency": {
                 role: _fixture_source(Path(name).name, upstream_output=name)
@@ -140,8 +176,11 @@ def _source_groups(dataset, origin):
         }
     else:
         cbs = {
-            name: _fixture_source(name + ".bin", origin)
-            for name in ("bag", "buurtkaart", "cbs")
+            "bag": _fixture_source("bag.bin", origin).model_copy(
+                update={"details": {"acquisition_mode": "local"}}
+            ),
+            "buurtkaart": _converted_source("buurtkaart.bin", origin),
+            "cbs": _converted_source("cbs.bin", origin),
         }
         groups = {
             "cbs_inputs": cbs,
@@ -234,7 +273,17 @@ def _quality(dataset, original_hashes, control_hash, source_hashes):
     }
 
 
-def _step(name, version, inputs, outputs, dependencies, used=None, *, wswo=True):
+def _step(
+    name,
+    version,
+    inputs,
+    outputs,
+    dependencies,
+    used=None,
+    *,
+    wswo=True,
+    parameters=None,
+):
     return {
         "name": name,
         "software": {
@@ -259,6 +308,7 @@ def _step(name, version, inputs, outputs, dependencies, used=None, *, wswo=True)
         },
         "inputs": inputs,
         "outputs": outputs,
+        "parameters": parameters or {},
         "dependencies": dependencies,
         "dependency_inputs": used
         if used is not None
@@ -267,12 +317,21 @@ def _step(name, version, inputs, outputs, dependencies, used=None, *, wswo=True)
     }
 
 
+def _fixture_receipts(record):
+    for role, parent in record["parents"].items():
+        if role == "acquisition":
+            yield parent
+        else:
+            yield from _fixture_receipts(parent)
+
+
 def _software(dataset, groups, outputs, version=VERSION):
     inputs = {
         f"{group}/{name}": file["reference"]["sha256"]
         for group, files in groups.items()
         for name, file in files.items()
     }
+    parameters = {}
     if dataset == "functioneel_landgebruik":
         dependencies = {
             "bgt_gpkg": _step(
@@ -325,6 +384,7 @@ def _software(dataset, groups, outputs, version=VERSION):
             )
         }
     else:
+        parameters = {"cbs_year": 2025}
         dependencies = {
             "vbo_buurt": _step(
                 "BAG-woonverblijfsobjecten aan CBS-buurten koppelen",
@@ -335,9 +395,30 @@ def _software(dataset, groups, outputs, version=VERSION):
                     for name in groups["vbo_buurt"]
                 },
                 {},
+                parameters=parameters,
             )
         }
-    return _step(dataset, version, inputs, outputs, dependencies)
+    receipts = set()
+    for group, files in groups.items():
+        for role, record in files.items():
+            for number, receipt in enumerate(_fixture_receipts(record), 1):
+                digest = receipt["reference"]["sha256"]
+                if digest in receipts:
+                    continue
+                receipts.add(digest)
+                dependencies[f"{group}/{role}/ontvangst-{number}"] = _step(
+                    "Ontvangst " + receipt["origin"]["source"],
+                    "2026.10.0",
+                    {
+                        name: parent["reference"]["sha256"]
+                        for name, parent in receipt["parents"].items()
+                    },
+                    {"file": digest},
+                    {},
+                    wswo=False,
+                    parameters={"conversion": receipt["details"]["conversion"]},
+                )
+    return _step(dataset, version, inputs, outputs, dependencies, parameters=parameters)
 
 
 def prepare_metadata_fixture(directory, dataset, *, with_hvd=False):
@@ -741,6 +822,14 @@ def test_public_field_contract_rejects_invalid_version_iri(tmp_path):
         "https://user@data.rijkswaterstaat.nl/wswo",
         "https://data.rijkswaterstaat.nl/wswo?token=waarde",
         "https://test..rijkswaterstaat.nl/wswo",
+        "https://data.rijkswaterstaat.nl/\ufdd0",
+        "https://data.rijkswaterstaat.nl/wswo#\U000f0000",
+        "https://data.rijkswaterstaat.nl/\U0001ffff",
+        "https://\ue000.rijkswaterstaat.nl/wswo",
+        "https://[2606:4700:4700::1111]suffix/wswo",
+        "https://[2606:4700:4700::1111]suffix:443/wswo",
+        "https://[2606:4700:4700::1111]:４４３/wswo",
+        "https://[2606:4700:4700::1111%25zone]/wswo",
     ],
 )
 def test_public_address_rejects_invalid_or_private_syntax(address):
@@ -754,6 +843,9 @@ def test_public_address_rejects_invalid_or_private_syntax(address):
         "https://data.rijkswaterstaat.nl/WSWO%20lagen#toelichting",
         "https://data.rijkswaterstaat.nl./wswo",
         "https://méta.rijkswaterstaat.nl/wswo",
+        "https://méta.rijkswaterstaat.nl/café/🌊#toelichting?",
+        "https://data.rijkswaterstaat.nl/%EE%80%80",
+        "https://[2606:4700:4700::1111]:443/wswo",
     ],
 )
 def test_public_address_preserves_valid_iri(address):
@@ -925,8 +1017,9 @@ def test_pub06_rejects_version_address_with_empty_dns_label(tmp_path):
         assert urlsplit(metadata["@id"]).hostname == "www.rijkswaterstaat.nl.."
 
 
-def _update_package(directory, proof):
-    raw = proof.model_dump_json().encode("utf-8")
+def _update_package(directory, proof, *, payload=None):
+    data = proof.model_dump_json() if payload is None else json.dumps(payload)
+    raw = data.encode("utf-8")
     (directory / "PROVENANCE.json").write_bytes(raw)
     document = render_publication_metadata(proof, sha256(raw).hexdigest())
     (directory / "METADATA.jsonld").write_text(json.dumps(document), encoding="utf-8")
@@ -980,6 +1073,57 @@ def test_pub06_r3_rejects_private_use_character_in_version_path(tmp_path):
     document = _update_package(tmp_path, amended)
     assert "\ue000" in document["@id"]
     with pytest.raises(ValueError):
+        validate_publication_metadata(tmp_path)
+
+
+@pytest.mark.parametrize("dataset", ["inwoners", "autos"])
+@pytest.mark.parametrize(
+    ("defect", "message"),
+    [
+        ("missing_production", "CBS-verslagjaar"),
+        ("missing_cache", "CBS-verslagjaar"),
+        ("invalid_cache", "CBS-verslagjaar"),
+        ("missing_measurement", "Field required"),
+        ("different_measurement", "CBS-verslagjaar van de kwaliteitscontrole"),
+    ],
+)
+def test_pub06_cbs_year_is_required_in_entire_chain(tmp_path, dataset, defect, message):
+    inputs = prepare_metadata_fixture(tmp_path, dataset)
+    software = inputs.software.model_dump()
+    year = 2024
+    software["parameters"]["cbs_year"] = year
+    cache_parameters = software["dependencies"]["vbo_buurt"]["parameters"]
+    cache_parameters["cbs_year"] = year
+    inputs = inputs.model_copy(
+        update={
+            "software": type(inputs.software).model_validate(software),
+            "quality": inputs.quality.model_copy(
+                update={
+                    "measurement": inputs.quality.measurement.model_copy(
+                        update={"year": year}
+                    )
+                }
+            ),
+        }
+    )
+    proof = write_publication_metadata(tmp_path, inputs)
+    assert validate_publication_metadata(tmp_path) == proof
+    payload = proof.model_dump(mode="json")
+    if defect == "missing_production":
+        del payload["software"]["parameters"]["cbs_year"]
+    elif defect == "missing_cache":
+        del payload["software"]["dependencies"]["vbo_buurt"]["parameters"]["cbs_year"]
+    elif defect == "invalid_cache":
+        payload["software"]["dependencies"]["vbo_buurt"]["parameters"]["cbs_year"] = (
+            "2024"
+        )
+    elif defect == "missing_measurement":
+        del payload["quality"]["measurement"]["year"]
+    else:
+        payload["quality"]["measurement"]["year"] = 2025
+    document = _update_package(tmp_path, proof, payload=payload)
+    assert document["dct:temporal"]["dcat:startDate"]["@value"] == f"{year}-01-01"
+    with pytest.raises(ValueError, match=message):
         validate_publication_metadata(tmp_path)
 
 

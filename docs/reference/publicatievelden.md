@@ -151,7 +151,7 @@ kardinaliteit 0..1 kan `null` bevatten.
 | `rights.dataset` | Interne laagnaam | V, 1 | `dem` |
 | `rights.version` | Uitgifteversie | V, 1 | `2026.12.0` |
 | `rights.issued` | Datum van uitgifte | V, 1 | `2026-12-15` |
-| `rights.base_url` | Bevestigde openbare basis-URL | V, 1 | Vastgesteld rechtenprofiel |
+| `rights.base_url` | Bevestigde openbare HTTP(S)-IRI | V, 1 | Vastgesteld rechtenprofiel. Geldige hostnaam of publiek IP-adres en IRI-pad zonder inloggegevens, query of fragment. |
 | `rights.publisher.name`, `.abbreviation` | Uitgevende organisatie en afkorting | V, elk 1 | Landelijke Voorziening Overstromingsinformatie, LVO |
 | `rights.publisher.uri`, `.contact_point` | Organisatie-IRI en contactpunt | V, elk 1 | Bevestigde adressen uit het rechtenprofiel |
 | `rights.credits[].name` | Naam ontwikkelaar | V, 1 per credit | D2Hydro, Hoes Wateradvies |
@@ -182,10 +182,12 @@ kardinaliteit 0..1 kan `null` bevatten.
 | Bronbestand `.origin.download_url`, `.downloaded_at` | Publieke ontvangst-URL en downloadtijd | C, elk 0..1, tijd vereist bij downloads | Geregeld ontvangstbewijs met openbare URL zonder authenticatie |
 | Bronbestand `.origin.license`, `.rights` | Historische bronlicentie en verklaring | V bij gebruikte oorsprong, elk 1 | Bronregistratie |
 | Bronbestand `.details.*` | Stapdetails als benoemd object | C, 0..n | Bijvoorbeeld omzetting, bladnaam, product, `upstream_group` of het relatieve `upstream_output` van de gebruikte landgebruikrun |
+| Bronbestand `.details.acquisition_mode` | Vastgelegde wijze van bronontvangst | C, 1 bij expliciete eigen invoer of geregistreerde ontvangst | `local` voor een eigen bestand, `download` voor gebruik zoals ontvangen, `conversion` voor een omzetting met oorspronkelijke download. |
 | AHN-mozaïek `.details.selected_sheets`, `.details.normalized_sheets` | Gebruikte en genormaliseerde AHN-bladen | V, elk 1 bij automatische AHN-selectie | Bronrollen met spaties ertussen, bijvoorbeeld `ahn4_M_01AA1_tif`. Zonder omzetting is `normalized_sheets` leeg. |
 | Bronbestand `.parents.*` | Voorouders met hetzelfde bestandscontract | C, 0..n | Originele ZIP, CBS-pagina, andere selectie of omzetting |
 | `software.name` | Naam van de productie- of bewerkingsstap | V, 1 per stap | `dem` |
 | `software.parameters.*` | Vastgelegde parameters | C, 0..n | Productieparameters, bijvoorbeeld CRS of resolutie |
+| `software.parameters.cbs_year` en cacheparameter `cbs_year` | Jaar van de gebruikte CBS-gegevens | V, elk 1 bij inwoners en personenauto’s | Beide jaren zijn gelijk aan `quality.measurement.year`. |
 | `software.inputs.*`, `.outputs.*` | SHA-256 per logische invoer en oorspronkelijke uitvoer | C, 0..n per stap | Bijvoorbeeld `landuse_selection/classification` en `dem_float.tif` |
 | `software.dependencies.*` | Eerdere stappen met hetzelfde softwarecontract | C, 0..n | Oorspronkelijk gemaakte tussenproducten, releases en cachebewijzen |
 | `software.dependency_inputs.*.*` | Gebruikte hash per benoemde tussenuitvoer | C, 0..n | Bijvoorbeeld SHA-256 van de uit landgebruik gebruikte tegel. Naam en hash moeten bij de vastgelegde bronrol en oorspronkelijke uitvoer passen. |
