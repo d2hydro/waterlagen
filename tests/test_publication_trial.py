@@ -253,3 +253,62 @@ def test_ontbrekende_bron_buiten_gevalideerde_bon_blokkeert(
         if "extra/acquisition/input_1" in finding["message"]
     ]
     assert exitcode != 0, (statuses, absent_findings)
+
+
+def test_ontbrekende_bron_onder_ongecontroleerd_genest_ontvangstbewijs_blokkeert(
+    tmp_path, monkeypatch, trial
+):
+    from waterlagen.source_provenance import resolve_source_file
+
+    production = _produce_reference(
+        tmp_path, monkeypatch, include_cbs=True, trial=trial
+    )
+    run = production.runs["autos"]
+    manifest = run / "run.json"
+    data = json.loads(manifest.read_bytes())
+    extra_source = SourceFile.model_validate(data["source_files"]["cbs_inputs"]["cbs"])
+    assert extra_source.reference is not None
+    original = extra_source.parents["acquisition"].parents["input_1"]
+    assert original.reference is not None
+    assert resolve_source_file(production.store, original.reference).is_file()
+
+    absent_download = original.model_copy(deep=True)
+    assert absent_download.reference is not None
+    absent_download.reference.sha256 = "e" * 64
+    absent_download.origin = absent_download.origin.model_copy(
+        update={"archive_allowed": None}
+    )
+    absent_download.problem = None
+    # Het buitenste ontvangstbewijs blijft de hash van de aanwezige ouder staven.
+    original.parents["acquisition"] = SourceFile(
+        operation="conversion",
+        reference=original.reference,
+        details={"conversion": CBS_STATLINE_CONVERSION},
+        parents={"input_1": absent_download},
+    )
+    data["source_files"]["extra"] = {"bron": extra_source.model_dump(mode="json")}
+    software = data["software_provenance"]
+    software["inputs"]["extra/bron"] = extra_source.reference.sha256
+    receipt = "cbs_inputs/cbs/ontvangst-1"
+    extra_receipt = "extra/bron/ontvangst-1"
+    software["dependencies"][extra_receipt] = software["dependencies"][receipt]
+    software["dependency_inputs"][extra_receipt] = software["dependency_inputs"][
+        receipt
+    ]
+    software["required_dependencies"].append(extra_receipt)
+    manifest.write_text(json.dumps(data), encoding="utf-8")
+
+    exitcode = publish_trial_runs(production.store, trial, {"autos": run})
+    root = production.store.processed_data_dir / "proefpublicaties" / trial.tag
+    reports = [
+        json.loads(path.read_bytes())
+        for path in (root / "controles" / "autos").glob("*/publicatiecontrole.json")
+    ]
+    absent_role = "extra/bron/acquisition/input_1/acquisition/input_1"
+    findings = [
+        finding["message"]
+        for report in reports
+        for finding in report["findings"]
+        if absent_role in finding["message"]
+    ]
+    assert exitcode != 0, findings
