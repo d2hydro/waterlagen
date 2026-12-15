@@ -79,7 +79,19 @@ def verify_release(
     """Reject conflicting files and report whether both distributions already exist."""
     tag = f"{package} {version}"
     expected = distribution_filenames(package, version)
-    if {path.name for path in directory.iterdir()} != expected:
+    allowed_attestations = (
+        {f"{filename}.publish.attestation" for filename in expected}
+        if after_upload
+        else set()
+    )
+    distributions = {
+        path.name
+        for path in directory.iterdir()
+        if path.name not in allowed_attestations
+        or not path.is_file()
+        or path.is_symlink()
+    }
+    if distributions != expected:
         raise ValueError(
             "PyPI verification requires exactly the wheel and sdist built for the tag"
         )
