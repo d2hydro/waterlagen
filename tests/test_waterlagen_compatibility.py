@@ -1,5 +1,6 @@
 import sys
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -40,6 +41,15 @@ def test_release_probe_uses_system_temp_in_a_shallow_project(tmp_path, monkeypat
     project.mkdir()
     monkeypatch.chdir(project)
     monkeypatch.setattr(tempfile, "tempdir", str(scratch))
+    temporary_directory = tempfile.TemporaryDirectory
+
+    @contextmanager
+    def aliased_temporary_directory(*, prefix):
+        assert prefix == "p-"
+        with temporary_directory(prefix=prefix) as temporary:
+            yield str(project / ".." / Path(temporary).name)
+
+    monkeypatch.setattr(tempfile, "TemporaryDirectory", aliased_temporary_directory)
     monkeypatch.setattr(sys, "argv", ["release_product_probe.py", "wswo"])
     monkeypatch.setattr(
         release_product_probe.importlib,
@@ -50,7 +60,7 @@ def test_release_probe_uses_system_temp_in_a_shallow_project(tmp_path, monkeypat
 
     def check_production(work):
         assert Path.cwd() == work
-        assert work.parent == scratch
+        assert work.parent == scratch.resolve()
         workdirs.append(work)
 
     monkeypatch.setattr(

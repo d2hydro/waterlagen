@@ -20,7 +20,7 @@ def main() -> None:
     checks = runpy.run_path(str(script))
     # Keep GDAL's nested GeoPackage paths below the Windows path limit.
     with tempfile.TemporaryDirectory(prefix="p-") as temporary:
-        work = Path(temporary)
+        work = Path(temporary).resolve()
         with chdir(work):
             run = checks["check_production"](work)
             if product == "afwateringseenheden":
