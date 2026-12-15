@@ -18,6 +18,7 @@ sys.path.insert(0, str(ROOT))
 
 def _probe_release_candidates(output: Path, *, isolation: bool) -> None:
     from tools.check_waterlagen_compatibility import PRODUCT_ENVIRONMENTS
+    from tools.product_waterlagen import replace_waterlagen_dependency
     from tools.release_metadata import replace_toml_value
     from tools.release_package import build_distribution
     from tools.update_citations import update_citation
@@ -39,13 +40,9 @@ def _probe_release_candidates(output: Path, *, isolation: bool) -> None:
         )
         if package != "waterlagen":
             pyproject = source / "pyproject.toml"
-            original = pyproject.read_text("utf-8")
-            pinned, count = re.subn(
-                r'"waterlagen>=[^"]+",',
-                f'"waterlagen=={versions["waterlagen"]}",',
-                original,
+            pinned = replace_waterlagen_dependency(
+                pyproject.read_text("utf-8"), f"=={versions['waterlagen']}"
             )
-            assert count == 1, package
             pyproject.write_text(pinned, encoding="utf-8")
         update_citation(source, version, 2099)
         artifacts = output / package
@@ -175,6 +172,7 @@ def _probe_trial_launcher(
 def main() -> None:
     import yaml
     from tools.build_product_bundles import ProductVersions, build_bundles
+    from tools.product_waterlagen import replace_waterlagen_dependency
     from tools.release_package import PACKAGES, build_distribution
     from tools.prepare_release import prepare_release
 
@@ -197,12 +195,36 @@ def main() -> None:
     ).strip()
     wheels = output / "wheels"
     wheels.mkdir(exist_ok=True)
+    # Keep the stable rehearsal independent of the development dependencies.
+    stable_sources = output / "stable-sources"
+    (stable_sources / "production").mkdir(parents=True)
+    shutil.copyfile(
+        ROOT / "production/versions.toml", stable_sources / "production/versions.toml"
+    )
+    stable_waterlagen = spec["packages"]["waterlagen"]
     for package in PACKAGES:
+        repository = ROOT
+        if package != "waterlagen":
+            repository = stable_sources
+            package_source = shutil.copytree(
+                ROOT / "packages" / package,
+                repository / "packages" / package,
+                ignore=shutil.ignore_patterns("__pycache__", "*.egg-info", "dist"),
+            )
+            manifest = package_source / "pyproject.toml"
+            manifest.write_text(
+                replace_waterlagen_dependency(
+                    manifest.read_text("utf-8"),
+                    f">={stable_waterlagen},<={stable_waterlagen}",
+                ),
+                encoding="utf-8",
+            )
         directory = output / package
         build_distribution(
             f"{package}-v{spec['packages'][package]}",
             directory,
             isolation=not args.no_isolation,
+            repository=repository,
         )
         for wheel in directory.glob("*.whl"):
             shutil.copyfile(wheel, wheels / wheel.name)
@@ -238,26 +260,15 @@ def main() -> None:
 
     probe(baseline)
     # Change only Afwateringseenheden's version in a temporary package copy.
-    temporary_repository = output / "changed-package"
-    copied = temporary_repository / "packages/afwateringseenheden"
-    shutil.copytree(
-        ROOT / "packages/afwateringseenheden",
-        copied,
-        ignore=shutil.ignore_patterns("__pycache__", "*.egg-info", "dist"),
-    )
+    copied = stable_sources / "packages/afwateringseenheden"
     old = versions.afwateringseenheden
     components = old.split(".")
     new = ".".join([*components[:-1], str(int(components[-1]) + 1)])
-    (temporary_repository / "production").mkdir()
-    shutil.copyfile(
-        ROOT / "production/versions.toml",
-        temporary_repository / "production/versions.toml",
-    )
     citation_year = yaml.safe_load((copied / "CITATION.cff").read_text("utf-8"))[
         "preferred-citation"
     ]["year"]
     prepare_release(
-        "afwateringseenheden", new, year=citation_year, repository=temporary_repository
+        "afwateringseenheden", new, year=citation_year, repository=stable_sources
     )
     subprocess.run(
         [
@@ -274,7 +285,7 @@ def main() -> None:
     )
     changed = output / "changed"
     prepared = tomllib.loads(
-        (temporary_repository / "production/versions.toml").read_text("utf-8")
+        (stable_sources / "production/versions.toml").read_text("utf-8")
     )
     build_bundles(
         ProductVersions(versions.waterlagen, versions.wswo, new),

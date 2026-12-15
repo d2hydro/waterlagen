@@ -721,7 +721,7 @@ def test_all_releases_share_one_queue_and_only_stable_tags_build_production():
         step
         for name, job in jobs.items()
         if name != "update-wswo-proefprofiel"
-        for step in job["steps"]
+        for step in job.get("steps", [])
         if step.get("uses", "").startswith("actions/checkout@")
     ]
     assert len(checkouts) == 5
