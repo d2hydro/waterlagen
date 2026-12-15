@@ -1,4 +1,6 @@
 import shutil
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 import geopandas as gpd
@@ -12,6 +14,7 @@ from wswo_lagen import publication_embedding
 from wswo_lagen.publication_embedding import (
     embed_publication_file,
     read_embedded_metadata,
+    validate_embedded_metadata,
 )
 from wswo_lagen.publication_provenance import PublicationProvenance
 
@@ -42,6 +45,43 @@ def test_adds_to_existing_geopackage_metadata(gpkg_and_rights, tmp_path):
     assert source.read_bytes() == original
     with pytest.raises(ValueError, match="bevat al"):
         embed_publication_file(target, tmp_path / "tweede" / source.name, rights)
+
+
+def _laagrecord(path):
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        return db.execute(
+            "SELECT reference_scope, table_name, timestamp, metadata "
+            "FROM gpkg_metadata_reference JOIN gpkg_metadata ON md_file_id = id "
+            "WHERE reference_scope = 'table' AND table_name = 'inwoners'"
+        ).fetchall()
+
+
+def test_geopackage_met_laagmetadata(tmp_path):
+    examples = Path(__file__).parents[1] / "docs/reference/voorbeelden/metadata"
+    rights = PublicationProvenance.model_validate_json(
+        (examples / "inwoners/PROVENANCE.json").read_bytes()
+    ).rights
+    source = tmp_path / "inwoners.gpkg"
+    frame = gpd.GeoDataFrame(
+        {"naam": ["één"], "geometry": [Point(100_000, 500_000)]}, crs="EPSG:28992"
+    )
+    frame.to_file(source, layer="inwoners", layer_metadata={"omschrijving": "Voorbeeld"})
+    with closing(sqlite3.connect(source)) as db, db:
+        db.execute(
+            "UPDATE gpkg_metadata_reference SET timestamp = ? WHERE reference_scope = ?",
+            ("2020-01-02T03:04:05.000Z", "table"),
+        )
+    before = _laagrecord(source)
+    assert len(before) == 1 and "Voorbeeld" in before[0][3]
+    assert before[0][2] == "2020-01-02T03:04:05.000Z"
+    original = source.read_bytes()
+
+    target = tmp_path / "publicatie" / source.name
+    embed_publication_file(source, target, rights)
+    validate_embedded_metadata(target, rights)
+    assert source.read_bytes() == original
+    assert _laagrecord(target) == before
+    assert gpd.read_file(target).equals(frame)
 
 
 def test_interrupted_embedding_leaves_no_output(gpkg_and_rights, tmp_path, monkeypatch):
