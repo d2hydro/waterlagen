@@ -56,6 +56,8 @@ class WatersysteemResult:
         legacy preparation without culverts.
     extra_goal_controls : geopandas.GeoDataFrame, optional
         Unmatched and ambiguous extra goals, with source FID and reason.
+    endpoint_gap_controls : geopandas.GeoDataFrame, optional
+        Primary endpoint gaps requiring inspection, with candidates and distance.
     """
 
     hydroobject_segmenten: gpd.GeoDataFrame
@@ -66,6 +68,7 @@ class WatersysteemResult:
     duiker_signature: str | None = None
     preparation_signature: str | None = None
     extra_goal_controls: gpd.GeoDataFrame | None = None
+    endpoint_gap_controls: gpd.GeoDataFrame | None = None
 
 
 def connection_end_sides(line: LineString, point: Point) -> tuple[str, ...]:
@@ -660,6 +663,7 @@ def create_hydroobject_verbindingen(
     *,
     tolerance: float,
     for_complex_detection: bool = False,
+    connect_legacy_gaps: bool = True,
 ) -> gpd.GeoDataFrame:
     """Create directed Point connections between final hydroobject segments.
 
@@ -681,8 +685,8 @@ def create_hydroobject_verbindingen(
     pointobject do not create a connection. Internal line cuts and max-length
     cuts are therefore represented without creating all pairwise combinations.
     Complex detection uses the original grouping to select drainage targets.
-    Flow routing also connects unambiguous end-to-start gaps of at most 1 mm.
-    It keeps exact junctions on either end of a connector distinct.
+    Flow routing keeps exact junctions on either end of a connector distinct.
+    With ``connect_legacy_gaps``, it also connects gaps of at most 1 mm.
     """
     _validate_tolerance(tolerance)
     segmenten = _prepare_hydroobjecten(hydroobject_segmenten)
@@ -860,7 +864,10 @@ def create_hydroobject_verbindingen(
         verbindingen = restore_exact_structure_nodes(
             segmenten, verbindingen, numbered=False
         )
-        verbindingen = connect_near_endpoints(segmenten, verbindingen, numbered=False)
+        if connect_legacy_gaps:
+            verbindingen = connect_near_endpoints(
+                segmenten, verbindingen, numbered=False
+            )
     logger.info(
         "Created %s unique connections between %s hydroobject segments",
         len(verbindingen),

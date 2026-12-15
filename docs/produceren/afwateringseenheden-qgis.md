@@ -26,4 +26,18 @@ gegevens te delen. Pak de ZIP uit en open de QGZ in de uitgepakte map.
 3. Leg `signaalkaart.gpkg` over de afwateringseenheden. Controleer bij een gemarkeerde BGT-duiker of er een verbinding ontbreekt. Gebruik `id` en `bronhouder` om het bronobject op te zoeken.
 4. Vergelijk bij twijfel over de inbranding `brandlagen.gpkg` met `berekening/tegels/<tegel>/brandbron.tif`. Die rasterlaag toont de werkelijk gebruikte brandbron per cel.
 
+## Aansluitingen tussen primaire waterlopen controleren
+
+Bij de basisberekening wordt een vrij einde met een vrij begin verbonden als
+er binnen 2 m aan beide kanten één passende aansluiting is. Een vrij uiteinde
+kan ook binnen 1 mm op een bestaande gewone knoop aansluiten. Afvoer en
+bovenstroomse selectie gebruiken de opgeslagen verbinding. Een afsluiting in
+het scenario blijft gelden.
+
+Open onder **Afwateringseenheden → Controle** de laag
+`primaire_aansluitingen` als die aanwezig is. Bij meerdere aansluitingen of
+een mogelijke kunstwerkpassage blijft de routering behouden. De laag toont per
+kandidaat de afstand in meters, de reden en de segmentnummers in
+`van_segment` en `naar_segment`.
+
 [Betekenis van de uitvoerlagen](../bewerkte-lagen/afwateringseenheden.md#uitvoer)
