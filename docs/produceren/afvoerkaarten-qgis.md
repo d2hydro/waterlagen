@@ -4,20 +4,28 @@ editorial_status: ai
 
 # Afvoerkaarten bekijken in QGIS
 
-1. Open de QGZ en kies onder **02 Scenario’s** het gewenste scenario. **Totale afvoer (m³/s)** toont het debiet. Een stippelpatroon over een blauwe lijn betekent dat het getoonde debiet een ondergrens is.
-2. Zet **Afwateringsgebieden** aan. Selecteer **Selecteer één stuw op de kaart**. Activeer in de QGIS-werkbalk het selectie-icoon en klik op een stuw. De kaart toont het afvoergebied en de oppervlakte van het actieve scenario.
-3. Open **Aanvoer en doorvoer bij opgegeven punten (m³/s)** en klik via objectinformatie op een punt om de opgave en het berekende debiet te zien. Een rode pijlpunt op een paarse cirkel markeert externe aanvoer. Bij regionale aanvoer en doorvoer herken je het kunstwerk aan het turquoise symbool. Een kleine grijze stip betekent dat het type ontbreekt of geen eigen symbool heeft.
-4. Volg de schematische pijlen bij de felgroene ruit van het verdeelpunt. De naam staat rechts van de ruit. De felblauwe stippellijn met donkerblauwe rand loopt vanaf een driehoek naar de ruit. De oranje streeplijn loopt van de ruit naar een vierkant. Klap **Waterverdeling (m³/s)** open om de debieten per aansluiting te bekijken. Klap **Controles en onzekerheden** open om de reden bij een melding te lezen.
-5. Open **03 Watersysteem → Waterlopen** en zet de gewenste laag aan. De namen komen uit `watersysteem.gpkg`. `hydroobject_segment` bevat de primaire segmenten. `hydroobject_secundair` en `hydroobject_secundair_niet_verbonden` tonen de verbonden en niet-verbonden secundaire waterlopen. Bekijk `bronbestand` bij een waterloop om de herkomst te zien.
+## Afvoer en afwateringsgebieden bekijken
 
-Zet **Afvoerkaart → Specifieke afvoer (mm/dag)** aan om het raster met de gebruikte scenariofactor te bekijken.
+1. Open de QGZ en kies een scenario onder **Scenario’s**. Lees het debiet in **Totale afvoer (m³/s)**. Een stippelpatroon over een blauwe lijn markeert een ondergrens.
+2. Zet **Afwateringsgebieden** aan en selecteer **Selecteer één stuw op de kaart**. Klik met het QGIS-selectiegereedschap op een stuw. Het gebied en de oppervlakte van het actieve scenario verschijnen.
+3. Open **Afwateringsgebieden bij eigen punten** als die zijn berekend. Kies een inlaatstand en selecteer een afwateringsdoel om het gebied te zien.
 
-**01 Afwateringseenheden** staat bij het openen aan op OpenStreetMap. Zoom in om de vulling en grenzen geleidelijk donkerder te zien worden.
+Bij het openen staan **01 Afwateringseenheden** en **OpenStreetMap** aan.
 
-Heb je afstroomgebieden bij eigen punten berekend? Open **Afwateringsgebieden bij eigen punten**, zet de gewenste inlaatstand aan en selecteer één afwateringsdoel. Je ziet het bijbehorende gebied en, als je ze hebt aangevraagd, de bijdragende waterlopen en afwateringseenheden.
+## Invoer, aanvoer en waterlopen controleren
 
-Pak voor overdracht de ZIP in één map uit. Houd de QGZ en de bijbehorende kaartlagen bij elkaar.
+- Zet **Afvoerkaart → Specifieke afvoer (mm/dag)** aan om het raster met de gebruikte scenariofactor te zien.
+- Klik met **Objecten identificeren** op een punt in **Aanvoer en doorvoer bij opgegeven punten (m³/s)**. Je ziet de opgave en het berekende debiet. Een rode pijlpunt op een paarse cirkel markeert externe aanvoer.
+- Klap het verdeelpunt en **Waterverdeling (m³/s)** open. Volg de blauwe aanvoerpijlen naar de ruit en de oranje afvoerpijlen vanaf de ruit. Lees het debiet per aansluiting in de legenda.
+- Open **Controles en onzekerheden** en klik met **Objecten identificeren** op een melding om de reden te lezen.
+- Zet een laag onder **Watersysteem → Waterlopen** aan. In `bronbestand` staat uit welk bestand de waterloop komt.
 
-Meldt het maken van de kaart of ZIP dat een rasterbestand afwijkt van het manifest? Zet het genoemde bestand terug uit de oorspronkelijke editie. Heb je die kopie niet meer, bereken dan een nieuwe editie.
+| Kaartlaag | Inhoud |
+| --- | --- |
+| `hydroobject_segment` | Primaire segmenten |
+| `hydroobject_secundair` | Verbonden secundaire waterlopen |
+| `hydroobject_secundair_niet_verbonden` | Niet-verbonden secundaire waterlopen |
 
-[Velden en balansposten](../bewerkte-lagen/stationaire-afvoerkaart.md)
+## Project overdragen
+
+Pak de ZIP uit en open de QGZ. Houd de QGZ en de kaartbestanden in dezelfde mappenstructuur.

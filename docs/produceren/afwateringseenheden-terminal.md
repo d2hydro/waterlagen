@@ -40,11 +40,11 @@ Kies met `--waterdoelen alle-stuwen` de beschikbare stuwen uit de basisrun. Geef
 
 ??? info "Uitvoer van afstroomgebieden in QGIS"
 
-    De Runmaker maakt een QGIS-project bij elke berekening van afvoergebieden. Voeg voor gebruik in de terminal `--qgis-project` toe aan `pixi run --locked --environment afwateringseenheden bovenstrooms`. Met een bruikbare QGIS-installatie verschijnt `afvoergebied.qgz` naast de GeoPackages. Als QGIS het project niet kan maken, staat de reden in `analyse.log` en blijven de GeoPackages beschikbaar.
-
-    Open in QGIS de groep **Afwateringsgebieden**. Selecteer **Afwateringsdoelen**, activeer **Toon afvoergebied** via **Feature Action** en klik op een doel. Het bijbehorende vlak verschijnt in dezelfde groep met de doelcode in de laagnaam. Vink **Afwateringseenheden (hele gebied)** aan om de basiskaart uit `afwateringseenheden.gpkg` achter het resultaat te zien. Houd bij overdracht de mappenstructuur van de basisrun en het scenario aan. De kaart verwijst naar `afwateringseenheden.gpkg` in de basisrun en naar `afvoergebied.gpkg` en `modelwaterlopen.gpkg` naast het project. De modelwaterlopen bevatten de bron, code en segment-ID. Bij inzoomen tonen pijlen de richting die het model gebruikt, van het begin naar het eind van elk segment. Een gele cirkel met een stuwsymbool of een gele ruit met een gemaalsymbool markeert een inlaat. Een afsluitmiddel heeft een geel vierkant met een pijl. Deze symbolen blijven bij uitzoomen herkenbaar. **Kunstwerken in het model** toont de gekoppelde kunstwerken uit de basisrun. De laag staat in `modelwaterlopen.gpkg` met type, code, bron-ID en bron. Bij uitzoomen worden de symbolen kleiner. Toegepaste inlaten staan boven de andere kunstwerken. Gemalen en stuwen staan boven de kleinere, lichtere duikers. Zet onder **Achtergrondkaarten** OpenStreetMap of de PDOK-luchtfoto aan. Beide achtergronden hebben 65% dekking. De rasterpunten zijn apart te openen uit `controle.gpkg`.
-
-    Zet **Inlaten ter controle** onder **Toegepaste inlaten** aan om opgegeven inlaten te zien die geen passage hebben afgesloten. Bekijk bij een punt de reden via **Kaarttips** of in de attributentabel. De kolom **Beoordelingsreden** staat vooraan en toont zo nodig de melding uit de broncontrole. De punten en redenen komen uit `inlaten-en-doorlaten.gpkg` van het scenario. Zet **Oorspronkelijke levering inlaten en doorlaten** aan om de punten en attributen uit de gekozen bronlaag te vergelijken. Het project verwijst naar die laag in een kopie van het bronbestand onder `bronleveringen/` in de scenariomap. Bij een ouder scenario zonder vastgelegde laagnaam verschijnt de bronlaag als het bronbestand één puntlaag heeft.
+    1. Voeg `--qgis-project` toe aan het commando `bovenstrooms`. Het project `afvoergebied.qgz` verschijnt naast de GeoPackages. Lees `analyse.log` als de QGZ ontbreekt.
+    2. Open **Afwateringsgebieden** in QGIS. Selecteer **Afwateringsdoelen**, activeer **Toon afvoergebied** met het gereedschap voor objectacties en klik op een doel. Het vlak verschijnt met de doelcode in de laagnaam.
+    3. Zet **Afwateringseenheden (hele gebied)** aan om de basiskaart te zien. Zoom in op **Waterlopen in het model** om de stroomrichting af te lezen.
+    4. Open **Inlaten ter controle** onder **Toegepaste inlaten**. Lees **Beoordelingsreden** bij een punt om te zien waarom de passage open bleef. Vergelijk zo nodig de opgave in **Oorspronkelijke levering inlaten en doorlaten**.
+    5. Houd bij overdracht de mappenstructuur van de basisrun en het scenario aan. De QGZ verwijst naar `afwateringseenheden.gpkg`, `afvoergebied.gpkg` en `modelwaterlopen.gpkg`.
 
     | Laag | Betekenis |
     | --- | --- |
@@ -79,13 +79,13 @@ pixi run --locked --environment afwateringseenheden afvoerkaart --bestaande-run 
     pixi run --locked --environment afwateringseenheden afvoerkaart --bestaande-run "basis-met-inlaten" --waterverdeling waterverdeling.gpkg --kies-scenario zomer --afvoerraster afvoer.tif --scenariomap . --scenario zomer
     ```
 
-    Geef bij `afvoerkaart-leveren` de resultaatbestanden op in de gewenste volgorde. Onder **01 Scenario’s** gebruikt QGIS de namen uit het beheerbestand. Geef voor deze kaart de basismap van het zomerscenario op voor de gedeelde kaartlagen. De vergelijking controleert of beide bases dezelfde geometrie en doelsegmenten hebben. Elk scenario gebruikt zijn eigen opgeslagen routes.
+    Geef bij `afvoerkaart-leveren` de resultaatbestanden op in de gewenste volgorde. Onder **Scenario’s** gebruikt QGIS de namen uit het beheerbestand. Geef voor deze kaart de basismap van het zomerscenario op voor de gedeelde kaartlagen. De vergelijking controleert of beide bases dezelfde geometrie en doelsegmenten hebben. Elk scenario gebruikt zijn eigen opgeslagen routes.
 
     ```powershell
     pixi run --locked --environment afwateringseenheden afvoerkaart-leveren "Aa en Maas.qgz" maatgevend/afvoerkaart.gpkg zomer/afvoerkaart.gpkg --kaartbasis "basis-met-inlaten" --invoer waterverdeling.gpkg --inlaten-open referentie/open/afvoergebied.gpkg --inlaten-dicht referentie/dicht/afvoergebied.gpkg --zip "Aa en Maas.zip"
     ```
 
-    Pak de ZIP uit en open de QGZ. Bij **Grote Pand** zie je de blauwe ruit op de Zuid-Willemsvaart. De ZIP bevat de kaartbronnen. Voor herberekening heb je ook de oorspronkelijke basisruns en de opgeslagen scenario-invoer nodig.
+    Pak de ZIP uit en open de QGZ. Zoek **Grote Pand** aan de ruit op de Zuid-Willemsvaart. De ZIP bevat de kaartbronnen. Voor herberekening heb je ook de oorspronkelijke basisruns en de opgeslagen scenario-invoer nodig.
 
 ??? info "Eerdere uitvoering herhalen of migreren"
 

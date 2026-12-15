@@ -54,11 +54,11 @@ Zet **Stroomrichting** aan om de richting van de waterlopen te zien, ook bij nul
 
 Open in het scenario **Aanvoer en waterverdeling → Externe aanvoer (m³/s)**. De rode pijlpunt op een paarse cirkel markeert de aansluiting. Beide resultaatlagen tonen het totale debiet bij het kunstwerk. Open de kaarttip om het externe aandeel en de opgeslagen herkomst te zien. Bij deels bekende doorvoer staat er ‘minstens’.
 
-Zoek een verdeelgroep aan de goudgele ruit met naam. In de legenda staan per scenario de groene aanvoer en de oranje afvoer, met het totale debiet en de hoeveelheid per aansluiting.
+Zoek een verdeelpunt aan de ruit met naam. Klap **Waterverdeling (m³/s)** open om het debiet per aansluiting te lezen. Blauwe pijlen tonen de aanvoer en oranje pijlen de afvoer.
 
 Open **Invoer voor waterverdeling → Inlaten, doorlaten en uitlaten** om de ingevoerde waarden te bekijken.
 
-De vaste vlakken staan onder **01 Afwateringseenheden**. Zet **04 Signaalkaart** aan om de BGT-duikers uit de basiscontrole te bekijken, als die controle is uitgevoerd.
+Bekijk de vaste vlakken onder **01 Afwateringseenheden**. Zet **Signaalkaart** aan om de BGT-duikers uit de basiscontrole te bekijken.
 
 | Bestand en laag | Inhoud |
 | --- | --- |
