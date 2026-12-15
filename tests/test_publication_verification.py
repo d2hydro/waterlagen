@@ -22,6 +22,7 @@ from waterlagen.datastore import DataStore
 from wswo_lagen import publication_verification
 from wswo_lagen.publication_config import Decision, PublicationConfig, Publisher
 from wswo_lagen.publication_package import assemble_publication
+from wswo_lagen.publication_report import PublicationResult
 from wswo_lagen.publication_verification import verify_publication
 
 
@@ -470,3 +471,71 @@ def test_pub09_r1_non_directory_ancestor_requires_safe_report_location(
     assert regular_file.read_bytes() == b"{}"
     assert not (tmp_path / "controle").exists()
     assert not (tmp_path / "uitgifte").exists()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows-padbepaling")
+@pytest.mark.parametrize("operation", ["samenstellen", "verificatie"])
+@pytest.mark.parametrize(
+    "suffix",
+    ["run", "run.", "run "],
+    ids=["zonder-afsluiting", "punt", "spatie"],
+)
+def test_pub09_r2_regular_file_ancestor_with_separate_reports(
+    tmp_path: Path, operation: str, suffix: str
+) -> None:
+    # Beide spellingswijzen van de onbereikbare map hebben dezelfde bestandsouder.
+    parent = tmp_path / "selectie"
+    parent.mkdir()
+    file = parent / "bestand.json"
+    file.write_bytes(b"{}")
+    invalid = file / suffix
+    reports = tmp_path / "controle"
+    output = tmp_path / "uitgifte"
+    config = PublicationConfig(
+        publisher=Publisher(
+            name="Landelijke Voorziening Overstromingsinformatie",
+            abbreviation="LVO",
+            decision=Decision(status="unconfirmed"),
+        ),
+        credits=(),
+        datasets={},
+    )
+
+    def run(reports_root: Path) -> PublicationResult:
+        if operation == "verificatie":
+            return verify_publication(invalid, reports_root=reports_root)
+        return assemble_publication(
+            invalid,
+            DataStore(_env_file=(), data_dir=tmp_path / "datastore"),
+            config,
+            output,
+            version="2026.12.0",
+            issued=date(2026, 12, 15),
+            version_notes="Proef.",
+            reports_root=reports_root,
+        )
+
+    # Zowel de fysieke voorouder van de invoer als een doel onder het bestand zijn verboden.
+    for unsafe in (parent, file / "rapporten"):
+        with pytest.raises((OSError, ValueError)):
+            run(unsafe)
+    assert tuple(parent.iterdir()) == (file,)
+
+    result = run(reports)
+
+    assert result.report.verdict == "geblokkeerd"
+    assert not result.report.published
+    assert result.html_report.is_file()
+    assert result.json_report.is_file()
+    assert result.json_report.parent == result.html_report.parent
+    assert result.json_report.parent.parent == reports
+    payload = json.loads(result.json_report.read_bytes())
+    assert payload == result.report.model_dump(mode="json")
+    assert "geblokkeerd" in result.html_report.read_text(encoding="utf-8")
+    message = "Geen map" if suffix == "run" else "afsluitende punt of spatie"
+    assert any(
+        message in item.message and item.recovery for item in result.report.findings
+    )
+    assert not output.exists()
+    assert tuple(parent.iterdir()) == (file,)
+    assert file.read_bytes() == b"{}"
