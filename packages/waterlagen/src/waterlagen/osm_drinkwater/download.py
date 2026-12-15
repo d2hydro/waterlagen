@@ -17,7 +17,7 @@ from shapely.ops import transform, unary_union
 
 from waterlagen._crs import same_crs
 from waterlagen._downloads import validate_geopackage
-from waterlagen._download_evidence import finish_download, record_download_input
+from waterlagen._download_evidence import install_download, record_download_input
 from waterlagen._geopackage import write_geopackage_layer
 from waterlagen._overpass import OVERPASS_ENDPOINT, _read_overpass
 from waterlagen.datastore import DataStore
@@ -322,6 +322,7 @@ def _write_layers(
     buildings: gpd.GeoDataFrame,
     *,
     include_buildings: bool,
+    endpoint: str,
 ) -> None:
     """Write validated layers beside the target and replace it atomically."""
     target_path.parent.mkdir(parents=True, exist_ok=True)
@@ -363,7 +364,12 @@ def _write_layers(
                 or not same_crs(info["crs"], settings.crs)
             ):
                 raise ValueError(f"Controle van OSM-laag {layer} mislukt.")
-        temporary.replace(target_path)
+        install_download(
+            temporary,
+            target_path,
+            url=endpoint,
+            conversion="Beoordeelde OSM-objecten selecteren en geometrie opbouwen",
+        )
     finally:
         temporary.unlink(missing_ok=True)
 
@@ -460,11 +466,8 @@ def download_osm_drinkwater(
     )
     if sites.empty and not include_buildings:
         raise ValueError("Geen OSM-terreinvakken voor BAG-koppeling gevonden.")
-    _write_layers(target, sites, buildings, include_buildings=include_buildings)
-    finish_download(
-        target,
-        url=endpoint,
-        conversion="Beoordeelde OSM-objecten selecteren en geometrie opbouwen",
+    _write_layers(
+        target, sites, buildings, include_buildings=include_buildings, endpoint=endpoint
     )
     logger.info(
         "OSM-drinkwaterlocaties opgeslagen: %s (%s terreinen, %s gebouwcontouren)",

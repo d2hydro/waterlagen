@@ -238,8 +238,12 @@ def capture_source_file(
     details: dict[str, str | int] | None = None,
     unknown_conversion: bool = False,
     archive: bool = True,
+    reference_path: Path | None = None,
 ) -> SourceFile:
-    """Leg bestandsinhoud vast en archiveer alleen met toestemming."""
+    """Leg bestandsinhoud vast en archiveer alleen met toestemming.
+
+    Geef bij voorbereide bytes met `reference_path` de definitieve locatie op.
+    """
     path = path.resolve()
     digest = sha256_file(path)
     origin = complete_origin(store, digest, origin)
@@ -253,9 +257,12 @@ def capture_source_file(
             problem = problem or "archive_failed"
     elif archive and origin.archive_allowed is False:
         problem = problem or "archive_denied"
+    location = path
+    if reference_path is not None:
+        location = reference_path.parent.resolve() / reference_path.name
     return SourceFile(
         operation=operation,
-        reference=_reference(store, path, digest),
+        reference=_reference(store, location, digest),
         origin=origin,
         parents=parents or {},
         details=details or {},
@@ -311,36 +318,91 @@ def public_source_file(source: SourceFile) -> dict[str, object]:
     }
 
 
+def _evidence_directory(path: Path) -> Path:
+    return path.with_name(path.name + ".source")
+
+
+def evidence_path(path: Path, sha256: str) -> Path:
+    """Geef de interne locatie van het ontvangstbewijs voor dit doel en deze hash."""
+    return _evidence_directory(path) / f"{sha256}.json"
+
+
 def read_evidence(
     path: Path, *, verified_sha256: str | None = None
 ) -> SourceFile | None:
-    """Lees een gekoppeld manifest als het bij de huidige bytes hoort."""
-    try:
-        record = SourceFile.model_validate_json(
-            path.with_name(path.name + ".source.json").read_text(encoding="utf-8")
-        )
-    except (OSError, ValueError):
+    """Lees het bewijs voor de aanwezige bytes, ook uit een oud ontvangstbestand."""
+    legacy = path.with_name(path.name + ".source.json")
+    if not legacy.is_file() and not _evidence_directory(path).is_dir():
         return None
-    if record.reference and record.reference.sha256 == (
-        verified_sha256 or sha256_file(path)
-    ):
-        return record
+    try:
+        digest = verified_sha256 or sha256_file(path)
+    except FileNotFoundError:
+        return None
+    for candidate in (evidence_path(path, digest), legacy):
+        try:
+            record = SourceFile.model_validate_json(
+                candidate.read_text(encoding="utf-8")
+            )
+        except (OSError, ValueError):
+            continue
+        if record.reference and record.reference.sha256 == digest:
+            return record
     return None
 
 
+def _has_download_release_evidence(record: SourceFile) -> bool:
+    if record.problem in {"legacy", "unknown_conversion"} or record.software is None:
+        return False
+    environment = record.software.software
+    package = environment.packages.get("waterlagen")
+    return (
+        package is not None
+        and package.release is not None
+        and package.content_sha256 is not None
+        and not package.problem
+        and (environment.bundle is None or not environment.bundle.problem)
+    )
+
+
+def preferred_existing_evidence(path: Path, download: SourceFile) -> SourceFile | None:
+    """Behoud eerder ontvangstbewijs voor dezelfde bytes met passend softwarebewijs."""
+    if download.reference is None or not path.is_file():
+        return None
+    digest = download.reference.sha256
+    previous = read_evidence(path, verified_sha256=digest)
+    if (
+        previous is None
+        or previous.problem in {"legacy", "unknown_conversion"}
+        or (
+            _has_download_release_evidence(download)
+            and not _has_download_release_evidence(previous)
+        )
+        or sha256_file(path) != digest
+    ):
+        return None
+    return previous
+
+
 def relocate_evidence(
-    store: DataStore, staged: Path, target: Path, *, verified_sha256: str
+    store: DataStore,
+    staged: Path,
+    target: Path,
+    *,
+    verified_sha256: str,
+    previous_path: Path | None = None,
 ) -> None:
-    """Schrijf hetzelfde ontvangstbewijs bij de verplaatste, geverifieerde bytes."""
+    """Bereid het ontvangstbewijs voor op de definitieve locatie van deze bytes."""
     record = read_evidence(staged, verified_sha256=verified_sha256)
-    if record is not None:
-        final = record.with_verified_location(
-            _reference(store, target.resolve(), verified_sha256)
-        )
-        write_json(
-            target.with_name(target.name + ".source.json"),
-            final.model_dump(mode="json"),
-        )
+    if record is None or preferred_existing_evidence(target, record) is not None:
+        return
+    if previous_path is not None:
+        record = preferred_existing_evidence(previous_path, record) or record
+    final = record.with_verified_location(
+        _reference(store, target.parent.resolve() / target.name, verified_sha256)
+    )
+    receipt = evidence_path(target, verified_sha256)
+    receipt.parent.mkdir(exist_ok=True)
+    write_json(receipt, final.model_dump(mode="json"))
 
 
 def prepare_public_source_files(

@@ -1,6 +1,7 @@
 import json
 import shutil
 from importlib import import_module
+from pathlib import Path
 
 import geopandas as gpd
 import numpy as np
@@ -19,7 +20,9 @@ from waterlagen.bag import download_bag_light
 from waterlagen.datastore import DataStore
 from waterlagen.source_provenance import (
     SourceOrigin,
+    evidence_path,
     prepare_public_source_files,
+    read_evidence,
     resolve_source_file,
     sha256_file,
 )
@@ -284,6 +287,7 @@ def test_new_ahn_download_can_recover_after_receipt_write_failure(
         with pytest.raises(RuntimeError, match="tijdelijk onschrijfbaar"):
             productie._prepare_version(store, area, SourcePreparation(store=store), 4)
     failed_attempts = len(requests_seen)
+    assert not list(store.ahn_tiles(4).rglob("M_01.tif"))
 
     selection = productie._prepare_version(
         store, area, SourcePreparation(store=store), 4
@@ -291,6 +295,7 @@ def test_new_ahn_download_can_recover_after_receipt_write_failure(
     run = ProductionRun(tmp_path, {"source_files": {}})
     evidence = productie.AHNSelection(publications=[selection]).register(run, store)
     [sheet] = selection.sheets
+    assert len(requests_seen) == failed_attempts + 1
     proven_tile = evidence["ahn4_M_01_tif"]
     assert proven_tile.reference.sha256 == sha256_file(sheet.path)
     print(
@@ -354,8 +359,10 @@ def test_bag_download_can_recover_after_receipt_write_failure(tmp_path, monkeypa
         with pytest.raises(OSError, match="tijdelijk onschrijfbaar"):
             SourcePreparation(store=store).ensure(target, get_bag, origin=origin)
     assert len(calls) == 1
+    assert not target.exists()
 
     SourcePreparation(store=store).ensure(target, get_bag, origin=origin)
+    assert len(calls) == 2
     run = ProductionRun(tmp_path, {"source_files": {}})
     evidence = run.record_source_files(
         store, "cbs_inputs", {"bag": target}, download_conversions=("bag",)
@@ -366,3 +373,151 @@ def test_bag_download_can_recover_after_receipt_write_failure(tmp_path, monkeypa
     public = prepare_public_source_files(store, {"cbs_inputs": evidence})
 
     assert public["cbs_inputs"]["bag"]["reference"]["sha256"] == sha256_file(supplied)
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_bag_refresh_preserves_proven_cache_when_placement_fails(
+    tmp_path, monkeypatch, legacy
+):
+    store = DataStore(_env_file=(), data_dir=tmp_path / "d")
+    target = store.bag_dir / "bag-light.gpkg"
+    supplied = tmp_path / "geleverd.gpkg"
+    gpd.GeoDataFrame(geometry=[box(0, 0, 50, 50)], crs=28992).to_file(supplied)
+    calls = []
+
+    def download(*, url, target_path, **kwargs):
+        calls.append(url)
+        temporary = target_path.with_name(".ontvangen.gpkg")
+        shutil.copyfile(supplied, temporary)
+        return FileDownload(url, temporary, temporary.stat().st_size, True)
+
+    def get_bag():
+        return download_bag_light(store.bag_dir, overwrite=True)
+
+    def ensure(version, *, refresh=False):
+        origin = SourceOrigin(
+            source="BAG Light",
+            supplier="PDOK",
+            version=version,
+            license="CC0-1.0",
+            rights="Interne archivering toegestaan",
+            archive_allowed=True,
+        )
+        SourcePreparation(store=store, refresh=refresh).ensure(
+            target, get_bag, origin=origin
+        )
+
+    monkeypatch.setattr("waterlagen._downloads.stream_download_to_temp", download)
+    ensure("eerste")
+    original_digest = sha256_file(target)
+    original_evidence = read_evidence(target)
+    assert original_evidence is not None and original_evidence.software is not None
+    if legacy:
+        evidence_path(target, original_digest).replace(
+            target.with_name(target.name + ".source.json")
+        )
+
+    # Een refresh met dezelfde bytes houdt de ontvangst en software van die bytes vast.
+    ensure("identiek", refresh=True)
+    assert read_evidence(target) == original_evidence
+
+    gpd.GeoDataFrame(geometry=[box(0, 0, 100, 100)], crs=28992).to_file(supplied)
+    new_digest = sha256_file(supplied)
+    assert new_digest != original_digest
+    replace = Path.replace
+
+    def fail_placement(path, destination):
+        if destination == target:
+            assert evidence_path(target, new_digest).is_file()
+            raise OSError("Plaatsing tijdelijk geblokkeerd")
+        return replace(path, destination)
+
+    with monkeypatch.context() as unavailable_disk:
+        unavailable_disk.setattr(Path, "replace", fail_placement)
+        with pytest.raises(OSError, match="Plaatsing tijdelijk geblokkeerd"):
+            ensure("afgebroken", refresh=True)
+
+    ensure("herstart")
+    assert len(calls) == 3
+    assert sha256_file(target) == original_digest
+    assert read_evidence(target) == original_evidence
+    run = ProductionRun(tmp_path, {"source_files": {}})
+    sources = run.record_source_files(
+        store, "bag", {"file": target}, download_conversions=("file",)
+    )
+    public = prepare_public_source_files(store, {"bag": sources})
+    assert public["bag"]["file"]["reference"]["sha256"] == original_digest
+
+    ensure("nieuwe-poging", refresh=True)
+    assert sha256_file(target) == new_digest
+    assert read_evidence(target).origin.version == "nieuwe-poging"
+
+
+def test_ahn_refresh_keeps_the_previous_index_if_revision_cannot_be_placed(
+    tmp_path, monkeypatch
+):
+    store = DataStore(_env_file=(), data_dir=tmp_path / "d")
+    supplied = tmp_path / "source.tif"
+    _write_tile(supplied, 1)
+    area = box(12000, 377000, 12016, 377016)
+    url = "https://example.org/M_01.tif"
+    index = gpd.GeoDataFrame({"url": [url]}, geometry=[area], index=["M_01"], crs=28992)
+    calls = []
+
+    def get(requested, **kwargs):
+        assert requested == url
+        calls.append(requested)
+        response = requests.Response()
+        response.status_code = 200
+        response.headers["Content-Type"] = "image/tiff"
+        response._content = supplied.read_bytes()
+        return response
+
+    download = import_module("waterlagen.ahn.download")
+    monkeypatch.setattr(productie, "get_tiles_features", lambda **kwargs: index)
+    monkeypatch.setattr(download, "http_get", get)
+
+    initial = productie._prepare_version(store, area, SourcePreparation(store=store), 4)
+    [original] = initial.sheets
+    original_evidence = read_evidence(original.path)
+    assert original_evidence is not None
+    [catalogue] = store.ahn_cache().glob("*.gti.gpkg")
+    catalogue_digest = sha256_file(catalogue)
+    _write_tile(supplied, 2)
+
+    def fail_revision(path, destination):
+        assert ".revisies" in destination.parts
+        assert evidence_path(destination, sha256_file(path)).is_file()
+        assert not destination.exists()
+        raise OSError("Revisie tijdelijk geblokkeerd")
+
+    with monkeypatch.context() as unavailable_disk:
+        unavailable_disk.setattr(download, "replace_file", fail_revision)
+        with pytest.raises(OSError, match="Revisie tijdelijk geblokkeerd"):
+            productie._prepare_version(
+                store, area, SourcePreparation(store=store, refresh=True), 4
+            )
+    assert sha256_file(catalogue) == catalogue_digest
+
+    reopened = productie._prepare_version(
+        store, area, SourcePreparation(store=store), 4
+    )
+    [reused] = reopened.sheets
+    assert reused.path == original.path
+    assert read_evidence(reused.path) == original_evidence
+    assert len(calls) == 2
+
+
+def test_install_download_with_no_tracking_replaces_the_file_without_receipt(tmp_path):
+    target = tmp_path / "source.bin"
+    temporary = tmp_path / "download.bin"
+    target.write_bytes(b"old")
+    temporary.write_bytes(b"new")
+
+    _download_evidence.install_download(
+        temporary, target, url="https://example.org/data"
+    )
+
+    assert set(tmp_path.iterdir()) == {target}
+    assert target.read_bytes() == b"new"
+    assert read_evidence(target) is None

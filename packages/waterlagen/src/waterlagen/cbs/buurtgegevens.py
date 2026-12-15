@@ -13,7 +13,7 @@ from waterlagen import datastore
 from waterlagen._geopandas import read_file
 from waterlagen._download_evidence import (
     collecting_download,
-    finish_download,
+    install_download,
     record_http_input,
 )
 from waterlagen._http import get as http_get
@@ -243,7 +243,7 @@ def _build_buurtgegevens(
     return list(rows.values()), value_attributes
 
 
-def _write_json_atomically(path: Path, payload: dict[str, object]) -> None:
+def _write_download(path: Path, payload: dict[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     file_descriptor, temporary_name = tempfile.mkstemp(
         prefix=f".{path.name}.", suffix=".json", dir=path.parent
@@ -253,7 +253,12 @@ def _write_json_atomically(path: Path, payload: dict[str, object]) -> None:
         with os.fdopen(file_descriptor, "w", encoding="utf-8", newline="\n") as file:
             json.dump(payload, file, ensure_ascii=False, indent=2)
             file.write("\n")
-        temporary_path.replace(path)
+        install_download(
+            temporary_path,
+            path,
+            url=CBS_STATLINE_ODATA_URL,
+            conversion="Buurtcodes en geselecteerde kerncijfers samenvoegen",
+        )
     except Exception:
         temporary_path.unlink(missing_ok=True)
         raise
@@ -446,12 +451,7 @@ def download_buurtgegevens_2025(
         "cbs_value_attributes": value_attributes,
         "missing_value_representation": "null",
     }
-    _write_json_atomically(target_path, {"metadata": metadata, "rows": rows})
-    finish_download(
-        target_path,
-        url=CBS_STATLINE_ODATA_URL,
-        conversion="Buurtcodes en geselecteerde kerncijfers samenvoegen",
-    )
+    _write_download(target_path, {"metadata": metadata, "rows": rows})
     logger.info("Downloaded %s CBS buurtgegevens for 2025", len(rows))
     return StatLineDownload(
         target_path=target_path,

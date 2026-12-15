@@ -7,6 +7,7 @@ from zipfile import ZipFile
 import pytest
 
 from waterlagen import _production, official_releases, software_provenance
+from waterlagen._download_evidence import collect_download, install_download
 from waterlagen._filesystem import sha256_file, write_json
 from waterlagen._production import production_run
 from waterlagen._sources import cached_software, prepare_cached
@@ -16,7 +17,7 @@ from waterlagen.software_provenance import (
     capture_software,
     verify_software_steps,
 )
-from waterlagen.source_provenance import SourceOrigin
+from waterlagen.source_provenance import SourceOrigin, evidence_path, read_evidence
 from wswo_lagen.production_evidence import verify_production_evidence
 
 
@@ -74,6 +75,39 @@ def _write_fixture_wheel(directory, package, version):
             f"{dist}.dist-info/METADATA", f"Name: {package}\nVersion: {version}\n"
         )
     return wheel
+
+
+def test_identical_redownload_can_supply_missing_release_evidence(release_fixtures):
+    store, versions = release_fixtures
+    target = store.source_data_dir / "bron.bin"
+    target.parent.mkdir(parents=True)
+    staging = target.with_name("received.bin")
+    origin = SourceOrigin(source="Fixturebron")
+
+    def download(label, software=None):
+        staging.write_bytes(b"vastgelegde bron")
+        with collect_download(store, origin, software):
+            install_download(staging, target, url=f"https://example.org/{label}.bin")
+        staging.unlink(missing_ok=True)
+
+    download("historisch")
+    digest = sha256_file(target)
+    receipt = evidence_path(target, digest)
+    receipt.replace(target.with_name(target.name + ".source.json"))
+    historical = read_evidence(target)
+    assert historical is not None and historical.software is None
+
+    download("eerste-release", capture_software(store, "waterlagen"))
+    proven = read_evidence(target)
+    assert proven is not None and proven.software is not None
+    assert proven.origin.download_url == "https://example.org/eerste-release.bin"
+    assert sha256_file(target) == digest
+    verified = verify_software_steps(store, proven.software)
+    assert verified["software"]["packages"]["waterlagen"]["version"] == "2026.1.1"
+
+    versions["waterlagen"] = "2026.2.1"
+    download("tweede-release", capture_software(store, "waterlagen"))
+    assert read_evidence(target) == proven
 
 
 def test_two_releases_keep_original_cache_and_landuse_proof(tmp_path, release_fixtures):

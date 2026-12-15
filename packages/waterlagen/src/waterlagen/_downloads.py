@@ -14,7 +14,7 @@ import geopandas as gpd
 import requests
 
 from waterlagen._crs import ensure_dataset_crs
-from waterlagen._download_evidence import finish_download, record_download_input
+from waterlagen._download_evidence import install_download, record_download_input
 from waterlagen._http import DownloadCertificateError, explain_certificate_error
 from waterlagen._http import get as http_get
 from waterlagen.settings import settings
@@ -311,9 +311,8 @@ def download_geopackage_with_metadata(
             record_download_input(tmp_path, url=url)
             ensure_dataset_crs(tmp_path, expected_crs=expected_crs, logger=logger)
             validate_geopackage(tmp_path)
-        tmp_path.replace(target_path)
-        tmp_path = None
-        finish_download(
+        install_download(
+            tmp_path,
             target_path,
             url=url,
             conversion="CRS controleren en zo nodig transformeren"
@@ -525,10 +524,9 @@ def download_geopackage_from_zip_with_metadata(
             )
             validate_geopackage(temporary_gpkg)
 
-        temporary_gpkg.replace(target_path)
-        temporary_gpkg = None
         record_download_input(archive_path, url=url)
-        finish_download(
+        install_download(
+            temporary_gpkg,
             target_path,
             url=url,
             filename=Path(member.filename).name,

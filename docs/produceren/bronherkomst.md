@@ -36,6 +36,10 @@ opgeslagen in de archiefmap. Bewaar die map bij een verhuizing en pas de
 datastorepaden aan. Bij bronverversing kan het eerdere bestand op inhoud worden
 teruggevonden in het archief. Bewaar `run.json` en het bronregister intern.
 
+Start de productie opnieuw als het opslaan van een download is onderbroken.
+Een eerdere cacheversie met ontvangstbewijs blijft beschikbaar. Ontbreekt het
+bronbestand nog, dan wordt de download bij de volgende productie opnieuw geprobeerd.
+
 ## Een eigen bestand beschrijven
 
 Bereken de SHA-256 van het gebruikte bestand, bijvoorbeeld met

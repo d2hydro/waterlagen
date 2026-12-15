@@ -16,6 +16,9 @@ from waterlagen.source_provenance import (
     SourceFile,
     SourceOrigin,
     capture_source_file,
+    evidence_path,
+    preferred_existing_evidence,
+    sha256_file,
     write_json,
 )
 
@@ -122,46 +125,60 @@ def record_http_input(
         temporary.unlink(missing_ok=True)
 
 
-def finish_download(
+def install_download(
+    temporary: Path,
     target: Path,
     *,
     url: str,
     conversion: str | None = None,
     filename: str | None = None,
 ) -> None:
-    """Schrijf een inhoudsgebonden ontvangstbewijs voor een voltooide download."""
-    if active := _active.get():
-        origin = (
-            active.origin.model_copy(update={"original_filename": filename})
-            if conversion
-            else _origin_for_url(active.origin, url, filename)
+    """Plaats gevalideerde bytes nadat het bijbehorende ontvangstbewijs is geschreven."""
+    active = _active.get()
+    if active is None:
+        temporary.replace(target)
+        return
+
+    origin = (
+        active.origin.model_copy(update={"original_filename": filename})
+        if conversion
+        else _origin_for_url(active.origin, url, filename)
+    )
+    evidence = capture_source_file(
+        active.store,
+        temporary,
+        origin=origin,
+        parents=active.inputs,
+        operation="conversion" if conversion else "download",
+        details={"conversion": conversion} if conversion else None,
+        unknown_conversion=bool(conversion and not active.inputs),
+        reference_path=target,
+    )
+    reference = evidence.reference
+    if reference is None:
+        raise ValueError(f"Bronverwijzing ontbreekt: {target}")
+    # Een CRS-controle kan de ontvangen bytes op het tijdelijke pad intact laten.
+    evidence = evidence.with_verified_location(reference)
+    if active.software is not None:
+        step = SoftwareStep(
+            name=f"Ontvangst {origin.source or target.name}",
+            software=active.software,
+            parameters={"conversion": conversion},
+            inputs={
+                name: parent.reference.sha256
+                for name, parent in active.inputs.items()
+                if parent.reference is not None
+            },
+            outputs={"file": reference.sha256},
         )
-        evidence = capture_source_file(
-            active.store,
-            target,
-            origin=origin,
-            parents=active.inputs,
-            operation="conversion" if conversion else "download",
-            details={"conversion": conversion} if conversion else None,
-            unknown_conversion=bool(conversion and not active.inputs),
-        )
-        if reference := evidence.reference:
-            # Een CRS-controle kan de ontvangen bytes op het tijdelijke pad intact laten.
-            evidence = evidence.with_verified_location(reference)
-            if active.software is not None:
-                step = SoftwareStep(
-                    name=f"Ontvangst {origin.source or target.name}",
-                    software=active.software,
-                    parameters={"conversion": conversion},
-                    inputs={
-                        name: parent.reference.sha256
-                        for name, parent in active.inputs.items()
-                        if parent.reference is not None
-                    },
-                    outputs={"file": reference.sha256},
-                )
-                evidence = evidence.model_copy(update={"software": step})
-        write_json(
-            target.with_name(target.name + ".source.json"),
-            evidence.model_dump(mode="json"),
-        )
+        evidence = evidence.model_copy(update={"software": step})
+
+    if preferred_existing_evidence(target, evidence) is not None:
+        return
+    same_bytes = target.is_file() and sha256_file(target) == reference.sha256
+    receipt = evidence_path(target, reference.sha256)
+    receipt.parent.mkdir(exist_ok=True)
+    write_json(receipt, evidence.model_dump(mode="json"))
+    # Bij een onderbreking selecteert de lezer nog steeds het bewijs van de aanwezige bytes.
+    if not same_bytes:
+        temporary.replace(target)

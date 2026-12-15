@@ -29,7 +29,7 @@ from waterlagen import datastore, settings
 from waterlagen._crs import same_crs
 from waterlagen._download_evidence import (
     collect_download,
-    finish_download,
+    install_download,
     record_http_input,
 )
 from waterlagen._filesystem import replace_file
@@ -427,17 +427,16 @@ def _download_with_retries(
             logger.info(
                 "Validated temporary AHN tile %s at %s", tile_index, temporary_path
             )
-            temporary_path.replace(file_path)
-            if store is not None:
-                # De volgende poging begint zonder downloadouders van deze poging.
-                with collect_download(store, origin, software):
-                    record_http_input(response.content, url=url)
-                    finish_download(
-                        file_path,
-                        url=url,
-                        filename=file_path.name,
-                        conversion="TIFF voorbereiden en overviews opbouwen",
-                    )
+            # De volgende poging begint zonder downloadouders van deze poging.
+            with collect_download(store, origin, software):
+                record_http_input(response.content, url=url)
+                install_download(
+                    temporary_path,
+                    file_path,
+                    url=url,
+                    filename=file_path.name,
+                    conversion="TIFF voorbereiden en overviews opbouwen",
+                )
             logger.info(
                 "Successfully validated AHN tile %s at %s", tile_index, file_path
             )
@@ -788,16 +787,23 @@ def _prepare_cached_tiles(
             target = directory / ".revisies" / key[:20] / path.name
             target.parent.mkdir(parents=True, exist_ok=True)
             with cache_lock(target):
-                if not target.is_file():
-                    replace_file(path, target)
-                else:
+                already_exists = target.is_file()
+                if already_exists:
                     with target.open("rb") as stream:
                         if file_digest(stream, "sha256").hexdigest() != key:
                             raise ValueError(
                                 f"AHN-revisie heeft afwijkende inhoud: {target}"
                             )
                 if preparation.store is not None:
-                    relocate_evidence(storage.store, path, target, verified_sha256=key)
+                    relocate_evidence(
+                        storage.store,
+                        path,
+                        target,
+                        verified_sha256=key,
+                        previous_path=local_tiles[position],
+                    )
+                if not already_exists:
+                    replace_file(path, target)
             paths[position] = target
     if managed:
         bronindex.record_batch(

@@ -6,7 +6,7 @@ import pytest
 
 from waterlagen._download_evidence import (
     collect_download,
-    finish_download,
+    install_download,
     record_download_input,
 )
 from waterlagen._production import ProductionRun, _file_identity, production_run
@@ -237,10 +237,13 @@ def test_known_download_conversion_requires_receipt_with_original(tmp_path, rece
         converted.with_name(converted.name + ".source.json").write_bytes(b"\xff")
     elif receipt not in ("missing", "local"):
         url = "https://example.org/original.zip"
+        staged = tmp_path / "staged.bin"
+        converted.rename(staged)
         with collect_download(store, origin):
             if receipt in ("valid", "wrong_hash"):
                 record_download_input(original, url=url)
-            finish_download(
+            install_download(
+                staged,
                 converted,
                 url=url,
                 conversion=None if receipt == "no_conversion" else "Extractie",
