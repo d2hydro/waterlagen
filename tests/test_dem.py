@@ -671,9 +671,8 @@ def test_hydrodem_republishes_height_style_and_repairs_pam(
     with gdal.config_option("GDAL_PAM_ENABLED", "NO"), gdal.Open(str(cog)) as dataset:
         rat = dataset.GetRasterBand(1).GetDefaultRAT().Clone()
     assert rat.GetTableType() == gdal.GRTT_ATHEMATIC
-    assert rat.GetValueAsString(1, 2) == "-2 m NAP"
-    assert rat.GetValueAsString(6, 2) == "24 m NAP"
-    assert rat.GetValueAsString(11, 2) == "50 m NAP"
+    assert rat.GetColOfUsage(gdal.GFU_Name) == -1
+    assert [rat.GetValueAsDouble(row, 1) for row in (1, 6, 11)] == [-2, 24, 50]
 
     def must_not_rebuild(*args, **kwargs):
         pytest.fail("Gewijzigde legendagrenzen moeten berekeningen hergebruiken")
@@ -706,8 +705,8 @@ def test_hydrodem_republishes_height_style_and_repairs_pam(
         assert raster.read_masks(1)[0, :6].tolist() == [255] * 5 + [0]
     with gdal.config_option("GDAL_PAM_ENABLED", "NO"), gdal.Open(str(cog)) as dataset:
         rat = dataset.GetRasterBand(1).GetDefaultRAT().Clone()
-    assert rat.GetValueAsString(1, 2) == "0 m NAP"
-    assert rat.GetValueAsString(11, 2) == "40 m NAP"
+    assert rat.GetColOfUsage(gdal.GFU_Name) == -1
+    assert [rat.GetValueAsDouble(row, 1) for row in (1, 11)] == [0, 40]
     validate_raster_attribute_table(float_cog, rat, embedded=True)
     validate_raster_attribute_table(float_cog, rat)
     sidecar_only = write_ahn(tmp_path / "pam.tif", np.zeros((1, 1), dtype="int16"))
