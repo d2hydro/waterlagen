@@ -117,14 +117,16 @@ def _controleer_bronhergebruik(
     try:
         controleer(*args, ander_bag, area, landgebruik)
     except ValueError as error:
-        assert str(alternatief.resolve()) in str(error)
+        assert str(error).endswith(
+            f"{os.sep}{alternatief.name}. Kies een nieuwe run-ID."
+        )
     else:
         raise AssertionError("Een andere BAG-keuze is geaccepteerd.")
     bron.write_bytes(b"gewijzigde invoer voor hervatting")
     try:
         controleer(*args, store, area, landgebruik)
     except ValueError as error:
-        assert str(bron.resolve()) in str(error)
+        assert str(error).endswith(f"{os.sep}{bron.name}. Kies een nieuwe run-ID.")
     else:
         raise AssertionError(
             "Gewijzigde invoer is geaccepteerd bij de voltooide proefrun."
