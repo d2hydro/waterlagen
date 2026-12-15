@@ -23,6 +23,7 @@ from osgeo_utils.samples.validate_cloud_optimized_geotiff import (
 from productiereferenties import (
     DRAINAGE_AREA,
     DRAINAGE_COVERAGE,
+    FIXTURES,
     assert_dem_run_rasters,
     assert_drainage_run,
     assert_layer,
@@ -572,7 +573,7 @@ def test_cached_cbs_requires_original_conversion_evidence(tmp_path, monkeypatch)
         pytest.fail("De offline controle mag geen HTTP-verzoek doen.")
 
     monkeypatch.setattr("requests.sessions.Session.request", reject_request)
-    bundle = Path("tests/fixtures/productiereferenties/brondata.zip")
+    bundle = FIXTURES / "brondata.zip"
     source_dir = tmp_path / "s"
     with zipfile.ZipFile(bundle) as archive:
         archive.extractall(source_dir)
