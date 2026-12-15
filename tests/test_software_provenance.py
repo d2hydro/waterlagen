@@ -21,14 +21,24 @@ from waterlagen._filesystem import sha256_file, write_json
 from waterlagen._production import production_run
 from waterlagen._sources import SourcePreparation, cached_software, prepare_cached
 from waterlagen.ahn import productie
-from waterlagen.ahn.provenance import AHNPublicationSelection, AHNSelection, AHNSheet
+from waterlagen.ahn.provenance import (
+    AHNPublicationSelection,
+    AHNSelection,
+    AHNSheet,
+    register_ahn_mosaic,
+)
 from waterlagen.datastore import DataStore
 from waterlagen.software_provenance import (
     SoftwareStep,
     capture_software,
     verify_software_steps,
 )
-from waterlagen.source_provenance import SourceOrigin, evidence_path, read_evidence
+from waterlagen.source_provenance import (
+    SourceFile,
+    SourceOrigin,
+    evidence_path,
+    read_evidence,
+)
 from wswo_lagen.production_evidence import verify_production_evidence
 from wswo_lagen.functioneel_landgebruik.paths import building_paths, source_path
 from wswo_lagen.publication_config import PublicationConfig, load_publication_config
@@ -165,7 +175,12 @@ def mixed_release_dem(release_fixtures):
             filename,
             {role: raw},
             lambda: filename.write_bytes(filename.name.encode()),
-            software=builder.model_copy(update={"name": name}),
+            software=SoftwareStep(
+                name=name,
+                software=capture_software(store, "waterlagen", "wswo-lagen")
+                if role == "bag"
+                else builder.software,
+            ),
         )
     with production_run(
         store.processed_data_dir,
@@ -200,8 +215,17 @@ def mixed_release_dem(release_fixtures):
                 ),
             },
             parents={
-                "bgt_gpkg": {"archive": originals["archive"]},
-                "buitendijks_gpkg": {"raster": originals["raster"]},
+                "bgt_gpkg": {
+                    "conversion": SourceFile(
+                        operation="conversion",
+                        parents={"archive": originals["archive"]},
+                    ),
+                },
+                "buitendijks_gpkg": {
+                    "conversion": SourceFile(
+                        operation="conversion", parents={"raster": originals["raster"]}
+                    ),
+                },
             },
         )
         for name, path in (
@@ -476,7 +500,7 @@ def dem_with_ahn_normalization(tmp_path, monkeypatch, mixed_release_dem):
         "dem",
         "nederland",
         run_id="ahn",
-        parameters={},
+        parameters={"ahn_versions": [4]},
         producer="wswo-lagen",
         track_source_files=True,
         software_store=store,
@@ -495,6 +519,7 @@ def dem_with_ahn_normalization(tmp_path, monkeypatch, mixed_release_dem):
             run=run,
         )
         assert index.is_file()
+        register_ahn_mosaic(run, store, index)
     metadata = json.loads((run.path / "run.json").read_bytes())
     proof = metadata["software_provenance"]
     key = "ahn4_M_01AA1_normalisatie"
@@ -521,6 +546,23 @@ def test_pub02_requires_original_ahn_normalization(dem_with_ahn_normalization, c
         proof["dependencies"][key]["outputs"]["M_01AA1.tif"] = replacement
         proof["dependency_inputs"][key]["M_01AA1.tif"] = replacement
     with pytest.raises(ValueError):
+        verify_production_evidence(store, metadata)
+
+
+def test_pub02_ahn_mosaic_preserves_required_normalizations(dem_with_ahn_normalization):
+    store, metadata, key = dem_with_ahn_normalization
+    proof = metadata["software_provenance"]
+    prefix = key.removesuffix("normalisatie")
+    mosaic = metadata["source_files"]["ahn_mosaic"]["mosaic"]
+    assert mosaic["details"]["normalized_sheets"] == prefix + "tif"
+    del proof["dependencies"][key]
+    del proof["dependency_inputs"][key]
+    proof["required_dependencies"].remove(key)
+    for role in list(metadata["source_files"]["ahn_normalization"]):
+        if role.startswith(prefix):
+            del metadata["source_files"]["ahn_normalization"][role]
+            proof["inputs"].pop("ahn_normalization/" + role, None)
+    with pytest.raises(ValueError, match="AHN-mozaïek"):
         verify_production_evidence(store, metadata)
 
 
@@ -558,6 +600,19 @@ def cbs_cache_run(release_fixtures):
                 name: origin.model_copy(update={"original_filename": path.name})
                 for name, path in source_paths.items()
             },
+        )
+        boundary = run.path / "boundary.gpkg"
+        received = run.path / "received.gpkg"
+        received.write_bytes(b"oorspronkelijke grens")
+        url = "https://example.invalid/boundary.gpkg"
+        with collect_download(store, origin, capture_software(store, "waterlagen")):
+            record_download_input(received, url=url)
+            received.write_bytes(b"omgezette grens")
+            install_download(
+                received, boundary, url=url, conversion="Grensbestand omzetten"
+            )
+        run.record_source_files(
+            store, "area_selection", {"boundary": boundary}, operation="selection"
         )
         bag_vbo = run.path / "bag_vbo.gpkg"
         cbs_buurt = run.path / "cbs_buurt.gpkg"
@@ -608,6 +663,33 @@ def test_pub02_requires_original_cbs_cache_proof(cbs_cache_run, missing):
     else:
         del metadata["source_files"]["vbo_buurt"]["bag_vbo"]["parents"]["bag"]
     with pytest.raises(ValueError):
+        verify_production_evidence(store, metadata)
+
+
+@pytest.mark.parametrize(
+    ("defect", "message"),
+    [
+        ("receipt_for_other_bytes", "ontvangst hoort niet bij het bronbestand"),
+        ("conversion_without_original", "originele download ontbreekt"),
+    ],
+)
+def test_pub02_receipt_proves_used_file_and_original(cbs_cache_run, defect, message):
+    store, metadata = cbs_cache_run
+    boundary = metadata["source_files"]["area_selection"]["boundary"]
+    acquisition = boundary["parents"]["acquisition"]
+    proof = metadata["software_provenance"]
+    key = "area_selection/boundary/ontvangst-1"
+    step = proof["dependencies"][key]
+    if defect == "receipt_for_other_bytes":
+        original = acquisition["parents"]["input_1"]["reference"]
+        acquisition["reference"] = original
+        step["outputs"]["file"] = original["sha256"]
+        proof["dependency_inputs"][key] = step["outputs"]
+    else:
+        acquisition["parents"] = {}
+        step["inputs"] = {}
+    acquisition["software"] = step
+    with pytest.raises(ValueError, match=message):
         verify_production_evidence(store, metadata)
 
 

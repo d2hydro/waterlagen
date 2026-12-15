@@ -41,9 +41,14 @@ def validate_web_address(value: str) -> str:
     try:
         address = ip_address(host)
     except ValueError:
-        labels = host.rstrip(".").encode("idna").decode("ascii").split(".")
+        try:
+            dns_name = host.encode("idna").decode("ascii").removesuffix(".")
+        except UnicodeError:
+            raise ValueError("Gebruik een geldige openbare hostnaam.") from None
+        labels = dns_name.split(".")
         if (
             len(labels) < 2
+            or len(dns_name) > 253
             or labels[-1] in {"local", "internal", "localhost"}
             or all(label.isdecimal() for label in labels)
             or any(
@@ -90,6 +95,10 @@ class Credit(_ConfigModel):
     name: Text
     roles: tuple[Text, ...]
     uri: WebAddress | None = None
+
+    def agent_uri(self, version_uri: str, index: int) -> str:
+        """Geef de IRI waarmee deze ontwikkelaar in de metadata verschijnt."""
+        return self.uri or f"{version_uri}#ontwikkelaar-{index}"
 
 
 class License(_ConfigModel):

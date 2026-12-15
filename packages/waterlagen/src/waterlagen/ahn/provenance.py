@@ -20,6 +20,14 @@ from waterlagen.ahn.gti import (
 from waterlagen.datastore import DataStore
 from waterlagen.source_provenance import SourceFile, derived_origin
 
+AHN_RASTER_ROLES = {"tif": "bron", "msk": "masker", "pam": "pam", "ovr": "overzicht"}
+AHN_NORMALIZATION_STEP = "AHN-tegel normaliseren"
+
+
+def ahn_role_prefix(generation: int, published_name: str) -> str:
+    """Geef het voorvoegsel van de bronrollen van één AHN-blad."""
+    return f"ahn{generation}_{published_name}_"
+
 
 class AHNSheet(BaseModel):
     """One selected published sheet and its local source identity."""
@@ -150,9 +158,9 @@ class AHNSelection(BaseModel):
                 # De publicatienaam omvat bij AHN5 TOP en AHN6 KM het opnamejaar.
                 year = re.match(r"(?:AHN6_)?(\d{4})_M_", sheet.name)
                 for path, part in zip(
-                    raster_files(sheet.path), ("tif", "msk", "pam", "ovr"), strict=True
+                    raster_files(sheet.path), AHN_RASTER_ROLES, strict=True
                 ):
-                    name = f"ahn{publication.generation}_{sheet.name}_{part}"
+                    name = ahn_role_prefix(publication.generation, sheet.name) + part
                     paths[name] = path
                     details[name] = {
                         "generation": publication.generation,
@@ -186,7 +194,25 @@ def register_ahn_mosaic(
     tracked = run.metadata["source_files"]
     reviewed = "ahn_selection" in tracked
     if reviewed:
-        # De GTI en eventuele lokale omzettingen zijn onder hun eigen stap vastgelegd.
+        # Lees de gebruikte bladen uit de GTI zelf, ook bij hervatten.
+        sheets = pyogrio.read_dataframe(
+            mosaic,
+            layer=LAYER,
+            columns=["generation", "name", "source_path"],
+            read_geometry=False,
+        )
+        original_paths = run.metadata["source_file_paths"]["ahn_selection"]
+        selected = []
+        normalized = []
+        for generation, name, path in zip(
+            sheets["generation"], sheets["name"], sheets["source_path"], strict=True
+        ):
+            role = ahn_role_prefix(generation, name) + "tif"
+            selected.append(role)
+            if role in original_paths and Path(path).resolve() != Path(
+                original_paths[role]
+            ):
+                normalized.append(role)
         groups = [
             tracked[name]
             for name in ("ahn_selection", "ahn_normalization")
@@ -203,7 +229,13 @@ def register_ahn_mosaic(
             {"mosaic": mosaic},
             operation="selection",
             origins={"mosaic": derived_origin(origins)},
-            details={"mosaic": {"upstream_group": "ahn_selection"}},
+            details={
+                "mosaic": {
+                    "upstream_group": "ahn_selection",
+                    "selected_sheets": " ".join(sorted(selected)),
+                    "normalized_sheets": " ".join(sorted(normalized)),
+                }
+            },
         )
         return
     files = _raster_dependencies(local or mosaic)

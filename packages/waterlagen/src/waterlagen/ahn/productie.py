@@ -55,7 +55,14 @@ from waterlagen.ahn.gti import (
     write_index,
 )
 from waterlagen.ahn.migratie import has_ahn_sheets, migrate_vrt
-from waterlagen.ahn.provenance import AHNPublicationSelection, AHNSelection, AHNSheet
+from waterlagen.ahn.provenance import (
+    AHN_NORMALIZATION_STEP,
+    AHN_RASTER_ROLES,
+    AHNPublicationSelection,
+    AHNSelection,
+    AHNSheet,
+    ahn_role_prefix,
+)
 from waterlagen.ahn.storage import TileStorage
 from waterlagen.datastore import DataStore
 from waterlagen.logger import get_logger
@@ -365,13 +372,9 @@ def _normalize_sources(
         if encodings[path] == target and path not in invalid_values:
             normalized[path] = version
             continue
-        _, mask, pam, overview = raster_files(path.resolve())
-        inputs = {
-            "bron": path.resolve(),
-            "masker": mask,
-            "pam": pam,
-            "overzicht": overview,
-        }
+        inputs = dict(
+            zip(AHN_RASTER_ROLES.values(), raster_files(path.resolve()), strict=True)
+        )
         identities = {str(file): originals[str(file)] for file in inputs.values()}
         hashes = {
             name: sha256_file(file) if file.is_file() else None
@@ -396,7 +399,7 @@ def _normalize_sources(
                 name: identities[str(file)] for name, file in inputs.items()
             },
             software=SoftwareStep(
-                name="AHN-tegel normaliseren",
+                name=AHN_NORMALIZATION_STEP,
                 software=software,
                 parameters={
                     "generation": version,
@@ -769,17 +772,16 @@ def prepare_ahn(
         ):
             if normalized_path == original:
                 continue
-            prefix = f"ahn{generation}_{original_sheet.name}_"
+            prefix = ahn_role_prefix(generation, original_sheet.name)
             previous_steps[prefix + "normalisatie"] = cached_software(
                 normalized_path, migration_paths=True
             )
             original_files = {
-                name: source
-                for name, source in selected_files.items()
-                if name.startswith(prefix)
+                prefix + part: selected_files[prefix + part]
+                for part in AHN_RASTER_ROLES
             }
             for file, part in zip(
-                raster_files(normalized_path), ("tif", "msk", "pam", "ovr"), strict=True
+                raster_files(normalized_path), AHN_RASTER_ROLES, strict=True
             ):
                 name = prefix + part
                 normalized[name] = file

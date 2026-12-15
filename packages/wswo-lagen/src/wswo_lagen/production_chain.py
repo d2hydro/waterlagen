@@ -3,12 +3,25 @@
 import re
 from collections import defaultdict
 from collections.abc import Iterator, Mapping, Sequence
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 
+from waterlagen.ahn.provenance import (
+    AHN_NORMALIZATION_STEP,
+    AHN_RASTER_ROLES,
+    ahn_role_prefix,
+)
 from waterlagen.software_provenance import SoftwareStep
 from waterlagen.source_provenance import SourceFile
+from wswo_lagen.functioneel_landgebruik.paths import building_paths, source_path
 
 SourceGroups = Mapping[str, Mapping[str, SourceFile]]
+
+CBS_CACHE_ROLE = "vbo_buurt"
+CBS_CACHE_STEP = "BAG-woonverblijfsobjecten aan CBS-buurten koppelen"
+BAG_INDEX_ROLE = "bag_zoekindex"
+BAG_INDEX_STEP = "BAG pand-VBO-index"
+BGT_CACHE_STEP = "BGT-vlakken voorbereiden"
+LIWO_CACHE_STEP = "LIWO-klassen polygoniseren"
 
 _DEM_FIXED_OUTPUTS = {
     "tile_index": "tiles.gpkg",
@@ -37,63 +50,149 @@ def validate_landuse_output_roles(roles: Mapping[str, object]) -> None:
         )
 
 
-def _digest(groups: SourceGroups, group: str, role: str) -> str:
+def _file(groups: SourceGroups, group: str, role: str) -> SourceFile:
     record = groups.get(group, {}).get(role)
     if record is None or record.reference is None:
-        raise ValueError(f"Vastgelegd bronbestand ontbreekt voor {group}/{role}.")
+        raise ValueError(
+            f"Vastgelegd bronbestand ontbreekt voor {group}/{role}. Maak een nieuwe run."
+        )
+    return record
+
+
+def _digest(groups: SourceGroups, group: str, role: str) -> str:
+    record = _file(groups, group, role)
+    assert record.reference is not None
     return record.reference.sha256
+
+
+def _require_packages(step: SoftwareStep, role: str, *, wswo: bool) -> None:
+    packages = {"waterlagen", "wswo-lagen"} if wswo else {"waterlagen"}
+    if step.software.packages.keys() != packages:
+        raise ValueError(
+            f"{role}: pakketbewijs voor {' en '.join(sorted(packages))} vereist. "
+            "Bereken deze stap opnieuw met de officiële software."
+        )
+
+
+def _dependency(software: SoftwareStep, role: str, name: str) -> SoftwareStep:
+    step = software.dependencies.get(role)
+    if step is None:
+        raise ValueError(
+            f"{software.name}: softwarebewijs ontbreekt voor {role}. Bereken deze stap opnieuw."
+        )
+    if step.name != name:
+        raise ValueError(
+            f"{role}: softwarebewijs hoort bij een andere tussenstap. Bereken deze stap opnieuw."
+        )
+    return step
 
 
 def _verify_cache(
     software: SoftwareStep,
     role: str,
+    name: str,
     expected_inputs: dict[str, str],
     expected_outputs: dict[str, str],
+    *,
+    wswo: bool = False,
 ) -> None:
-    step = software.dependencies.get(role)
+    step = _dependency(software, role, name)
+    _require_packages(step, role, wswo=wswo)
     if (
-        step is None
-        or step.inputs != expected_inputs
+        step.inputs != expected_inputs
         or step.outputs != expected_outputs
         or software.dependency_inputs.get(role) != expected_outputs
     ):
         raise ValueError(
-            f"{role}: in- of tussenuitvoer wijkt af van de gebruikte bronbestanden."
+            f"{role}: in- of tussenuitvoer wijkt af van de gebruikte bronbestanden. "
+            "Bereken deze stap opnieuw."
+        )
+
+
+def _verify_conversion(
+    file: SourceFile, expected_parents: Mapping[str, SourceFile], role: str
+) -> None:
+    if file.operation != "conversion" or file.parents != expected_parents:
+        raise ValueError(
+            f"{role}: bronouders van de omzetting ontbreken of wijken af. "
+            "Bereken deze stap opnieuw."
         )
 
 
 def _verify_cbs(software: SoftwareStep, groups: SourceGroups) -> None:
+    inputs = ("bag", "buurtkaart", "cbs")
+    outputs = ("bag_vbo", "cbs_buurt")
     _verify_cache(
         software,
-        "vbo_buurt",
-        {
-            name: _digest(groups, "cbs_inputs", name)
-            for name in ("bag", "buurtkaart", "cbs")
-        },
-        {
-            f"{name}.gpkg": _digest(groups, "vbo_buurt", name)
-            for name in ("bag_vbo", "cbs_buurt")
-        },
+        CBS_CACHE_ROLE,
+        CBS_CACHE_STEP,
+        {name: _digest(groups, "cbs_inputs", name) for name in inputs},
+        {f"{name}.gpkg": _digest(groups, CBS_CACHE_ROLE, name) for name in outputs},
+        wswo=True,
     )
+    parents = {name: _file(groups, "cbs_inputs", name) for name in inputs}
+    for role in outputs:
+        _verify_conversion(
+            _file(groups, CBS_CACHE_ROLE, role), parents, f"{CBS_CACHE_ROLE}/{role}"
+        )
+
+
+def _verify_landuse_conversion(
+    software: SoftwareStep,
+    groups: SourceGroups,
+    role: str,
+    name: str,
+    source_role: str,
+    filename: str,
+) -> None:
+    source_group = f"{role}_original"
+    original = _file(groups, source_group, source_role)
+    output = _file(groups, "landuse_inputs", role)
+    _verify_cache(
+        software,
+        role,
+        name,
+        {source_role: _digest(groups, source_group, source_role)},
+        {filename: _digest(groups, "landuse_inputs", role)},
+    )
+    conversion = output.parents.get("conversion")
+    if (
+        output.parents.keys() != {"conversion"}
+        or conversion is None
+        or conversion.reference
+    ):
+        raise ValueError(
+            f"{role}: omzettingsbewijs voor dit bestand ontbreekt. Bereken deze stap opnieuw."
+        )
+    _verify_conversion(conversion, {source_role: original}, role)
 
 
 def _verify_landuse(software: SoftwareStep, groups: SourceGroups) -> None:
     bag = _digest(groups, "landuse_inputs", "bag_gpkg")
     _verify_cache(
         software,
-        "bag_zoekindex",
+        BAG_INDEX_ROLE,
+        BAG_INDEX_STEP,
         {"bag": bag},
         {f"{bag}.sqlite": _digest(groups, "bag_indexes", "pand_vbo")},
+        wswo=True,
     )
-    _verify_cache(
+    parents = {"bag": _file(groups, "landuse_inputs", "bag_gpkg")}
+    indexes = groups["bag_indexes"]
+    _verify_conversion(indexes["pand_vbo"], parents, "bag_indexes/pand_vbo")
+    if "building_ids" in indexes:
+        _verify_conversion(
+            _file(groups, "bag_indexes", "building_ids"),
+            parents,
+            "bag_indexes/building_ids",
+        )
+    _verify_landuse_conversion(
         software,
+        groups,
         "buitendijks_gpkg",
-        {"raster": _digest(groups, "buitendijks_gpkg_original", "raster")},
-        {
-            "buitendijks_gebied_uit_liwo.gpkg": _digest(
-                groups, "landuse_inputs", "buitendijks_gpkg"
-            )
-        },
+        LIWO_CACHE_STEP,
+        "raster",
+        "buitendijks_gebied_uit_liwo.gpkg",
     )
     if software.parameters.get("local_bgt") is True:
         _digest(groups, "landuse_inputs", "bgt_gpkg")
@@ -105,11 +204,13 @@ def _verify_landuse(software: SoftwareStep, groups: SourceGroups) -> None:
                 "bgt_gpkg: de lokale BGT-invoer wijkt af van de omzettingsketen."
             )
     else:
-        _verify_cache(
+        _verify_landuse_conversion(
             software,
+            groups,
             "bgt_gpkg",
-            {"archive": _digest(groups, "bgt_gpkg_original", "archive")},
-            {"bgt.gpkg": _digest(groups, "landuse_inputs", "bgt_gpkg")},
+            BGT_CACHE_STEP,
+            "archive",
+            "bgt.gpkg",
         )
 
 
@@ -141,11 +242,7 @@ def _is_role_path(role: str, name: str) -> bool:
 def _verify_dem(
     software: SoftwareStep, groups: SourceGroups
 ) -> tuple[SoftwareStep, SourceGroups]:
-    parent = software.dependencies.get("functioneel_landgebruik")
-    if parent is None or parent.name != "functioneel_landgebruik":
-        raise ValueError(
-            "functioneel_landgebruik: de oorspronkelijke productiestap ontbreekt."
-        )
+    parent = _dependency(software, "functioneel_landgebruik", "functioneel_landgebruik")
     inherited: dict[str, dict[str, SourceFile]] = {}
     inherited_hashes = {}
     for key, file in groups.get("landuse_upstream", {}).items():
@@ -159,10 +256,11 @@ def _verify_dem(
         raise ValueError(
             "De bronbestanden wijken af van de oorspronkelijke landgebruikinvoer."
         )
-    used = software.dependency_inputs["functioneel_landgebruik"]
+    used = software.dependency_inputs.get("functioneel_landgebruik", {})
     sources = groups.get("landuse_dependency", {})
     validate_landuse_output_roles(sources)
     remaining = set(used)
+    chosen = {}
     by_digest = defaultdict(list)
     for name, digest in used.items():
         by_digest[digest].append(name)
@@ -172,6 +270,10 @@ def _verify_dem(
         reference = source.reference
         possible_names: Sequence[str]
         if isinstance(pinned, str):
+            if source.details.get("upstream_group") != "landuse_upstream":
+                raise ValueError(
+                    f"Ongeldige herkomstgroep voor bronrol {role}. Maak een nieuwe DEM-run."
+                )
             possible_names = (pinned,)
         elif reference and reference.datastore_key != "source_archive":
             parts = PurePosixPath(reference.relative_path).parts
@@ -187,77 +289,252 @@ def _verify_dem(
         ]
         if len(candidates) != 1:
             raise ValueError(
-                f"Landgebruiktussenproduct past niet bij de bestandsnaam of bronrol {role}."
+                f"Landgebruiktussenproduct past niet bij de bestandsnaam of bronrol {role}. "
+                "De tussenuitvoer wijkt af. Maak een nieuwe DEM-run."
             )
-        remaining.remove(candidates[0])
+        chosen[role] = candidates[0]
+        remaining.remove(chosen[role])
     if remaining:
         raise ValueError(
             "Niet alle gebruikte landgebruiksbestanden hebben een vastgelegde bronrol."
         )
+    for role, name in chosen.items():
+        if not role.startswith("landuse_"):
+            continue
+        index = role.removeprefix("landuse_")
+        tile = Path(name)
+        ids, buildings = building_paths(tile)
+        for companion, path in zip(
+            ("sources", "ids", "buildings"),
+            (source_path(tile), ids, buildings),
+            strict=True,
+        ):
+            if chosen[f"{companion}_{index}"] != path.as_posix():
+                raise ValueError(
+                    f"Landgebruikstegel {role} en bronrol {companion}_{index} horen "
+                    "bij verschillende tegels. Maak een nieuwe DEM-run."
+                )
     return parent, inherited
 
 
-def _acquisitions(file: SourceFile) -> Iterator[SourceFile]:
+def _verify_ahn(software: SoftwareStep, groups: SourceGroups) -> None:
+    selected = groups.get("ahn_selection", {})
+    normalized = groups.get("ahn_normalization", {})
+    original_tiles = {name for name in selected if name.endswith("_tif")}
+    normalized_tiles = {name for name in normalized if name.endswith("_tif")}
+    mosaic = groups.get("ahn_mosaic", {}).get("mosaic")
+    if "ahn_versions" in software.parameters and mosaic is None:
+        raise ValueError(
+            "AHN-mozaïek: vastgelegd mozaïek ontbreekt. Maak een nieuwe DEM-run."
+        )
+    if mosaic is not None and (
+        "ahn_versions" in software.parameters
+        or selected
+        or mosaic.details.get("upstream_group") == "ahn_selection"
+    ):
+        if (
+            mosaic.details.get("upstream_group") != "ahn_selection"
+            or not original_tiles
+            or mosaic.details.get("selected_sheets") != " ".join(sorted(original_tiles))
+            or mosaic.details.get("normalized_sheets")
+            != " ".join(sorted(normalized_tiles))
+        ):
+            raise ValueError(
+                "AHN-mozaïek: de gebruikte bronbladen of normalisaties zijn onvolledig. "
+                "Maak een nieuwe DEM-run."
+            )
+    expected_roles = {
+        role.removesuffix("tif") + part
+        for role in original_tiles
+        for part in AHN_RASTER_ROLES
+    }
+    if selected.keys() != expected_roles:
+        raise ValueError(
+            "AHN-selectie: origineel bronblad of bijlagen ontbreken. Maak een nieuwe DEM-run."
+        )
+    expected_roles = {
+        role.removesuffix("tif") + part
+        for role in normalized_tiles
+        for part in AHN_RASTER_ROLES
+    }
+    if normalized.keys() != expected_roles or not normalized_tiles <= original_tiles:
+        raise ValueError(
+            "AHN-normalisatie: bronblad of bijlagen ontbreken. Maak een nieuwe DEM-run."
+        )
+    expected_steps = {
+        role.removesuffix("tif") + "normalisatie" for role in normalized_tiles
+    }
+    if any(
+        name.endswith("_normalisatie") and name not in expected_steps
+        for name in software.dependencies
+    ):
+        raise ValueError(
+            "AHN-normalisatie: softwarebewijs heeft geen gekoppeld bronblad. Maak een nieuwe DEM-run."
+        )
+    for role in original_tiles:
+        tile = _file(groups, "ahn_selection", role)
+        prefix = role.removesuffix("tif")
+        generation = tile.details.get("generation")
+        published_name = tile.details.get("published_name")
+        if (
+            not isinstance(generation, int)
+            or not isinstance(published_name, str)
+            or not re.fullmatch(r"[a-zA-Z0-9_-]+", published_name)
+            or prefix != ahn_role_prefix(generation, published_name)
+        ):
+            raise ValueError(
+                f"AHN-selectie: bronblad {role} heeft een afwijkende naam. Maak een nieuwe DEM-run."
+            )
+        if role not in normalized_tiles:
+            continue
+        parents = {prefix + part: selected[prefix + part] for part in AHN_RASTER_ROLES}
+        _verify_cache(
+            software,
+            prefix + "normalisatie",
+            AHN_NORMALIZATION_STEP,
+            {
+                name: source.reference.sha256
+                for part, name in AHN_RASTER_ROLES.items()
+                if (source := parents[prefix + part]).reference is not None
+            },
+            {published_name + ".tif": _digest(groups, "ahn_normalization", role)},
+        )
+        for part in AHN_RASTER_ROLES:
+            name = prefix + part
+            file = normalized[name]
+            if file.reference is not None:
+                _verify_conversion(file, parents, f"ahn_normalization/{name}")
+            elif file.parents:
+                raise ValueError(
+                    f"ahn_normalization/{name}: omzettingsbewijs zonder bestand. Bereken deze stap opnieuw."
+                )
+
+
+def _acquisitions(file: SourceFile) -> Iterator[tuple[SourceFile, SourceFile]]:
     if acquisition := file.parents.get("acquisition"):
-        yield acquisition
+        yield file, acquisition
     for name, parent in file.parents.items():
         if name != "acquisition":
             yield from _acquisitions(parent)
 
 
-def _verify_acquisitions(software: SoftwareStep, groups: SourceGroups) -> None:
+def _verify_acquisitions(
+    software: SoftwareStep, groups: SourceGroups, *, internal_receipts: bool
+) -> None:
     receipts = {
         name: step
         for name, step in software.dependencies.items()
         if step is not None and re.search(r"/ontvangst-[1-9][0-9]*$", name)
     }
-    signatures = {
-        name: (tuple(sorted(step.inputs.items())), tuple(sorted(step.outputs.items())))
-        for name, step in receipts.items()
-    }
-    known_signatures = set(signatures.values())
-    known_steps = {step.model_dump_json() for step in receipts.values()}
+    # Identieke ontvangststappen kunnen onder verschillende bronrollen voorkomen.
+    by_content: defaultdict[
+        tuple[tuple[tuple[str, str], ...], str], list[SoftwareStep]
+    ] = defaultdict(list)
+    for role, step in receipts.items():
+        _require_packages(step, role, wswo=False)
+        if (
+            step.outputs.keys() != {"file"}
+            or software.dependency_inputs.get(role) != step.outputs
+            or not step.name.startswith("Ontvangst ")
+        ):
+            raise ValueError(
+                f"{role}: ongeldig ontvangstbewijs. Haal de bron opnieuw op."
+            )
+        by_content[tuple(sorted(step.inputs.items())), step.outputs["file"]].append(
+            step
+        )
     checked = set()
     for group, files in groups.items():
         for role, file in files.items():
-            for number, acquisition in enumerate(_acquisitions(file), 1):
-                if acquisition.reference is None:
-                    raise ValueError("Vastgelegd ontvangstbestand ontbreekt.")
-                original_inputs = tuple(
-                    sorted(
-                        (name, original.reference.sha256)
-                        for name, original in acquisition.parents.items()
-                        if original.reference is not None
-                    )
-                )
-                signature = original_inputs, (("file", acquisition.reference.sha256),)
+            for number, (used, acquisition) in enumerate(_acquisitions(file), 1):
                 name = f"{group}/{role}/ontvangst-{number}"
+                original_inputs = {
+                    role: parent.reference.sha256
+                    for role, parent in acquisition.parents.items()
+                    if parent.reference is not None
+                }
                 if (
-                    signature not in known_signatures
-                    or (name in signatures and signatures[name] != signature)
-                    or (
-                        acquisition.software is not None
-                        and acquisition.software.model_dump_json() not in known_steps
+                    used.reference is None
+                    or acquisition.reference is None
+                    or used.reference.sha256 != acquisition.reference.sha256
+                    or acquisition.parents.keys() != original_inputs.keys()
+                    or acquisition.operation not in {"download", "conversion"}
+                ):
+                    raise ValueError(
+                        f"{name}: de ontvangst hoort niet bij het bronbestand. "
+                        "Haal de bron opnieuw op."
+                    )
+                conversion = acquisition.details.get("conversion")
+                if acquisition.operation == "conversion" and (
+                    not conversion
+                    or not any(
+                        parent.operation == "download"
+                        for parent in acquisition.parents.values()
                     )
                 ):
                     raise ValueError(
-                        "Softwarebewijs van de ontvangst hoort niet bij het bronbestand."
+                        f"{name}: originele download ontbreekt in het omzettingsbewijs. "
+                        "Haal de bron opnieuw op."
                     )
-                if name in signatures:
+                if group == "landuse_inputs" and role == "drinking_water_gpkg":
+                    review = acquisition.parents.get("input_1")
+                    if (
+                        review is None
+                        or review.operation != "use"
+                        or acquisition.operation != "conversion"
+                    ):
+                        raise ValueError(
+                            f"{name}: beoordelingsbestand voor drinkwaterlocaties ontbreekt. "
+                            "Haal de bron opnieuw op."
+                        )
+                if acquisition.operation == "download" and conversion is not None:
+                    raise ValueError(
+                        f"{name}: omzetting is vastgelegd als onbewerkte download. "
+                        "Haal de bron opnieuw op."
+                    )
+                digest = acquisition.reference.sha256
+                candidates = (
+                    [receipts[name]]
+                    if name in receipts
+                    else by_content.get(
+                        (tuple(sorted(original_inputs.items())), digest), []
+                    )
+                )
+                matches = [
+                    step
+                    for step in candidates
+                    if step.inputs == original_inputs
+                    and step.outputs == {"file": digest}
+                    and step.parameters.get("conversion") == conversion
+                    and (not internal_receipts or step == acquisition.software)
+                ]
+                if len(matches) != 1:
+                    raise ValueError(
+                        f"{name}: verwacht eenduidig softwarebewijs van de ontvangst. "
+                        "Haal de bron opnieuw op."
+                    )
+                if name in receipts:
                     checked.add(name)
-    if signatures.keys() != checked:
+    if receipts.keys() != checked:
         raise ValueError(
-            "Softwarebewijs van de ontvangst heeft geen gekoppeld bronbestand."
+            "Softwarebewijs van de ontvangst heeft geen gekoppeld bronbestand. "
+            "Haal de bron opnieuw op."
         )
 
 
-def validate_production_links(software: SoftwareStep, groups: SourceGroups) -> None:
+def validate_production_links(
+    software: SoftwareStep, groups: SourceGroups, *, internal_receipts: bool = False
+) -> None:
     """Controleer verbindingen tussen productiestappen en werkelijke bronrollen."""
+    _require_packages(software, software.name, wswo=True)
     if software.name in {"inwoners", "autos"}:
         _verify_cbs(software, groups)
     elif software.name == "functioneel_landgebruik":
         _verify_landuse(software, groups)
     elif software.name == "dem":
         parent, inherited = _verify_dem(software, groups)
-        validate_production_links(parent, inherited)
-    _verify_acquisitions(software, groups)
+        validate_production_links(
+            parent, inherited, internal_receipts=internal_receipts
+        )
+        _verify_ahn(software, groups)
+    _verify_acquisitions(software, groups, internal_receipts=internal_receipts)

@@ -96,7 +96,7 @@ class ResolvedPublicationRights(_PublicModel):
     @property
     def version_uri(self) -> str:
         """Geef de vaste URI van de uitgifte."""
-        return f"{self.base_url.rstrip('/')}/{LAYER_DIRECTORIES[self.dataset]}/{self.version}/"
+        return _version_uri(self.base_url, self.dataset, self.version)
 
     @property
     def citation(self) -> str:
@@ -105,6 +105,10 @@ class ResolvedPublicationRights(_PublicModel):
             f"{self.publisher.name} ({self.issued.year}). {self.title} "
             f"(versie {self.version}) [Dataset]. {self.version_uri}"
         )
+
+
+def _version_uri(base_url: str, dataset: Dataset, version: str) -> str:
+    return f"{base_url.rstrip('/')}/{LAYER_DIRECTORIES[dataset]}/{version}/"
 
 
 def _decision_findings(decision: Decision, subject: str) -> list[str]:
@@ -141,6 +145,7 @@ def _publisher_findings(
     publisher: Publisher | PublicPublisher,
     base_url: str | None,
     credits: tuple[Credit, ...],
+    version_uri: str,
 ) -> list[str]:
     findings = []
     if (
@@ -161,12 +166,19 @@ def _publisher_findings(
             findings.append(
                 f"Toeschrijving voor methodiek en software ontbreekt voor {name}."
             )
-    for credit in credits:
+    organizations = {publisher.uri: publisher.name}
+    for index, credit in enumerate(credits, 1):
         if credit.uri is not None and not _is_definitive_url(
             credit.uri, allow_fragment=True
         ):
             findings.append(
                 f"Toeschrijving voor {credit.name} bevat een voorbeeld-URI."
+            )
+        agent = credit.agent_uri(version_uri, index)
+        other = organizations.setdefault(agent, credit.name)
+        if other != credit.name:
+            findings.append(
+                f"Gebruik afzonderlijke agent-IRI's voor {other} en {credit.name}."
             )
     return findings
 
@@ -511,7 +523,12 @@ def resolve_publication_rights(
         config.publisher.decision, "Productieverantwoordelijkheid LVO"
     )
     findings.extend(
-        _publisher_findings(config.publisher, config.base_url, config.credits)
+        _publisher_findings(
+            config.publisher,
+            config.base_url,
+            config.credits,
+            _version_uri(config.base_url or "", dataset, version),
+        )
     )
     layer = config.datasets.get(dataset)
     if layer is None:
@@ -590,7 +607,9 @@ def validate_resolved_source_rights(
     rights = ResolvedPublicationRights.model_validate(rights.model_dump())
     claims, findings = _source_claims(_SOURCE_GROUPS.validate_python(source_files))
     findings.extend(
-        _publisher_findings(rights.publisher, rights.base_url, rights.credits)
+        _publisher_findings(
+            rights.publisher, rights.base_url, rights.credits, rights.version_uri
+        )
     )
     findings.extend(
         _public_dataset_findings(

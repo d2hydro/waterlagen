@@ -85,7 +85,7 @@ testfixture. De URI’s zijn illustratieve referenties.
 | Distributie `dcat:spatialResolutionInMeters` | Resolutie, `xsd:decimal` | O | C, 1 voor rasters | Gelijk aan de gemeten datasetresolutie |
 | Distributie `dcatap:applicableLegislation` | Rechtsmiddel, `eli:LegalResource` | C | C, 1..n bij toepasselijk besluit | Rechtenprofiel, gelijk aan de dataset |
 | Relatie `@id`, `dct:title` | Versie-URI en betekenis | O | V, elk 1 | Vaste naam, bijvoorbeeld `dem_bron.tif` met toelichting |
-| Agent `@id`, `foaf:name` | Organisatie-IRI en naam | V voor naam | V, elk 1 | Bevestigde URI of versiegebonden ontwikkelaar-IRI; LVO of D2Hydro |
+| Agent `@id`, `foaf:name` | Organisatie-IRI en naam | V voor naam | V, elk 1 | LVO, D2Hydro en Hoes Wateradvies hebben ieder een eigen IRI. Zonder expliciete ontwikkelaar-IRI wordt die versiegebonden gegenereerd. |
 | Contact `vcard:fn`, `vcard:hasURL` | Naam en contact-URL | O | V, elk 1 | Bevestigde naam en contactpunt van LVO |
 | EU-waardelijst `skos:inScheme`, schema-`dct:title` | Lidmaatschap en naam van het schema | A / V voor schemanaam | V, elk 1 op de gebruikte EU-termen | EU data-theme, country, language, access-right, file-type of HVD. LVO is geen gepubliceerd corporate-body-concept. |
 | Thema/HVD `skos:prefLabel` | Nederlandstalig label | V voor `skos:Concept` | V, 1 | EU-concept, bijvoorbeeld Milieu |
@@ -182,6 +182,7 @@ kardinaliteit 0..1 kan `null` bevatten.
 | Bronbestand `.origin.download_url`, `.downloaded_at` | Publieke ontvangst-URL en downloadtijd | C, elk 0..1, tijd vereist bij downloads | Geregeld ontvangstbewijs met openbare URL zonder authenticatie |
 | Bronbestand `.origin.license`, `.rights` | Historische bronlicentie en verklaring | V bij gebruikte oorsprong, elk 1 | Bronregistratie |
 | Bronbestand `.details.*` | Stapdetails als benoemd object | C, 0..n | Bijvoorbeeld omzetting, bladnaam, product, `upstream_group` of het relatieve `upstream_output` van de gebruikte landgebruikrun |
+| AHN-mozaïek `.details.selected_sheets`, `.details.normalized_sheets` | Gebruikte en genormaliseerde AHN-bladen | V, elk 1 bij automatische AHN-selectie | Bronrollen met spaties ertussen, bijvoorbeeld `ahn4_M_01AA1_tif`. Zonder omzetting is `normalized_sheets` leeg. |
 | Bronbestand `.parents.*` | Voorouders met hetzelfde bestandscontract | C, 0..n | Originele ZIP, CBS-pagina, andere selectie of omzetting |
 | `software.name` | Naam van de productie- of bewerkingsstap | V, 1 per stap | `dem` |
 | `software.parameters.*` | Vastgelegde parameters | C, 0..n | Productieparameters, bijvoorbeeld CRS of resolutie |

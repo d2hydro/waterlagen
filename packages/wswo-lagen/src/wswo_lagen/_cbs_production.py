@@ -28,6 +28,7 @@ from wswo_lagen.cbs_quality import (
     measure_cbs_quality,
     select_whole_neighbourhoods,
 )
+from wswo_lagen.production_chain import CBS_CACHE_ROLE, CBS_CACHE_STEP
 from wswo_lagen.quality import save_quality_control
 from wswo_lagen.vbo_buurt import bouw_vbo_buurt
 from wswo_lagen.vbo_buurt.build import BAG_VBO_LAYER, CBS_BUURT_OUTPUT_LAYER
@@ -180,14 +181,16 @@ def produce(
             companions=(store.cbs_buurt_path,),
             refresh=preparation.refresh,
             software=SoftwareStep(
-                name="BAG-woonverblijfsobjecten aan CBS-buurten koppelen",
+                name=CBS_CACHE_STEP,
                 software=environment,
                 parameters={"crs": settings.crs, "cbs_year": CBS_YEAR},
             )
             if environment
             else None,
         )
-        run.record_software_dependency("vbo_buurt", cached_software(store.bag_vbo_path))
+        run.record_software_dependency(
+            CBS_CACHE_ROLE, cached_software(store.bag_vbo_path)
+        )
         bag_vbo, cbs_buurt = store.bag_vbo_path, store.cbs_buurt_path
         derived_paths = {"bag_vbo": bag_vbo, "cbs_buurt": cbs_buurt}
         proven = upstream and verify_cached_derivation(
@@ -195,7 +198,7 @@ def produce(
         )
         products = run.record_source_files(
             store,
-            "vbo_buurt",
+            CBS_CACHE_ROLE,
             derived_paths,
             operation="conversion",
             parents={name: upstream for name in derived_paths} if proven else None,

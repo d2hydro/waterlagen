@@ -30,12 +30,10 @@ def verify_production_evidence(
         or software.name != dataset
     ):
         raise ValueError("Het softwarebewijs hoort bij een andere productie.")
-    verified = verify_software_steps(store, software)
-    if software is None or software.software.packages.keys() != {
-        "waterlagen",
-        "wswo-lagen",
-    }:
-        raise ValueError("Pakketbewijs van de WSWO-productie is onvolledig.")
+    if software is None:
+        raise ValueError(
+            "Softwarebewijs van de productie ontbreekt. Maak een nieuwe run."
+        )
     groups = _SOURCE_GROUPS.validate_python(metadata.get("source_files", {}))
     inputs = {
         f"{group}/{name}": item.reference.sha256
@@ -47,7 +45,8 @@ def verify_production_evidence(
         raise ValueError(
             "Bronbestanden wijken af van het vastgelegde softwarebewijs. Kies een nieuwe run."
         )
-    validate_production_links(software, groups)
+    validate_production_links(software, groups, internal_receipts=True)
+    verified = verify_software_steps(store, software)
     return {
         "software": verified,
         "source_files": prepare_public_source_files(store, groups),

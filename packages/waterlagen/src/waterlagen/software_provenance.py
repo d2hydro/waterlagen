@@ -5,7 +5,6 @@ import json
 import platform
 import sys
 import tomllib
-from collections import Counter
 from collections.abc import Mapping
 from importlib.metadata import version
 from importlib.util import find_spec
@@ -298,26 +297,9 @@ def _validated_environments(
             )
         env = item.software
         expected = set(item.required_dependencies)
-        if item.name in ("inwoners", "autos"):
-            expected.add("vbo_buurt")
-        elif item.name == "dem":
-            expected.add("functioneel_landgebruik")
-        elif item.name == "functioneel_landgebruik":
-            expected.update(("buitendijks_gpkg", "bag_zoekindex"))
-            if item.parameters.get("local_bgt") is not True:
-                expected.add("bgt_gpkg")
         if missing := expected - item.dependencies.keys():
             raise ValueError(
                 f"{path}: softwarebewijs ontbreekt voor {', '.join(sorted(missing))}. Bereken deze stap opnieuw."
-            )
-        if item.name in (
-            "inwoners",
-            "autos",
-            "dem",
-            "functioneel_landgebruik",
-        ) and env.packages.keys() != {"waterlagen", "wswo-lagen"}:
-            raise ValueError(
-                f"{path}: pakketbewijs voor waterlagen en wswo-lagen vereist."
             )
         key = env.model_dump_json()
         if key not in environments:
@@ -358,15 +340,6 @@ def _validated_environments(
             )
         for dependency_name, dependency in item.dependencies.items():
             dependency_path = f"{path}/{dependency_name}"
-            if (
-                item.name == "dem"
-                and dependency_name == "functioneel_landgebruik"
-                and dependency is not None
-                and dependency.name != dependency_name
-            ):
-                raise ValueError(
-                    f"{dependency_path}: softwarebewijs hoort bij een andere tussenstap."
-                )
             verify(dependency, dependency_path)
             if dependency is None:
                 continue
@@ -380,16 +353,6 @@ def _validated_environments(
                 raise ValueError(
                     f"{dependency_path}: de tussenuitvoer wijkt af van de gebruikte invoer."
                 )
-            if item.name == "dem" and dependency_name == "functioneel_landgebruik":
-                selected = Counter(
-                    digest
-                    for name, digest in item.inputs.items()
-                    if name.startswith("landuse_dependency/")
-                )
-                if Counter(used.values()) != selected:
-                    raise ValueError(
-                        f"{dependency_path}: de tussenuitvoer hoort niet bij de geselecteerde landgebruikinvoer."
-                    )
 
     if step is None:
         raise ValueError(

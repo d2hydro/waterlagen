@@ -26,6 +26,7 @@ from wswo_lagen import _source_origins as origins
 from wswo_lagen.functioneel_landgebruik.landgebruik_berekenen import (
     FunctioneelLandgebruikSources,
 )
+from wswo_lagen.production_chain import BGT_CACHE_STEP, LIWO_CACHE_STEP
 from waterlagen.hydamo import download_hydamo
 from waterlagen.liwo import FILENAME, download_raster, polygonize_selected
 from waterlagen.osm_drinkwater import download_osm_drinkwater
@@ -98,7 +99,7 @@ def prepare_sources(
                 lambda: prepare_bgt(store, overwrite=True, workers=workers),
                 refresh=preparation.refresh,
                 software=preparation.software_step(
-                    "BGT-vlakken voorbereiden",
+                    BGT_CACHE_STEP,
                     layers=list(SURFACE_LAYERS),
                     crs=settings.crs,
                 ),
@@ -120,7 +121,7 @@ def prepare_sources(
             lambda: polygonize_selected(raster, paths.buitendijks_gpkg),
             refresh=preparation.refresh,
             software=preparation.software_step(
-                "LIWO-klassen polygoniseren", classes=[1, 6], crs=settings.crs
+                LIWO_CACHE_STEP, classes=[1, 6], crs=settings.crs
             ),
         )
     hydamo = store.source_folder("hydamo") / "hydamo.gpkg"

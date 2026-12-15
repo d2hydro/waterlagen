@@ -226,7 +226,7 @@ def _attributions(provenance: PublicationProvenance) -> list[dict[str, object]]:
                 ),
                 "prov:agent": {
                     **_iri(
-                        credit.uri or f"{rights.version_uri}#ontwikkelaar-{index}",
+                        credit.agent_uri(rights.version_uri, index),
                         "foaf:Agent",
                     ),
                     "foaf:name": _nl(credit.name),

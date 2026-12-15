@@ -46,6 +46,7 @@ from wswo_lagen.functioneel_landgebruik.sources import (
     prepare_sources,
     register_landuse_inputs,
 )
+from wswo_lagen.production_chain import BAG_INDEX_ROLE, BAG_INDEX_STEP
 from wswo_lagen.quality import save_quality_control
 from wswo_lagen.raster_quality import measure_raster_quality
 from waterlagen.logger import get_logger
@@ -324,14 +325,14 @@ def _produce(
                 store.source_data_dir / "bag_zoekindex",
                 bag.reference.sha256,
                 software=SoftwareStep(
-                    name="BAG pand-VBO-index",
+                    name=BAG_INDEX_STEP,
                     software=environment,
                     parameters={"layer": "verblijfsobject"},
                 )
                 if environment
                 else None,
             )
-            run.record_software_dependency("bag_zoekindex", cached_software(bag_index))
+            run.record_software_dependency(BAG_INDEX_ROLE, cached_software(bag_index))
             buildings = ensure_building_index(
                 sources.bag_gpkg, output / "gebouw_index.sqlite"
             )

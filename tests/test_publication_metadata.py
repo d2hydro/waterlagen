@@ -93,12 +93,24 @@ def _source_groups(dataset, origin):
             },
             "landuse_inputs": {
                 "bag_gpkg": bag,
-                "bgt_gpkg": _fixture_source("bgt.gpkg", parents={"archive": bgt}),
+                "bgt_gpkg": _fixture_source(
+                    "bgt.gpkg",
+                    parents={
+                        "conversion": SourceFile(
+                            operation="conversion", parents={"archive": bgt}
+                        ),
+                    },
+                ).model_copy(update={"operation": "use"}),
                 "brp_gpkg": _fixture_source("brp.gpkg", origin),
                 "top10nl_gpkg": _fixture_source("top10nl.gpkg", origin),
                 "buitendijks_gpkg": _fixture_source(
-                    "buitendijks.gpkg", parents={"raster": liwo}
-                ),
+                    "buitendijks_gebied_uit_liwo.gpkg",
+                    parents={
+                        "conversion": SourceFile(
+                            operation="conversion", parents={"raster": liwo}
+                        ),
+                    },
+                ).model_copy(update={"operation": "use"}),
             },
             "bgt_gpkg_original": {"archive": bgt},
             "buitendijks_gpkg_original": {"raster": liwo},
@@ -222,7 +234,7 @@ def _quality(dataset, original_hashes, control_hash, source_hashes):
     }
 
 
-def _step(name, version, inputs, outputs, dependencies, used=None):
+def _step(name, version, inputs, outputs, dependencies, used=None, *, wswo=True):
     return {
         "name": name,
         "software": {
@@ -238,7 +250,7 @@ def _step(name, version, inputs, outputs, dependencies, used=None):
                         "release_url": f"https://github.com/d2hydro/waterlagen/releases/tag/{name}-v{version}",
                     },
                 }
-                for name in ("waterlagen", "wswo-lagen")
+                for name in (("waterlagen", "wswo-lagen") if wswo else ("waterlagen",))
             },
             "runtime": {
                 name: "1.0"
@@ -269,6 +281,7 @@ def _software(dataset, groups, outputs, version=VERSION):
                 {"archive": inputs["bgt_gpkg_original/archive"]},
                 {"bgt.gpkg": inputs["landuse_inputs/bgt_gpkg"]},
                 {},
+                wswo=False,
             ),
             "buitendijks_gpkg": _step(
                 "LIWO-klassen polygoniseren",
@@ -280,6 +293,7 @@ def _software(dataset, groups, outputs, version=VERSION):
                     ]
                 },
                 {},
+                wswo=False,
             ),
             "bag_zoekindex": _step(
                 "BAG pand-VBO-index",
@@ -734,8 +748,15 @@ def test_public_address_rejects_invalid_or_private_syntax(address):
         validate_web_address(address)
 
 
-def test_public_address_preserves_encoded_paths_and_permitted_fragments():
-    address = "https://data.rijkswaterstaat.nl/WSWO%20lagen#toelichting"
+@pytest.mark.parametrize(
+    "address",
+    [
+        "https://data.rijkswaterstaat.nl/WSWO%20lagen#toelichting",
+        "https://data.rijkswaterstaat.nl./wswo",
+        "https://méta.rijkswaterstaat.nl/wswo",
+    ],
+)
+def test_public_address_preserves_valid_iri(address):
     assert validate_web_address(address) == address
 
 
@@ -749,6 +770,9 @@ def test_public_address_preserves_encoded_paths_and_permitted_fragments():
         ("publisher", "Na overdracht is LVO creator en publisher"),
         ("quality", "kwaliteitscontrole verwijst naar andere bronbestanden"),
         ("iri", "Ongeldige openbare IRI"),
+        ("empty_dns_label", "geldige openbare hostnaam"),
+        ("publisher_collision", "afzonderlijke agent-IRI"),
+        ("generated_agent_collision", "afzonderlijke agent-IRI"),
     ],
 )
 def test_public_verification_rejects_coherently_rewritten_package(
@@ -788,6 +812,20 @@ def test_public_verification_rejects_coherently_rewritten_package(
         elif defect == "publisher":
             publisher = rights.publisher.model_copy(update={"name": "Andere uitgever"})
             rights = rights.model_copy(update={"publisher": publisher})
+        elif defect in {"publisher_collision", "generated_agent_collision"}:
+            first, second = rights.credits
+            agent = (
+                rights.publisher.uri
+                if defect == "publisher_collision"
+                else second.agent_uri(rights.version_uri, 2)
+            )
+            rights = rights.model_copy(
+                update={"credits": (first.model_copy(update={"uri": agent}), second)}
+            )
+        elif defect == "empty_dns_label":
+            rights = rights.model_copy(
+                update={"base_url": "https://data.rijkswaterstaat.nl../wswo"}
+            )
         else:
             rights = rights.model_copy(
                 update={"base_url": "https://data.rijkswaterstaat.nl/WSWO lagen"}
@@ -923,6 +961,18 @@ def test_dem_keeps_equal_tile_hashes_tied_to_all_output_roles(tmp_path):
     )
     proof = write_publication_metadata(tmp_path, inputs)
     assert validate_publication_metadata(tmp_path) == proof
+    sources_0 = group["sources_0"]["details"]
+    sources_1 = group["sources_1"]["details"]
+    sources_0["upstream_output"], sources_1["upstream_output"] = (
+        sources_1["upstream_output"],
+        sources_0["upstream_output"],
+    )
+    with pytest.raises(ValueError, match="verschillende tegels"):
+        write_publication_metadata(tmp_path, inputs)
+    sources_0["upstream_output"], sources_1["upstream_output"] = (
+        sources_1["upstream_output"],
+        sources_0["upstream_output"],
+    )
     group["landuse_1"]["details"]["upstream_output"] = _DEM_OUTPUTS["landuse_0"]
     with pytest.raises(ValueError, match="bronrol landuse_1"):
         write_publication_metadata(tmp_path, inputs)
