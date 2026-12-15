@@ -5,26 +5,9 @@ on:
     branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
-  workflow_call:
-    inputs:
-      configuration:
-        required: true
-        type: string
-      shards:
-        required: true
-        type: number
-      workers:
-        required: true
-        type: number
-      edge_only:
-        type: boolean
-        default: false
-      failure_probe:
-        type: boolean
-        default: false
 
 concurrency:
-  group: ${{ github.workflow }}-pr-${{ github.event.pull_request.number || github.run_id }}-${{ inputs.configuration || 'default' }}
+  group: ${{ github.workflow }}-pr-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -32,7 +15,7 @@ permissions:
 
 jobs:
   runmaker-edge:
-    if: ${{ inputs.edge_only || (!inputs.configuration && (github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false)) }}
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false }}
     runs-on: windows-latest
     defaults:
       run:
@@ -73,22 +56,19 @@ jobs:
           }
 
   tests:
-    if: ${{ !inputs.edge_only && (inputs.configuration || github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false) }}
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.pull_request.draft == false }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON('[[],[0],[0,1],[0,1,2],[0,1,2,3]]')[inputs.shards || 1] }}
+        shard: [0, 1, 2, 3]
+    outputs:
+      shard_count: ${{ strategy.job-total }}
     env:
-      PYTEST_WORKERS: ${{ inputs.workers || 2 }}
-      TEST_CONFIGURATION: ${{ inputs.configuration || 'offline' }}
-      WATERLAGEN_TEST_SHARD: ${{ matrix.shard }}/${{ inputs.shards || 1 }}
+      PYTEST_WORKERS: '2'
+      WATERLAGEN_TEST_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
       SHARD_INDEX: ${{ matrix.shard }}
     steps:
-      - name: Inject a failed offline shard for the benchmark
-        if: ${{ inputs.failure_probe }}
-        run: exit 1
-
       - uses: actions/checkout@v6
 
       - name: Set up Pixi
@@ -144,7 +124,7 @@ jobs:
       - name: Run tests with coverage and loopback only
         run: |
           # Store each shard under its own directory inside the artifact archive.
-          shard_name="$TEST_CONFIGURATION-shard-$SHARD_INDEX"
+          shard_name="offline-shard-$SHARD_INDEX"
           export COVERAGE_FILE="$PWD/coverage-data/coverage-$shard_name/.coverage.$SHARD_INDEX"
           export TEST_RESULTS_DIR="test-results/test-results-$shard_name"
           export WATERLAGEN_TEST_SELECTION="$TEST_RESULTS_DIR/selection.json"
@@ -172,20 +152,20 @@ jobs:
             '
 
       - name: Save coverage data
-        if: ${{ always() && !inputs.failure_probe }}
+        if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: coverage-${{ env.TEST_CONFIGURATION }}-shard-${{ matrix.shard }}
+          name: coverage-offline-shard-${{ matrix.shard }}
           path: coverage-data/
           include-hidden-files: true
           if-no-files-found: error
           overwrite: true
 
       - name: Save test timings and resource usage
-        if: ${{ always() && !inputs.failure_probe }}
+        if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: test-results-${{ env.TEST_CONFIGURATION }}-shard-${{ matrix.shard }}
+          name: test-results-offline-shard-${{ matrix.shard }}
           path: test-results/
           if-no-files-found: error
           overwrite: true
@@ -195,8 +175,7 @@ jobs:
     if: ${{ always() && needs.tests.result != 'skipped' }}
     runs-on: ubuntu-24.04
     env:
-      TEST_CONFIGURATION: ${{ inputs.configuration || 'offline' }}
-      SHARD_COUNT: ${{ inputs.shards || 1 }}
+      SHARD_COUNT: ${{ needs.tests.outputs.shard_count }}
     steps:
       - name: Require all offline test jobs to pass
         if: ${{ needs.tests.result != 'success' }}
@@ -216,21 +195,21 @@ jobs:
       - name: Download coverage data
         uses: actions/download-artifact@v8
         with:
-          pattern: coverage-${{ env.TEST_CONFIGURATION }}-shard-*
+          pattern: coverage-offline-shard-*
           path: coverage-data
           merge-multiple: true
 
       - name: Download test results
         uses: actions/download-artifact@v8
         with:
-          pattern: test-results-${{ env.TEST_CONFIGURATION }}-shard-*
+          pattern: test-results-offline-shard-*
           path: test-results
           merge-multiple: true
 
       - name: Verify the offline collection and enforce the coverage threshold
         run: |
           pixi run --no-install --locked --environment afwateringseenheden \
-            python -m tools.test_shards verify test-results coverage-data "$TEST_CONFIGURATION" "$SHARD_COUNT"
+            python -m tools.test_shards verify test-results coverage-data offline "$SHARD_COUNT"
           pixi run --no-install --locked --environment afwateringseenheden \
             coverage combine coverage-data/coverage-*
           pixi run --no-install --locked --environment afwateringseenheden coverage report --show-missing
@@ -239,13 +218,12 @@ jobs:
       - name: Save aggregate coverage report
         uses: actions/upload-artifact@v7
         with:
-          name: coverage-report-${{ env.TEST_CONFIGURATION }}
+          name: coverage-report-offline
           path: coverage.xml
           if-no-files-found: error
           overwrite: true
 
       - name: Upload coverage to Codecov
-        if: ${{ !inputs.configuration }}
         uses: codecov/codecov-action@v6
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
