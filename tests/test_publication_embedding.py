@@ -65,7 +65,9 @@ def test_geopackage_met_laagmetadata(tmp_path):
     frame = gpd.GeoDataFrame(
         {"naam": ["één"], "geometry": [Point(100_000, 500_000)]}, crs="EPSG:28992"
     )
-    frame.to_file(source, layer="inwoners", layer_metadata={"omschrijving": "Voorbeeld"})
+    frame.to_file(
+        source, layer="inwoners", layer_metadata={"omschrijving": "Voorbeeld"}
+    )
     with closing(sqlite3.connect(source)) as db, db:
         db.execute(
             "UPDATE gpkg_metadata_reference SET timestamp = ? WHERE reference_scope = ?",
@@ -82,6 +84,46 @@ def test_geopackage_met_laagmetadata(tmp_path):
     assert source.read_bytes() == original
     assert _laagrecord(target) == before
     assert gpd.read_file(target).equals(frame)
+
+
+def test_geopackage_keeps_existing_dataset_and_layer_references(
+    gpkg_and_rights, tmp_path
+):
+    source, rights = gpkg_and_rights
+    with gdal.OpenEx(str(source), gdal.OF_VECTOR | gdal.OF_UPDATE) as dataset:
+        dataset.GetLayerByName("inwoners").SetMetadataItem("omschrijving", "Buurt")
+
+    def references(path):
+        with closing(
+            sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
+        ) as db:
+            return db.execute(
+                "SELECT * FROM gpkg_metadata_reference ORDER BY reference_scope"
+            ).fetchall()
+
+    with closing(sqlite3.connect(source)) as db, db:
+        db.executemany(
+            "UPDATE gpkg_metadata_reference SET timestamp = ? WHERE reference_scope = ?",
+            [
+                ("2020-01-02T03:04:05.000Z", "geopackage"),
+                ("2021-01-02T03:04:05.000Z", "table"),
+            ],
+        )
+    before = references(source)
+    assert [row[4] for row in before] == [
+        "2020-01-02T03:04:05.000Z",
+        "2021-01-02T03:04:05.000Z",
+    ]
+    target = tmp_path / "uitgifte" / source.name
+    embed_publication_file(source, target, rights)
+    validate_embedded_metadata(target, rights)
+    assert references(target) == before
+    with gdal.OpenEx(str(target), gdal.OF_VECTOR) as dataset:
+        assert dataset.GetMetadataItem("bestaand") == "één"
+        assert (
+            dataset.GetLayerByName("inwoners").GetMetadataItem("omschrijving")
+            == "Buurt"
+        )
 
 
 def test_interrupted_embedding_leaves_no_output(gpkg_and_rights, tmp_path, monkeypatch):

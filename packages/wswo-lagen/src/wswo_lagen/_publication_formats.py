@@ -201,6 +201,26 @@ def _gpkg_marker_id(database: sqlite3.Connection) -> int:
     return rows[0][0]
 
 
+def _restore_gpkg_reference_timestamps(source: Path, target: Path) -> None:
+    # GDAL can refresh timestamps of existing dataset and layer references when
+    # adding the marker. Restore only timestamps on the same reference rows.
+    with closing(_sqlite_readonly(source)) as original:
+        if not _gpkg_rows(original, "gpkg_metadata_reference"):
+            return
+        references = original.execute(
+            "SELECT timestamp, rowid, reference_scope, table_name, column_name, "
+            "row_id_value, md_file_id, md_parent_id FROM gpkg_metadata_reference"
+        ).fetchall()
+    with closing(sqlite3.connect(target)) as copy, copy:
+        copy.executemany(
+            "UPDATE gpkg_metadata_reference SET timestamp = ? "
+            "WHERE rowid = ? AND reference_scope IS ? AND table_name IS ? "
+            "AND column_name IS ? AND row_id_value IS ? AND md_file_id IS ? "
+            "AND md_parent_id IS ? AND timestamp IS NOT ?1",
+            references,
+        )
+
+
 def _existing_gpkg_metadata(
     database: sqlite3.Connection, marker_id: int
 ) -> tuple[list[tuple], ...]:
@@ -228,14 +248,8 @@ def _existing_gpkg_metadata(
                 ElementTree.tostring(xml, encoding="unicode"), strip_text=True
             )
         kept_records.append((record_id, scope, standard, mime, content))
-    # GDAL writes a new timestamp for the dataset record that received the marker.
-    # Keep other references byte-for-byte, and retain the scope of an existing record.
     kept_ids = {row[0] for row in kept_records}
-    kept_references = [
-        (*row[:4], None, *row[5:]) if row[5] == marker_id else row
-        for row in references
-        if row[5] in kept_ids
-    ]
+    kept_references = [row for row in references if row[5] in kept_ids]
     return extensions, kept_records, kept_references
 
 
@@ -272,6 +286,7 @@ def _write_gpkg(source: Path, target: Path, payload: str) -> None:
     with _gdal_file(target, update=True) as copy:
         if copy.SetMetadataItem(METADATA_KEY, payload) != gdal.CE_None:
             raise ValueError(f"Opslaan van GeoPackage-metadata mislukt: {target}")
+    _restore_gpkg_reference_timestamps(source, target)
     _require_closed_geopackage(target)
     validate_geopackage(target)
     _compare_geopackages(source, target)
