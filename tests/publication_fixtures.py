@@ -80,7 +80,8 @@ def _zip_file(path: Path, member: str) -> bytes:
 def _liwo_coverage(path: Path) -> bytes:
     # Keep the native extent required by the downloader, with just two valid cells.
     transform = from_origin(11825, 619825, 25, 25)
-    column, row = ~transform @ (111425, 515350)
+    column = (111425 - transform.c) / transform.a
+    row = (515350 - transform.f) / transform.e
     with rasterio.open(
         path,
         "w",

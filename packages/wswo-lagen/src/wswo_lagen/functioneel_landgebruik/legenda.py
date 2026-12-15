@@ -195,16 +195,22 @@ _SOURCE_PALETTE = (
 )
 
 
-def create_landuse_source_cog(
-    vrt_path: Path, raster_path: Path, *, overwrite: bool = False
-) -> Path:
-    """Publish the source codes together with labels and donor eligibility."""
+def build_landuse_source_rat() -> gdal.RasterAttributeTable:
+    """Build the land-use source table with labels and donor eligibility."""
     rat = build_palette_rat(_SOURCE_PALETTE)
     rat.CreateColumn("Source", gdal.GFT_String, gdal.GFU_Generic)
     rat.CreateColumn("DonorAllowed", gdal.GFT_Integer, gdal.GFU_Generic)
     for row, entry in enumerate(_SOURCE_PALETTE):
         rat.SetValueAsString(row, 6, SOURCE_LAYERS.get(entry.value, ""))
         rat.SetValueAsInt(row, 7, int(DONOR_ALLOWED.get(entry.value, False)))
+    return rat
+
+
+def create_landuse_source_cog(
+    vrt_path: Path, raster_path: Path, *, overwrite: bool = False
+) -> Path:
+    """Publish the source codes together with labels and donor eligibility."""
+    rat = build_landuse_source_rat()
     publish_cog_with_rat(vrt_path, raster_path, rat, overwrite=overwrite)
     write_palette_qml(raster_path, _SOURCE_PALETTE)
     return raster_path

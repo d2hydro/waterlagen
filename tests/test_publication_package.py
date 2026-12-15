@@ -1,0 +1,257 @@
+import json
+from dataclasses import replace
+from datetime import date
+from multiprocessing import get_context
+from pathlib import Path
+from shutil import copytree
+
+import geopandas as gpd
+import pyarrow as pa
+import pytest
+from osgeo import gdal
+from publication_fixtures import (
+    PublicationProductions,
+)
+from publication_fixtures import (
+    build_publication_productions as build_publication_productions,
+)
+from test_software_provenance import release_fixtures as release_fixtures
+
+from waterlagen._filesystem import sha256_file
+from waterlagen._geoparquet import write_geoparquet_atomically
+from wswo_lagen.publication_embedding import embed_publication_file
+from wswo_lagen.publication_inventory import LAYER_DIRECTORIES
+from wswo_lagen import publication_package, publication_report
+from wswo_lagen.publication_package import (
+    assemble_publication,
+    check_publication_package,
+)
+from wswo_lagen.publication_metadata import write_publication_metadata
+from wswo_lagen.publication_provenance import PublicationInputs
+from wswo_lagen.publication_quality import _paired_batches
+from wswo_lagen.publication_readme import _quantity
+
+
+def _assemble(production, dataset, tmp_path, version="2026.12.0"):
+    return assemble_publication(
+        production.runs[dataset],
+        production.store,
+        production.config,
+        tmp_path / "uitgifte",
+        version=version,
+        issued=date(2026, 12, 15),
+        version_notes="Geslaagde proef voor de vier landelijke producties.",
+        reports_root=tmp_path / "pogingen",
+    )
+
+
+def _contents(directory: Path) -> dict:
+    return {
+        item.relative_to(directory): (sha256_file(item), item.stat().st_mtime_ns)
+        for item in directory.rglob("*")
+        if item.is_file()
+    }
+
+
+def test_assembles_four_offline_publications(
+    publication_productions: PublicationProductions, tmp_path: Path
+) -> None:
+    counts = {"functioneel_landgebruik": 13, "dem": 16, "inwoners": 8, "autos": 8}
+    for dataset, run in publication_productions.runs.items():
+        original = _contents(run)
+        options = ("GDAL_PAM_ENABLED", "GDAL_DISABLE_READDIR_ON_OPEN")
+        original_options = [gdal.GetConfigOption(option) for option in options]
+        attempt = _assemble(publication_productions, dataset, tmp_path)
+        expected = tmp_path / "uitgifte" / LAYER_DIRECTORIES[dataset] / "2026.12.0"
+        assert attempt.package == expected, attempt.report
+        assert attempt.report.published and attempt.report.checks_complete
+        if dataset == "functioneel_landgebruik":
+            assert attempt.report.verdict == "waarschuwing"
+        assert json.loads(
+            attempt.json_report.read_bytes()
+        ) == attempt.report.model_dump(mode="json")
+        assert attempt.report.verdict in attempt.html_report.read_text(encoding="utf-8")
+        assert len(list(expected.iterdir())) == counts[dataset]
+        package_before_verification = _contents(expected)
+        proof = check_publication_package(expected)
+        assert proof.rights.dataset == dataset
+        assert original_options == [gdal.GetConfigOption(option) for option in options]
+        assert _contents(expected) == package_before_verification
+        readme = (expected / "README.md").read_text(encoding="utf-8")
+        assert "(LVO, 2026)" in readme and "/2026.12.0/" in readme
+        assert _contents(run) == original
+        before = _contents(expected)
+        repeat = _assemble(publication_productions, dataset, tmp_path)
+        assert repeat.package is None and repeat.report.verdict == "geblokkeerd"
+        assert repeat.json_report != attempt.json_report
+        assert _contents(expected) == before
+        if dataset == "inwoners":
+            assert "voor 1 buurt" in readme
+            assert "overschot 72,83" in readme
+            assert "meer woon-VBO’s dan huishoudens" in readme
+            # Beide uitvoerformaten en alle hashes stemmen overeen. De gemeten
+            # aantallen in de controlekaart horen nog bij de oorspronkelijke uitvoer.
+            changed = tmp_path / "gewijzigd"
+            copytree(expected, changed)
+            raw = tmp_path / "gewijzigde-bron"
+            raw.mkdir()
+            values = gpd.read_file(run / "inwoners.gpkg")
+            values.loc[0, "inwoners_obv_woonvbo"] += 1
+            values.to_file(raw / "inwoners.gpkg", layer="inwoners")
+            write_geoparquet_atomically(values, raw / "inwoners.parquet")
+            for name in ("inwoners.gpkg", "inwoners.parquet"):
+                (changed / name).unlink()
+                embed_publication_file(raw / name, changed / name, proof.rights)
+            inputs = PublicationInputs.model_validate(
+                proof.model_dump(include=set(PublicationInputs.model_fields))
+            )
+            write_publication_metadata(changed, inputs)
+            publication_package._write_checksums(changed, dataset)
+            with pytest.raises(ValueError, match="Feitelijke buurtwaarden"):
+                check_publication_package(changed)
+
+
+def _assemble_competing(production, directory, barrier, results):
+    promote = publication_package.promote_new_directory
+
+    def synchronized(stage, target):
+        barrier.wait(60)
+        promote(stage, target)
+
+    publication_package.promote_new_directory = synchronized
+    result = _assemble(production, "inwoners", directory)
+    results.put(result)
+
+
+def test_publication_failures_and_concurrent_attempts(
+    publication_productions: PublicationProductions, tmp_path: Path, monkeypatch
+) -> None:
+    production = publication_productions
+    run = production.runs["inwoners"]
+    before = _contents(run)
+    output = tmp_path / "uitgifte" / "inwoners"
+
+    def check_blocked(version, code, supplied=production):
+        result = _assemble(supplied, "inwoners", tmp_path, version)
+        assert result.package is None
+        assert result.report.verdict == "geblokkeerd"
+        assert not result.report.published and result.report.findings[-1].code == code
+        assert json.loads(result.json_report.read_bytes()) == result.report.model_dump(
+            mode="json"
+        )
+        assert "geblokkeerd" in result.html_report.read_text(encoding="utf-8")
+        assert not (output / version).exists()
+        assert _contents(run) == before
+
+    without_releases = production.store.model_copy(
+        update={"software_reference_dir": tmp_path / "ontbrekende-releases"}
+    )
+    check_blocked("2026.12.6", "productie", replace(production, store=without_releases))
+
+    def failed_copy(*args, **kwargs):
+        raise OSError("Schrijffout in de tijdelijke pakketmap.")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(publication_package, "embed_publication_file", failed_copy)
+        check_blocked("2026.12.1", "schrijven")
+
+    write_package = publication_package._write_package_files
+
+    def unexpected_file(run, stage, inputs, recorded):
+        write_package(run, stage, inputs, recorded)
+        (stage / "werkbestand.txt").touch()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(publication_package, "_write_package_files", unexpected_file)
+        check_blocked("2026.12.2", "pakketcontrole")
+
+    write_reports = publication_package.write_publication_reports
+
+    def refuse_success_report(directory, report, package=None):
+        if report.published:
+            raise OSError("Voorbereiding van de rapporten mislukt.")
+        return write_reports(directory, report, package)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            publication_package, "write_publication_reports", refuse_success_report
+        )
+        check_blocked("2026.12.3", "rapporten")
+
+    promote = publication_package.promote_new_directory
+
+    def create_empty_target(stage, target):
+        target.mkdir()
+        promote(stage, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(publication_package, "promote_new_directory", create_empty_target)
+        blocked = _assemble(production, "inwoners", tmp_path, "2026.12.4")
+    assert blocked.package is None and blocked.report.findings[-1].code == "promotie"
+    assert not list((output / "2026.12.4").iterdir())
+
+    with monkeypatch.context() as patch:
+        patch.setattr(publication_report, "promote_new_directory", failed_copy)
+        result = _assemble(production, "inwoners", tmp_path, "2026.12.5")
+    assert result.package is not None and result.report.published
+    assert result.json_report.is_file() and result.html_report.is_file()
+    assert (output / "2026.12.5").is_dir()
+    assert all(not path.name.startswith(".2026.12") for path in output.iterdir())
+    shared = tmp_path / "Waterlagen"
+    siblings = assemble_publication(
+        run,
+        production.store,
+        production.config,
+        shared,
+        version="2026.12.0",
+        issued=date(2026, 12, 15),
+        version_notes="Proef.",
+        reports_root=shared / "publicatiecontroles",
+    )
+    assert siblings.package == shared / "inwoners" / "2026.12.0"
+    assert siblings.json_report.parent.parent == shared / "publicatiecontroles"
+
+    # Twee afzonderlijke processen wachten allebei bij de feitelijke promotie.
+    context = get_context("spawn")
+    barrier = context.Barrier(2)
+    queue = context.Queue()
+    workers = [
+        context.Process(
+            target=_assemble_competing, args=(production, tmp_path, barrier, queue)
+        )
+        for _ in range(2)
+    ]
+    for worker in workers:
+        worker.start()
+    try:
+        race = [queue.get(timeout=90) for _ in workers]
+    finally:
+        for worker in workers:
+            worker.join(timeout=10)
+            if worker.is_alive():
+                worker.terminate()
+                worker.join()
+    assert [worker.exitcode for worker in workers] == [0, 0]
+    winner, loser = sorted(race, key=lambda attempt: not attempt.report.published)
+    assert winner.package == output / "2026.12.0"
+    assert check_publication_package(winner.package).rights.dataset == "inwoners"
+    assert loser.package is None and loser.report.checks_complete
+    assert loser.report.findings[-1].code == "promotie"
+    assert winner.json_report != loser.json_report
+    assert _contents(run) == before
+
+
+def test_aligns_batches_across_independent_row_group_boundaries() -> None:
+    def batch(values):
+        return pa.record_batch({"row": values})
+
+    left = iter([batch([1, 2]), batch([3, 4, 5])])
+    right = iter([batch([1, 2, 3]), batch([4, 5])])
+    aligned = list(_paired_batches(left, right))
+    assert [first.num_rows for first, _ in aligned] == [2, 1, 2]
+    assert all(first == second for first, second in aligned)
+
+
+def test_readme_formats_national_counts_without_losing_integer_digits() -> None:
+    assert _quantity(17_984_020) == "17.984.020"
+    assert _quantity(17_984_020.25) == "17.984.020,25"

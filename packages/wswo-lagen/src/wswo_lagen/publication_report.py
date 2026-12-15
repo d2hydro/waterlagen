@@ -1,0 +1,114 @@
+"""Gedeelde resultaten en identieke bevindingen voor JSON en HTML."""
+
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from html import escape
+from pathlib import Path
+from tempfile import mkdtemp
+from typing import Literal
+
+from pydantic import BaseModel
+
+from waterlagen._filesystem import write_json
+from wswo_lagen._publication_paths import promote_new_directory
+
+
+class PublicationFinding(BaseModel):
+    """Een resultaat met vindplaats en eventuele herstelactie."""
+
+    code: str
+    status: Literal["geldig", "afwijkend", "ontbrekend", "niet controleerbaar"]
+    severity: Literal["informatie", "waarschuwing", "blokkade"] = "informatie"
+    message: str
+    location: str | None = None
+    recovery: str | None = None
+
+
+class PublicationReport(BaseModel):
+    """Status, oordeel en bevindingen van één publicatiepoging."""
+
+    schema_version: Literal[1] = 1
+    operation: Literal["samenstellen", "verificeren"]
+    started: datetime
+    target: str
+    verdict: Literal["geldig", "waarschuwing", "geblokkeerd"]
+    checks_complete: bool
+    published: bool
+    findings: list[PublicationFinding]
+
+
+@dataclass(frozen=True)
+class PublicationResult:
+    """Gecontroleerde uitkomst en de vindplaats van beide rapporten."""
+
+    report: PublicationReport
+    json_report: Path
+    html_report: Path
+    package: Path | None = None
+
+
+def reserve_reports(root: Path) -> Path:
+    """Reserveer een unieke poging met een herkenbare datum."""
+    root.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    return Path(mkdtemp(prefix=f".{stamp}-", dir=root))
+
+
+def _render_html(report: PublicationReport) -> str:
+    def row(finding: PublicationFinding) -> str:
+        cells = (
+            finding.code,
+            finding.status,
+            finding.severity,
+            finding.message,
+            finding.location or "",
+            finding.recovery or "",
+        )
+        return (
+            "<tr>" + "".join(f"<td>{escape(value)}</td>" for value in cells) + "</tr>"
+        )
+
+    return (
+        '<!doctype html><html lang="nl"><meta charset="utf-8"><title>Publicatiecontrole</title>'
+        f"<h1>Publicatiecontrole: {escape(report.verdict)}</h1>"
+        f"<p>{escape(report.operation)} · {escape(report.started.isoformat())} · {escape(report.target)}</p>"
+        f"<p>Afgeronde controle: {'ja' if report.checks_complete else 'nee'}. "
+        f"Pakket vrijgegeven: {'ja' if report.published else 'nee'}.</p>"
+        "<table><thead><tr><th>Controle</th><th>Status</th><th>Ernst</th><th>Bevinding</th>"
+        "<th>Vindplaats</th><th>Herstel</th></tr></thead><tbody>"
+        + "\n".join(row(finding) for finding in report.findings)
+        + "</tbody></table></html>\n"
+    )
+
+
+def write_publication_reports(
+    directory: Path, report: PublicationReport, package: Path | None = None
+) -> PublicationResult:
+    """Schrijf beide weergaven van dezelfde poging."""
+    json_path = directory / "publicatiecontrole.json"
+    html_path = directory / "publicatiecontrole.html"
+    html_stage = directory / ".publicatiecontrole.html"
+    try:
+        html_stage.write_text(_render_html(report), encoding="utf-8", newline="\n")
+        write_json(json_path, report.model_dump(mode="json"), newline="\n")
+        html_stage.replace(html_path)
+    finally:
+        html_stage.unlink(missing_ok=True)
+    return PublicationResult(report, json_path, html_path, package)
+
+
+def expose_publication_reports(result: PublicationResult) -> PublicationResult:
+    """Maak de complete rapportmap zichtbaar met één verplaatsing."""
+    directory = result.json_report.parent
+    visible = directory.with_name(directory.name.removeprefix("."))
+    try:
+        promote_new_directory(directory, visible)
+    except OSError:
+        # Both reports are already readable at the reserved path.
+        return result
+    return PublicationResult(
+        result.report,
+        visible / result.json_report.name,
+        visible / result.html_report.name,
+        result.package,
+    )
