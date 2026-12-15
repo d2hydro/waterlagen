@@ -12,7 +12,7 @@ from waterlagen.bgt.prepare import SURFACE_LAYERS
 from waterlagen.raster.config import RasterOutputConfig
 from waterlagen.software_provenance import SoftwareStep
 from wswo_lagen.dem.config import DemConfig
-from wswo_lagen.functioneel_landgebruik.landgebruik_berekenen import (
+from wswo_lagen.functioneel_landgebruik.bronlagen import (
     FunctioneelLandgebruikLayers,
 )
 

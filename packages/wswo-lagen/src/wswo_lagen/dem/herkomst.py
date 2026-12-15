@@ -7,7 +7,6 @@ import numpy as np
 import rasterio
 
 from waterlagen._filesystem import replace_file
-from waterlagen.ahn.productie import rasterize_ahn_generations
 from waterlagen.logger import get_logger
 from waterlagen.raster.legenda import (
     PaletteEntry,
@@ -47,6 +46,8 @@ def original_codes(
 ) -> np.ndarray:
     """Return origin codes for cells that retain the raw terrain height."""
     if ahn.driver == "GTI" and ahn.name.endswith(".gti.gpkg"):
+        from waterlagen.ahn.productie import rasterize_ahn_generations
+
         codes = rasterize_ahn_generations(Path(ahn.name), reference)
         codes[~original] = 0
         if np.count_nonzero(codes) != np.count_nonzero(original):

@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from waterlagen import datastore
+from waterlagen.datastore import get_default_datastore
 from waterlagen._downloads import (
     DownloadPayloadError,
     GeoPackageDownload,
@@ -52,7 +52,7 @@ def bestuurlijke_gebieden_path(
 ) -> Path:
     """Return the datastore path for one bestuurlijke gebieden year."""
     if download_dir is None:
-        download_dir = datastore.administratieve_gebieden_dir
+        download_dir = get_default_datastore().administratieve_gebieden_dir
     _validate_year(year)
     return Path(download_dir) / f"BestuurlijkeGebieden_{year}.gpkg"
 
@@ -98,7 +98,7 @@ def download_bestuurlijke_gebieden(
         Download metadata and the validated output path.
     """
     if download_dir is None:
-        download_dir = datastore.administratieve_gebieden_dir
+        download_dir = get_default_datastore().administratieve_gebieden_dir
     _validate_year(year)
     if target_path is None:
         target_path = bestuurlijke_gebieden_path(year, download_dir=download_dir)
@@ -170,7 +170,7 @@ def download_waterschapsgrenzen(
         Download metadata and the validated output path.
     """
     if download_dir is None:
-        download_dir = datastore.administratieve_gebieden_dir
+        download_dir = get_default_datastore().administratieve_gebieden_dir
     if target_path is None:
         target_path = Path(download_dir) / WATERSCHAPSGRENZEN_FILENAME
     else:
@@ -199,7 +199,7 @@ def wijk_buurtkaart_2025_path(
 ) -> Path:
     """Return the datastore path for the CBS Wijk- en Buurtkaart 2025."""
     if download_dir is None:
-        download_dir = datastore.administratieve_gebieden_dir
+        download_dir = get_default_datastore().administratieve_gebieden_dir
     return Path(download_dir) / CBS_WIJK_BUURTKAART_2025_FILENAME
 
 
@@ -262,7 +262,7 @@ def download_wijk_buurtkaart_2025(
         Metadata for the validated, unmodified CBS GeoPackage.
     """
     if download_dir is None:
-        download_dir = datastore.administratieve_gebieden_dir
+        download_dir = get_default_datastore().administratieve_gebieden_dir
     if target_path is None:
         target_path = wijk_buurtkaart_2025_path(download_dir=download_dir)
     else:

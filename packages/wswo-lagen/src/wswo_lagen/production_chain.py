@@ -18,7 +18,7 @@ from waterlagen._download_conversion import (
     OSM_DRINKING_WATER_CONVERSION,
     incomplete_conversion_parameter,
 )
-from waterlagen.ahn.provenance import (
+from waterlagen.ahn._source_roles import (
     AHN_NORMALIZATION_STEP,
     AHN_RASTER_ROLES,
     ahn_role_prefix,

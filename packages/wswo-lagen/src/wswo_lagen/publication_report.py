@@ -1,5 +1,7 @@
 """Gedeelde resultaten en identieke bevindingen voor JSON en HTML."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from html import escape
@@ -49,6 +51,69 @@ class PublicationResult:
     json_report: Path
     html_report: Path
     package: Path | None = None
+
+
+def build_publication_report(
+    operation: Literal["samenstellen", "verificeren"],
+    started: datetime,
+    target: Path,
+    findings: list[PublicationFinding],
+    *,
+    checks_complete: bool,
+    published: bool = False,
+) -> PublicationReport:
+    """Leid het eindoordeel voor alle ingangen af uit dezelfde bevindingen."""
+    verdict: Literal["geldig", "waarschuwing", "geblokkeerd"] = "geldig"
+    if any(finding.severity == "blokkade" for finding in findings):
+        verdict = "geblokkeerd"
+    elif any(finding.severity == "waarschuwing" for finding in findings):
+        verdict = "waarschuwing"
+    return PublicationReport(
+        operation=operation,
+        started=started,
+        target=str(target),
+        verdict=verdict,
+        checks_complete=checks_complete,
+        published=published,
+        findings=findings,
+    )
+
+
+def finding_status(error: BaseException) -> Literal["ontbrekend", "afwijkend"]:
+    """Maak onderscheid tussen ontbrekend bewijs en aangetroffen afwijkingen."""
+    return "ontbrekend" if isinstance(error, FileNotFoundError) else "afwijkend"
+
+
+@contextmanager
+def report_check(
+    findings: list[PublicationFinding] | None,
+    code: str,
+    location: str,
+    message: str,
+    recovery: str,
+) -> Iterator[None]:
+    """Leg een controle-uitkomst vast en behoud de fout voor de aanroeper."""
+    try:
+        yield
+    except Exception as error:
+        if findings is not None:
+            findings.append(
+                PublicationFinding(
+                    code=code,
+                    status=finding_status(error),
+                    severity="blokkade",
+                    location=location,
+                    message=str(error),
+                    recovery=recovery,
+                )
+            )
+        raise
+    if findings is not None:
+        findings.append(
+            PublicationFinding(
+                code=code, status="geldig", location=location, message=message
+            )
+        )
 
 
 def reserve_reports(root: Path) -> Path:

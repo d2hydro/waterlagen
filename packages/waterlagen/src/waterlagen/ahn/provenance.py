@@ -11,6 +11,12 @@ from pydantic import BaseModel
 
 from waterlagen._production import ProductionRun, _file_identity
 from waterlagen.ahn import dekking
+from waterlagen.ahn._source_roles import (
+    AHN_NORMALIZATION_STEP as AHN_NORMALIZATION_STEP,
+    AHN_RASTER_ROLES,
+    ahn_role_prefix,
+    is_ahn_tiff_role as is_ahn_tiff_role,
+)
 from waterlagen.ahn.gti import (
     LAYER,
     check_snapshot_sources,
@@ -19,19 +25,6 @@ from waterlagen.ahn.gti import (
 )
 from waterlagen.datastore import DataStore
 from waterlagen.source_provenance import SourceFile, derived_origin
-
-AHN_RASTER_ROLES = {"tif": "bron", "msk": "masker", "pam": "pam", "ovr": "overzicht"}
-AHN_NORMALIZATION_STEP = "AHN-tegel normaliseren"
-
-
-def ahn_role_prefix(generation: int, published_name: str) -> str:
-    """Geef het voorvoegsel van de bronrollen van één AHN-blad."""
-    return f"ahn{generation}_{published_name}_"
-
-
-def is_ahn_tiff_role(role: str) -> bool:
-    """Herken een AHN-hoofdbestand waarvan de omzettingsontvangst verplicht is."""
-    return role.endswith("_tif")
 
 
 class AHNSheet(BaseModel):

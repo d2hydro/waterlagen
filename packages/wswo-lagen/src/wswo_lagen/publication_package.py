@@ -5,7 +5,6 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from shutil import copyfile
 from tempfile import TemporaryDirectory
-from typing import Literal
 
 import rasterio
 from osgeo import gdal
@@ -50,11 +49,15 @@ from wswo_lagen.publication_report import (
     PublicationFinding,
     PublicationReport,
     PublicationResult,
+    build_publication_report,
     expose_publication_reports,
+    finding_status,
+    report_check,
     reserve_reports,
     write_publication_reports,
 )
 from wswo_lagen.publication_rights import PublicationVersion, write_rights_file
+from wswo_lagen.quality import QualityReport
 
 logger = get_logger(__name__)
 
@@ -95,7 +98,10 @@ def _check_inventory(directory: Path, dataset: Dataset) -> set[str]:
 
 def verify_inventory_checksums(directory: Path, dataset: Dataset) -> None:
     """Controleer de exacte inventaris en SHA-256 behalve de controlelijst zelf."""
-    inventory = _check_inventory(directory, dataset)
+    _check_file_digests(directory, _check_inventory(directory, dataset))
+
+
+def _check_file_digests(directory: Path, inventory: set[str]) -> None:
     recorded = {}
     lines = (directory / _SUMS).read_bytes().decode("ascii").split("\n")
     if lines.pop() != "":
@@ -114,36 +120,111 @@ def verify_inventory_checksums(directory: Path, dataset: Dataset) -> None:
             raise ValueError(f"SHA-256 wijkt af voor {name}.")
 
 
-def check_publication_package(directory: Path) -> PublicationProvenance:
+def check_publication_package(
+    directory: Path,
+    *,
+    findings: list[PublicationFinding] | None = None,
+    check_location: bool = False,
+) -> PublicationProvenance:
     """Controleer een pakket offline op inhoud, bestandsmetadata en kwaliteitsbewijs."""
-    directory = plain_path(directory)
-    proof = plain_path(directory / "PROVENANCE.json")
-    if not proof.is_file():
-        raise FileNotFoundError("Regulier pakketbestand PROVENANCE.json ontbreekt.")
-    data = read_publication_json(proof)
-    if not isinstance(data, dict) or not isinstance(data.get("rights"), dict):
-        raise ValueError("Het pakket bevat geen leesbaar rechten- en bronbewijs.")
-    dataset: Dataset = TypeAdapter(Dataset).validate_python(
-        data["rights"].get("dataset")
-    )
-    verify_inventory_checksums(directory, dataset)
-    provenance = validate_publication_metadata(directory)
-    if (directory / "README.md").read_bytes() != render_publication_readme(
-        provenance
-    ).encode("utf-8"):
-        raise ValueError(
-            "README.md wijkt af van de versie, rechten of kwaliteitsverklaring."
+    with report_check(
+        findings,
+        "pakketidentiteit",
+        "PROVENANCE.json",
+        "De laag en datasetversie zijn leesbaar.",
+        "Kies een volledige pakketmap met de verwachte laagversie.",
+    ):
+        directory = plain_path(directory)
+        proof = plain_path(directory / "PROVENANCE.json")
+        if not proof.is_file():
+            raise FileNotFoundError("Regulier pakketbestand PROVENANCE.json ontbreekt.")
+        data = read_publication_json(proof)
+        if not isinstance(data, dict) or not isinstance(data.get("rights"), dict):
+            raise ValueError("Het pakket bevat geen leesbaar rechten- en bronbewijs.")
+        dataset: Dataset = TypeAdapter(Dataset).validate_python(
+            data["rights"].get("dataset")
         )
+        version: PublicationVersion = TypeAdapter(PublicationVersion).validate_python(
+            data["rights"].get("version")
+        )
+        if check_location:
+            _check_package_location(directory, dataset, version)
+    with report_check(
+        findings,
+        "inventaris",
+        ".",
+        "De pakketinventaris is volledig.",
+        "Gebruik de volledige, ongewijzigde uitgifte.",
+    ):
+        inventory = _check_inventory(directory, dataset)
+    with report_check(
+        findings,
+        "checksums",
+        _SUMS,
+        "SHA-256 komt overeen voor alle pakketbestanden.",
+        "Vervang gewijzigde of onvolledige bestanden uit de oorspronkelijke uitgifte.",
+    ):
+        _check_file_digests(directory, inventory)
+    with report_check(
+        findings,
+        "publicatiemetadata",
+        "METADATA.jsonld, PROVENANCE.json en RIGHTS.txt",
+        "DCAT-AP-NL, rechten, bronverwijzingen en de openbare softwareketen zijn onderling consistent.",
+        "Gebruik het oorspronkelijke metadata-, rechten- en herkomstbewijs van deze uitgifte.",
+    ):
+        provenance = validate_publication_metadata(directory)
+    with report_check(
+        findings,
+        "toelichting",
+        "README.md",
+        "De toelichting past bij de versie en het bewijs.",
+        "Gebruik de README van dezelfde uitgifte.",
+    ):
+        if (directory / "README.md").read_bytes() != render_publication_readme(
+            provenance
+        ).encode("utf-8"):
+            raise ValueError(
+                "README.md wijkt af van de versie, rechten of kwaliteitsverklaring."
+            )
     with rasterio.Env(**_GDAL_READ_OPTIONS), gdal.config_options(_GDAL_READ_OPTIONS):
         for item in publication_inventory(dataset):
             path = directory / item.name
             if item.embeds_metadata:
-                validate_embedded_metadata(path, provenance.rights)
-            if path.suffix == ".tif":
-                verify_raster_presentation(path)
-        verify_package_quality(directory, provenance.quality)
+                with report_check(
+                    findings,
+                    "geobestand",
+                    item.name,
+                    "Ingebedde metadata en bijbehorende weergave zijn geldig.",
+                    "Gebruik het geobestand en de bijlagen van dezelfde uitgifte.",
+                ):
+                    validate_embedded_metadata(path, provenance.rights)
+                    if path.suffix == ".tif":
+                        verify_raster_presentation(path)
+        with report_check(
+            findings,
+            "kwaliteit",
+            "controle.gpkg",
+            "Controlekaart, eindwaarden en kwaliteitscijfers stemmen overeen.",
+            "Gebruik de geobestanden en controlekaart uit dezelfde gecontroleerde productie.",
+        ):
+            verify_package_quality(directory, provenance.quality)
     _check_inventory(directory, dataset)
     return provenance
+
+
+def _check_package_location(directory: Path, dataset: Dataset, version: str) -> None:
+    # Een los verplaatst pakket mag een vrije mapnaam krijgen. Waar de
+    # bekende laag- of versie-indeling aanwezig is, moet die wel kloppen.
+    layer = directory.parent.name
+    if layer in LAYER_DIRECTORIES.values() and layer != LAYER_DIRECTORIES[dataset]:
+        raise ValueError("De laagmap hoort bij een andere dataset.")
+    if (
+        re.fullmatch(r"[0-9]{4}\.[0-9]{2}\.[0-9]+", directory.name)
+        and directory.name != version
+    ):
+        raise ValueError(
+            "De mapversie wijkt af van de datasetversie in PROVENANCE.json."
+        )
 
 
 def _snapshot(run: Path, dataset: Dataset) -> dict[str, str]:
@@ -199,6 +280,22 @@ def _write_package_files(
     _write_checksums(stage, dataset)
 
 
+def publication_quality_warnings(report: QualityReport) -> list[PublicationFinding]:
+    """Geef dezelfde kwaliteitswaarschuwingen bij samenstellen en verificatie."""
+    return [
+        PublicationFinding(
+            code=item.code,
+            status="afwijkend",
+            severity="waarschuwing",
+            message=item.message,
+            location="controle.gpkg",
+            recovery="Bekijk de getroffen locaties en de kwaliteitsverklaring.",
+        )
+        for item in report.findings
+        if item.severity == "warning"
+    ]
+
+
 def assemble_publication(
     run_directory: Path,
     store: DataStore,
@@ -249,19 +346,13 @@ def assemble_publication(
     recovery = "Kies een afgeronde landelijke run en controleer het bron-, release- en kwaliteitsbewijs."
 
     def report(*, published: bool = False) -> PublicationReport:
-        verdict: Literal["geldig", "waarschuwing", "geblokkeerd"] = "geldig"
-        if any(finding.severity == "blokkade" for finding in findings):
-            verdict = "geblokkeerd"
-        elif any(finding.severity == "waarschuwing" for finding in findings):
-            verdict = "waarschuwing"
-        return PublicationReport(
-            operation="samenstellen",
-            started=started,
-            target=str(target),
-            verdict=verdict,
+        return build_publication_report(
+            "samenstellen",
+            started,
+            target,
+            findings,
             checks_complete=checks_complete,
             published=published,
-            findings=findings,
         )
 
     try:
@@ -311,17 +402,7 @@ def assemble_publication(
                 message="De oorspronkelijke productie, bronnen, releases, rechten en kwaliteit zijn gecontroleerd.",
             )
         )
-        findings.extend(
-            PublicationFinding(
-                code=item.code,
-                status="afwijkend",
-                severity="waarschuwing",
-                message=item.message,
-                location="controle.gpkg",
-                recovery="Bekijk de getroffen locaties en de kwaliteitsverklaring.",
-            )
-            for item in inputs.quality.findings
-        )
+        findings.extend(publication_quality_warnings(inputs.quality))
         phase = "schrijven"
         recovery = "Controleer vrije ruimte, bestandsrechten en de uitvoermap en probeer opnieuw."
         logger.info(
@@ -373,9 +454,7 @@ def assemble_publication(
             findings.append(
                 PublicationFinding(
                     code=phase,
-                    status="ontbrekend"
-                    if isinstance(error, FileNotFoundError)
-                    else "afwijkend",
+                    status=finding_status(error),
                     severity="blokkade",
                     message=str(error) or "De uitgifte is afgebroken.",
                     recovery=recovery,

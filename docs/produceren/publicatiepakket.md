@@ -61,3 +61,42 @@ pakket vrijgegeven. Bij onderbreking vóór het zichtbaar maken staan de
 rapporten in de gereserveerde map. Een latere controle kan de
 bestandschecksums vergelijken. Die vergelijking bewijst geen authenticiteit
 van de uitgever.
+
+## Een bestaand pakket verifiëren
+
+Kies de pakketmap met `METADATA.jsonld` en `SHA256SUMS.txt`. De openbare
+controle werkt offline en heeft geen productierun of datastore nodig. Zij
+toetst de bestanden, checksums, versie, rechten, metadata, het openbare
+softwarebewijs en de kwaliteit ten opzichte van de geleverde geobestanden.
+De twee rapporten vermelden welke bron- en releasebestanden bij deze modus
+niet controleerbaar zijn.
+U kunt het pakket verplaatsen. Als de doelmap de vaste laag- of
+versienamen gebruikt, moeten deze overeenkomen met de metadata.
+
+```python
+from pathlib import Path
+
+from wswo_lagen.publication_verification import verify_publication
+
+pakket = Path("uitgiften/hydrodem/2026.12.0")
+openbaar = verify_publication(pakket)
+print(openbaar.report.verdict, openbaar.json_report, openbaar.html_report)
+
+intern = verify_publication(
+    pakket,
+    datastore_profile=Path("mijn-project/.datastore"),
+)
+print(intern.report.verdict, intern.json_report, intern.html_report)
+```
+
+Voor de aanvullende interne controle kiest u het profiel met het bronarchief
+en de onafhankelijke releasebestanden van de productie. Een ontbrekend
+profiel blokkeert de gevraagde interne controle. Als u het profielargument
+weglaat, wordt alleen de openbare controle uitgevoerd, ook als eerder een
+ander profiel is ingesteld. Lokale
+archiefverwijzingen en SHA-256 blijven bruikbaar na verplaatsing van die
+bestanden. Herstel een ontbrekend of afwijkend bestand in het gekozen
+archief en voer de controle opnieuw uit. De verificatie schrijft alleen
+nieuwe rapporten en laat het pakket, archief en de releasebestanden intact.
+Een waarschuwing staat naast het eindoordeel en de locaties die aandacht
+vragen. Een blokkade maakt duidelijk welk bewijs ontbreekt of afwijkt.

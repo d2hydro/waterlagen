@@ -5,7 +5,7 @@ import json
 import platform
 import sys
 import tomllib
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from importlib.metadata import version
 from importlib.util import find_spec
 from pathlib import Path, PurePosixPath
@@ -22,6 +22,7 @@ from waterlagen.official_releases import (
     PackageName,
     Sha256,
     WheelRelease,
+    _reference_directory,
     bundle_reference,
     validate_bundle_identity,
     validate_wheel_identity,
@@ -367,13 +368,19 @@ def validate_software_record(step: SoftwareStep) -> None:
     _validated_environments(step)
 
 
-def verify_software_steps(
-    store: DataStore,
-    step: SoftwareStep | None,
-) -> dict[str, object]:
-    """Verifieer structuur en officiële wheel- en ZIP-referenties offline."""
+def check_release_references(
+    store: DataStore, step: SoftwareStep | None
+) -> Iterator[tuple[str, Path, Exception | None]]:
+    """Controleer elke vastgelegde release lokaal, zonder ontbrekend bewijs aan te vullen."""
+    root = _reference_directory(store)
+    checked: set[tuple[str, str]] = set()
     for path, environment in _validated_environments(step):
         for name, package in environment.packages.items():
+            fingerprint = (name, package.model_dump_json())
+            if fingerprint in checked:
+                continue
+            checked.add(fingerprint)
+            location = root / "wheels" / name / package.version
             try:
                 official, wheel = wheel_reference(store, name, package.version)
                 if (
@@ -382,12 +389,19 @@ def verify_software_steps(
                 ):
                     raise ValueError("wheel of bestandsinhoud wijkt af")
             except (OSError, ValueError, BadZipFile) as error:
-                raise ValueError(
-                    f"{path}, {name} {package.version}: herstel de officiële wheelreferentie. {error}"
-                ) from error
+                yield f"{path}, {name} {package.version}", location, error
+            else:
+                yield f"{path}, {name} {package.version}", wheel, None
         if bundle := environment.bundle:
+            bundle_fingerprint = ("bundel", bundle.model_dump_json())
+            if bundle_fingerprint in checked:
+                continue
+            checked.add(bundle_fingerprint)
+            location = root / "bundles" / bundle.tag
             try:
-                official_bundle, _, manifest_hash = bundle_reference(store, bundle.tag)
+                official_bundle, archive, manifest_hash = bundle_reference(
+                    store, bundle.tag
+                )
                 if (
                     manifest_hash != bundle.manifest_sha256
                     or official_bundle.assets["wswo-productie.zip"]
@@ -401,8 +415,25 @@ def verify_software_steps(
                         "zip, manifest, revisie, commit of pixi.lock wijkt af"
                     )
             except (OSError, ValueError, KeyError) as error:
-                raise ValueError(
-                    f"{path}: herstel de officiële productiezipreferentie. {error}"
-                ) from error
+                yield f"{path}, {bundle.tag}", location, error
+            else:
+                yield f"{path}, {bundle.tag}", archive, None
+
+
+def verify_software_steps(
+    store: DataStore,
+    step: SoftwareStep | None,
+) -> dict[str, object]:
+    """Verifieer structuur en officiële wheel- en ZIP-referenties offline."""
+    for label, location, error in check_release_references(store, step):
+        if error is not None:
+            reference = (
+                "productiezipreferentie"
+                if "bundles" in location.parts[-2:]
+                else "wheelreferentie"
+            )
+            raise ValueError(
+                f"{label}: herstel de officiële {reference}. {error}"
+            ) from error
     assert step is not None
     return step.model_dump(mode="json")

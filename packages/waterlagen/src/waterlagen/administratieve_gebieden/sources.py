@@ -7,7 +7,7 @@ import pandas as pd
 import pyogrio
 
 from waterlagen import _geopandas as wgpd
-from waterlagen import datastore
+from waterlagen.datastore import get_default_datastore
 from waterlagen._downloads import validate_geopackage
 from waterlagen.logger import get_logger
 
@@ -34,7 +34,10 @@ NEN3610_WATERBEHEERCODE_PATTERN = re.compile(r"^NL\.WBHCODE\.(\d+)\.")
 
 def _default_waterschapsgrenzen_path() -> Path:
     """Return the default datastore path for waterschapsgrenzen."""
-    return datastore.administratieve_gebieden_dir / WATERSCHAPSGRENZEN_FILENAME
+    return (
+        get_default_datastore().administratieve_gebieden_dir
+        / WATERSCHAPSGRENZEN_FILENAME
+    )
 
 
 def _read_source_layer(path: Path, *, layer: str, source_name: str) -> gpd.GeoDataFrame:

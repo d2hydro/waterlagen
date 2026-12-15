@@ -34,6 +34,9 @@ from wswo_lagen.functioneel_landgebruik.aanvullen import (
 from wswo_lagen.functioneel_landgebruik.bag_panden_en_verblijfsobjecten import (
     _bounds_including_panden,
 )
+from wswo_lagen.functioneel_landgebruik.bronlagen import (
+    FunctioneelLandgebruikLayers as FunctioneelLandgebruikLayers,
+)
 from wswo_lagen.functioneel_landgebruik.bronnen_voorbereiden import (
     _prepare_top10nl_layer,
     prepare_bag,
@@ -126,44 +129,6 @@ class FunctioneelLandgebruikSources:
             gemalen_gpkg=gemalen_gpkg,
             rwzi_gpkg=rwzi_gpkg,
         )
-
-
-@dataclass(frozen=True)
-class FunctioneelLandgebruikLayers:
-    """Layer names expected in the functional land-use source GeoPackages."""
-
-    bgt_ondersteunendwaterdeel: str = "bgt_ondersteunendwaterdeel"
-    bgt_water: str = "bgt_waterdeel"
-    bgt_wegdeel: str = "bgt_wegdeel"
-    bgt_ondersteunendwegdeel: str = "bgt_ondersteunendwegdeel"
-    bgt_begroeidterreindeel: str = "bgt_begroeidterreindeel"
-    bgt_onbegroeidterreindeel: str = "bgt_onbegroeidterreindeel"
-    bag_pand: str = "pand"
-    bag_verblijfsobject: str = "verblijfsobject"
-    brp: str = "brp_gewas"
-    top10nl_functioneel_gebied: str = "top10nl_functioneel_gebied_vlak"
-    buitendijks: str = "buitendijks_gebied_uit_liwo"
-    top10nl_terrein: str = "top10nl_terrein_vlak"
-    top10nl_gebouw: str = "top10nl_gebouw_vlak"
-    rwzi: str = "rwzi"
-    rwzi_status_column: str = "status"
-    rwzi_active_value: str = "in gebruik"
-    drinking_water: str = "drinkwaterproductieterrein"
-    gemalen: str = "gemaal"
-    gemaal_capacity_column: str = "maximalecapaciteit"
-    top10nl_functioneel_gebied_multivlak: str = "top10nl_functioneel_gebied_multivlak"
-
-    @property
-    def required_bgt_layers(self) -> set[str]:
-        """Geef de BGT-lagen die de landgebruikberekening leest."""
-        return {
-            self.bgt_ondersteunendwaterdeel,
-            self.bgt_water,
-            self.bgt_wegdeel,
-            self.bgt_ondersteunendwegdeel,
-            self.bgt_begroeidterreindeel,
-            self.bgt_onbegroeidterreindeel,
-        }
 
 
 def _profile_for_grid(grid: RasterGrid, *, output_config: RasterOutputConfig) -> dict:
