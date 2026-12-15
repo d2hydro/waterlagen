@@ -1209,6 +1209,30 @@ def test_pub06_cbs_year_is_required_in_entire_chain(tmp_path, dataset, defect, m
         validate_publication_metadata(tmp_path)
 
 
+def test_pub02_r5_hydrodem_requires_inherited_brp_source(tmp_path):
+    inputs = prepare_metadata_fixture(tmp_path, "dem")
+    write_publication_metadata(tmp_path, inputs)
+    validate_publication_metadata(tmp_path)
+
+    role = "landuse_inputs/brp_gpkg"
+    payload = inputs.model_dump(mode="json")
+    source = payload["source_files"]["landuse_upstream"].pop(role)
+    digest = source["reference"]["sha256"]
+    software = payload["software"]
+    del software["inputs"]["landuse_upstream/" + role]
+    del software["dependencies"]["functioneel_landgebruik"]["inputs"][role]
+    payload["rights"]["sources"] = [
+        claim for claim in payload["rights"]["sources"] if claim["sha256"] != digest
+    ]
+    incomplete = PublicationInputs.model_validate(payload)
+    (tmp_path / "RIGHTS.txt").unlink()
+    write_rights_file(tmp_path, incomplete.rights)
+
+    with pytest.raises(ValueError, match=role):
+        write_publication_metadata(tmp_path, incomplete)
+        validate_publication_metadata(tmp_path)
+
+
 def test_dem_keeps_equal_tile_hashes_tied_to_all_output_roles(tmp_path):
     inputs = prepare_metadata_fixture(tmp_path, "dem")
     group = inputs.source_files["landuse_dependency"]
