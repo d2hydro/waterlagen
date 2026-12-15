@@ -62,7 +62,7 @@ def _probe_environment(pixi_executable: Path) -> dict[str, str]:
 
 def main() -> None:
     """Install each archive's own environment and exercise its copied Runmaker."""
-    from tools.build_product_bundles import ProductVersions, build_bundles
+    from tools.build_product_bundles import PRODUCT_PACKAGES, build_product
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--wheel-dir", required=True, type=Path)
@@ -83,14 +83,25 @@ def main() -> None:
         assert len(wheels) == 1, wheels
         return wheels[0].name.split("-")[1]
 
-    versions = ProductVersions(
-        version("waterlagen"), version("wswo_lagen"), version("afwateringseenheden")
-    )
-    archives = build_bundles(
-        versions, args.output_dir / "bundles", wheel_dir=args.wheel_dir
-    )
+    archives = [
+        build_product(
+            product,
+            {
+                "revision": "2026.12.2",
+                "release_tag": "rehearsal",
+                "commit": "rehearsal",
+                "versions": {
+                    "waterlagen": version("waterlagen"),
+                    package: version(package.replace("-", "_")),
+                },
+            },
+            args.output_dir / "bundles",
+            wheel_dir=args.wheel_dir,
+        )
+        for product, package in sorted(PRODUCT_PACKAGES.items())
+    ]
     with ZipFile(archives[0]) as first, ZipFile(archives[1]) as second:
-        assert first.read("pixi.lock") == second.read("pixi.lock")
+        assert first.read("pixi.lock") != second.read("pixi.lock")
         for name in first.namelist():
             if name.startswith("tools/"):
                 assert (

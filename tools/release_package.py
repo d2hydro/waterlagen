@@ -1,6 +1,5 @@
-"""Build and verify only the distribution selected by a package release tag."""
+"""Build and verify one distribution from the frozen package release plan."""
 
-import argparse
 import json
 import re
 import shutil
@@ -17,31 +16,12 @@ from zipfile import ZipFile
 from tools.release_metadata import (
     PACKAGES,
     ROOT,
-    VERSION,
     distribution_filenames,
-    is_prerelease,
+    release_url,
     replace_toml_value,
-    select_package,
 )
+from tools.product_waterlagen import replace_waterlagen_dependency
 from tools.update_citations import update_citation, validate_citation
-
-
-def _select_rehearsal_package(tag: str, repository: Path) -> tuple[str, str]:
-    match = re.fullmatch(rf"({'|'.join(PACKAGES)})-v({VERSION})", tag)
-    if match is None:
-        raise ValueError("Use a package tag, for example wswo-lagen-v0.1.0")
-    package, version = match.groups()
-    if is_prerelease(version):
-        return package, version
-    spec = tomllib.loads((repository / "production/versions.toml").read_text("utf-8"))
-    if spec["packages"][package] != version:
-        raise ValueError("Release tag differs from the production package pin")
-    project = tomllib.loads(
-        (repository / "packages" / package / "pyproject.toml").read_text("utf-8")
-    )
-    if package != "waterlagen" and project["project"]["version"] != version:
-        raise ValueError("Release tag differs from the package version")
-    return package, version
 
 
 def verify_distributions(
@@ -51,6 +31,8 @@ def verify_distributions(
     *,
     publication: bool = False,
     repository: Path = ROOT,
+    tag: str | None = None,
+    waterlagen: str | None = None,
 ) -> None:
     """Check selection, versions, package boundaries and canonical license bytes."""
     normalized = package.replace("-", "_")
@@ -70,7 +52,7 @@ def verify_distributions(
         .replace("\r\n", "\n")
         .rstrip("\n")
     )
-    validate_citation(package_dir, version)
+    validate_citation(package_dir, version, tag=tag)
     citation = (package_dir / "CITATION.cff").read_bytes()
     if publication:
         if (
@@ -112,6 +94,16 @@ def verify_distributions(
         info = BytesParser().parsebytes(metadata)
         if info["Name"] != package or info["Version"] != version:
             raise ValueError(f"Wrong distribution identity in {path.name}")
+        if tag is not None and f"Release, {release_url(tag)}" not in info.get_all(
+            "Project-URL", []
+        ):
+            raise ValueError(f"Missing GitHub release URL in {path.name}")
+        if waterlagen is not None:
+            from tools.check_waterlagen_compatibility import waterlagen_requirement
+
+            dependency = waterlagen_requirement(info.get_all("Requires-Dist", []))
+            if dependency is None or str(dependency.specifier) != f"=={waterlagen}":
+                raise ValueError(f"Wrong Waterlagen pin in {path.name}")
         description = re.split(rb"\r?\n\r?\n", metadata, maxsplit=1)[1].decode("utf-8")
         if description.replace("\r\n", "\n").rstrip("\n") != readme:
             raise ValueError(
@@ -169,46 +161,43 @@ def verify_distributions(
 
 
 def build_distribution(
+    package: str,
+    version: str,
     tag: str,
     output: Path,
     *,
+    waterlagen: str | None = None,
     publication: bool = False,
     isolation: bool = True,
     repository: Path | None = None,
 ) -> None:
-    """Build the selected package, never its sibling packages."""
+    """Build the package from an isolated copy with its release metadata."""
     if repository is None:
         repository = ROOT
     if output.exists() and any(output.iterdir()):
         raise ValueError("Use an empty publication directory")
-    if publication:
-        package, version = select_package(tag)
-    else:
-        package, version = _select_rehearsal_package(tag, repository)
-        validate_citation(repository / "packages" / package, version)
-
+    if package not in PACKAGES or (package == "waterlagen") != (waterlagen is None):
+        raise ValueError("Specify the selected package and the exact pin for a product")
     package_dir = repository / "packages" / package
-    stage_version = publication or package == "waterlagen" or is_prerelease(version)
     with tempfile.TemporaryDirectory() as temporary:
         build_root = Path(temporary)
-        if stage_version:
-            package_dir = shutil.copytree(
-                package_dir,
-                build_root / "packages" / package,
-                ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
-            )
-        if publication:
-            update_citation(package_dir, version, int(version[:4]))
-
-        if stage_version:
-            project = package_dir / "pyproject.toml"
-            project.write_text(
-                replace_toml_value(
-                    project.read_text("utf-8"), "project", "version", version
-                ),
-                encoding="utf-8",
-            )
-        validate_citation(package_dir, version)
+        package_dir = shutil.copytree(
+            package_dir,
+            build_root / "packages" / package,
+            ignore=shutil.ignore_patterns("__pycache__", "*.pyc"),
+        )
+        update_citation(package_dir, version, int(version[:4]), tag=tag)
+        project = package_dir / "pyproject.toml"
+        manifest = replace_toml_value(
+            project.read_text("utf-8"), "project", "version", version
+        ).replace(
+            "[project.urls]\n",
+            f'[project.urls]\nRelease = "{release_url(tag)}"\n',
+            1,
+        )
+        if waterlagen is not None:
+            manifest = replace_waterlagen_dependency(manifest, f"=={waterlagen}")
+        project.write_text(manifest, encoding="utf-8")
         subprocess.run(
             [
                 sys.executable,
@@ -227,32 +216,7 @@ def build_distribution(
             version,
             publication=publication,
             repository=package_dir.parents[1],
+            tag=tag,
+            waterlagen=waterlagen,
         )
     print(json.dumps({"package": package, "version": version, "tag": tag}))
-
-
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--tag", required=True)
-    parser.add_argument("--output-dir", type=Path, default=Path("dist/package"))
-    parser.add_argument(
-        "--publication",
-        action="store_true",
-        help="Prepare and verify a release for PyPI",
-    )
-    parser.add_argument(
-        "--no-isolation",
-        action="store_true",
-        help="Use preinstalled build tools for offline rehearsals",
-    )
-    args = parser.parse_args()
-    build_distribution(
-        args.tag,
-        args.output_dir,
-        publication=args.publication,
-        isolation=not args.no_isolation,
-    )
-
-
-if __name__ == "__main__":
-    main()

@@ -1,213 +1,231 @@
-"""Build both product archives with one Runmaker and one Pixi lockfile."""
+"""Build each production archive with its own exact pins and Pixi lock."""
 
-import argparse
 import hashlib
 import json
 import re
-import shutil
 import subprocess
 import tempfile
-from dataclasses import dataclass
-from pathlib import Path
-from zipfile import ZIP_DEFLATED, ZipFile
-
 import tomllib
+from pathlib import Path
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 from tools.build_production_bundle import REPO_ROOT, RUNSCRIPT_FILES, UPDATER_FILES
+from tools.release_event import file_digest
 
-
-@dataclass(frozen=True)
-class ProductVersions:
-    """Record the three independently versioned distributions."""
-
-    waterlagen: str
-    wswo: str
-    afwateringseenheden: str
-
-    def __post_init__(self) -> None:
-        for version in (self.waterlagen, self.wswo, self.afwateringseenheden):
-            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.+_-]*", version):
-                raise ValueError(f"Invalid package version: {version}")
+PRODUCT_PACKAGES = {"wswo": "wswo-lagen", "afwateringseenheden": "afwateringseenheden"}
+MANIFEST = "production-manifest.json"
+METADATA = "productiepakket.json"
+TRIAL_ASSET = "wswo-proefprofiel.zip"
+PROFILE_FILES = ("pixi.toml", "pixi.lock")
+SUPPORT_FILES = (
+    *(name for name in RUNSCRIPT_FILES if name != "run-maken.bat"),
+    *UPDATER_FILES,
+    "tools/controleer_productie.py",
+)
 
 
 def render_manifest(
     repository: Path,
-    versions: ProductVersions,
+    product: str,
+    versions: dict[str, str],
     wheels: dict[str, str],
-    revision: str = "2026.12.2",
+    revision: str,
 ) -> str:
-    """Declare isolated product features with shared source dependencies."""
+    """Declare one product environment and its shared runtime dependencies."""
     workspace = tomllib.loads((repository / "pixi.toml").read_text("utf-8"))
     dependencies = dict(workspace["dependencies"])
-    dependencies["python-dotenv"] = "*"
-    dependencies["pillow"] = "*"
-    lines = [
-        "[workspace]",
-        'name = "waterlagen-productie"',
-        f'version = "{revision}"',
-        'channels = ["conda-forge"]',
-        "platforms = " + json.dumps(workspace["workspace"]["platforms"]),
-        "",
-        "[dependencies]",
-        *(
-            f"{json.dumps(name)} = {json.dumps(requirement)}"
-            for name, requirement in dependencies.items()
-        ),
-        "",
-        "[pypi-dependencies]",
+    dependencies.update(
+        {"python": "3.13.*", "pandas": "*", "python-dotenv": "*", "pillow": "*"}
+    )
+    if product == "afwateringseenheden":
+        dependencies.update({"pcraster": "*", "scipy": "*"})
+    package = PRODUCT_PACKAGES[product]
+    pins = [
+        f"{name} = {{ path = {json.dumps(wheels[name])} }}"
+        if name in wheels
+        else f"{name} = {json.dumps('==' + versions[name])}"
+        for name in ("waterlagen", package)
     ]
-
-    def requirement(name: str, version: str) -> str:
-        if name in wheels:
-            return f"{name} = {{ path = {json.dumps(wheels[name])} }}"
-        return f"{name} = {json.dumps('==' + version)}"
-
-    lines.extend(
+    tasks = {
+        "run-maken": "python tools/runscript_maken.py",
+        "controleer": "python tools/controleer_productie.py",
+    }
+    if product == "wswo":
+        tasks.update(
+            {
+                layer: f'python -c "from wswo_lagen_entry import {layer}; {layer}()"'
+                for layer in ("functioneel_landgebruik", "dem", "inwoners", "autos")
+            }
+        )
+        tasks.update(
+            {
+                task: f"python -m wswo_lagen.publicatie_cli {task}"
+                for task in ("maak-publicatie", "verifieer-publicatie")
+            }
+        )
+    else:
+        tasks.update(
+            {
+                "afwateringseenheden": 'python -c "from afwateringseenheden_entry import main; main()"',
+                "bovenstrooms": 'python -c "from afwateringseenheden.upstream_cli import cli; cli()"',
+                **{
+                    task: f"python -m afwateringseenheden.{module}"
+                    for task, module in (
+                        ("afvoerkaart", "discharge_cli"),
+                        ("waterverdeling", "distribution_cli"),
+                        ("afvoeranalyses", "analysis_plan"),
+                        ("afvoerkaart-leveren", "discharge_delivery"),
+                        ("import-wateraanvoersysteem", "import_water_supply"),
+                    )
+                },
+            }
+        )
+    return "\n".join(
         [
-            requirement("waterlagen", versions.waterlagen),
+            "[workspace]",
+            'name = "waterlagen-productie"',
+            f'version = "{revision}"',
+            "channels = " + json.dumps(workspace["workspace"]["channels"]),
+            "platforms = " + json.dumps(workspace["workspace"]["platforms"]),
+            "",
+            "[dependencies]",
+            *(
+                f"{json.dumps(name)} = {json.dumps(req)}"
+                for name, req in dependencies.items()
+            ),
+            "",
+            "[pypi-dependencies]",
+            *pins,
             "",
             "[tasks]",
-            'run-maken = "python tools/runscript_maken.py"',
-            'controleer = "python tools/controleer_productie.py"',
-            "",
-            "[feature.wswo.pypi-dependencies]",
-            requirement("wswo-lagen", versions.wswo),
-            "",
-            "[feature.wswo.tasks]",
-        ]
-    )
-    for layer in ("functioneel_landgebruik", "dem", "inwoners", "autos"):
-        command = f'python -c "from wswo_lagen_entry import {layer}; {layer}()"'
-        lines.append(f"{layer} = {json.dumps(command)}")
-    for task in ("maak-publicatie", "verifieer-publicatie"):
-        lines.append(f'{task} = "python -m wswo_lagen.publicatie_cli {task}"')
-    lines.extend(
-        [
-            "",
-            "[feature.afwateringseenheden.dependencies]",
-            'pcraster = "*"',
-            'scipy = "*"',
-            "",
-            "[feature.afwateringseenheden.pypi-dependencies]",
-            requirement("afwateringseenheden", versions.afwateringseenheden),
-            "",
-            "[feature.afwateringseenheden.tasks]",
-            "afwateringseenheden = "
-            + json.dumps(
-                'python -c "from afwateringseenheden_entry import main; main()"'
-            ),
-            "bovenstrooms = "
-            + json.dumps(
-                'python -c "from afwateringseenheden.upstream_cli import cli; cli()"'
-            ),
-            *(
-                f'{task} = "python -m afwateringseenheden.{module}"'
-                for task, module in (
-                    ("afvoerkaart", "discharge_cli"),
-                    ("waterverdeling", "distribution_cli"),
-                    ("afvoeranalyses", "analysis_plan"),
-                    ("afvoerkaart-leveren", "discharge_delivery"),
-                    ("import-wateraanvoersysteem", "import_water_supply"),
-                )
-            ),
+            *(f"{task} = {json.dumps(command)}" for task, command in tasks.items()),
             "",
             "[environments]",
-            'wswo = ["wswo"]',
-            'afwateringseenheden = ["afwateringseenheden"]',
+            f"{product} = []",
             "",
         ]
     )
-    return "\n".join(lines)
 
 
-def build_bundles(
-    versions: ProductVersions,
-    output_dir: Path,
-    repository: Path = REPO_ROOT,
-    *,
-    wheel_dir: Path | None = None,
-    offline: bool = False,
-    lockfile: Path | None = None,
-    seed_lockfile: Path | None = None,
-    revision: str = "2026.12.2",
-    release_tag: str = "rehearsal",
-    commit: str = "rehearsal",
-) -> tuple[Path, Path]:
-    """Build two archives, locking once before replacing either output.
-
-    ``wheel_dir`` creates portable local test archives without publishing.
-    Omit it to resolve the specified published package versions.
-    """
-    output_dir = output_dir.resolve()
-    if not re.fullmatch(r"\d{4}\.\d+\.\d+", revision):
-        raise ValueError("Production revision must be YYYY.MM.patch")
-    output_dir.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="products-", dir=output_dir) as temporary:
-        project = Path(temporary)
-        wheels = {}
-        if wheel_dir is not None:
-            (project / "wheels").mkdir()
-            for name, version in (
-                ("waterlagen", versions.waterlagen),
-                ("wswo-lagen", versions.wswo),
-                ("afwateringseenheden", versions.afwateringseenheden),
-            ):
-                matches = list(
-                    wheel_dir.glob(f"{name.replace('-', '_')}-{version}-*.whl")
-                )
-                if len(matches) != 1 or matches[0].is_symlink():
-                    raise ValueError(f"Expected one local wheel for {name} {version}")
-                relative = "wheels/" + matches[0].name
-                shutil.copyfile(matches[0], project / relative)
-                wheels[name] = relative
-        (project / "pixi.toml").write_text(
-            render_manifest(repository, versions, wheels, revision), encoding="utf-8"
-        )
-        if lockfile is not None and seed_lockfile is not None:
-            raise ValueError(
-                "Choose a checked release lock or a seed for a new revision"
-            )
-        input_lock = lockfile or seed_lockfile
-        if input_lock is not None:
-            shutil.copyfile(input_lock, project / "pixi.lock")
-        command = [
+def _lock(project: Path, *, check: bool) -> None:
+    subprocess.run(
+        [
             "pixi",
             "lock",
             "--manifest-path",
             str(project / "pixi.toml"),
             "--no-config",
             "--quiet",
-        ]
-        if lockfile is not None:
-            command.append("--check")
-        if offline:
-            command.append("--offline")
-        subprocess.run(command, cwd=project, check=True)
-        if (
-            lockfile is not None
-            and (project / "pixi.lock").read_bytes() != lockfile.read_bytes()
-        ):
-            raise ValueError(
-                "Rebuilding a production revision must preserve its lock bytes"
-            )
-        (project / ".datastore").write_text("DATA_DIR=./data\n", encoding="utf-8")
-        shutil.copyfile(repository / "LICENSE", project / "LICENSE")
-        for name in (*RUNSCRIPT_FILES, *UPDATER_FILES, "tools/controleer_productie.py"):
-            if name == "run-maken.bat":
-                continue
-            source = repository / (
-                name if name.startswith(("tools/", "docs/")) else f"envs/{name}"
-            )
-            if source.is_symlink() or not source.resolve().is_relative_to(
-                repository.resolve()
-            ):
-                raise ValueError(f"Expected repository file: {name}")
-            target = project / name
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(source, target)
-        # These are the only product-specific files; code, manifest and lock stay identical.
-        prepared = []
-        for product in ("afwateringseenheden", "wswo"):
+            *(["--check"] if check else []),
+        ],
+        cwd=project,
+        check=True,
+    )
+
+
+def zip_files(path: Path, files: dict[str, bytes]) -> None:
+    """Write stable archive bytes for unchanged content and consistent timestamps."""
+    with ZipFile(path, "w", compression=ZIP_DEFLATED) as archive:
+        for name, content in sorted(files.items()):
+            entry = ZipInfo(name)
+            entry.external_attr = 0o100644 << 16
+            archive.writestr(entry, content, compress_type=ZIP_DEFLATED)
+
+
+def _profile(
+    project: Path,
+    repository: Path,
+    product: str,
+    versions: dict[str, str],
+    revision: str,
+    wheel_dir: Path | None,
+    previous: Path | None,
+    *,
+    trial: bool,
+) -> dict[str, bytes]:
+    if previous is not None:
+        with ZipFile(previous) as archive:
+            for name in PROFILE_FILES:
+                (project / name).write_bytes(archive.read(name))
+            wheel_files = {
+                name: archive.read(name)
+                for name in archive.namelist()
+                if re.fullmatch(r"wheels/[^/]+\.whl", name)
+            }
+        for name, content in wheel_files.items():
+            (project / name).parent.mkdir(exist_ok=True)
+            (project / name).write_bytes(content)
+        _lock(project, check=True)
+    else:
+        wheels = {}
+        wheel_files = {}
+        if wheel_dir is not None:
+            (project / "wheels").mkdir()
+            for name, version in versions.items():
+                wheel = (
+                    wheel_dir / f"{name.replace('-', '_')}-{version}-py3-none-any.whl"
+                )
+                relative = f"wheels/{wheel.name}"
+                wheels[name] = relative
+                wheel_files[relative] = wheel.read_bytes()
+                (project / relative).write_bytes(wheel_files[relative])
+        local_index = trial and wheel_dir is not None
+        manifest = render_manifest(
+            repository, product, versions, {} if local_index else wheels, revision
+        )
+        if local_index:
+            manifest += '\n[pypi-options]\nfind-links = [{path = "wheels"}]\n'
+        (project / "pixi.toml").write_text(
+            manifest,
+            encoding="utf-8",
+            newline="\n",
+        )
+        _lock(project, check=False)
+    return {
+        **{name: (project / name).read_bytes() for name in PROFILE_FILES},
+        **wheel_files,
+    }
+
+
+def build_product(
+    product: str,
+    entry: dict,
+    output: Path,
+    *,
+    repository: Path = REPO_ROOT,
+    previous: Path | None = None,
+    wheel_dir: Path | None = None,
+    trial: bool = False,
+) -> Path:
+    """Build a locked product archive or a lightweight trial profile from exact pins."""
+    revision = entry["revision"]
+    versions = entry["versions"]
+    output.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="product-", dir=output) as temporary:
+        project = Path(temporary).resolve()
+        files = _profile(
+            project,
+            repository,
+            product,
+            versions,
+            revision,
+            wheel_dir,
+            previous,
+            trial=trial,
+        )
+        metadata = {
+            **entry,
+            "schema": 2,
+            "product": product,
+            "version": revision,
+            "lock_sha256": hashlib.sha256(files["pixi.lock"]).hexdigest(),
+        }
+        if not trial:
+            for name in SUPPORT_FILES:
+                source = repository / (
+                    name if name.startswith(("tools/", "docs/")) else f"envs/{name}"
+                )
+                files[name] = source.read_bytes()
             launcher = (repository / "envs/run-maken.bat").read_text("utf-8")
             launcher = launcher.replace(
                 ".pixi\\envs\\default", f".pixi\\envs\\{product}"
@@ -220,169 +238,87 @@ def build_bundles(
                 "'run','--locked','python'",
                 f"'run','--locked','--environment','{product}','python'",
             )
-            (project / "run-maken.bat").write_text(launcher, encoding="utf-8")
-            (project / "run-maken.sh").write_text(
-                f'#!/bin/sh\ncd -- "$(dirname -- "$0")" || exit 1\nexec pixi run --locked --environment {product} run-maken\n',
-                encoding="utf-8",
-                newline="\n",
-            )
-            (project / "README.md").write_text(
-                f"# {product} produceren\n\nPak de zip uit en start `run-maken.bat` (Windows) of `sh run-maken.sh` (Linux).\nInstalleer eerst Pixi. Kies een datastoreprofiel en een gebied.\nVia de terminal: `pixi run --locked --environment {product} run-maken`.\nOpen resultaten in QGIS; voortgang en fouten staan in het runvenster en het productielog.\n",
-                encoding="utf-8",
-            )
-            (project / "productiepakket.json").write_text(
-                json.dumps(
-                    {
-                        "version": revision,
-                        "revision": revision,
-                        "release_tag": release_tag,
-                        "commit": commit,
-                        "product": product,
-                        "lock_sha256": hashlib.sha256(
-                            (project / "pixi.lock").read_bytes()
-                        ).hexdigest(),
-                        "versions": {
-                            "waterlagen": versions.waterlagen,
-                            "wswo-lagen": versions.wswo,
-                            "afwateringseenheden": versions.afwateringseenheden,
-                        },
-                    }
-                ),
-                encoding="utf-8",
-            )
-            archive_path = Path(temporary) / f"{product}-productie.zip"
-            files = [
-                "pixi.toml",
-                "pixi.lock",
-                ".datastore",
-                "LICENSE",
-                "run-maken.bat",
-                "run-maken.sh",
-                "README.md",
-                "productiepakket.json",
-                *(name for name in RUNSCRIPT_FILES if name != "run-maken.bat"),
-                *UPDATER_FILES,
-                "tools/controleer_productie.py",
-                *wheels.values(),
-            ]
-            metadata = json.loads((project / "productiepakket.json").read_text("utf-8"))
-            metadata["files"] = {
-                name: hashlib.sha256((project / name).read_bytes()).hexdigest()
-                for name in files
-                if name not in {"productiepakket.json", ".datastore"}
-            }
-            (project / "productiepakket.json").write_text(
-                json.dumps(metadata, indent=2), encoding="utf-8"
-            )
-            with ZipFile(archive_path, "w", compression=ZIP_DEFLATED) as archive:
-                for name in sorted(files):
-                    archive.write(project / name, name)
-            prepared.append(archive_path)
-        # Record the hashes of both archives and the standalone release files.
-        standalone_updater = project / "tools/code_bijwerken.py"
-        manifest_path = project / "production-manifest.json"
-        manifest_path.write_text(
-            json.dumps(
+            files.update(
                 {
-                    "revision": revision,
-                    "release_tag": release_tag,
-                    "commit": commit,
-                    "versions": metadata["versions"],
-                    "lock_sha256": metadata["lock_sha256"],
-                    "updater_sha256": hashlib.sha256(
-                        standalone_updater.read_bytes()
-                    ).hexdigest(),
-                    "assets": {
-                        path.name: hashlib.sha256(path.read_bytes()).hexdigest()
-                        for path in prepared
-                    },
-                },
-                indent=2,
-            ),
-            encoding="utf-8",
-        )
-        artifacts = [
-            *prepared,
-            project / "pixi.lock",
-            manifest_path,
-            standalone_updater,
-        ]
-        artifact_targets = [output_dir / path.name for path in artifacts]
-        targets = tuple(output_dir / path.name for path in prepared)
-        previous = {
-            target: target.read_bytes() if target.exists() else None
-            for target in artifact_targets
+                    ".datastore": b"DATA_DIR=./data\n",
+                    "LICENSE": (repository / "LICENSE").read_bytes(),
+                    "run-maken.bat": launcher.encode(),
+                    "run-maken.sh": (
+                        '#!/bin/sh\ncd -- "$(dirname -- "$0")" || exit 1\n'
+                        f"exec pixi run --locked --environment {product} run-maken\n"
+                    ).encode(),
+                    "README.md": (
+                        f"# {product} produceren\n\n"
+                        "Installeer Pixi, pak de zip uit en start `run-maken.bat` (Windows) "
+                        "of `sh run-maken.sh` (Linux). Kies een datastoreprofiel en een gebied.\n"
+                    ).encode(),
+                }
+            )
+        metadata["files"] = {
+            name: hashlib.sha256(content).hexdigest()
+            for name, content in files.items()
+            if name != ".datastore"
         }
-        replaced = []
-        try:
-            for source, target in zip(artifacts, artifact_targets, strict=True):
-                source.replace(target)
-                replaced.append(target)
-        except OSError:
-            for target in reversed(replaced):
-                if previous[target] is None:
-                    target.unlink()
-                else:
-                    target.write_bytes(previous[target])
-            raise
-        return targets
+        files[METADATA] = json.dumps(metadata, indent=2, sort_keys=True).encode()
+        name = TRIAL_ASSET if trial else f"{product}-productie.zip"
+        path = project / name
+        zip_files(path, files)
+        path.replace(output / name)
+    return output / name
 
 
-def main() -> None:
-    """Build local test archives or archives for published versions."""
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--versions", type=Path, default=REPO_ROOT / "production/versions.toml"
+def archive_metadata(path: Path) -> dict:
+    with ZipFile(path) as archive:
+        metadata = json.loads(archive.read(METADATA))
+        if (
+            hashlib.sha256(archive.read("pixi.lock")).hexdigest()
+            != metadata["lock_sha256"]
+        ):
+            raise ValueError(f"Lock differs from archive metadata: {path.name}")
+        if (
+            hashlib.sha256(archive.read("pixi.toml")).hexdigest()
+            != metadata["files"]["pixi.toml"]
+        ):
+            raise ValueError(f"Profile differs from archive metadata: {path.name}")
+    return metadata
+
+
+def delivery_manifest(output: Path, revision: str, tag: str, commit: str) -> dict:
+    """Describe both exact zip bytes and each product's original tested profile."""
+    assets = {}
+    products = {}
+    for product in PRODUCT_PACKAGES:
+        path = output / f"{product}-productie.zip"
+        if path.is_file():
+            entry = archive_metadata(path)
+            assets[path.name] = file_digest(path)
+            products[product] = {
+                key: entry[key]
+                for key in (
+                    "release_tag",
+                    "commit",
+                    "revision",
+                    "versions",
+                    "lock_sha256",
+                    "package_releases",
+                    "runmaker_sha256",
+                )
+                if key in entry
+            }
+    return {
+        "schema": 2,
+        "revision": revision,
+        "release_tag": tag,
+        "commit": commit,
+        "products": products,
+        "assets": assets,
+        "updater_sha256": file_digest(output / "code_bijwerken.py"),
+    }
+
+
+def write_manifest(output: Path, revision: str, tag: str, commit: str) -> dict:
+    manifest = delivery_manifest(output, revision, tag, commit)
+    (output / MANIFEST).write_text(
+        json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8"
     )
-    parser.add_argument("--plan", type=Path, help="Frozen GitHub production plan")
-    parser.add_argument("--waterlagen-version")
-    parser.add_argument("--wswo-version")
-    parser.add_argument("--afwateringseenheden-version")
-    parser.add_argument("--release-tag", default="rehearsal")
-    parser.add_argument("--commit", default="rehearsal")
-    parser.add_argument("--output-dir", type=Path, default=Path("dist"))
-    parser.add_argument("--wheel-dir", type=Path)
-    parser.add_argument("--offline", action="store_true")
-    parser.add_argument("--lockfile", type=Path)
-    args = parser.parse_args()
-    if args.plan is not None:
-        from tools.production_release import read_plan
-        from tools.release_event import read_event
-
-        plan = read_plan(args.plan, read_event())
-        versions = plan["versions"]
-        revision = plan["revision"]
-        release_tag = plan["release_tag"]
-        commit = plan["commit"]
-    else:
-        spec = tomllib.loads(args.versions.read_text("utf-8"))
-        versions = {
-            "waterlagen": args.waterlagen_version or spec["packages"]["waterlagen"],
-            "wswo-lagen": args.wswo_version or spec["packages"]["wswo-lagen"],
-            "afwateringseenheden": (
-                args.afwateringseenheden_version
-                or spec["packages"]["afwateringseenheden"]
-            ),
-        }
-        revision = spec["revision"]
-        release_tag = args.release_tag
-        commit = args.commit
-    for path in build_bundles(
-        ProductVersions(
-            versions["waterlagen"],
-            versions["wswo-lagen"],
-            versions["afwateringseenheden"],
-        ),
-        args.output_dir,
-        wheel_dir=args.wheel_dir,
-        offline=args.offline,
-        lockfile=args.lockfile,
-        revision=revision,
-        release_tag=release_tag,
-        commit=commit,
-    ):
-        print(path)
-
-
-if __name__ == "__main__":
-    main()
+    return manifest

@@ -2,10 +2,9 @@
 
 import argparse
 import re
-import tomllib
 from pathlib import Path
 
-from tools.release_metadata import PACKAGES, ROOT, VERSION
+from tools.release_metadata import PACKAGES, ROOT, VERSION, release_url
 
 
 def citation_text(metadata: dict) -> str:
@@ -34,7 +33,9 @@ def citation_text(metadata: dict) -> str:
     )
 
 
-def citation_files(package_dir: Path, version: str, year: int) -> dict[Path, str]:
+def citation_files(
+    package_dir: Path, version: str, year: int, *, tag: str | None = None
+) -> dict[Path, str]:
     """Bereid de twee citatiebestanden voor zonder bestanden te wijzigen."""
     import yaml
 
@@ -48,9 +49,7 @@ def citation_files(package_dir: Path, version: str, year: int) -> dict[Path, str
     if metadata.get("version") != version:
         metadata.pop("date-released", None)
     metadata["version"] = version
-    metadata["url"] = (
-        f"https://github.com/d2hydro/waterlagen/releases/tag/{package}-v{version}"
-    )
+    metadata["url"] = release_url(tag or f"{package}-v{version}")
     metadata["preferred-citation"] = {
         "type": "software",
         "title": metadata["title"],
@@ -81,13 +80,17 @@ def citation_files(package_dir: Path, version: str, year: int) -> dict[Path, str
     }
 
 
-def update_citation(package_dir: Path, version: str, year: int) -> None:
+def update_citation(
+    package_dir: Path, version: str, year: int, *, tag: str | None = None
+) -> None:
     """Werk uitsluitend de citatiebestanden bij, zonder een releasedatum te raden."""
-    for path, content in citation_files(package_dir, version, year).items():
+    for path, content in citation_files(package_dir, version, year, tag=tag).items():
         path.write_text(content, encoding="utf-8")
 
 
-def validate_citation(package_dir: Path, version: str) -> None:
+def validate_citation(
+    package_dir: Path, version: str, *, tag: str | None = None
+) -> None:
     """Weiger verouderde releasegegevens zonder de tagbron te herschrijven."""
     import yaml
 
@@ -95,7 +98,7 @@ def validate_citation(package_dir: Path, version: str) -> None:
     preferred = metadata["preferred-citation"]
     year = preferred["year"]
     package = package_dir.name
-    url = f"https://github.com/d2hydro/waterlagen/releases/tag/{package}-v{version}"
+    url = release_url(tag or f"{package}-v{version}")
     if (
         metadata["cff-version"] != "1.2.0"
         or metadata["type"] != "software"
@@ -126,6 +129,7 @@ def validate_citation(package_dir: Path, version: str) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--package", choices=PACKAGES, required=True)
+    parser.add_argument("--version", required=True)
     parser.add_argument(
         "--year",
         type=int,
@@ -133,10 +137,7 @@ def main() -> None:
         help="Werkelijk releasejaar; geen automatische datum",
     )
     args = parser.parse_args()
-    versions = tomllib.loads((ROOT / "production/versions.toml").read_text("utf-8"))[
-        "packages"
-    ]
-    update_citation(ROOT / "packages" / args.package, versions[args.package], args.year)
+    update_citation(ROOT / "packages" / args.package, args.version, args.year)
 
 
 if __name__ == "__main__":

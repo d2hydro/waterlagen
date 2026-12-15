@@ -38,16 +38,13 @@ SHORT_NAMES = {
 
 
 @pytest.mark.parametrize("package", ORGANIZATIONS)
-def test_agreed_citation_matches_readme_and_actual_release_pin(package):
+def test_agreed_citation_matches_readme(package):
     directory = ROOT / "packages" / package
     metadata = yaml.safe_load((directory / "CITATION.cff").read_text("utf-8"))
     readme = (directory / "README.md").read_text("utf-8")
-    pins = tomllib.loads((ROOT / "production/versions.toml").read_text("utf-8"))[
-        "packages"
-    ]
+    version = metadata["version"]
     assert metadata["cff-version"] == "1.2.0"
     assert metadata["title"] == package
-    assert metadata["version"] == pins[package]
     assert metadata["type"] == "software"
     assert [author["name"] for author in metadata["authors"]] == ORGANIZATIONS[package]
     preferred = metadata["preferred-citation"]
@@ -59,12 +56,10 @@ def test_agreed_citation_matches_readme_and_actual_release_pin(package):
     assert 1000 <= preferred["year"] <= 9999
     assert "date-released" not in metadata
     assert "date-released" not in preferred
-    url = (
-        f"https://github.com/d2hydro/waterlagen/releases/tag/{package}-v{pins[package]}"
-    )
+    url = f"https://github.com/d2hydro/waterlagen/releases/tag/{package}-v{version}"
     assert metadata["url"] == preferred["url"] == url
     assert f"Kort: ({SHORT_NAMES[package]}, {preferred['year']})." in readme
-    assert f"*{package}* (versie {pins[package]}) [Software]." in readme
+    assert f"*{package}* (versie {version}) [Software]." in readme
     assert url in readme
     assert all(name in readme for name in ORGANIZATIONS[package])
     assert "releasejaar" in readme

@@ -92,13 +92,19 @@ def test_bundle_probe_uses_absolute_pixi_and_keeps_it_for_child_scripts(
     for product in ("afwateringseenheden", "wswo"):
         archive = tmp_path / f"{product}-productie.zip"
         with ZipFile(archive, "w") as source:
-            source.writestr("pixi.lock", b"shared lock")
+            source.writestr("pixi.lock", product.encode())
             source.write(
                 probe.REPOSITORY / "tools/runscript_maken.py",
                 "tools/runscript_maken.py",
             )
         archives.append(archive)
-    monkeypatch.setattr(builder, "build_bundles", lambda *args, **kwargs: archives)
+    monkeypatch.setattr(
+        builder,
+        "build_product",
+        lambda product, *args, **kwargs: next(
+            path for path in archives if path.name.startswith(product)
+        ),
+    )
     calls = []
     monkeypatch.setattr(
         probe.subprocess,

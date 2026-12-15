@@ -5,12 +5,11 @@ import json
 import os
 import re
 import subprocess
-import sys
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from tools.release_metadata import RC_CALVER, is_prerelease, select_package
+from tools.release_metadata import select_release
 
 
 @dataclass(frozen=True)
@@ -19,7 +18,7 @@ class ReleaseEvent:
     release_id: int
     tag: str
     commit: str
-    package: str
+    packages: tuple[str, ...]
     version: str
     revision: str
 
@@ -34,7 +33,7 @@ def published_event(
     """Validate the original public prerelease and derive its stable identity."""
     release = payload["release"]
     tag = release["tag_name"]
-    package, version = select_package(tag)
+    packages, version = select_release(tag)
     if (
         payload["action"] != "published"
         or payload["repository"]["full_name"] != repository
@@ -53,7 +52,7 @@ def published_event(
     # run number on retries and assigns each new publication a higher number.
     revision = f"{published.year}.{published.month}.{run_number + 1}"
     return ReleaseEvent(
-        repository, release["id"], tag, commit, package, version, revision
+        repository, release["id"], tag, commit, packages, version, revision
     )
 
 
@@ -171,28 +170,3 @@ def upload_asset(
     )
     if not asset_matches(asset, path):
         raise ValueError(f"Upload failed verification: {path.name}")
-
-
-def main() -> None:
-    event = read_event()
-    release = live_release(event)
-    prerelease = is_prerelease(event.version)
-    complete = not release["prerelease"]
-    if complete:
-        if prerelease:
-            raise ValueError(
-                "The live GitHub release must still be a prerelease for this tag"
-            )
-        from tools.finalize_release import verify_completed_release
-
-        verify_completed_release(event)
-        print(f"GitHub release {event.tag} is already complete", file=sys.stderr)
-    print(f"package={event.package}")
-    print(f"prerelease={str(prerelease).lower()}")
-    print(f"complete={str(complete).lower()}")
-    if event.package == "waterlagen" and re.fullmatch(RC_CALVER, event.version):
-        print(f"waterlagen_rc={event.version}")
-
-
-if __name__ == "__main__":
-    main()

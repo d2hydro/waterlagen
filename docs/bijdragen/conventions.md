@@ -42,7 +42,7 @@ pixi run --locked -e wswo-wheel python tests/check_runmaker_bundles.py --wheel-d
 
 Op Linux is voor de vensterproef een display nodig, bijvoorbeeld via `xvfb-run -a` vóór de tweede opdracht. De proef bouwt beide zips met één lockfile, controleert de meegeleverde Runmaker en toetst heropenen, directe opdrachten en de geïnstalleerde product-CLI's. De zelfstandige Python-producties worden afzonderlijk getoetst met de wheelproeven in `tests/check_wswo_wheel.py` en `tests/check_afwateringseenheden_wheel.py`.
 
-Voor gepubliceerde packageversies bouwt `pixi run python -m tools.build_product_bundles` beide zips onder `dist/` met de pins uit `production/versions.toml`. Met `--lockfile` wordt dezelfde reeds getoetste lockfile hergebruikt; een gewijzigde oplossing wordt geweigerd. Zie [Releases en overdracht](releases.md) voor de onafhankelijke releaseproeven en publicatieprocedure.
+De releaseworkflow bouwt de productiezips uit het vastgelegde releaseplan. Zie [Releases en overdracht](releases.md) voor de publicatieprocedure en de lokale proef.
 
 ## Vóór het samenvoegen
 

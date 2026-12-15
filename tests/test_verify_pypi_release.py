@@ -26,7 +26,7 @@ def distributions(tmp_path):
             path = tmp_path / f"wswo_lagen-{version}{suffix}"
             path.write_bytes(contents)
             hashes[path.name] = hashlib.sha256(contents).hexdigest()
-        return f"wswo-lagen-v{version}", tmp_path, hashes
+        return version, tmp_path, hashes
 
     return build
 
@@ -41,13 +41,22 @@ def test_pypi_hashes_accept_an_exact_wheel_and_sdist_after_upload(
         assert request.full_url == f"https://pypi.org/pypi/wswo-lagen/{version}/json"
         assert timeout == 15
         files = [
-            {"filename": name, "digests": {"sha256": digest}}
+            {
+                "filename": name,
+                "digests": {"sha256": digest},
+                "yanked": False,
+                "packagetype": "bdist_wheel" if name.endswith(".whl") else "sdist",
+            }
             for name, digest in hashes.items()
         ]
-        return io.StringIO(json.dumps({"urls": files}))
+        return io.StringIO(
+            json.dumps(
+                {"info": {"name": "wswo-lagen", "version": version}, "urls": files}
+            )
+        )
 
     monkeypatch.setattr(verifier, "urlopen", response)
-    verifier.verify_release(tag, directory, after_upload=True)
+    verifier.verify_release("wswo-lagen", tag, directory, after_upload=True)
 
 
 def test_preflight_allows_a_missing_version_and_a_matching_partial_upload(
@@ -59,11 +68,11 @@ def test_preflight_allows_a_missing_version_and_a_matching_partial_upload(
         raise HTTPError(request.full_url, 404, "Not Found", None, None)
 
     monkeypatch.setattr(verifier, "urlopen", missing)
-    verifier.verify_release(tag, directory)
+    verifier.verify_release("wswo-lagen", tag, directory)
     monkeypatch.setattr(
         verifier, "_published_hashes", lambda *args: dict(list(hashes.items())[:1])
     )
-    verifier.verify_release(tag, directory)
+    verifier.verify_release("wswo-lagen", tag, directory)
 
 
 @pytest.mark.parametrize("after_upload", [False, True])
@@ -84,7 +93,7 @@ def test_conflicting_files_fail_without_waiting(
         verifier.time, "sleep", lambda _: pytest.fail("Conflicts are definitive")
     )
     with pytest.raises(ValueError, match=expected_error):
-        verifier.verify_release(tag, directory, after_upload=after_upload)
+        verifier.verify_release("wswo-lagen", tag, directory, after_upload=after_upload)
 
 
 @pytest.mark.parametrize("propagates", [False, True])
@@ -97,10 +106,10 @@ def test_postcheck_waits_for_both_pypi_files(distributions, monkeypatch, propaga
     monkeypatch.setattr(verifier, "_published_hashes", lambda *args: next(responses))
     monkeypatch.setattr(verifier.time, "sleep", delays.append)
     if propagates:
-        verifier.verify_release(tag, directory, after_upload=True)
+        verifier.verify_release("wswo-lagen", tag, directory, after_upload=True)
     else:
         with pytest.raises(ValueError, match=r"did not list both files.*tar.gz"):
-            verifier.verify_release(tag, directory, after_upload=True)
+            verifier.verify_release("wswo-lagen", tag, directory, after_upload=True)
     assert delays == [verifier.RETRY_SECONDS] * 2
 
 
@@ -120,5 +129,5 @@ def test_postcheck_accepts_files_that_become_visible_after_four_minutes(
 
     monkeypatch.setattr(verifier, "_published_hashes", published_hashes)
     monkeypatch.setattr(verifier.time, "sleep", delays.append)
-    verifier.verify_release(tag, directory, after_upload=True)
+    verifier.verify_release("wswo-lagen", tag, directory, after_upload=True)
     assert sum(delays) == 240

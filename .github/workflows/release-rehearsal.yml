@@ -53,7 +53,7 @@ jobs:
         run: |
           & tools/runscript_maken/desktop/build.cmd
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Rehearse three selected releases and both product revisions
+      - name: Rehearse independent archive updates and the locked RC trial
         shell: bash
         run: |
           if [ "$RUNNER_OS" = Linux ]; then
@@ -69,5 +69,5 @@ jobs:
             ${{ runner.temp }}/release-rehearsal/rehearsal.json
             ${{ runner.temp }}/release-rehearsal/baseline/production-manifest.json
             ${{ runner.temp }}/release-rehearsal/changed/production-manifest.json
-            ${{ runner.temp }}/release-rehearsal/*/*.whl
-            ${{ runner.temp }}/release-rehearsal/*/*.tar.gz
+            ${{ runner.temp }}/release-rehearsal/*/distributions/*/*.whl
+            ${{ runner.temp }}/release-rehearsal/*/distributions/*/*.tar.gz

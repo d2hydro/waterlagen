@@ -189,6 +189,8 @@ def _bundle_root() -> Path | None:
             candidates.append(parent.parent)
             break
     for folder in dict.fromkeys(candidates):
+        if (folder / ".wswo-proef-selectie.json").exists():
+            continue
         if (folder / "productiepakket.json").exists():
             return folder
         pixi = folder / "pixi.toml"
@@ -217,7 +219,8 @@ def _bundle_evidence(store: DataStore, root: Path) -> BundleEvidence:
         lock_hash = sha256_file(root / "pixi.lock")
         official, archive, manifest_hash = bundle_reference(store, tag)
         if (
-            revision != official.revision
+            tag != official.release_tag
+            or revision != official.revision
             or commit != official.commit
             or lock_hash != official.lock_sha256
             or metadata["versions"] != official.versions
@@ -419,6 +422,7 @@ def check_release_references(
             label = f"{', '.join(paths)}, {tag}"
             if (
                 manifest_hash != bundle.manifest_sha256
+                or official_bundle.release_tag != tag
                 or official_bundle.assets.get("wswo-productie.zip")
                 != bundle.archive_sha256
                 or official_bundle.lock_sha256 != bundle.lock_sha256

@@ -1,197 +1,297 @@
-"""Freeze the three published package pins and shared lock on a stable tag."""
+"""Prepare and freeze a tested delivery or trial profile on its source release."""
 
 import argparse
+import hashlib
 import json
 import re
-import time
+import shutil
+import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from zipfile import ZipFile
 
-from tools.code_bijwerken import PRODUCTION_ASSETS, _release_order
+from tools.build_product_bundles import (
+    MANIFEST,
+    METADATA,
+    PRODUCT_PACKAGES,
+    TRIAL_ASSET,
+    archive_metadata,
+    build_product,
+    write_manifest,
+    zip_files,
+)
+from tools.code_bijwerken import _release_order
+from tools.package_release import RECORD, PackagePlan, read_plan
 from tools.release_event import (
     ReleaseEvent,
-    asset_matches,
     download_asset,
+    file_digest,
     github,
     live_release,
     read_event,
     release_assets,
     upload_asset,
 )
-from tools.release_metadata import PACKAGES, STABLE_CALVER, is_prerelease
+from tools.release_metadata import STABLE_CALVER, is_prerelease
 
-PLAN = "production-plan.json"
-LOCK = "pixi.lock"
-MANIFEST = "production-manifest.json"
+CANDIDATE = "production-candidate.zip"
+TESTED = "production-tested.json"
+UPDATER = "code_bijwerken.py"
+ASSETS = {
+    *[f"{product}-productie.zip" for product in PRODUCT_PACKAGES],
+    UPDATER,
+    MANIFEST,
+    TRIAL_ASSET,
+}
 
 
-def previous_deliveries(event: ReleaseEvent) -> tuple[dict | None, str | None]:
-    """Read the highest complete production revision and older combined delivery."""
+def runmaker_fingerprint(commit: str) -> str:
+    """Compare the shared Runmaker sources independently of package changes."""
+    tree = subprocess.check_output(
+        [
+            "git",
+            "ls-tree",
+            "-r",
+            "-z",
+            commit,
+            "--",
+            "tools/runscript_maken",
+            "tools/runscript_maken.py",
+            "envs/run-maken.bat",
+            "docs/icons/logo.png",
+            "docs/icons/favicon.png",
+        ]
+    )
+    return hashlib.sha256(tree).hexdigest()
+
+
+def read_deliveries(event: ReleaseEvent) -> list[tuple[dict, dict, dict]]:
+    """Read verified complete deliveries and tested single-product bootstrap assets."""
     pages = json.loads(
         github(
             "--paginate", "--slurp", f"repos/{event.repository}/releases?per_page=100"
         )
     )
-    manifests = []
-    legacy = []
+    deliveries = []
     with TemporaryDirectory() as temporary:
         path = Path(temporary) / MANIFEST
-        for page in pages:
-            for release in page:
-                if (
-                    release["draft"]
-                    or release["prerelease"]
-                    or release["id"] == event.release_id
-                ):
+        for release in (release for page in pages for release in page):
+            if release["draft"] or release["id"] == event.release_id:
+                continue
+            assets = {
+                asset["name"]: asset
+                for asset in release["assets"]
+                if asset["state"] == "uploaded"
+            }
+            products = {
+                product
+                for product in PRODUCT_PACKAGES
+                if f"{product}-productie.zip" in assets
+            }
+            if MANIFEST not in assets or not products:
+                continue
+            if release["prerelease"] and TESTED not in assets:
+                continue
+            if not release["prerelease"] and products != set(PRODUCT_PACKAGES):
+                continue
+            download_asset(event.repository, assets[MANIFEST], path)
+            manifest = json.loads(path.read_bytes())
+            if (
+                manifest["release_tag"] != release["tag_name"]
+                or not re.fullmatch(STABLE_CALVER, manifest["revision"])
+                or not {f"{product}-productie.zip" for product in products}.issubset(
+                    manifest["assets"]
+                )
+            ):
+                raise ValueError(
+                    f"Invalid production manifest on {release['tag_name']}"
+                )
+            if release["prerelease"]:
+                # Only a successfully finished single-product bootstrap can seed another release.
+                if set(manifest.get("products", {})) == set(PRODUCT_PACKAGES):
                     continue
-                assets = {
-                    asset["name"]: asset
-                    for asset in release["assets"]
-                    if asset["state"] == "uploaded"
-                }
-                tag = release["tag_name"]
-                if PRODUCTION_ASSETS.issubset(assets):
-                    download_asset(event.repository, assets[MANIFEST], path)
-                    manifest = json.loads(path.read_bytes())
-                    if (
-                        manifest["release_tag"] != tag
-                        or set(manifest["versions"]) != set(PACKAGES)
-                        or re.fullmatch(STABLE_CALVER, manifest["revision"]) is None
-                    ):
-                        raise ValueError(
-                            f"Invalid production manifest on GitHub release {tag}"
-                        )
-                    manifests.append(manifest)
-                elif "waterlagen-productie.zip" in assets and re.fullmatch(
-                    rf"v?{STABLE_CALVER}", tag
+                marker = path.with_name(TESTED)
+                download_asset(event.repository, assets[TESTED], marker)
+                if json.loads(marker.read_bytes())["manifest_sha256"] != file_digest(
+                    path
                 ):
-                    legacy.append(tag.removeprefix("v"))
-    return (
-        max(
-            manifests,
-            key=lambda manifest: _release_order(manifest["revision"]),
-            default=None,
-        ),
-        max(legacy, key=_release_order, default=None),
+                    raise ValueError(
+                        "Bootstrap manifest differs from the tested delivery"
+                    )
+            deliveries.append((release, manifest, assets))
+    return deliveries
+
+
+def _previous_product(
+    event: ReleaseEvent,
+    product: str,
+    deliveries: list[tuple[dict, dict, dict]],
+    directory: Path,
+) -> tuple[Path, dict] | None:
+    name = f"{product}-productie.zip"
+    candidates = [
+        (manifest, assets)
+        for _, manifest, assets in deliveries
+        if name in assets and name in manifest["assets"]
+    ]
+    if not candidates:
+        return None
+    manifest, assets = max(
+        candidates, key=lambda pair: _release_order(pair[0]["revision"])
     )
-
-
-def read_plan(path: Path, event: ReleaseEvent) -> dict:
-    """Validate the frozen plan before reusing its exact versions and revision."""
-    plan = json.loads(path.read_bytes())
-    if (
-        plan["release_id"] != event.release_id
-        or plan["release_tag"] != event.tag
-        or plan["commit"] != event.commit
-        or plan["revision"] != event.revision
-        or set(plan["versions"]) != set(PACKAGES)
-        or plan["versions"][event.package] != event.version
-        or any(
-            re.fullmatch(STABLE_CALVER, version) is None
-            for version in plan["versions"].values()
+    path = directory / name
+    download_asset(event.repository, assets[name], path)
+    if file_digest(path) != manifest["assets"][name]:
+        raise ValueError(
+            f"Previous production archive differs from its manifest: {name}"
+        )
+    metadata = archive_metadata(path)
+    expected = manifest.get("products", {}).get(product, manifest)
+    if any(
+        metadata[key] != expected[key]
+        for key in (
+            "versions",
+            "lock_sha256",
+            "release_tag",
+            "commit",
+            "revision",
         )
     ):
         raise ValueError(
-            "Frozen production plan does not match the stable release event"
+            f"Previous production profile differs from its manifest: {name}"
         )
-    return plan
+    return path, metadata
 
 
-def freeze_plan(event: ReleaseEvent, directory: Path) -> bool:
-    """Freeze or reuse the exact plan when all selected versions are compatible."""
-    if is_prerelease(event.version):
-        raise ValueError("Production requires a stable package tag")
-    if not live_release(event)["prerelease"]:
-        raise ValueError("Only a live prerelease can reserve a production plan")
-    assets = release_assets(event)
-    path = directory / PLAN
-    if PLAN in assets and assets[PLAN]["state"] == "uploaded":
-        download_asset(event.repository, assets[PLAN], path)
-        read_plan(path, event)
-        if LOCK in assets and assets[LOCK]["state"] == "uploaded":
-            download_asset(event.repository, assets[LOCK], directory / LOCK)
-        return True
-
-    if LOCK in assets and assets[LOCK]["state"] == "uploaded":
-        raise ValueError("Cannot reuse a production lock without its frozen plan")
-
-    from tools.check_waterlagen_compatibility import (
-        published_versions,
-        supports_waterlagen,
-    )
-
-    for attempt in range(6):
-        own_versions = published_versions(event.package)
-        if event.version in own_versions:
-            break
-        if attempt == 5:
-            raise ValueError(
-                f"Published wheel is not yet available on PyPI: {event.tag}"
-            )
-        time.sleep(5)
-
-    versions = {event.package: event.version}
-    missing = []
-    for package in PACKAGES:
-        if package == event.package:
-            continue
-        available = published_versions(package)
-        if available:
-            versions[package] = max(available, key=_release_order)
-        else:
-            missing.append(package)
-    if missing:
-        print(f"Production awaits stable PyPI wheels: {', '.join(missing)}")
-        return False
-
-    waterlagen = versions["waterlagen"]
-    incompatible = [
-        f"{package} {versions[package]}"
-        for package in PACKAGES
-        if package != "waterlagen"
-        and not supports_waterlagen(package, versions[package], waterlagen)
-    ]
-    if incompatible:
-        print(
-            f"Production awaits compatibility with Waterlagen {waterlagen}: {', '.join(incompatible)}"
-        )
-        return False
-
-    plan = {
-        "release_id": event.release_id,
+def new_product_entry(
+    event: ReleaseEvent,
+    plan: PackagePlan,
+    product: str,
+    fingerprint: str,
+) -> dict:
+    name = PRODUCT_PACKAGES[product]
+    waterlagen, package = plan.packages["waterlagen"], plan.packages[name]
+    if waterlagen is None or package is None or not package.publish:
+        raise ValueError(f"No selected release package for {product}")
+    return {
         "release_tag": event.tag,
         "commit": event.commit,
         "revision": event.revision,
-        "versions": versions,
+        "versions": {"waterlagen": waterlagen.version, name: package.version},
+        "package_releases": {
+            name: {"tag": release.tag, "commit": release.commit}
+            for name, release in (("waterlagen", waterlagen), (name, package))
+        },
+        "runmaker_sha256": fingerprint,
     }
-    directory.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(plan, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    read_plan(path, event)
-    upload_asset(event, path, assets.get(PLAN))
-    return True
 
 
-def save_lock(event: ReleaseEvent, directory: Path) -> None:
-    """Preserve the newly generated lock for retries with the same frozen plan."""
-    if not live_release(event)["prerelease"]:
-        raise ValueError("Only a live prerelease can preserve a production lock")
+def assemble(
+    event: ReleaseEvent,
+    plan: PackagePlan,
+    output: Path,
+    previous_products: dict[str, tuple[Path, dict]],
+    *,
+    wheel_dir: Path | None = None,
+) -> None:
+    """Build selected packages and preserve or repackage earlier product archives."""
+    fingerprint = runmaker_fingerprint(event.commit)
+    output.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile("tools/code_bijwerken.py", output / UPDATER)
+    stable = not is_prerelease(event.version)
+    for product, name in PRODUCT_PACKAGES.items():
+        selected = name in plan.selected()
+        if selected:
+            entry = new_product_entry(event, plan, product, fingerprint)
+            if stable:
+                path = build_product(product, entry, output, wheel_dir=wheel_dir)
+                if product == "wswo":
+                    if wheel_dir is None:
+                        with ZipFile(path) as archive:
+                            zip_files(
+                                output / TRIAL_ASSET,
+                                {
+                                    name: archive.read(name)
+                                    for name in ("pixi.toml", "pixi.lock", METADATA)
+                                },
+                            )
+                    else:
+                        build_product(
+                            product, entry, output, wheel_dir=wheel_dir, trial=True
+                        )
+            elif product == "wswo":
+                build_product(product, entry, output, wheel_dir=wheel_dir, trial=True)
+        elif stable and (saved := previous_products.get(product)):
+            path, entry = saved
+            previous_fingerprint = entry.get("runmaker_sha256") or runmaker_fingerprint(
+                entry["commit"]
+            )
+            if fingerprint == previous_fingerprint:
+                shutil.copyfile(path, output / path.name)
+            else:
+                rebuilt = {
+                    **{
+                        key: entry[key]
+                        for key in ("versions", "package_releases")
+                        if key in entry
+                    },
+                    "release_tag": event.tag,
+                    "commit": event.commit,
+                    "revision": event.revision,
+                    "runmaker_sha256": fingerprint,
+                }
+                build_product(product, rebuilt, output, previous=path)
+    write_manifest(output, event.revision, event.tag, event.commit)
+
+
+def prepare(event: ReleaseEvent, directory: Path) -> dict:
+    """Restore frozen production bytes or assemble them once for platform probes."""
+    live_release(event)
     assets = release_assets(event)
-    read_plan(directory / PLAN, event)
-    if PLAN not in assets or not asset_matches(assets[PLAN], directory / PLAN):
-        raise ValueError("The production plan changed during the build")
-    upload_asset(event, directory / LOCK, assets.get(LOCK))
+    if RECORD not in assets:
+        raise ValueError("Package releases have not been verified")
+    directory.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory() as temporary:
+        workspace = Path(temporary)
+        payload = workspace / CANDIDATE
+        if CANDIDATE not in assets or assets[CANDIDATE]["state"] != "uploaded":
+            path = workspace / RECORD
+            download_asset(event.repository, assets[RECORD], path)
+            plan = read_plan(json.loads(path.read_bytes())["plan"], event)
+            previous = {}
+            if not is_prerelease(event.version) and set(event.packages) != set(
+                PRODUCT_PACKAGES.values()
+            ) | {"waterlagen"}:
+                deliveries = read_deliveries(event)
+                for product, name in PRODUCT_PACKAGES.items():
+                    if name not in plan.selected():
+                        saved = _previous_product(event, product, deliveries, workspace)
+                        if saved is not None:
+                            previous[product] = saved
+            assemble(event, plan, directory, previous)
+            zip_files(
+                payload,
+                {
+                    name: (directory / name).read_bytes()
+                    for name in ASSETS
+                    if (directory / name).is_file()
+                },
+            )
+            upload_asset(event, payload, assets.get(CANDIDATE))
+        else:
+            download_asset(event.repository, assets[CANDIDATE], payload)
+            with ZipFile(payload) as archive:
+                if set(archive.namelist()) - ASSETS:
+                    raise ValueError("Unexpected production release files")
+                archive.extractall(directory)
+    return json.loads((directory / MANIFEST).read_bytes())
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("step", choices=("plan", "lock"))
     parser.add_argument("--asset-dir", type=Path, default=Path("dist"))
     args = parser.parse_args()
-    event = read_event()
-    if args.step == "plan":
-        freeze_plan(event, args.asset_dir)
-    else:
-        save_lock(event, args.asset_dir)
+    prepare(read_event(), args.asset_dir)
 
 
 if __name__ == "__main__":

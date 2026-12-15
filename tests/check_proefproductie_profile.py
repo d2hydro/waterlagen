@@ -31,6 +31,9 @@ def main() -> None:
     )
     args = parser.parse_args()
     proef = runpy.run_path(str(args.script))
+    proef["_controleer_omgeving"].__globals__["PROFIEL"] = (
+        args.script.resolve().with_name("pixi.toml")
+    )
     versies = proef["_controleer_omgeving"]()
 
     from waterlagen.areas import area_from_bounds
@@ -54,7 +57,9 @@ def main() -> None:
         "run",
         "--locked",
         "--manifest-path",
-        str(proef["PROFIEL"]),
+        str(args.script.resolve().with_name("pixi.toml")),
+        "--environment",
+        "wswo",
     )
     with TemporaryDirectory() as temporary:
         profile = Path(temporary) / ".datastore"

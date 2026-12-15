@@ -18,17 +18,21 @@ if TYPE_CHECKING:
     from waterlagen.areas import ProductionArea
     from waterlagen.datastore import DataStore
 
-PROFIEL = Path(__file__).with_name("pixi.toml").resolve()
+PROFIEL: Path | None = None
 
 
 def _controleer_omgeving() -> dict[str, str]:
     prefix = Path(sys.prefix).resolve()
     if (
-        Path(os.environ.get("PIXI_PROJECT_MANIFEST", "")).resolve() != PROFIEL
+        PROFIEL is None
+        or Path(os.environ.get("PIXI_PROJECT_MANIFEST", "")).resolve() != PROFIEL
         or Path(os.environ.get("CONDA_PREFIX", "")).resolve() != prefix
     ):
         raise ValueError(f"Start de proef met het Pixi-profiel {PROFIEL}.")
-    pins = tomllib.loads(PROFIEL.read_text("utf-8"))["pypi-dependencies"]
+    manifest = tomllib.loads(PROFIEL.read_text("utf-8"))
+    pins = manifest["pypi-dependencies"] | manifest.get("feature", {}).get(
+        "wswo", {}
+    ).get("pypi-dependencies", {})
     versions = {}
     for package, modules in (
         ("waterlagen", ("waterlagen", "waterlagen_paths")),
@@ -268,6 +272,8 @@ def _voer_proef_uit(bounds: list[str], run_id: str, versions: dict[str, str]) ->
     from waterlagen.areas import area_from_bounds
     from waterlagen.datastore import DataStore
 
+    if PROFIEL is None:
+        raise ValueError("Selecteer eerst een gepubliceerd proefprofiel")
     validate_run_options(run_id, resume=False, overwrite=False)
     area = area_from_bounds([float(value) for value in bounds])
     if not same_crs(area.crs, "EPSG:28992"):
@@ -283,6 +289,8 @@ def _voer_proef_uit(bounds: list[str], run_id: str, versions: dict[str, str]) ->
         "source_data": {"name": "waterlagen", "version": versions["waterlagen"]},
     }
     pixi = (os.environ["PIXI_EXE"], "run", "--locked", "--manifest-path", str(PROFIEL))
+    if "wswo" in tomllib.loads(PROFIEL.read_text("utf-8")).get("environments", {}):
+        pixi += ("--environment", "wswo")
     scripts = Path(sysconfig.get_path("scripts"))
     gedeeld = ("--bounds", *bounds, "--run-id", run_id)
     for laag, opties, bestanden in _stappen(landgebruik):
@@ -342,10 +350,13 @@ def _voer_proef_uit(bounds: list[str], run_id: str, versions: dict[str, str]) ->
 
 def main() -> int:
     """Controleer de gepubliceerde wheels en voer de geselecteerde proef uit."""
+    global PROFIEL
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--profile", type=Path, required=True)
     parser.add_argument("--bounds", nargs=4, required=True)
     parser.add_argument("--run-id", required=True)
     args = parser.parse_args()
+    PROFIEL = args.profile.resolve()
     try:
         versions = _controleer_omgeving()
         return _voer_proef_uit(args.bounds, args.run_id, versions)
