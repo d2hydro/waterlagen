@@ -22,13 +22,18 @@ from wswo_lagen.inwoners import (
     INWONERS_OBV_WOONVBO_COLUMN,
 )
 from wswo_lagen.inwoners.build import AANTAL_HUISHOUDENS_COLUMN, AANTAL_INWONERS_COLUMN
-from wswo_lagen.quality import CBSQuality, MethodQuality, QualityFinding, cbs_percentage
+from wswo_lagen.quality import (
+    ABSOLUTE_TOLERANCE,
+    RELATIVE_TOLERANCE,
+    CBSQuality,
+    MethodQuality,
+    QualityFinding,
+    cbs_percentage,
+)
 from wswo_lagen.vbo_buurt.build import BAG_VBO_LAYER, VBO_ID_COLUMN
 
 BUURTCODE = CBS_BUURTCODE_COLUMN
 CBS_YEAR = 2025
-RELATIVE_TOLERANCE = 1e-9
-ABSOLUTE_TOLERANCE = 1e-9
 CONTROL_LAYER = "cbs_buurtcontrole"
 _EXPLANATIONS = {
     "gelijk": "Uitkomst en CBS-referentie zijn gelijk.",

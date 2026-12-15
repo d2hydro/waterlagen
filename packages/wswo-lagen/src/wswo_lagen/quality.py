@@ -22,6 +22,9 @@ from waterlagen.official_releases import Sha256
 
 logger = get_logger(__name__)
 
+ABSOLUTE_TOLERANCE = 1e-9
+RELATIVE_TOLERANCE = 1e-9
+
 
 class QualityFinding(BaseModel):
     severity: Literal["warning", "block"]
@@ -266,42 +269,93 @@ def _validate_cbs_totals(report: QualityReport, measurement: CBSQuality) -> None
         != measurement.neighbourhoods * len(methods)
     ):
         raise ValueError("Volledige CBS-buurtcontrole ontbreekt")
+    references = {
+        (method.reference, method.unknown_reference_neighbourhoods)
+        for method in measurement.methods.values()
+    }
+    if len(references) != 1:
+        raise ValueError(
+            "De methodes gebruiken verschillende oorspronkelijke CBS-referenties"
+        )
     for name, method in measurement.methods.items():
+        comparable_count = measurement.neighbourhoods - method.unusable_neighbourhoods
         if (
             method.unknown_reference_neighbourhoods > method.unusable_neighbourhoods
-            or method.different_neighbourhoods + method.unusable_neighbourhoods
-            > measurement.neighbourhoods
+            or method.different_neighbourhoods > comparable_count
         ):
             raise ValueError(f"{name}: aantallen CBS-buurten wijken af.")
+        if (method.reference is None) != (
+            method.unknown_reference_neighbourhoods == measurement.neighbourhoods
+        ) or any(
+            value is not None and (not isfinite(value) or value < 0)
+            for value in (method.reference, method.result)
+        ):
+            raise ValueError(
+                f"{name}: het CBS-referentietotaal of berekende totaal is ongeldig."
+            )
         reference = method.comparable_reference
         shortage, excess, difference = method.shortage, method.excess, method.difference
-        if reference is None:
-            if any(value is not None for value in (shortage, excess, difference)):
+        if comparable_count == 0:
+            if any(
+                value is not None for value in (reference, shortage, excess, difference)
+            ):
                 raise ValueError(
-                    f"{name}: CBS-verschillen hebben geen vergelijkbare referentie."
+                    f"{name}: verschilcijfers vereisen minstens één vergelijkbare CBS-buurt."
                 )
         else:
             if (
-                shortage is None
+                reference is None
+                or shortage is None
                 or excess is None
                 or difference is None
+                or method.reference is None
+                or method.result is None
                 or not all(
                     isfinite(value)
                     for value in (shortage, excess, difference, reference)
                 )
+                or reference < 0
                 or shortage < 0
                 or excess < 0
-                or not isclose(
-                    difference,
-                    excess - shortage,
-                    rel_tol=0,
-                    # Afzonderlijke sommen kunnen in de laatste bits verschillen.
-                    abs_tol=max(ulp(difference), ulp(shortage), ulp(excess))
-                    * measurement.neighbourhoods,
+            ):
+                raise ValueError(
+                    f"{name}: verschilcijfers ontbreken of zijn ongeldig voor vergelijkbare CBS-buurten."
+                )
+            # Afzonderlijk opgetelde reeksen kunnen in de laatste bits verschillen.
+            rounding = (
+                max(ulp(difference), ulp(shortage), ulp(excess))
+                * measurement.neighbourhoods
+            )
+            if not isclose(difference, excess - shortage, rel_tol=0, abs_tol=rounding):
+                raise ValueError(
+                    f"{name}: CBS-tekort, overschot en netto verschil wijken af."
+                )
+            total_rounding = max(
+                rounding,
+                max(ulp(method.reference), ulp(method.result), ulp(reference))
+                * measurement.neighbourhoods,
+            )
+            if (
+                reference - method.reference > total_rounding
+                or shortage - reference > total_rounding
+                or (
+                    method.unusable_neighbourhoods
+                    == method.unknown_reference_neighbourhoods
+                    and method.reference - reference > total_rounding
+                )
+                or reference + difference - method.result > total_rounding
+                or (
+                    comparable_count == measurement.neighbourhoods
+                    and not isclose(
+                        reference + difference,
+                        method.result,
+                        rel_tol=0,
+                        abs_tol=total_rounding,
+                    )
                 )
             ):
                 raise ValueError(
-                    f"{name}: CBS-tekort, overschot en netto verschil wijken af."
+                    f"{name}: vergelijkbare waarden wijken af van de CBS-totalen."
                 )
         if (
             method.shortage_percentage != cbs_percentage(shortage, reference)
@@ -311,6 +365,11 @@ def _validate_cbs_totals(report: QualityReport, measurement: CBSQuality) -> None
             raise ValueError(
                 f"{name}: CBS-percentages wijken af van de vergelijkbare referentie."
             )
+    if (
+        measurement.absolute_tolerance != ABSOLUTE_TOLERANCE
+        or measurement.relative_tolerance != RELATIVE_TOLERANCE
+    ):
+        raise ValueError("De toleranties van de CBS-kwaliteitscontrole wijken af")
 
 
 def validate_quality_totals(report: QualityReport) -> None:
@@ -411,9 +470,7 @@ def _verify_measurement(
             )
     else:
         from wswo_lagen.cbs_quality import (
-            ABSOLUTE_TOLERANCE,
             CBS_YEAR,
-            RELATIVE_TOLERANCE,
             summarize_method,
         )
 
@@ -424,11 +481,9 @@ def _verify_measurement(
             or set(table["methode"]) != measurement.methods.keys()
             or (cbs_year is not None and type(cbs_year) is not int)
             or measurement.year != (CBS_YEAR if cbs_year is None else cbs_year)
-            or measurement.absolute_tolerance != ABSOLUTE_TOLERANCE
-            or measurement.relative_tolerance != RELATIVE_TOLERANCE
         ):
             raise ValueError(
-                "De CBS-buurtcodes, methodes, referentiejaargang of toleranties wijken af"
+                "De CBS-buurtcodes, methodes of referentiejaargang wijken af"
             )
         for method, rows in table.groupby("methode"):
             if summarize_method(rows) != measurement.methods[method]:

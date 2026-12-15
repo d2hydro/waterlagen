@@ -45,7 +45,9 @@ def verify_production_evidence(
         raise ValueError(
             "Bronbestanden wijken af van het vastgelegde softwarebewijs. Kies een nieuwe run."
         )
-    validate_production_links(software, groups, internal_receipts=True)
+    validate_production_links(
+        software, groups, scope="nederland", internal_receipts=True
+    )
     verified = verify_software_steps(store, software)
     return {
         "software": verified,

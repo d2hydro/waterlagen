@@ -113,6 +113,10 @@ het AHN-mozaïek vast welke bronbladen zijn gebruikt en welke zijn genormaliseer
 Ook voor hergebruikt landgebruik moeten de verplichte bronnen en BAG-indexen
 aanwezig zijn. Afwezige optionele bronnen blijven als lege bronrol zichtbaar.
 De gebruikte codetabel moet overeenkomen met de tabel van de landgebruikrun.
+Bij beheerde BGT moeten de gebruikte vlaklagen en het coördinatenstelsel
+zijn vastgelegd bij de omzetting. Bij hergebruik blijft het bewijs van die
+oorspronkelijke omzetting gelden. Bereken een tussenproduct opnieuw als
+het bewijs van de gebruikte instellingen ontbreekt.
 Bij een productiezip worden ook de bestanden, revisie, Git-commit en SHA-256
 van `pixi.lock` gecontroleerd.
 

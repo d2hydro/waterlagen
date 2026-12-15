@@ -1,5 +1,6 @@
 import json
 from copy import deepcopy
+from dataclasses import asdict
 from datetime import UTC, date, datetime
 from hashlib import sha256
 from pathlib import Path
@@ -7,12 +8,18 @@ from urllib.parse import urlsplit
 
 import pytest
 
+from waterlagen.bgt.prepare import SURFACE_LAYERS
 from waterlagen.source_provenance import (
     FileReference,
     SourceFile,
     SourceOrigin,
     public_source_file,
 )
+from wswo_lagen.dem.config import DemConfig
+from wswo_lagen.functioneel_landgebruik.landgebruik_berekenen import (
+    FunctioneelLandgebruikLayers,
+)
+from test_software_provenance import TEST_AREA
 from wswo_lagen.publication_config import (
     load_publication_config,
     validate_web_address,
@@ -371,9 +378,18 @@ def _software(dataset, groups, outputs, version=VERSION):
     parameters = {}
     if dataset == "functioneel_landgebruik":
         parameters = {
+            "area": TEST_AREA,
+            "building_ids": True,
+            "tile_layout_version": 2,
+            "bgt_road_order": "local_id_then_code",
+            "building_context_m": 5.0,
             "resolution_m": 0.5,
             "crs": "EPSG:28992",
+            "gap_fill_distance_m": 1.0,
+            "tile_size_m": 200,
+            "diagnostics": True,
             "csv_sha256": inputs["landuse_selection/classification"],
+            "local_bgt": False,
         }
         dependencies = {
             "bgt_gpkg": _step(
@@ -383,7 +399,7 @@ def _software(dataset, groups, outputs, version=VERSION):
                 {"bgt.gpkg": inputs["landuse_inputs/bgt_gpkg"]},
                 {},
                 wswo=False,
-                parameters={"layers": ["waterdeel"], "crs": "EPSG:28992"},
+                parameters={"layers": list(SURFACE_LAYERS), "crs": "EPSG:28992"},
             ),
             "buitendijks_gpkg": _step(
                 "LIWO-klassen polygoniseren",
@@ -408,9 +424,16 @@ def _software(dataset, groups, outputs, version=VERSION):
                     ]
                 },
                 {},
+                parameters={"layer": "verblijfsobject"},
             ),
         }
     elif dataset == "dem":
+        parameters = {
+            "area": TEST_AREA,
+            "config": json.loads(json.dumps(asdict(DemConfig()))),
+            "workflow_version": 4,
+            "ahn_m_to_cm": True,
+        }
         upstream = {}
         for key, file in groups["landuse_upstream"].items():
             group, role = key.split("/", 1)
@@ -428,7 +451,12 @@ def _software(dataset, groups, outputs, version=VERSION):
             )
         }
     else:
-        parameters = {"cbs_year": 2025}
+        parameters = {
+            "area": TEST_AREA,
+            "cbs_year": 2025,
+            "crs": "EPSG:28992",
+            "write_geoparquet": True,
+        }
         dependencies = {
             "vbo_buurt": _step(
                 "BAG-woonverblijfsobjecten aan CBS-buurten koppelen",
@@ -439,7 +467,7 @@ def _software(dataset, groups, outputs, version=VERSION):
                     for name in groups["vbo_buurt"]
                 },
                 {},
-                parameters=parameters,
+                parameters={"cbs_year": 2025, "crs": "EPSG:28992"},
             )
         }
     receipts = set()
@@ -754,7 +782,12 @@ def test_independent_verification_rejects_conflicting_bytes_and_private_paths(tm
     inputs = prepare_metadata_fixture(tmp_path, "dem")
     write_publication_metadata(tmp_path, inputs)
     software = inputs.software.model_copy(
-        update={"parameters": {"persoonlijk": r"Q:\beheer\interne-run"}}
+        update={
+            "parameters": {
+                **inputs.software.parameters,
+                "persoonlijk": r"Q:\beheer\interne-run",
+            }
+        }
     )
     with pytest.raises(ValueError, match="intern pad"):
         build_publication_provenance(
@@ -1321,6 +1354,154 @@ def test_pub06_r6_cbs_totals_match_comparable_neighbourhoods(
     amended = type(proof).model_validate(payload)
     _update_package(tmp_path, amended)
     with pytest.raises(ValueError):
+        validate_publication_metadata(tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("dataset", "dependency", "parameter", "value", "message"),
+    [
+        (
+            "functioneel_landgebruik",
+            "bgt_gpkg",
+            "layers",
+            ["geen_basislaag"],
+            "bgt_gpkg.*layers",
+        ),
+        ("functioneel_landgebruik", "bgt_gpkg", "crs", "EPSG:4326", "bgt_gpkg.*crs"),
+        (
+            "functioneel_landgebruik",
+            "bag_zoekindex",
+            "layer",
+            "foute_laag",
+            "bag_zoekindex.*BAG-laag",
+        ),
+        ("autos", "vbo_buurt", "crs", "EPSG:4326", "vbo_buurt.*crs"),
+        (
+            "functioneel_landgebruik",
+            "landuse_inputs/top10nl_gpkg/ontvangst-1",
+            "conversion",
+            None,
+            "ontvangst-1.*ongeldig",
+        ),
+        ("autos", None, "write_geoparquet", False, "write_geoparquet"),
+    ],
+)
+def test_public_evidence_rejects_wrong_step_parameters(
+    tmp_path, dataset, dependency, parameter, value, message
+):
+    proof = write_publication_metadata(
+        tmp_path, prepare_metadata_fixture(tmp_path, dataset)
+    )
+    payload = proof.model_dump(mode="json")
+    root = payload["software"]
+    step = root if dependency is None else root["dependencies"][dependency]
+    if value is None:
+        del step["parameters"][parameter]
+    else:
+        step["parameters"][parameter] = value
+    _update_package(tmp_path, type(proof).model_validate(payload))
+    with pytest.raises(ValueError, match=message):
+        validate_publication_metadata(tmp_path)
+
+
+def test_public_bgt_allows_old_compatible_layer_selection(tmp_path):
+    proof = write_publication_metadata(
+        tmp_path, prepare_metadata_fixture(tmp_path, "functioneel_landgebruik")
+    )
+    payload = proof.model_dump(mode="json")
+    bgt = payload["software"]["dependencies"]["bgt_gpkg"]
+    layers = FunctioneelLandgebruikLayers().required_bgt_layers
+    bgt["parameters"].update(
+        layers=sorted(layer.removeprefix("bgt_") for layer in layers), crs=28992
+    )
+    amended = type(proof).model_validate(payload)
+    _update_package(tmp_path, amended)
+    assert validate_publication_metadata(tmp_path) == amended
+
+
+def test_public_dem_requires_sufficient_building_context(tmp_path):
+    proof = write_publication_metadata(
+        tmp_path, prepare_metadata_fixture(tmp_path, "dem")
+    )
+    payload = proof.model_dump(mode="json")
+    payload["software"]["dependencies"]["functioneel_landgebruik"]["parameters"][
+        "building_context_m"
+    ] = 4
+    _update_package(tmp_path, type(proof).model_validate(payload))
+    with pytest.raises(ValueError, match="building_context_m"):
+        validate_publication_metadata(tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "message"),
+    [("tolerance", 17.0, "toleranties"), ("reference", 10.0, "vergelijkbare waarden")],
+)
+def test_public_cbs_totals_require_consistent_tolerance_and_reference(
+    tmp_path, field, value, message
+):
+    proof = write_publication_metadata(
+        tmp_path, prepare_metadata_fixture(tmp_path, "autos")
+    )
+    payload = proof.model_dump(mode="json")
+    measurement = payload["quality"]["measurement"]
+    if field == "tolerance":
+        measurement["absolute_tolerance"] = value
+    else:
+        measurement["methods"]["personenautos"]["reference"] = value
+    _update_package(tmp_path, type(proof).model_validate(payload))
+    with pytest.raises(ValueError, match=message):
+        validate_publication_metadata(tmp_path)
+
+
+@pytest.mark.parametrize("comparable", [False, True])
+def test_public_cbs_distinguishes_unknown_and_zero_denominator(tmp_path, comparable):
+    proof = write_publication_metadata(
+        tmp_path, prepare_metadata_fixture(tmp_path, "autos")
+    )
+    payload = proof.model_dump(mode="json")
+    measurement = payload["quality"]["measurement"]
+    method = measurement["methods"]["personenautos"]
+    method.update(
+        shortage_percentage=None, excess_percentage=None, difference_percentage=None
+    )
+    if comparable:
+        method.update(reference=0.0, comparable_reference=0.0, result=0.0)
+    else:
+        method.update(
+            reference=None,
+            comparable_reference=None,
+            shortage=None,
+            excess=None,
+            difference=None,
+            unusable_neighbourhoods=measurement["neighbourhoods"],
+            unknown_reference_neighbourhoods=measurement["neighbourhoods"],
+        )
+    amended = type(proof).model_validate(payload)
+    document = _update_package(tmp_path, amended)
+    assert validate_publication_metadata(tmp_path) == amended
+    metrics = {
+        entry["@id"].rsplit("-", 1)[-1]: entry
+        for entry in document["dqv:hasQualityMeasurement"]
+    }
+    assert metrics["difference"]["wswo:status"] == (
+        "gemeten" if comparable else "onbekend"
+    )
+    assert metrics["difference_percentage"]["wswo:status"] == (
+        "niet-van-toepassing" if comparable else "onbekend"
+    )
+
+
+def test_public_population_methods_share_original_cbs_reference(tmp_path):
+    proof = write_publication_metadata(
+        tmp_path, prepare_metadata_fixture(tmp_path, "inwoners")
+    )
+    payload = proof.model_dump(mode="json")
+    methods = payload["quality"]["measurement"]["methods"]
+    methods["inwoners_obv_huishoudens"]["reference"] += 1
+    _update_package(tmp_path, type(proof).model_validate(payload))
+    with pytest.raises(
+        ValueError, match="methodes gebruiken verschillende oorspronkelijke"
+    ):
         validate_publication_metadata(tmp_path)
 
 

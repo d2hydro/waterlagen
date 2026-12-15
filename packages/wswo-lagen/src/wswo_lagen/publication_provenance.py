@@ -199,7 +199,7 @@ def _verify_source_contract(inputs: PublicationInputs) -> None:
         raise ValueError(
             "Het openbare bronbewijs bevat afwijkende velden of verwijzingen."
         )
-    validate_production_links(inputs.software, groups)
+    validate_production_links(inputs.software, groups, scope=inputs.production.scope)
     validate_resolved_source_rights(inputs.rights, inputs.source_files)
 
 

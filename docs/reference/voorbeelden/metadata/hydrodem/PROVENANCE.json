@@ -258,7 +258,35 @@
       },
       "bundle": null
     },
-    "parameters": {},
+    "parameters": {
+      "area": {
+        "name": "nederland",
+        "crs": "EPSG:28992",
+        "sha256": "75d569b426aab7398a49e8a59f6b69112f4a6ba3ca1bfa7bfbf33dc1e7fe8c92"
+      },
+      "config": {
+        "building_initial_buffer_m": 1.0,
+        "building_buffer_step_m": 1.0,
+        "building_percentile": 75.0,
+        "building_max_search_distance_m": 5.0,
+        "interpolation_max_distance_m": 250.0,
+        "output": {
+          "block_size": 512,
+          "overview_factors": [
+            4,
+            8,
+            16,
+            32,
+            64,
+            128,
+            256
+          ]
+        },
+        "building_offset_m": 0.05
+      },
+      "workflow_version": 4,
+      "ahn_m_to_cm": true
+    },
     "inputs": {
       "ahn_mosaic/mosaic": "518fb2a4b00544ae27439ed33aa998d6b89e9218fa984d18d58d869390e71767",
       "dem_boundaries/land": "4869b3776110a1ba563d27fda6f778398b7eb8cb8c8ff5a22fd773428b8a787a",
@@ -327,9 +355,22 @@
           "bundle": null
         },
         "parameters": {
+          "area": {
+            "name": "nederland",
+            "crs": "EPSG:28992",
+            "sha256": "75d569b426aab7398a49e8a59f6b69112f4a6ba3ca1bfa7bfbf33dc1e7fe8c92"
+          },
+          "building_ids": true,
+          "tile_layout_version": 2,
+          "bgt_road_order": "local_id_then_code",
+          "building_context_m": 5.0,
           "resolution_m": 0.5,
           "crs": "EPSG:28992",
-          "csv_sha256": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e"
+          "gap_fill_distance_m": 1.0,
+          "tile_size_m": 200,
+          "diagnostics": true,
+          "csv_sha256": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e",
+          "local_bgt": false
         },
         "inputs": {
           "landuse_selection/classification": "8bd9f7038b7f021825dc377758a8aa9ac7e0605a1d50af1f29cb6d3dc4c62c1e",
@@ -382,7 +423,23 @@
             },
             "parameters": {
               "layers": [
-                "waterdeel"
+                "waterdeel",
+                "ondersteunendwaterdeel",
+                "wegdeel",
+                "ondersteunendwegdeel",
+                "begroeidterreindeel",
+                "onbegroeidterreindeel",
+                "overbruggingsdeel",
+                "tunneldeel",
+                "kunstwerkdeel",
+                "overigbouwwerk",
+                "scheiding",
+                "overigescheiding",
+                "gebouwinstallatie",
+                "vegetatieobject",
+                "ongeclassificeerdobject",
+                "pand",
+                "functioneelgebied"
               ],
               "crs": "EPSG:28992"
             },
@@ -477,7 +534,9 @@
               },
               "bundle": null
             },
-            "parameters": {},
+            "parameters": {
+              "layer": "verblijfsobject"
+            },
             "inputs": {
               "bag": "1fd730875b84e367fd72bb82c5f5f7f18d60d7abdc5454d3391ed8410d23a0fd"
             },

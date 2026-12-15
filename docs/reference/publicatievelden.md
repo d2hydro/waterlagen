@@ -188,6 +188,15 @@ kardinaliteit 0..1 kan `null` bevatten.
 | `software.name` | Naam van de productie- of bewerkingsstap | V, 1 per stap | `dem` |
 | `software.parameters.*` | Vastgelegde parameters | C, 0..n | Productieparameters, bijvoorbeeld CRS of resolutie. Bij landgebruik sluiten de CSV-hash en celoppervlakte aan op bronbewijs en kwaliteitsmeting. |
 | `software.parameters.cbs_year` en cacheparameter `cbs_year` | Jaar van de gebruikte CBS-gegevens | V, elk 1 bij inwoners en personenauto’s | Beide jaren zijn gelijk aan `quality.measurement.year`. |
+| `software.parameters.area` | Gebiedsnaam, CRS en hash van de gebiedsgeometrie | V, 1 per hoofdproductiestap | Bij een landelijke publicatie is de gebiedsnaam `nederland`. |
+| Landgebruik `software.parameters` | Instellingen voor rastergrid, gebouwen, BGT, gaten vullen en diagnostiek | V, elk 1 bij landgebruik | `crs`, `resolution_m`, `tile_size_m`, `tile_layout_version`, `building_ids`, `building_context_m`, `bgt_road_order`, `local_bgt`, `gap_fill_distance_m`, `diagnostics` en `csv_sha256`. |
+| CBS `software.parameters.crs`, `.write_geoparquet` | Project-CRS en keuze voor GeoParquet | V, elk 1 bij inwoners en personenauto’s | De keuze voor GeoParquet komt overeen met de geregistreerde uitvoer. |
+| `software.parameters.config`, `.ahn_m_to_cm`, `.workflow_version` | HydroDEM-instellingen voor hoogteberekening en rasteruitvoer | V, elk 1 bij HydroDEM | De gebouwzoekafstand past binnen de vastgelegde context van de gebruikte landgebruikrun. |
+| `software.parameters.ahn_versions`, `.ahn_sheet_layout` | Gebruikte AHN-generaties en bladindeling | C, 1 bij beheerde selectie voor generaties en 1 bij selectie uit meerdere generaties voor bladindeling | Bijvoorbeeld `[4]` of meerdere generaties met bladindeling `kilometer`. |
+| BGT-cache `parameters.layers`, `parameters.crs` | Geselecteerde vlaklagen en CRS | V, elk 1 bij beheerde BGT | De selectie bevat de lagen die landgebruik leest. Een geselecteerde optionele laag zonder actuele vlakken mag ontbreken in de uitvoer. Het CRS komt overeen met dat van de landgebruikrun. |
+| BAG-index `parameters.layer`, CBS-cache `parameters.crs`, LIWO-cache `parameters.classes` en `.crs` | Laagkeuze en project-CRS per bronbewerking | V, elk 1 voor de betrokken stap | `verblijfsobject`, het CBS-project-CRS, respectievelijk LIWO-klassen 1 en 6 met het landgebruik-CRS. |
+| AHN-normalisatie `parameters.generation`, `.encoding`, `.crs` | Generatie, doelcodering en project-CRS | V, elk 1 bij AHN-normalisatie | Generatie van het oorspronkelijke blad en de doelcodering met type, schaal, offset en NoData. |
+| Ontvangst `parameters.conversion` | Uitgevoerde omzetting bij ontvangst | V, 1 per ontvangststap | De vastgelegde omschrijving bij omzetting, `null` bij rechtstreekse ontvangst. |
 | `software.inputs.*`, `.outputs.*` | SHA-256 per logische invoer en oorspronkelijke uitvoer | C, 0..n per stap | Bijvoorbeeld `landuse_selection/classification` en `dem_float.tif` |
 | `software.dependencies.*` | Eerdere stappen met hetzelfde softwarecontract | C, 0..n | Oorspronkelijk gemaakte tussenproducten, releases en cachebewijzen |
 | `software.dependency_inputs.*.*` | Gebruikte hash per benoemde tussenuitvoer | C, 0..n | Bijvoorbeeld SHA-256 van de uit landgebruik gebruikte tegel. Naam en hash moeten bij de vastgelegde bronrol en oorspronkelijke uitvoer passen. |
@@ -213,9 +222,9 @@ kardinaliteit 0..1 kan `null` bevatten.
 | CBS-meting `.year`, `.neighbourhoods` | Verslagjaar en aantal buurten | V bij CBS, elk 1 | Werkelijk gebruikte jaar en volledige buurten |
 | CBS-meting `.absolute_tolerance`, `.relative_tolerance` | Toetsbare afrondingstoleranties | V bij CBS, elk 1 | `1e-9` |
 | CBS-meting `.methods.*` | Methode met gemeten totalen | V bij CBS, 2 voor inwoners en 1 voor auto’s | Naam uit de kwaliteitscontrole |
-| CBS-methode `.reference`, `.result`, `.comparable_reference` | Oorspronkelijk CBS-totaal, berekende som en vergelijkbare referentie | C, elk 0..1 | `null` indien onbekend of niet vergelijkbaar |
+| CBS-methode `.reference`, `.result`, `.comparable_reference` | Oorspronkelijk CBS-totaal, berekende som en vergelijkbare referentie | C, elk 0..1 | De vergelijkbare referentie is de som voor buurten met een berekenbaar verschil. Ze ontbreekt als alle buurten onvergelijkbaar zijn. |
 | CBS-methode `.shortage`, `.excess`, `.difference` | Tekort, overschot en netto verschil | C, elk 0..1 | De getallen uit de vergelijking van buurten |
-| CBS-methode `.shortage_percentage`, `.excess_percentage`, `.difference_percentage` | Percentages t.o.v. vergelijkbare referentie | C, elk 0..1 | `null` bij onbekende of ontbrekende noemer |
+| CBS-methode `.shortage_percentage`, `.excess_percentage`, `.difference_percentage` | Percentages t.o.v. vergelijkbare referentie | C, elk 0..1 | In `PROVENANCE.json` staat `null` als de vergelijkbare referentie ontbreekt of nul is. In `METADATA.jsonld` krijgt de DQV-meting respectievelijk `onbekend` of `niet-van-toepassing` als status. |
 | CBS-methode `.different_neighbourhoods`, `.unknown_reference_neighbourhoods`, `.unusable_neighbourhoods` | Aantal afwijkende, onbekende en onvergelijkbare buurten | V, elk 1 | Gehele getallen uit de CBS-controle |
 | `files[].name`, `.meaning` | Basisnaam en functionele bestandsnaam | V, elk 1 per bestand | Vaste inventaris, bijvoorbeeld `dem_float.tif` |
 | `files[].size_bytes`, `.sha256` | Grootte in bytes en definitieve hash | V, elk 1 per bestand | Feitelijke pakketbytes vóór schrijven van metadata |

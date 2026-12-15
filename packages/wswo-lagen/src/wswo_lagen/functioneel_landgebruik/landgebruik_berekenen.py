@@ -153,6 +153,18 @@ class FunctioneelLandgebruikLayers:
     gemaal_capacity_column: str = "maximalecapaciteit"
     top10nl_functioneel_gebied_multivlak: str = "top10nl_functioneel_gebied_multivlak"
 
+    @property
+    def required_bgt_layers(self) -> set[str]:
+        """Geef de BGT-lagen die de landgebruikberekening leest."""
+        return {
+            self.bgt_ondersteunendwaterdeel,
+            self.bgt_water,
+            self.bgt_wegdeel,
+            self.bgt_ondersteunendwegdeel,
+            self.bgt_begroeidterreindeel,
+            self.bgt_onbegroeidterreindeel,
+        }
+
 
 def _profile_for_grid(grid: RasterGrid, *, output_config: RasterOutputConfig) -> dict:
     """Create the GeoTIFF profile used for functional land-use raster output."""
@@ -343,16 +355,8 @@ def _prepare_priority_sources(
     building_context_m: float = 0.0,
 ) -> list[gpd.GeoDataFrame]:
     """Bereid bronlagen voor; de laatste laag wint bij overlap in het raster."""
-    required_layers = {
-        layers.bgt_ondersteunendwaterdeel,
-        layers.bgt_water,
-        layers.bgt_wegdeel,
-        layers.bgt_ondersteunendwegdeel,
-        layers.bgt_begroeidterreindeel,
-        layers.bgt_onbegroeidterreindeel,
-    }
     available_layers = set(pyogrio.list_layers(sources.bgt_gpkg)[:, 0])
-    missing = required_layers - available_layers
+    missing = layers.required_bgt_layers - available_layers
     if missing:
         raise ValueError(
             "BGT-GeoPackage mist lagen voor de CSV-indeling: "

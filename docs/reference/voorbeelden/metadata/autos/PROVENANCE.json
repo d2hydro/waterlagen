@@ -162,7 +162,14 @@
       "bundle": null
     },
     "parameters": {
-      "cbs_year": 2025
+      "area": {
+        "name": "nederland",
+        "crs": "EPSG:28992",
+        "sha256": "75d569b426aab7398a49e8a59f6b69112f4a6ba3ca1bfa7bfbf33dc1e7fe8c92"
+      },
+      "cbs_year": 2025,
+      "crs": "EPSG:28992",
+      "write_geoparquet": true
     },
     "inputs": {
       "cbs_inputs/bag": "4465c1aa917fd733e754e0289ef0c107885779991b2d195e710bfb3e16f4541e",
@@ -215,7 +222,8 @@
           "bundle": null
         },
         "parameters": {
-          "cbs_year": 2025
+          "cbs_year": 2025,
+          "crs": "EPSG:28992"
         },
         "inputs": {
           "bag": "4465c1aa917fd733e754e0289ef0c107885779991b2d195e710bfb3e16f4541e",

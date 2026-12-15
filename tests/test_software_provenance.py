@@ -1,5 +1,6 @@
 import json
 import sys
+from dataclasses import asdict
 from datetime import date
 from hashlib import sha256
 from io import BytesIO
@@ -27,6 +28,8 @@ from waterlagen.ahn.provenance import (
     AHNSheet,
     register_ahn_mosaic,
 )
+from waterlagen.areas import ProductionArea
+from waterlagen.bgt.prepare import SURFACE_LAYERS
 from waterlagen.datastore import DataStore
 from waterlagen.software_provenance import (
     SoftwareStep,
@@ -39,10 +42,13 @@ from waterlagen.source_provenance import (
     evidence_path,
     read_evidence,
 )
+from wswo_lagen.dem.config import DemConfig
 from wswo_lagen.production_evidence import verify_production_evidence
 from wswo_lagen.functioneel_landgebruik.paths import building_paths, source_path
 from wswo_lagen.publication_config import PublicationConfig, load_publication_config
 from wswo_lagen.publication_rights import verify_publication_rights
+
+TEST_AREA = ProductionArea("nederland", box(0, 0, 2, 1), "EPSG:28992").identity
 
 
 @pytest.fixture
@@ -168,7 +174,7 @@ def mixed_release_dem(release_fixtures):
     builder = SoftwareStep(
         name="BGT-vlakken voorbereiden",
         software=environment,
-        parameters={"crs": "EPSG:28992", "layers": ["waterdeel"]},
+        parameters={"crs": "EPSG:28992", "layers": list(SURFACE_LAYERS)},
     )
     prepare_cached(
         target,
@@ -193,7 +199,7 @@ def mixed_release_dem(release_fixtures):
                 else builder.software,
                 parameters={"classes": [1, 6], "crs": "EPSG:28992"}
                 if role == "raster"
-                else {},
+                else {"layer": "verblijfsobject"},
             ),
         )
     with production_run(
@@ -202,13 +208,22 @@ def mixed_release_dem(release_fixtures):
         "nederland",
         run_id="a",
         parameters={
+            "area": TEST_AREA,
+            "building_ids": True,
+            "tile_layout_version": 1,
+            "bgt_road_order": "local_id_then_code",
+            "building_context_m": 5.0,
             "resolution_m": 0.5,
             "crs": "EPSG:28992",
+            "gap_fill_distance_m": 1.0,
+            "tile_size_m": 200,
+            "diagnostics": True,
             "csv_sha256": sha256(classification).hexdigest(),
         },
         producer="wswo-lagen",
         track_source_files=True,
         software_store=store,
+        software_parameters={"local_bgt": False},
     ) as landuse:
         mapping = landuse.path / "landgebruik_met_code.csv"
         mapping.write_bytes(classification)
@@ -331,10 +346,15 @@ def mixed_release_dem(release_fixtures):
         "dem",
         "nederland",
         run_id="b",
-        parameters={"config": {"building_max_search_distance_m": 5}},
+        parameters={
+            "area": TEST_AREA,
+            "config": asdict(DemConfig()),
+            "workflow_version": 4,
+        },
         producer="wswo-lagen",
         track_source_files=True,
         software_store=store,
+        software_parameters={"ahn_m_to_cm": True},
     ) as dem:
         dem.metadata["source_files"]["landuse_upstream"] = {
             f"{group}/{name}": proof
@@ -691,10 +711,16 @@ def dem_with_ahn_normalization(tmp_path, monkeypatch, mixed_release_dem):
         "dem",
         "nederland",
         run_id="ahn",
-        parameters={"ahn_versions": [4]},
+        parameters={
+            "area": TEST_AREA,
+            "config": asdict(DemConfig()),
+            "workflow_version": 5,
+            "ahn_versions": [4],
+        },
         producer="wswo-lagen",
         track_source_files=True,
         software_store=store,
+        software_parameters={"ahn_m_to_cm": True},
     ) as run:
         run.metadata["source_files"].update(
             {
@@ -784,6 +810,21 @@ def test_pub02_r3_rejects_ahn_sheet_without_acquisition(dem_with_ahn_normalizati
         verify_production_evidence(store, metadata)
 
 
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [("generation", 5), ("crs", "EPSG:3035"), ("encoding", "('int16', 0.01)")],
+)
+def test_pub02_ahn_normalization_requires_consistent_parameters(
+    dem_with_ahn_normalization, name, value
+):
+    store, metadata, key = dem_with_ahn_normalization
+    verify_production_evidence(store, metadata)
+    step = metadata["software_provenance"]["dependencies"][key]
+    step["parameters"][name] = value
+    with pytest.raises(ValueError, match=key + ".*" + name):
+        verify_production_evidence(store, metadata)
+
+
 def test_pub02_managed_ahn_does_not_accept_direct_download(dem_with_ahn_normalization):
     store, metadata, _ = dem_with_ahn_normalization
     role = "ahn4_M_01AA2_tif"
@@ -823,7 +864,12 @@ def cbs_cache_run(release_fixtures):
         "inwoners",
         "nederland",
         run_id="cbs",
-        parameters={"cbs_year": 2025},
+        parameters={
+            "area": TEST_AREA,
+            "cbs_year": 2025,
+            "crs": "EPSG:28992",
+            "write_geoparquet": False,
+        },
         producer="wswo-lagen",
         track_source_files=True,
         software_store=store,
@@ -872,7 +918,7 @@ def cbs_cache_run(release_fixtures):
             software=SoftwareStep(
                 name="BAG-woonverblijfsobjecten aan CBS-buurten koppelen",
                 software=run.software,
-                parameters={"cbs_year": 2025},
+                parameters={"cbs_year": 2025, "crs": "EPSG:28992"},
             ),
         )
         run.record_source_files(

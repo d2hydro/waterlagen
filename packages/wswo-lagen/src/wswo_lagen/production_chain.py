@@ -6,11 +6,9 @@ from collections.abc import Iterator, Mapping, Sequence
 from math import isfinite
 from pathlib import Path, PurePosixPath
 
-from pyproj.exceptions import CRSError as ProjectionCRSError
 from rasterio.crs import CRS
 from rasterio.errors import CRSError
 
-from waterlagen._crs import same_crs
 from waterlagen.ahn.provenance import (
     AHN_NORMALIZATION_STEP,
     AHN_RASTER_ROLES,
@@ -26,6 +24,13 @@ from waterlagen.source_provenance import (
     has_source_receipt,
 )
 from wswo_lagen.functioneel_landgebruik.paths import building_paths, source_path
+from wswo_lagen.production_parameters import (
+    require_matching_crs,
+    validate_ahn_encoding,
+    validate_bgt_parameters,
+    validate_dem_landuse_parameters,
+    validate_run_parameters,
+)
 
 SourceGroups = Mapping[str, Mapping[str, SourceFile]]
 
@@ -33,6 +38,7 @@ CBS_CACHE_ROLE = "vbo_buurt"
 CBS_CACHE_STEP = "BAG-woonverblijfsobjecten aan CBS-buurten koppelen"
 BAG_INDEX_ROLE = "bag_zoekindex"
 BAG_INDEX_STEP = "BAG pand-VBO-index"
+BAG_INDEX_LAYER = "verblijfsobject"
 BGT_CACHE_STEP = "BGT-vlakken voorbereiden"
 LIWO_CACHE_STEP = "LIWO-klassen polygoniseren"
 
@@ -207,7 +213,7 @@ def _verify_conversion(
         )
 
 
-def _verify_cbs(software: SoftwareStep, groups: SourceGroups) -> None:
+def _verify_cbs(software: SoftwareStep, groups: SourceGroups, crs: str | int) -> None:
     _require_record(groups, "area_selection", "boundary")
     inputs = CONVERTED_SOURCE_ROLES["cbs_inputs"]
     outputs = ("bag_vbo", "cbs_buurt")
@@ -231,6 +237,7 @@ def _verify_cbs(software: SoftwareStep, groups: SourceGroups) -> None:
             "CBS-verslagjaar van de BAG/CBS-cache wijkt af van dat van de hoofdproductie. "
             "Bereken de BAG/CBS-cache opnieuw met dezelfde verslagjaargang."
         )
+    require_matching_crs(cache.parameters.get("crs"), crs, CBS_CACHE_ROLE)
     parents = {name: _file(groups, "cbs_inputs", name) for name in inputs}
     for role in outputs:
         _verify_conversion(
@@ -269,7 +276,9 @@ def _verify_landuse_conversion(
     return cache
 
 
-def _verify_landuse(software: SoftwareStep, groups: SourceGroups) -> None:
+def _verify_landuse(
+    software: SoftwareStep, groups: SourceGroups, crs: str | int
+) -> None:
     for group, roles in _REQUIRED_LANDUSE_FILES.items():
         for role in roles:
             _file(groups, group, role)
@@ -287,7 +296,7 @@ def _verify_landuse(software: SoftwareStep, groups: SourceGroups) -> None:
         )
     landuse_cell_area(software)
     bag = _digest(groups, "landuse_inputs", "bag_gpkg")
-    _verify_cache(
+    index = _verify_cache(
         software,
         BAG_INDEX_ROLE,
         BAG_INDEX_STEP,
@@ -295,6 +304,10 @@ def _verify_landuse(software: SoftwareStep, groups: SourceGroups) -> None:
         {f"{bag}.sqlite": _digest(groups, "bag_indexes", "pand_vbo")},
         wswo=True,
     )
+    if index.parameters.get("layer") != BAG_INDEX_LAYER:
+        raise ValueError(
+            f"{BAG_INDEX_ROLE}: vastgelegde BAG-laag ontbreekt of wijkt af. Bereken deze stap opnieuw."
+        )
     parents = {"bag": _file(groups, "landuse_inputs", "bag_gpkg")}
     indexes = groups["bag_indexes"]
     _verify_conversion(indexes["pand_vbo"], parents, "bag_indexes/pand_vbo")
@@ -316,21 +329,12 @@ def _verify_landuse(software: SoftwareStep, groups: SourceGroups) -> None:
         raise ValueError(
             "buitendijks_gpkg: de geselecteerde LIWO-klassen wijken af. Bereken deze stap opnieuw."
         )
-    liwo_crs = liwo.parameters.get("crs")
-    landuse_crs = software.parameters["crs"]
-    assert isinstance(landuse_crs, (str, int))
     try:
-        matches_crs = (
-            isinstance(liwo_crs, (str, int))
-            and not isinstance(liwo_crs, bool)
-            and same_crs(liwo_crs, landuse_crs)
-        )
-    except (ProjectionCRSError, ValueError):
-        matches_crs = False
-    if not matches_crs:
+        require_matching_crs(liwo.parameters.get("crs"), crs, "buitendijks_gpkg")
+    except ValueError as error:
         raise ValueError(
             "buitendijks_gpkg: het LIWO-CRS wijkt af van de landgebruikrun. Bereken deze stap opnieuw."
-        )
+        ) from error
     if software.parameters.get("local_bgt") is True:
         _digest(groups, "landuse_inputs", "bgt_gpkg")
         if (
@@ -341,7 +345,7 @@ def _verify_landuse(software: SoftwareStep, groups: SourceGroups) -> None:
                 "bgt_gpkg: de lokale BGT-invoer wijkt af van de omzettingsketen."
             )
     else:
-        _verify_landuse_conversion(
+        bgt = _verify_landuse_conversion(
             software,
             groups,
             "bgt_gpkg",
@@ -349,6 +353,7 @@ def _verify_landuse(software: SoftwareStep, groups: SourceGroups) -> None:
             "archive",
             "bgt.gpkg",
         )
+        validate_bgt_parameters(bgt, crs)
 
 
 def _is_role_path(role: str, name: str) -> bool:
@@ -444,6 +449,12 @@ def _verify_dem(
             continue
         index = role.removeprefix("landuse_")
         tile = Path(name)
+        if parent.parameters.get("tile_layout_version") == 2 and (
+            len(tile.parts) != 3 or tile.name != "functioneel_landgebruik.tif"
+        ):
+            raise ValueError(
+                f"Landgebruikstegel {role} wijkt af van de vastgelegde tegelindeling. Maak een nieuwe DEM-run."
+            )
         ids, buildings = building_paths(tile)
         for companion, path in zip(
             ("sources", "ids", "buildings"),
@@ -465,17 +476,34 @@ def _verify_dem(
     return parent, inherited
 
 
-def _verify_ahn(software: SoftwareStep, groups: SourceGroups) -> None:
+def _verify_ahn(software: SoftwareStep, groups: SourceGroups, crs: str | int) -> None:
     selected = groups.get("ahn_selection", {})
     normalized = groups.get("ahn_normalization", {})
     original_tiles = {name for name in selected if is_ahn_tiff_role(name)}
     normalized_tiles = {name for name in normalized if is_ahn_tiff_role(name)}
     mosaic = groups["ahn_mosaic"]["mosaic"]
+    versions = software.parameters.get("ahn_versions")
     if (
         "ahn_versions" in software.parameters
         or selected
         or mosaic.details.get("upstream_group") == "ahn_selection"
     ):
+        if (
+            not isinstance(versions, list)
+            or not versions
+            or any(
+                type(version) is not int or version not in (4, 5, 6)
+                for version in versions
+            )
+            or len(set(versions)) != len(versions)
+            or (
+                len(versions) > 1
+                and software.parameters.get("ahn_sheet_layout") != "kilometer"
+            )
+        ):
+            raise ValueError(
+                "AHN-mozaïek: vastgelegde generaties of bladindeling wijken af. Maak een nieuwe DEM-run."
+            )
         if (
             mosaic.details.get("upstream_group") != "ahn_selection"
             or not original_tiles
@@ -515,6 +543,7 @@ def _verify_ahn(software: SoftwareStep, groups: SourceGroups) -> None:
         raise ValueError(
             "AHN-normalisatie: softwarebewijs heeft geen gekoppeld bronblad. Maak een nieuwe DEM-run."
         )
+    mosaic_encoding = None
     for role in original_tiles:
         tile = _file(groups, "ahn_selection", role)
         prefix = role.removesuffix("tif")
@@ -529,10 +558,14 @@ def _verify_ahn(software: SoftwareStep, groups: SourceGroups) -> None:
             raise ValueError(
                 f"AHN-selectie: bronblad {role} heeft een afwijkende naam. Maak een nieuwe DEM-run."
             )
+        if not isinstance(versions, list) or generation not in versions:
+            raise ValueError(
+                f"AHN-selectie: generatie van bronblad {role} wijkt af. Maak een nieuwe DEM-run."
+            )
         if role not in normalized_tiles:
             continue
         parents = {prefix + part: selected[prefix + part] for part in AHN_RASTER_ROLES}
-        _verify_cache(
+        step = _verify_cache(
             software,
             prefix + "normalisatie",
             AHN_NORMALIZATION_STEP,
@@ -543,6 +576,12 @@ def _verify_ahn(software: SoftwareStep, groups: SourceGroups) -> None:
             },
             {published_name + ".tif": _digest(groups, "ahn_normalization", role)},
         )
+        encoding = validate_ahn_encoding(step, prefix + "normalisatie", generation, crs)
+        if mosaic_encoding is not None and encoding != mosaic_encoding:
+            raise ValueError(
+                "AHN-normalisatie: doelcoderingen wijken af binnen het mozaïek. Maak een nieuwe DEM-run."
+            )
+        mosaic_encoding = encoding
         for part in AHN_RASTER_ROLES:
             name = prefix + part
             file = normalized[name]
@@ -617,6 +656,7 @@ def _verify_acquisitions(
             step.outputs.keys() != {"file"}
             or software.dependency_inputs.get(role) != step.outputs
             or not step.name.startswith("Ontvangst ")
+            or "conversion" not in step.parameters
         ):
             raise ValueError(
                 f"{role}: ongeldig ontvangstbewijs. Haal de bron opnieuw op."
@@ -701,18 +741,24 @@ def _verify_acquisitions(
 
 
 def validate_production_links(
-    software: SoftwareStep, groups: SourceGroups, *, internal_receipts: bool = False
+    software: SoftwareStep,
+    groups: SourceGroups,
+    *,
+    scope: str | None = None,
+    internal_receipts: bool = False,
 ) -> None:
     """Controleer verbindingen tussen productiestappen en werkelijke bronrollen."""
     _require_packages(software, software.name, wswo=True)
+    crs = validate_run_parameters(software, scope)
     if software.name in {"inwoners", "autos"}:
-        _verify_cbs(software, groups)
+        _verify_cbs(software, groups, crs)
     elif software.name == "functioneel_landgebruik":
-        _verify_landuse(software, groups)
+        _verify_landuse(software, groups, crs)
     elif software.name == "dem":
         parent, inherited = _verify_dem(software, groups)
         validate_production_links(
             parent, inherited, internal_receipts=internal_receipts
         )
-        _verify_ahn(software, groups)
+        validate_dem_landuse_parameters(software, parent, crs)
+        _verify_ahn(software, groups, crs)
     _verify_acquisitions(software, groups, internal_receipts=internal_receipts)
