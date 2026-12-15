@@ -17,6 +17,7 @@ import pyogrio
 from afwateringseenheden.area_sets import AREA_DIRECTORY, _point_goal
 from afwateringseenheden.discharge_cli import STATIONARY_DISCHARGE_DIR
 from afwateringseenheden.discharge_supply import validate_discharge_raster
+from afwateringseenheden.distribution_archive import copy_with_checksum
 from afwateringseenheden.extra_goals import (
     EXTRA_GOALS,
     extra_goal_layers,
@@ -845,14 +846,17 @@ def _stage_drawing(values: dict) -> Iterator[dict]:
         }
 
 
-def _publish_drawing(values: dict, folder: Path) -> dict:
+def _publish_drawing(values: dict, folder: Path, *, private: bool = False) -> dict:
     production = values["production"]
     if not production.get("drawing_saved") or values["run"].get("basis"):
         return values
     stage = Path(production["area_file"])
     target = folder / stage.name
     check_local_path(target)
-    if stage != target and not target.exists():
+    if private:
+        if copy_with_checksum(stage, target) != drainage_input.checksum(stage):
+            raise ValueError("De tekening is gewijzigd tijdens het kopiëren.")
+    elif stage != target and not target.exists():
         with TemporaryDirectory(dir=folder) as spool:
             staged = Path(spool) / target.name
             staged.write_bytes(stage.read_bytes())
@@ -860,9 +864,9 @@ def _publish_drawing(values: dict, folder: Path) -> dict:
                 staged.rename(target)
             else:
                 target.hardlink_to(staged)
-    if _scope(area_arguments(production | {"area_file": str(target)})) != _scope(
-        area_arguments(production)
-    ):
+    if not private and _scope(
+        area_arguments(production | {"area_file": str(target)})
+    ) != _scope(area_arguments(production)):
         raise ValueError("Het opgeslagen gebied komt niet overeen met de tekening.")
     updates = {
         "file": str(target),
@@ -948,6 +952,16 @@ def _same_distribution(run: dict, saved: dict) -> bool:
     )
 
 
+def _prepare_distribution(target: Path, run: dict, calculation: dict | None) -> str:
+    """Maak en valideer de GeoPackage op een kort pad vóór publicatie."""
+    with TemporaryDirectory() as temp:
+        source = Path(temp) / "w.gpkg"
+        _write_distribution(source, run)
+        if calculation is not None:
+            _validate_distribution(calculation | {"source": str(source)})
+        return copy_with_checksum(source, target)
+
+
 def _commit_run(
     target: Path,
     form: dict,
@@ -992,6 +1006,13 @@ def _commit_run(
     ):
         if has_input and collection in run:
             run[collection] = [row | {"original": row[name]} for row in run[collection]]
+    if not overwrite:
+        if has_input:
+            digest = _prepare_distribution(package, run_input, calculation)
+            metadata["waterverdeling"] = {"bestand": package.name, "sha256": digest}
+        content = drainage_runfile.encode_form(form, metadata=metadata)
+        drainage_runfile.write_form(target, content, overwrite=False)
+        return package if has_input else None
     if expected and has_input and _same_distribution(run, old["run"]):
         if calculation is not None:
             _validate_distribution(calculation | {"source": str(package)})
@@ -1005,10 +1026,7 @@ def _commit_run(
         backup = Path(temp) / "vorige.gpkg"
         digest = None
         if has_input:
-            _write_distribution(staged, run_input)
-            if calculation is not None:
-                _validate_distribution(calculation | {"source": str(staged)})
-            digest = drainage_input.checksum(staged)
+            digest = _prepare_distribution(staged, run_input, calculation)
             metadata["waterverdeling"] = {"bestand": package.name, "sha256": digest}
         content = drainage_runfile.encode_form(form, metadata=metadata)
         if expected:
@@ -1112,7 +1130,7 @@ def _write_run(
     staged: Path | None = None,
 ) -> dict:
     physical = target if staged is None else staged / target.name
-    values = _publish_drawing(values, physical.parent)
+    values = _publish_drawing(values, physical.parent, private=staged is not None)
     form = _run_values(values)
     run = form["run"]
     old_metadata = old.get("metadata", {})

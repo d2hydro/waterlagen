@@ -12,6 +12,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+_RUN_STAGING_PREFIX = ".r-"
+
 
 def _quoted(value: str) -> str:
     return json.dumps(value, ensure_ascii=False).replace("\x7f", "\\u007f")
@@ -195,9 +197,9 @@ def initialize_run(folder: Path) -> Iterator[Path]:
     folder.parent.mkdir(parents=True, exist_ok=True)
     if folder.parent.resolve() != folder.parent:
         raise ValueError(f"Deze runmap verwijst naar een andere locatie: {folder}")
-    with TemporaryDirectory(prefix=".runmaker-", dir=folder.parent) as temp:
-        # Het concept ligt één niveau dieper dan de zoekpatronen voor bestaande runs.
-        staged = Path(temp) / folder.name
+    with TemporaryDirectory(prefix=_RUN_STAGING_PREFIX, dir=folder.parent) as temp:
+        # Buiten het zoekpatroon voor bestaande runs en ongeacht de runnaamlengte.
+        staged = Path(temp) / "r"
         staged.mkdir()
         yield staged
         if folder.parent.resolve() != folder.parent:

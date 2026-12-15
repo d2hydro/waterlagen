@@ -248,7 +248,7 @@ def test_eerste_export_herstelt_van_onderbreking(
         with pytest.raises(KeyboardInterrupt):
             run_execution.execute(*args, snapshot_directory=snapshot.parent)
     assert folder.exists() == after_publication
-    assert list(folder.parent.glob(".runmaker-*")) == []
+    assert list(folder.parent.glob(f"{runfile._RUN_STAGING_PREFIX}*")) == []
     if after_publication:
         stored = runfile.read_form(folder / "run.toml")
         assert stored["metadata"]["run_owner"] == snapshot_form["metadata"]["run_owner"]

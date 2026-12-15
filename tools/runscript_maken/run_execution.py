@@ -422,7 +422,7 @@ def _create_run_form(
     from .drainage_runfile import encode_form, initialize_run, write_form
 
     with initialize_run(folder) as staged:
-        prepared = _publish_drawing(values, staged)
+        prepared = _publish_drawing(values, staged, private=True)
         form = prepared | {"run": dict(prepared["run"])}
         _relocate_drawing(form, staged, folder)
         metadata = {"run_owner": owner}
