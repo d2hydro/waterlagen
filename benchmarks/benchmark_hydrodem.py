@@ -197,7 +197,7 @@ def _measure(area: str, run_id: str, work: Path, ahn: Path) -> None:
         (
             "eindproducten schrijven",
             dem,
-            ("_create_dem_vrt", "_publish_elevation_style", "create_float_dem"),
+            ("_create_dem_gti", "_publish_elevation_style", "create_float_dem"),
         ),
         ("eindproducten schrijven", dem.herkomst, ("publish_provenance",)),
     )
