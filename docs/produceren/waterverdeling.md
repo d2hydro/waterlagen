@@ -25,7 +25,7 @@ Kies **Lozing → m³/s erbij** voor een rwzi of overstort. Bij 0,3 m³/s in de 
 
 Kies **Toon** of filter op **Aandacht nodig**. Met **Alles tonen** zie je weer alle punten.
 
-- Klik op **kies waterloop** en kies de juiste oranje lijn.
+- Klik op **kies waterloop** en kies de juiste oranje lijn. Bij **Inlaten dicht** geef je daarmee aan welke passage sluit. Deze keuze laat de groepsregeling in andere scenario’s intact.
 - Wijs **geen waterloop** aan om de oorzaak te lezen. Is de status aanklikbaar? Kies dan op de kaart de waterloop die het water ontvangt. Controleer anders de locatie of de stroomrichting in de brongegevens.
 - Wijs **regelprobleem** aan om te zien in welke scenario’s de regel geheel of deels vervalt. Wijs **⚠** aan voor de oorzaak per scenario.
 - Wijs **ⓘ** aan voor de notitie uit het bronbestand. Die verandert de berekening niet.

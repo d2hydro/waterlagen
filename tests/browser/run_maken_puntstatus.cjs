@@ -80,6 +80,9 @@ async function main(){
       assert.match(await review.innerText(),/104FCW/);
       await review.evaluate(el=>el.remove());
     }
+    for(const code of ["regel","sluitroute","winter_regel"]){
+      assert.ok(await page.evaluate(name=>scenarioNameError(name),code), code);
+    }
     const savedProgress=await page.evaluate(()=>{
       const previous=S.analysisProgress;
       const vervangingen={

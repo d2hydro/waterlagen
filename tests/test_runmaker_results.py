@@ -1497,3 +1497,48 @@ def test_aangepast_resultaat_staat_bij_vervangingen(analysis_run):
     status = drainage_results.read_selection(folder)
     assert status["status"] == "gewijzigd"
     assert status["bijwerken"] == ["stationaire_afvoer/zomer.gpkg"]
+
+
+def test_gewijzigde_passage_vervangt_afvoerkaart(analysis_run):
+    app, form, launcher, folder = analysis_run
+    run_execution.execute(*_prepare(app, form, launcher))
+    run = form["run"]
+    point = run["points"][0]
+    with closing(sqlite3.connect(_files(folder)[1])) as db:
+        edge = db.execute(
+            "SELECT segment_id, naar_segment FROM koppelingen_waterverdeling WHERE code='S1'"
+        ).fetchone()
+    assert edge and all(edge)
+    point["passage"] = list(edge)
+    run["wvSaved"] = False
+    saved = drainage_design.dispatch(app, "save-run", form)
+    run.update(saved_at=saved["saved_at"])
+    path = _files(folder)[1]
+    assert (
+        path.relative_to(folder).as_posix() in saved["analysis_progress"]["bijwerken"]
+    )
+    before = path.stat().st_mtime_ns
+    run_execution.execute(*_prepare(app, form, launcher))
+    assert path.stat().st_mtime_ns != before
+    assert drainage_results.read_selection(folder)["status"] == "voltooid"
+
+
+def test_sluitroute_en_uit_tellen_mee_bij_hergebruik(analysis_run, tmp_path):
+    _, form, _, _ = analysis_run
+    run = form["run"]
+    point = run["points"][0]
+    point["klass"] = "inlaat"
+
+    def identity(name, scenario):
+        path = tmp_path / f"{name}.gpkg"
+        drainage_design._write_distribution(path, run)
+        return drainage_results._distribution_identity(path, scenario, fish=False)
+
+    closed = identity("voor", "inlaten_dicht")
+    winter = identity("winter", "winter")
+    point["sluitroute"] = {"van": "a", "naar": "b"}
+    assert identity("na", "inlaten_dicht") != closed
+    assert identity("zelfde", "winter") == winter
+    del point["sluitroute"]
+    point["uit"] = True
+    assert identity("uit", "inlaten_dicht") != closed

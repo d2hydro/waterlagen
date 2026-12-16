@@ -45,7 +45,7 @@ in **Waterverdeling**. De berekening leidt geen externe aanvoer af uit de
 nabijheid van rijkswateren of waterlopen van andere beheerders. Daarmee
 vervalt de behoefte aan een laag `hydroobject_extern`.
 
-De basisberekening herkent vispassages met gegevens uit BGT en HyDAMO en
+De basisberekening herkent vispassages aan kunstwerkdelen in de BGT en
 legt de bijbehorende netwerkverbindingen vast in `afwateringseenheden.gpkg`.
 Bij twijfel blijft de route open en komt er een melding in `controle.gpkg`.
 

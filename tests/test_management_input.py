@@ -1382,3 +1382,30 @@ def test_leeg_scenario_neemt_geen_sluiting_uit_ander_scenario_over(
     winter = scenario("winter")
     assert (50, 60) not in winter.blocked
     assert winter.result.passages[50, 60].known > 0
+
+
+def test_aanvulling_dicht_zonder_getal_laat_water_door(tmp_path, completed_run):
+    path = create_management_input(tmp_path / "gesloten.gpkg")
+    _write_points(
+        path,
+        [
+            {
+                "code": "S1",
+                "functie": "aanvullen",
+                "classificatie": "inlaat",
+                "eenheid": "m³/s",
+                "zomer_status": "dicht",
+                "van_waterloop": "bron-50",
+                "naar_waterloop": "bron-60",
+                "geometry": Point(9.5, 2.5),
+            }
+        ],
+    )
+    analysis = analyse_discharge(
+        DischargeOptions(
+            completed_run, distribution=path, selected="zomer", constant=8.64
+        )
+    )
+    (link,) = analysis.managed.links
+    assert link["q_aanvoer_extern_m3s"] == 0
+    assert link["q_totaal_m3s"] == link["q_bovenstrooms_m3s"] > 0

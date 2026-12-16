@@ -502,7 +502,13 @@ def _distribution_identity(path: Path, scenario: str, *, fish: bool) -> dict:
         return {}
     if isinstance(data, ManagementInput):
         # The selected rules already include the effective per-scenario overrides.
+        # Een gekozen passage kan van tak wisselen zonder andere puntregel.
         fields = [*POINT_FIELDS, *LINK_FIELDS, "geometry"]
+        for field in ("gekozen_passage", "uitgeschakeld", "sluitroute"):
+            if field == "sluitroute" and scenario != "inlaten_dicht":
+                continue
+            if field in data.points and data.points[field].fillna("").ne("").any():
+                fields.append(field)
         groups = {rule.group for rule in data.group_rules}
         return {
             "punten": data.points.loc[:, fields].to_json(drop_id=True),

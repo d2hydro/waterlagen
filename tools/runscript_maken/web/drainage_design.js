@@ -1714,10 +1714,10 @@ function scenarioNameError(code){
     return "Begin de scenarionaam met een kleine letter. Gebruik kleine letters, cijfers en underscores.";
   }
   if(["code","kunstwerktype","waterloop","functie","classificatie","eenheid","opmerkingen","bronfunctie",
-    "aansluiting","van_waterloop","naar_waterloop","fid","geom","geometry","uitgeschakeld","bronclassificatie","bronnotities","gekozen_passage"].includes(code)){
+    "aansluiting","van_waterloop","naar_waterloop","fid","geom","geometry","uitgeschakeld","bronclassificatie","bronnotities","gekozen_passage","sluitroute","regel"].includes(code)){
     return "Deze naam is al in gebruik als veldnaam. Kies een andere scenarionaam.";
   }
-  const suffixes=["functie","eenheid","status","van_waterloop","naar_waterloop"];
+  const suffixes=["functie","eenheid","status","van_waterloop","naar_waterloop","regel"];
   if(S.run.scenarios.some(s=>suffixes.some(suffix=>
     `${s.code}_${suffix}`===code||`${code}_${suffix}`===s.code))){
     return "Deze naam botst met een veld van een ander scenario.";
