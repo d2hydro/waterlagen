@@ -45,6 +45,8 @@ metadata, citatie en licentie en test de productcombinaties vóór publicatie.
 Na Waterlagen volgen de geselecteerde producten parallel. De SHA-256 van
 elk PyPI-bestand wordt gecontroleerd.
 
+Als een exacte packageversie tijdelijk onvindbaar is op PyPI, probeert de
+workflow de Pixi-lock automatisch opnieuw te genereren.
 Hervat via **Actions → Re-run all jobs** op de oorspronkelijke run. De
 workflow hergebruikt het opgeslagen plan en dezelfde distributiebestanden.
 Een afwijkend bestand op PyPI blokkeert publicatie. Voor een
