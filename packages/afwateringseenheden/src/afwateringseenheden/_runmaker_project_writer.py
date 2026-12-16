@@ -20,6 +20,7 @@ from qgis.core import (
     QgsVectorLayer,
     QgsVectorLayerSimpleLabeling,
 )
+from qgis.PyQt.QtGui import QPainter
 
 sys.path.insert(0, os.environ["WATERLAGEN_QGIS_WRITER_DIR"])
 
@@ -320,6 +321,8 @@ def _opening_view(root, drainage, units, subareas, scenarios):
         for node in branch.findLayers():
             role = node.layer().customProperty("waterlagen/rol", "")
             if role == "specifieke-afvoer-scenario":
+                # Houd stuwen en gebiedsgrenzen onder het blauwe raster leesbaar.
+                node.layer().setBlendMode(QPainter.CompositionMode_Multiply)
                 node.setItemVisibilityChecked(True)
 
 

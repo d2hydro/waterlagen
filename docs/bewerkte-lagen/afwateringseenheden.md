@@ -91,9 +91,8 @@ Primaire waterloopsegmenten dienen als afwateringsdoel. De stroomrichting wordt 
     **Vispassages vastleggen**
 
     Bij de basisberekening worden parallelle routes rond gekoppelde kunstwerken
-    onderzocht met de vispassages uit de laag Kunstwerkdeel van de [BGT](../bronlagen/bgt.md).
-    De nevenfunctie van een stuw in [HyDAMO](../bronlagen/hydamo.md) geeft
-    alleen een controlepunt. Daaruit blijkt niet welke tak de vispassage is.
+    onderzocht met aanwijzingen uit [BGT](../bronlagen/bgt.md) en
+    [HyDAMO via GKW](../bronlagen/hydamo.md). Dit werkt ook zonder waterverdeling.
     Het model legt de gerichte ingangen en verbindingen van bewezen routes vast.
     Bij een onzekere koppeling of een ingang die ook toegang geeft tot een andere
     tak blijft de route open. De locatie en de reden staan in `controle.gpkg`,

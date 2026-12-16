@@ -8,7 +8,12 @@ const web = path.resolve(__dirname, "../../tools/runscript_maken/web");
 const origin = "http://runmaker.test";
 const fixture = {
   run_id: "Peelkanaal",
-  authorities: {type: "FeatureCollection", features: []},
+  // De losse CI-proef start zonder de Python-bootstrap.
+  authorities: {type: "FeatureCollection", features: [{
+    type: "Feature",
+    properties: {code: "38", name: "Aa en Maas"},
+    geometry: {type: "Polygon", coordinates: [[[5.1,51.3],[5.85,51.3],[5.85,51.85],[5.1,51.85],[5.1,51.3]]]},
+  }]},
   country: null,
   options: {
     afwateringseenheden: [

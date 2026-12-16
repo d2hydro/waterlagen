@@ -495,6 +495,8 @@ if mode == "gemengd":
         assert not root.findLayer(selectors[1-index].id()).isVisible()
         assert all(root.findLayer(layer.id()).isVisible() for layer in targets[index])
     raster, = project.mapLayersByName("Specifieke afvoer (mm/dag) 25%")
+    from qgis.PyQt.QtGui import QPainter
+    assert raster.blendMode() == QPainter.CompositionMode_Multiply
     assert raster.customProperty("waterlagen/rasterpercentage") == 25
     assert raster.dataProvider().sample(QgsPointXY(-3.5, 4.5), 1) == (1.0, True)
     assert not raster.dataProvider().sample(QgsPointXY(-4.5, 4.5), 1)[1]
