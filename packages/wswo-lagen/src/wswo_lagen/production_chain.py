@@ -603,12 +603,14 @@ def _verify_ahn(software: SoftwareStep, groups: SourceGroups, crs: str | int) ->
                 )
 
 
-def _acquisitions(file: SourceFile) -> Iterator[tuple[SourceFile, SourceFile]]:
+def _acquisitions(
+    file: SourceFile, path: tuple[str, ...] = ()
+) -> Iterator[tuple[tuple[str, ...], SourceFile, SourceFile]]:
     if acquisition := file.parents.get("acquisition"):
-        yield file, acquisition
+        yield (*path, "acquisition"), file, acquisition
     for name, parent in file.parents.items():
         if name != "acquisition":
-            yield from _acquisitions(parent)
+            yield from _acquisitions(parent, (*path, name))
 
 
 def _verify_acquisition_mode(group: str, role: str, file: SourceFile) -> None:
@@ -649,7 +651,11 @@ def _verify_acquisition_mode(group: str, role: str, file: SourceFile) -> None:
 
 
 def _verify_acquisitions(
-    software: SoftwareStep, groups: SourceGroups, *, internal_receipts: bool
+    software: SoftwareStep,
+    groups: SourceGroups,
+    *,
+    internal_receipts: bool,
+    validated_conversions: dict[tuple[str, ...], str] | None = None,
 ) -> None:
     receipts = {
         name: step
@@ -673,13 +679,13 @@ def _verify_acquisitions(
     for group, files in groups.items():
         for role, file in files.items():
             _verify_acquisition_mode(group, role, file)
-            for number, (used, acquisition) in enumerate(_acquisitions(file), 1):
+            for number, (path, used, acquisition) in enumerate(_acquisitions(file), 1):
                 name = f"{group}/{role}/ontvangst-{number}"
                 identity = public_receipt_identity(acquisition)
-                acquisitions[name] = (group, role, used, acquisition, identity)
+                acquisitions[name] = (group, role, path, used, acquisition, identity)
                 if name in receipts:
                     by_receipt[identity].append(receipts[name])
-    for name, (group, role, used, acquisition, identity) in acquisitions.items():
+    for name, (group, role, path, used, acquisition, identity) in acquisitions.items():
         original_inputs = {
             role: parent.reference.sha256
             for role, parent in acquisition.parents.items()
@@ -722,6 +728,12 @@ def _verify_acquisitions(
         _verify_conversion_parameters(
             name, group, role, acquisition, matches[0], software
         )
+        if (
+            validated_conversions is not None
+            and internal_receipts
+            and isinstance(conversion, str)
+        ):
+            validated_conversions[group, role, *path] = conversion
     if receipts.keys() - acquisitions.keys():
         raise ValueError(
             "Softwarebewijs van de ontvangst heeft geen gekoppeld bronbestand. "
@@ -785,8 +797,9 @@ def validate_production_links(
     *,
     scope: str | None = None,
     internal_receipts: bool = False,
+    validated_conversions: dict[tuple[str, ...], str] | None = None,
 ) -> None:
-    """Controleer verbindingen tussen productiestappen en werkelijke bronrollen."""
+    """Controleer de bronketen en bewaar desgewenst paden van intern bewezen omzettingen."""
     _require_packages(software, software.name, wswo=True)
     crs = validate_run_parameters(software, scope)
     if software.name in {"inwoners", "autos"}:
@@ -800,4 +813,9 @@ def validate_production_links(
         )
         validate_dem_landuse_parameters(software, parent, crs)
         _verify_ahn(software, groups, crs)
-    _verify_acquisitions(software, groups, internal_receipts=internal_receipts)
+    _verify_acquisitions(
+        software,
+        groups,
+        internal_receipts=internal_receipts,
+        validated_conversions=validated_conversions,
+    )

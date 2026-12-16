@@ -9,9 +9,9 @@ from typing import Annotated
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, StringConstraints, TypeAdapter
-
 from waterlagen.datastore import DataStore
 from waterlagen.source_provenance import Sha256, SourceFile, SourceOrigin
+
 from wswo_lagen.production_evidence import verify_production_evidence
 from wswo_lagen.publication_config import (
     Credit,
@@ -31,11 +31,20 @@ from wswo_lagen.publication_inventory import (
     LAYER_DIRECTORIES,
     PUBLICATION_VERSION_PATTERN,
 )
+from wswo_lagen.publication_trial_profile import PublicationTrial
 
 PublicationVersion = Annotated[
     str, StringConstraints(pattern=PUBLICATION_VERSION_PATTERN)
 ]
 _SOURCE_GROUPS = TypeAdapter(dict[str, dict[str, SourceFile]])
+_TRIAL_SITE = "https://wswo-proefpublicatie.invalid"
+_TRIAL_LAYERS: dict[Dataset, tuple[str, str]] = {
+    "functioneel_landgebruik": ("Functioneel landgebruik", "ENVI"),
+    "dem": ("HydroDEM", "ENVI"),
+    "inwoners": ("Inwoners", "SOCI"),
+    "autos": ("Personenauto’s", "TRAN"),
+}
+_TRIAL_RIGHTS = "Lokale releaseproef. Verspreiding en gebruik als officiële uitgifte zijn uitgesloten."
 
 
 class PublicationRightsError(ValueError):
@@ -211,6 +220,8 @@ class _SourceClaim:
 
 def _source_claims(
     groups: Mapping[str, Mapping[str, SourceFile]],
+    *,
+    for_trial: bool = False,
 ) -> tuple[list[_SourceClaim], list[str]]:
     claims: dict[tuple[str, ...], _SourceClaim] = {}
     findings: list[str] = []
@@ -263,7 +274,7 @@ def _source_claims(
             return traced
         origin = source.origin
         digest = source.reference.sha256
-        if not (
+        if not for_trial and not (
             origin.source
             and origin.supplier
             and (origin.version or origin.reference_date)
@@ -271,8 +282,8 @@ def _source_claims(
             findings.append(f"Onvolledige bronidentiteit voor {digest}.")
             return True
         key = (
-            origin.source,
-            origin.supplier,
+            origin.source or "",
+            origin.supplier or "",
             origin.version or "",
             origin.reference_date or "",
             digest,
@@ -614,6 +625,75 @@ def verify_publication_rights(
     )
 
 
+def trial_publication_rights(
+    trial: PublicationTrial,
+    dataset: Dataset,
+    issued: date,
+    source_files: object,
+) -> ResolvedPublicationRights:
+    """Beschrijf de proef en neem de vastgelegde bronverklaringen over."""
+    claims, findings = _source_claims(
+        _SOURCE_GROUPS.validate_python(source_files), for_trial=True
+    )
+    sources = []
+    for claim in claims:
+        origin = claim.origin
+        identifier = origin.license or "Bronlicentie niet vastgelegd"
+        try:
+            uri = validate_web_address(identifier)
+        except ValueError:
+            uri = f"{_TRIAL_SITE}/bronlicentie/{claim.sha256}"
+        sources.append(
+            ResolvedSourceRights(
+                source=origin.source
+                or origin.original_filename
+                or "Bronnaam niet vastgelegd",
+                supplier=origin.supplier or "Leverancier niet vastgelegd",
+                version=origin.version,
+                reference_date=origin.reference_date,
+                sha256=claim.sha256,
+                license=License(identifier=identifier, uri=uri),
+                attribution=(),
+                conditions=(origin.rights or "Bronvoorwaarden niet vastgelegd.",),
+                operations=tuple(sorted(claim.operations)),
+                via_landuse=claim.via_landuse,
+            )
+        )
+    if findings:
+        raise PublicationRightsError(findings)
+    name, theme = _TRIAL_LAYERS[dataset]
+    return ResolvedPublicationRights(
+        dataset=dataset,
+        version=trial.dataset_version,
+        issued=issued,
+        base_url=f"{_TRIAL_SITE}/{trial.tag}",
+        publisher=PublicPublisher(
+            name="WSWO-releaseproef",
+            abbreviation="WSWO-proef",
+            uri=f"{_TRIAL_SITE}/releaseproef",
+            contact_point=f"{_TRIAL_SITE}/contact",
+        ),
+        credits=(),
+        title=f"Proefpublicatie · {name}",
+        description=f"{name} uit een regionale WSWO-releaseproef. {_TRIAL_RIGHTS}",
+        themes=(
+            f"http://publications.europa.eu/resource/authority/data-theme/{theme}",
+        ),
+        keywords=("WSWO", "proefpublicatie"),
+        license=License(
+            identifier="Uitsluitend voor de releaseproef",
+            uri=f"{_TRIAL_SITE}/proefvoorwaarden",
+        ),
+        rights_statement=_TRIAL_RIGHTS,
+        attribution=(),
+        processing=("Pakket samenstellen uit de gecontroleerde regionale productie.",),
+        citation_preference="Gebruik deze verwijzing alleen binnen de releaseproef.",
+        applicable_legislation=(),
+        hvd_categories=(),
+        sources=tuple(sources),
+    )
+
+
 def validate_resolved_source_rights(
     rights: ResolvedPublicationRights, source_files: object
 ) -> None:
@@ -678,13 +758,17 @@ def validate_resolved_source_rights(
 
 def render_rights_text(rights: ResolvedPublicationRights) -> str:
     """Geef de inhoud van RIGHTS.txt met alle toepasselijke publieke voorwaarden."""
+    trial = rights.publisher.uri == f"{_TRIAL_SITE}/releaseproef"
+    date_label = "Proefdatum" if trial else "Uitgegeven op"
+    publisher_label = "Proefprofiel" if trial else "Creator en uitgever"
+    license_label = "Proefvoorwaarden" if trial else "Productlicentie"
     lines = [
         f"{rights.title} — versie {rights.version}",
-        f"Uitgegeven op {rights.issued.isoformat()}",
+        f"{date_label} {rights.issued.isoformat()}",
         rights.version_uri,
         "",
-        f"Creator en uitgever: {rights.publisher.name} ({rights.publisher.abbreviation})",
-        f"Productlicentie: {rights.license.identifier} ({rights.license.uri})",
+        f"{publisher_label}: {rights.publisher.name} ({rights.publisher.abbreviation})",
+        f"{license_label}: {rights.license.identifier} ({rights.license.uri})",
         rights.rights_statement,
     ]
     if rights.attribution:
@@ -692,7 +776,14 @@ def render_rights_text(rights: ResolvedPublicationRights) -> str:
     lines.extend(
         ("", "Bewerkingen", *(f"- {operation}" for operation in rights.processing))
     )
-    lines.extend(("", "Bronnen, verplichte vermeldingen en doorwerkende voorwaarden"))
+    lines.extend(
+        (
+            "",
+            "Vastgelegde bronverklaringen"
+            if trial
+            else "Bronnen, verplichte vermeldingen en doorwerkende voorwaarden",
+        )
+    )
     # Verschillende bestanden met dezelfde verklaring krijgen één leesbaar tekstblok.
     shown: set[tuple[str, ...]] = set()
     for source in rights.sources:

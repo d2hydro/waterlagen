@@ -1,7 +1,8 @@
 @echo off
 setlocal
 set "PROEF_TAG=%~1"
-set "WATERLAGEN_DATASTORE=%~dp0.datastore"
+set "WATERLAGEN_DATASTORE="
+if exist "%~dp0.datastore" set "WATERLAGEN_DATASTORE=%~dp0.datastore"
 
 pushd "%~dp0" || exit /b 1
 
