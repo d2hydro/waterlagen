@@ -4,7 +4,7 @@ import json
 import re
 import sqlite3
 from base64 import b64encode
-from collections import defaultdict
+from collections import Counter, defaultdict
 from contextlib import closing
 from pathlib import Path
 
@@ -19,12 +19,14 @@ from _discharge_project_styles import (
     discharge_expression,
     discharge_number,
     responsive_size,
+    style_attention_points,
     style_control_point,
     style_feature_details,
     style_group_label,
     style_issue_points,
     style_point,
 )
+from point_rule_labels import rule_label, rule_settings
 from qgis.core import (
     Qgis,
     QgsExpression,
@@ -180,6 +182,15 @@ def _legacy_rules(scenario):
     return by_point
 
 
+def _labelled_settings(row, key, details):
+    roles = details.get("rekenrollen", {})
+    label = row.get(f"{key}_regel") or row.get("regel") or "open"
+    role, unit = rule_settings(
+        label, row.get("classificatie") or "", roles.get(key, roles.get("", ""))
+    )
+    return label, role, unit
+
+
 def _external_codes(scenario):
     package = _latest_snapshot(scenario)
     rules = _legacy_rules(scenario)
@@ -201,6 +212,10 @@ def _external_codes(scenario):
             or ""
         ).casefold()
         state = str(override.get("status") or row.get(f"{bit}_status") or "").casefold()
+        if "regel" in row:
+            label, role, _ = _labelled_settings(row, bit, details)
+            if row.get(bit) == 0 or label == "dicht":
+                state = "dicht"
         if role in {"externe aanvoer", "externe bron"} and state in {
             "dicht",
             "uitgeschakeld",
@@ -252,12 +267,33 @@ def _source_rows(scenario):
                 or override.get("status")
                 or ("ontbreekt" if row[key] is None else "opgegeven")
             )
+            if "regel" in row:
+                label, role, unit = _labelled_settings(row, key, details)
+                if row[key] == 0 or label == "dicht" or state == "dicht":
+                    state = "dicht"
+                    label = "dicht"
+                elif row[key] is None:
+                    label = "open"
+            elif scenario.get("single_file"):
+                if row[key] == 0 or state == "dicht":
+                    label = "dicht"
+                elif row[key] is None:
+                    label = "open"
+                else:
+                    label = rule_label(role or "", unit or "")
+            if row.get("uitgeschakeld") == "ja" or state == "uitgeschakeld":
+                label = None
             detail = row.get("opmerkingen")
             yield (
                 {
                     "code": row.get("code"),
                     "kunstwerktype": row.get("kunstwerktype"),
                     "waterloop": row.get("waterloop"),
+                    **(
+                        {"regel": label}
+                        if "regel" in row or scenario.get("single_file")
+                        else {}
+                    ),
                     "functie": role,
                     "waarde": row[key],
                     "eenheid": unit,
@@ -627,6 +663,9 @@ def supply_layers(project, attached, prefix, scenario, crs, excluded, report=Non
 
     if not sources:
         return [], _merge_issues(issues)
+    labelled = "regel" in sources[0][0]
+    if labelled:
+        fields["regel"] = QMetaType.Type.QString
     table = f"{prefix}_kunstwerkdebieten"
     discharge_layer = write_layer(
         project,
@@ -642,6 +681,7 @@ def supply_layers(project, attached, prefix, scenario, crs, excluded, report=Non
     source_layer.setName("Opgegeven debieten en percentages")
     external_layer = None
     layers = []
+    run_rules = labelled and scenario.get("single_file")
     if any(row.get("q_uitwisseling_m3s") is not None for row, _ in sources):
         external_layer = discharge_layer.clone()
         external_layer.setName("Externe aanvoer (m³/s)")
@@ -649,7 +689,32 @@ def supply_layers(project, attached, prefix, scenario, crs, excluded, report=Non
             raise ValueError("De laag Externe aanvoer kan niet worden gefilterd.")
         layers.append(("externe-aanvoer", external_layer))
     _style_supply_points(discharge_layer, source_layer, external_layer)
-    layers.extend([("kunstwerkdebieten", discharge_layer), ("opgaven", source_layer)])
+    if run_rules:
+        # Koppel de kaart aan het werkelijke puntenbestand. Gebruik de regels
+        # van deze uitvoering, inclusief uitzonderingen en groepslidmaatschap.
+        source_layer = load(
+            _latest_snapshot(scenario), "inlaten_doorlaten", "Verdeelregels"
+        )
+        by_rule = defaultdict(list)
+        for row, _ in sources:
+            if row["regel"] and row["code"]:
+                by_rule[row["regel"]].append(QgsExpression.quotedString(row["code"]))
+        cases = " ".join(
+            f"""WHEN "code" IN ({", ".join(codes)}) THEN {QgsExpression.quotedString(label)}"""
+            for label, codes in by_rule.items()
+        )
+        style_point_rules(
+            source_layer, f"CASE {cases} END" if cases else "NULL", set(by_rule)
+        )
+        source_layer.setDisplayExpression('"code"')
+    elif labelled:
+        source_layer.setName("Verdeelregels")
+        style_point_rules(source_layer, '"regel"', {row["regel"] for row, _ in sources})
+    layers.append(("kunstwerkdebieten", discharge_layer))
+    if run_rules:
+        layers.insert(0, ("opgaven", source_layer))
+    else:
+        layers.append(("opgaven", source_layer))
     return layers, _merge_issues(issues)
 
 
@@ -758,6 +823,49 @@ def _point_delivery(links, saved, branches):
 
 
 # Shape identifies the physical structure. Colour identifies the result layer.
+def style_point_rules(layer, expression, present):
+    """Toon per scenario alleen de aanwezige regels, elk met een eigen teken."""
+    blue = "#1257a7"
+    yellow = "#ffea00"
+    shapes = {
+        "open": ("#707e8a", ""),
+        "%": (blue, "M8 16L16 8 M8 8h.2 M16 16h.2"),
+        "m³/s max": (blue, "M16 6L7 10L16 14 M7 18H16"),
+        "m³/s gevraagd": ("#1f6fb2", "M6 6L7.5 19H16.5L18 6"),
+        "m³/s altijd": (yellow, "M8 6L17 10L8 14 M8 18H17"),
+        "m³/s erbij": (yellow, "M6 12H18 M12 6V18"),
+        "dicht": ("#bc302d", "M8 8L16 16 M8 16L16 8"),
+    }
+    renderer = QgsRuleBasedRenderer(QgsRuleBasedRenderer.Rule(None))
+    for label, (color, path) in shapes.items():
+        if label not in present:
+            continue
+        tip = ""
+        ink = "white"
+        if color == yellow:
+            ink = "#20232a"
+            tip = '<path d="M1 1L11 1L6 8Z" fill="#ed3735" stroke="white" stroke-width="1.2"/>'
+        edge = ink if color == yellow else "white"
+        face = f'<circle cx="12" cy="12" r="10.6" fill="{color}" stroke="{edge}" stroke-width="1.5"/>'
+        if path:
+            width = 2.2 if label == "m³/s gevraagd" else 2.3
+            face += f'<path d="{path}" fill="none" stroke="{ink}" stroke-width="{width}" stroke-linecap="round" stroke-linejoin="round"/>'
+        else:
+            face += '<circle cx="12" cy="12" r="7.5" fill="white"/>'
+        svg = f'<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">{face}{tip}</svg>'
+        marker = QgsMarkerSymbol(
+            [QgsSvgMarkerSymbolLayer("base64:" + b64encode(svg.encode()).decode(), 4.4)]
+        )
+        marker.setDataDefinedSize(
+            QgsProperty.fromExpression("scale_linear(@map_scale,26000,250000,5.9,3.8)")
+        )
+        condition = f"({expression}) = {QgsExpression.quotedString(label)}"
+        renderer.rootRule().appendChild(
+            QgsRuleBasedRenderer.Rule(marker, filterExp=condition, label=label)
+        )
+    layer.setRenderer(renderer)
+
+
 def _supply_glyph(external=False):
     ink = "#ffffff" if external else "#075653"
     fill = "#6525a5" if external else "#b8e3dc"
@@ -770,7 +878,7 @@ def _supply_glyph(external=False):
 
     rotor = lines("M12 12Q8 10 11 6")
     icons = {
-        "stuw": disc + lines("M7 7V17 M17 7V17 M7 12H17"),
+        "stuw": square + lines("M7 7V17 M17 7V17 M7 12H17"),
         "gemaal": disc
         + rotor
         + f'<g transform="rotate(120 12 12)">{rotor}</g><g transform="rotate(240 12 12)">{rotor}</g>',
@@ -816,7 +924,7 @@ def _style_supply_points(discharge, source, external):
     )
     symbol = QgsMarkerSymbol([glyph])
     symbol.setDataDefinedSize(
-        responsive_size("scale_linear(@map_scale, 26000, 250000, 6.1, 3.4)")
+        responsive_size("scale_linear(@map_scale, 26000, 250000, 6.1, 3.45)")
     )
     discharge.setRenderer(QgsSingleSymbolRenderer(symbol))
     style_feature_details(
@@ -852,7 +960,7 @@ def _style_supply_points(discharge, source, external):
         external_glyph.setDataDefinedProperty(
             QgsSymbolLayer.PropertyLayerEnabled, QgsProperty.fromExpression(known_type)
         )
-        size = responsive_size("scale_linear(@map_scale, 26000, 250000, 4.8, 3.0)")
+        size = responsive_size("scale_linear(@map_scale, 26000, 250000, 4.8, 3.45)")
         ratio = f"(({size.expressionString()}) / 4.6)"
         arrow_layer = arrow.symbolLayer(0).clone()
         arrow_layer.setDataDefinedProperty(
@@ -1142,12 +1250,9 @@ def _upstream_loops(area, control, loop_notices, uncertain_parents):
     return origins
 
 
-def control_layers(project, attached, prefix, scenario, crs, source_issues):
-    """Use spatial findings and budget destinations saved by the calculation."""
+def _flow_issues(scenario, notices):
     area = Path(scenario["area"])
     control = _scenario_controls(scenario)
-    items = []
-    notices = list(records(load(control, "meldingen")))
     unallocated = list(records(load(control, "onverdeelde_afvoer")))
     destinations = list(records(load(control, "balansposten")))
     missing_ids = {
@@ -1273,6 +1378,31 @@ def control_layers(project, attached, prefix, scenario, crs, source_issues):
             )
         )
 
+    return issue_points, loop_notices
+
+
+def _uncertain_loops(control):
+    loops = load(control, "lusafvoer", "Lussen met onzekere stroomroute")
+    if loops is not None:
+        subset = "koppelstatus = 'te beoordelen'"
+        if {"q_hoofdtak_m3s", "q_retourtak_m3s", "reden"} <= set(
+            loops.fields().names()
+        ):
+            subset += (
+                " AND (q_hoofdtak_m3s IS NULL OR q_retourtak_m3s IS NULL"
+                " OR COALESCE(reden, '') != 'De opgegeven verdeelregel op de keuzeknoop gaat voor de lusaanname.')"
+            )
+        loops.setSubsetString(subset)
+    return loops
+
+
+def control_layers(project, attached, prefix, scenario, crs, source_issues):
+    """Use spatial findings and budget destinations saved by the calculation."""
+    area = Path(scenario["area"])
+    control = _scenario_controls(scenario)
+    items = []
+    notices = list(records(load(control, "meldingen")))
+    issue_points, loop_notices = _flow_issues(scenario, notices)
     for role, name, features in (
         (
             "controle-bron",
@@ -1299,26 +1429,15 @@ def control_layers(project, attached, prefix, scenario, crs, source_issues):
             style_issue_points(layer)
             items.append((role, layer))
 
-    loops = load(control, "lusafvoer", "Lussen met onzekere stroomroute")
-    if loops is not None:
-        subset = "koppelstatus = 'te beoordelen'"
-        if {"q_hoofdtak_m3s", "q_retourtak_m3s", "reden"} <= set(
-            loops.fields().names()
-        ):
-            subset += (
-                " AND (q_hoofdtak_m3s IS NULL OR q_retourtak_m3s IS NULL"
-                " OR COALESCE(reden, '') != 'De opgegeven verdeelregel op de keuzeknoop gaat voor de lusaanname.')"
-            )
-        loops.setSubsetString(subset)
-        if loops.featureCount():
-            style_control_point(
-                loops,
-                "Lussen met onzekere stroomroute",
-                """concat('Lus ', "lusgroep", if("kunstwerkcode" IS NOT NULL AND to_string("kunstwerkcode") <> to_string("lusgroep"), ' · ' || "kunstwerkcode", ''))""",
-                """<b>Lus [% "lusgroep" %]</b><br>[% "reden" %]""",
-            )
-            items.append(("controle-lus", loops))
-
+    loops = _uncertain_loops(control)
+    if loops is not None and loops.featureCount():
+        style_control_point(
+            loops,
+            "Lussen met onzekere stroomroute",
+            """concat('Lus ', "lusgroep", if("kunstwerkcode" IS NOT NULL AND to_string("kunstwerkcode") <> to_string("lusgroep"), ' · ' || "kunstwerkcode", ''))""",
+            """<b>Lus [% "lusgroep" %]</b><br>[% "reden" %]""",
+        )
+        items.append(("controle-lus", loops))
     uncertain_parents = {}
     for row, _ in notices:
         if str(row.get("reden") or "").startswith(
@@ -1394,7 +1513,7 @@ def control_layers(project, attached, prefix, scenario, crs, source_issues):
     return items, notices
 
 
-def equal_assumption_layer(project, attached, prefix, scenario, crs, notices):
+def _equal_assumptions(scenario, notices):
     """Show the actual per-branch assumption from the archived calculation."""
     equal = []
     by_junction = {}
@@ -1504,6 +1623,11 @@ def equal_assumption_layer(project, attached, prefix, scenario, crs, notices):
                 geometry,
             )
         )
+    return equal
+
+
+def equal_assumption_layer(project, attached, prefix, scenario, crs, notices):
+    equal = _equal_assumptions(scenario, notices)
     if not equal:
         return None
     fields = dict.fromkeys(
@@ -1528,6 +1652,77 @@ def equal_assumption_layer(project, attached, prefix, scenario, crs, notices):
         """<b>[% "label" %]</b><br>[% "reden" %]""",
         through_scale=10000,
     )
+    return layer
+
+
+def attention_layer(project, attached, prefix, scenario, crs):
+    """Combineer de vier soorten aandachtspunten voor één afvoerkaart."""
+    control = _scenario_controls(scenario)
+    notices = list(records(load(control, "meldingen")))
+    issues, _ = _flow_issues(scenario, notices)
+    features = [
+        (row, geometry)
+        for row, geometry in _merge_issues(issues)
+        if row["soort"] in {"Bestemming onbekend", "Lustak zonder bekende bestemming"}
+    ]
+    for row, geometry in records(_uncertain_loops(control)):
+        features.append(
+            (
+                {
+                    "code": str(row["lusgroep"]),
+                    "soort": "Lus met onzekere stroomroute",
+                    "reden": row.get("reden"),
+                    "kunstwerkcode": row.get("kunstwerkcode"),
+                    "hoofdtak_segment_id": row.get("hoofdtak_segment_id"),
+                    "retour_segment_id": row.get("retour_segment_id"),
+                },
+                geometry,
+            )
+        )
+    for row, geometry in _equal_assumptions(scenario, notices):
+        features.append(
+            (
+                {
+                    **row,
+                    "verdeling": row["soort"],
+                    "soort": "Gelijke verdeling aangenomen",
+                },
+                geometry,
+            )
+        )
+    features = [(row, geom) for row, geom in features if not geom.isEmpty()]
+    if not features:
+        return None
+    fields = dict.fromkeys(
+        (
+            "code",
+            "soort",
+            "reden",
+            "controlevraag",
+            "hoeveelheid",
+            "passages",
+            "kunstwerkcode",
+            "verdeling",
+            "label",
+            "aanvoer",
+            "bronmelding",
+        ),
+        QMetaType.Type.QString,
+    )
+    fields["aandeel_pct"] = QMetaType.Type.Double
+    fields["hoofdtak_segment_id"] = QMetaType.Type.LongLong
+    fields["retour_segment_id"] = QMetaType.Type.LongLong
+    layer = write_layer(
+        project,
+        attached,
+        f"{prefix}_aandachtspunten",
+        "Aandachtspunten",
+        crs,
+        features,
+        Qgis.WkbType.Point,
+        fields,
+    )
+    style_attention_points(layer, Counter(row["soort"] for row, _ in features))
     return layer
 
 
@@ -1682,11 +1877,9 @@ def group_layers(project, attached, prefix, scenario, crs):
                 layer.renderer().symbol().symbolLayer(0).setStrokeColor(
                     QColor("#00406c")
                 )
-            sizes = "4.1, 2.8" if direction == "In" else "3.5, 2.4"
+            sizes = "4.1, 3.45" if direction == "In" else "3.8, 3.45"
             layer.renderer().symbol().setDataDefinedSize(
-                responsive_size(
-                    f"0.8 * scale_linear(@map_scale, 26000, 250000, {sizes})"
-                )
+                responsive_size(f"scale_linear(@map_scale, 26000, 250000, {sizes})")
             )
             root = QgsRuleBasedRenderer.Rule(None)
             _add_direction_legend(
@@ -1808,9 +2001,7 @@ def group_layers(project, attached, prefix, scenario, crs):
             symbol = center.renderer().symbol()
             symbol.symbolLayer(0).setStrokeColor(QColor("#155331"))
             symbol.setDataDefinedSize(
-                responsive_size(
-                    "0.8 * scale_linear(@map_scale, 26000, 250000, 4.4, 3.1)"
-                )
+                responsive_size("scale_linear(@map_scale, 26000, 250000, 4.4, 3.65)")
             )
             settings = center.labeling().settings()
             settings.placement = Qgis.LabelPlacement.OverPoint

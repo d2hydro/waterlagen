@@ -4,31 +4,48 @@ editorial_status: ai
 
 # Waterverdeling invoeren
 
-1. Open **Waterverdeling**. Kies **Importeren…** om [locaties en regels uit een bestand](waterverdeling-importeren.md) over te nemen.
-2. Kies **＋ Inlaat**, **＋ Doorlaat** of **＋ Uitlaat** en klik op de kaart om een punt toe te voegen. Bewerk per scenario de waarde en eenheid direct in de tabel.
-3. Kies bij de run **Opslaan**. De runmap bevat daarna `run.toml` en bij aanwezige invoer `waterverdeling.gpkg`. **Opslaan als…** maakt een onafhankelijke kopie in een nieuwe runmap.
+1. Open **Waterverdeling** in een berekende run. Kies **Punten uit een bestand halen** om [locaties te importeren](waterverdeling-importeren.md).
+2. Kies **Punten op de kaart zetten** of **Toevoegen** voor een nieuw punt. Kies het type en klik op een kunstwerk of waterloop.
+3. Zet **Bewerken** aan. Vul per scenario de waarde in en kies de regel ernaast. Kies **Opslaan** om de gegevens in de runmap te bewaren.
 
-De tabel toont alleen aangevinkte bewerkbare scenario’s. Waarden van uitgevinkte scenario’s blijven bewaard. Een lege cel krijgt geen regel. Een expliciete nul sluit de passage. Met **Te beoordelen** toon je punten die aandacht vragen.
+## Kies de regel per scenario
+
+| Kies | Wat gebeurt er? |
+| --- | --- |
+| **open** | Het water volgt de waterloop zonder verdeelregel. |
+| **%** | Dit aandeel van de aanvoer gaat naar het punt. |
+| **m³/s max** | Er gaat hoogstens dit debiet door. |
+| **m³/s gevraagd** | Het punt krijgt hoogstens het beschikbare water. Een tekort geeft een melding. |
+| **m³/s altijd** | Waterlagen vult bij een inlaat of doorlaat alleen het tekort aan. Een overschot stroomt door. |
+| **dicht** | Er gaat geen water door het kunstwerk. Bij een lozing stopt alleen de lozing. |
+
+Kies **Lozing → m³/s erbij** voor een rwzi of overstort. Bij 0,3 m³/s in de waterloop geeft een lozing van 0,8 samen 1,1 m³/s. Met **m³/s altijd** van 0,8 komt er 0,5 bij. Wijs na de berekening **altijd** aan voor de verdeling.
+
+## Controleer de oranje punten
+
+Kies **Toon** of filter op **Aandacht nodig**. Met **Alles tonen** zie je weer alle punten.
+
+- Klik op **kies waterloop** en kies de juiste oranje lijn.
+- Wijs **geen waterloop** aan om de oorzaak te lezen. Is de status aanklikbaar? Kies dan op de kaart de waterloop die het water ontvangt. Controleer anders de locatie of de stroomrichting in de brongegevens.
+- Wijs **regelprobleem** aan om te zien in welke scenario’s de regel geheel of deels vervalt. Wijs **⚠** aan voor de oorzaak per scenario.
+- Wijs **ⓘ** aan voor de notitie uit het bronbestand. Die verandert de berekening niet.
+- Kies **Bewerken → uit** om een punt zelf uit te zetten. Met **aan** controleert Waterlagen opnieuw de aansluiting. Je kunt rekenen met ongekoppelde punten. Hun regel wordt overgeslagen.
 
 ## Scenarioregels voor beide analyses
 
-- **Alles open** laat gewone routes open. Stationaire afvoer wordt bij een ongeregelde splitsing gelijk over de open takken verdeeld.
-- **Inlaten dicht** vereist minstens één inlaat. Alleen gekoppelde inlaten sluiten. Doorlaten en uitlaten blijven open. Beide vaste scenario’s gebruiken alleen puntlocaties en classificaties.
-- **Winter**, **Zomer**, **Zomer droog** en eigen scenario’s gebruiken de punt- en groepsregels van het gekozen scenario. Een lege cel zonder status geeft geen regel. Een positieve regel laat een route bijdragen aan een afwateringsgebied. Een expliciete nul of status **Dicht** sluit die route.
-
-Een eenduidig herkende vispassage is standaard dicht, ook bij **Alles open** en zonder waterverdeling. Voeg de vispassage als punt toe aan Waterverdeling om de gewone scenarioregels toe te passen. De laag `vispassages` bij het resultaat geeft de keuze en de reden.
-
-Kies **m³/s extern** om per scenario water van buiten het model toe te voegen. Het opgegeven debiet telt eenmaal mee in de stationaire afvoer. Een vaste vraag bij een gewone passage krijgt hoogstens het beschikbare water.
+**Inlaten dicht** sluit gekoppelde inlaten. **Alles open** laat de gewone routes open. De overige scenario’s gebruiken hun eigen regels.
 
 ## Water over meerdere bestemmingen verdelen
 
-1. Kies **＋ Verdeelpunt** en klik op de kaart. Open een bestaand verdeelpunt door op de naam te klikken.
-2. Voeg met **＋ Inlaat** de herkomst toe en met **＋ Uitlaat** de bestemming. Klik buiten het netwerk voor een bestemming in rijkswater of ander extern water.
-3. Controleer **Van** en **Naar** in de tabel. Kies per scenario de regel en vul de waarde in dezelfde rij in. Vink een scenario uit om het verdeelpunt daar uit te schakelen. De regels blijven bewaard voor wanneer je het weer aanvinkt.
-4. Open **Bekijk rekenvoorbeeld** en vul de beschikbare aanvoer in. Het schema toont hoeveel water elke bestemming krijgt en wat overblijft.
+Open een verdeelregel om de bijbehorende punten op de kaart te zien. De overige punten worden lichter.
 
-Een vaste vraag krijgt hoogstens het beschikbare water. **Restant** krijgt wat overblijft. Geef bij concurrerende uitlaten een **Volgorde** op. Houd de puntregel voor hetzelfde kunstwerk in dat scenario leeg als het verdeelpunt de verdeling bepaalt.
+1. Kies **Toevoegen → Verdeelregel (geavanceerd)**. Klik op de kaart en geef de regel een naam. Open een bestaande regel via **Verdeelregels**.
+2. Klik op **Aanvoer kiezen** en kies op de kaart waar het water vandaan komt.
+3. Klik op **Bestemming kiezen** en kies waar het water heen gaat. Stel per scenario een percentage, gevraagd debiet, maximum of restant in.
+4. Open **Rekenvoorbeeld**. Vul de beschikbare aanvoer in en controleer hoeveel water elke bestemming krijgt.
 
-Gebruik je hetzelfde bestand op een andere basisrun? Koppel een aansluiting opnieuw als je na **Runnen** ziet dat de gekozen waterloop ontbreekt. Controleer daarna de regel.
+**Restant** krijgt wat overblijft. Geef bij concurrerende uitlaten een **Volgorde** op. Houd de puntregel voor hetzelfde kunstwerk in dat scenario leeg als de verdeelregel de verdeling bepaalt.
+
+Selecteer punten en kies **Zoom naar selectie** om ze terug te vinden. Gebruik **Veld bijwerken → Geselecteerde** om hun waarde tegelijk aan te passen.
 
 [Zelf een GeoPackage invullen of migreren](waterverdeling-bestand.md)

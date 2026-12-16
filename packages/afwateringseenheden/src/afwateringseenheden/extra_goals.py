@@ -5,9 +5,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import geopandas as gpd
+import numpy as np
+import pandas as pd
 import pyogrio
+import shapely
+from pyproj import Transformer
 from pyproj.exceptions import ProjError
 from shapely.geometry import LineString, Point
+from shapely.geometry.base import BaseGeometry
 from shapely.ops import substring
 from waterlagen._geopandas import read_file
 from waterlagen.logger import get_logger
@@ -68,14 +73,8 @@ def extra_goal_layers(path: Path) -> tuple[list[str], bool]:
     return names, len(layers) > 1
 
 
-def read_extra_goals(
-    path: Path,
-    layer: str | None = None,
-    *,
-    layer_option: str = "--extra-afwateringsdoelen-laag",
-) -> ExtraGoals:
-    """Read an unambiguous GeoPackage point layer and validate its CRS and points."""
-    path = path.resolve()
+def resolve_goal_layer(path: Path, layer: str | None, layer_option: str) -> str:
+    """Check the selected layer without reading point geometries."""
     layers, requires_layer = extra_goal_layers(path)
     if layer is None and requires_layer:
         raise ValueError(
@@ -85,12 +84,59 @@ def read_extra_goals(
     layer = layers[0] if layer is None else layer
     if layer not in layers:
         raise ValueError(f"{path.name}: {layer} is geen puntenlaag.")
+    return layer
+
+
+def read_extra_goals(
+    path: Path,
+    layer: str | None = None,
+    *,
+    layer_option: str = "--extra-afwateringsdoelen-laag",
+    attributes: tuple[str, ...] = (),
+    area: BaseGeometry | None = None,
+) -> ExtraGoals:
+    """Read an unambiguous GeoPackage point layer and validate its CRS and points."""
+    path = path.resolve()
+    layer = resolve_goal_layer(path, layer, layer_option)
     label = f"{path.name} · {layer}"
+    bounds = None
+    if area is not None:
+        info = pyogrio.read_info(path, layer=layer)
+        if not info["crs"]:
+            raise ValueError(f"{label}: het coördinatenstelsel ontbreekt.")
+        if info["features"] == 0:
+            raise ValueError(f"{label}: de puntenlaag is leeg.")
+        # Behoud ook doelen die net over de grens aan een waterloop kunnen liggen.
+        area = area.buffer(EXTRA_GOAL_DISTANCE_M)
+        if area.is_empty:
+            raise ValueError(f"{label}: het gekozen gebied is leeg.")
+        transform = Transformer.from_crs(settings.crs, info["crs"], always_xy=True)
+        bounds = transform.transform_bounds(*area.bounds)
     try:
-        points = read_file(path, layer=layer, columns=[], fid_as_index=True)
+        points = read_file(
+            path, layer=layer, columns=list(attributes), fid_as_index=True, bbox=bounds
+        )
     except (OSError, RuntimeError) as error:
         raise ValueError(f"{label}: kan de puntenlaag niet lezen.") from error
-    projected = _validated_points(points, label)
+    if points.empty and area is not None:
+        projected = points.to_crs(settings.crs)
+    else:
+        projected = _validated_points(points, label)
+    if area is not None:
+        shapely.prepare(area)
+        inside = shapely.intersects(area, projected.geometry.array)
+        points = points.loc[inside].sort_index()
+        projected = projected.loc[points.index]
+        logger.info(
+            "%s: %d punten in het rekengebied inclusief %g m rand.",
+            label,
+            len(points),
+            EXTRA_GOAL_DISTANCE_M,
+        )
+    if area is not None and projected.empty and layer_option == "--puntenlaag":
+        raise ValueError(
+            f"{label}: geen punten in het gekozen gebied of binnen 2 m van de grens."
+        )
     return ExtraGoals(path, layer, projected, _frame_identity(points.sort_index()))
 
 
@@ -126,18 +172,27 @@ def split_at_extra_goals(
 ) -> tuple[gpd.GeoDataFrame, gpd.GeoDataFrame, gpd.GeoDataFrame]:
     """Split only the nearest primary segment and retain existing network connections."""
     goals = _validated_points(goals, "Extra afwateringsdoelen")
-    index = segments.sindex
     lines = segments.set_index("segment_key").geometry
     positions: dict[str, list[float]] = defaultdict(list)
     nodes = None
+    # Vraag alle nabije segmenten in één keer op. Behoud ook gelijke afstanden.
+    point_ids, line_ids = segments.sindex.query(
+        goals.geometry, predicate="dwithin", distance=EXTRA_GOAL_DISTANCE_M, sort=True
+    )
+    hits, starts, counts = np.unique(point_ids, return_index=True, return_counts=True)
+    missing = np.ones(len(goals), dtype=bool)
+    missing[hits] = False
+    rejected = goals.loc[missing].geometry
+    controls = gpd.GeoDataFrame(
+        {"bron_fid": rejected.index, "reden": "geen_primaire_waterloop_binnen_2_m"},
+        geometry=rejected.reset_index(drop=True),
+        crs=segments.crs,
+    )
     findings = []
-    for fid, point in goals.geometry.items():
-        candidates = segments.iloc[
-            index.query(point, predicate="dwithin", distance=EXTRA_GOAL_DISTANCE_M)
-        ]
-        if candidates.empty:
-            findings.append((fid, "geen_primaire_waterloop_binnen_2_m", point))
-            continue
+    for pos, start, count in zip(hits, starts, counts, strict=True):
+        fid = goals.index[pos]
+        point = goals.geometry.iat[pos]
+        candidates = segments.iloc[line_ids[start : start + count]]
         distances = candidates.geometry.distance(point)
         nearest = candidates.loc[(distances - distances.min()) <= POSITION_TOLERANCE]
         if len(nearest) == 1:
@@ -158,12 +213,17 @@ def split_at_extra_goals(
         if len(common_nodes) != 1:
             findings.append((fid, "meerdere_even_nabije_waterlopen", point))
 
-    controls = gpd.GeoDataFrame(
-        findings,
-        columns=["bron_fid", "reden", "geometry"],
-        geometry="geometry",
-        crs=segments.crs,
-    )
+    if findings:
+        ambiguous = gpd.GeoDataFrame(
+            findings, columns=["bron_fid", "reden", "geometry"], crs=segments.crs
+        )
+        controls = gpd.GeoDataFrame(pd.concat([controls, ambiguous], ignore_index=True))
+        controls = (
+            controls.set_index("bron_fid")
+            .reindex(goals.index[goals.index.isin(controls.bron_fid)])
+            .rename_axis("bron_fid")
+            .reset_index()
+        )
     cuts = {}
     for key, distances in positions.items():
         internal = _unique_internal_positions(

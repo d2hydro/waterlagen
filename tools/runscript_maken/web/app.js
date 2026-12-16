@@ -611,7 +611,10 @@ for (const [index, [key, name]] of layers.entries()) {
       fields.append(status, hint);
       input.onchange = () => { updateDtmField(); updateCoverage(); };
     }
-    if (ownDtm) label.hidden = true;
+    // Lees een eerder gekozen routelengte nog in bij het openen van een run.
+    if (ownDtm || (key === "afwateringseenheden" && option.flag === "max-complex-routelengte")) {
+      label.hidden = true;
+    }
     if (option.hint) {
       const hint = document.createElement("div");
       hint.className = "hint";

@@ -6,7 +6,7 @@ Produceer afwateringseenheden en analyseer bovenstroomse afvoergebieden met gede
 
 ## Gebruik
 
-De CLI’s zijn `afwateringseenheden` en `bovenstrooms`. Gebruik een GIS-omgeving met GDAL en PCRaster of de geteste Afwateringseenheden-productiezip.
+Maak het model met `afwateringseenheden`. Bereken lokale bijdragen met `afwateringsdeelgebieden` en volledige gebieden per doel met `bovenstrooms`. Gebruik een GIS-omgeving met GDAL en PCRaster of de geteste Afwateringseenheden-productiezip.
 
 Zie de [productiehandleiding](https://d2hydro.github.io/waterlagen/produceren/afwateringseenheden/) voor installatie, datastoreprofielen en voorbeelden.
 

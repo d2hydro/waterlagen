@@ -48,7 +48,10 @@ def main() -> int:
             return 0
         if not selection:
             return 0
-        print("Waterlagen laden...", flush=True)
+        if os.environ.get("PIXI_ENVIRONMENT_NAME") == "afwateringseenheden":
+            print("Waterlagen wordt gestart...", flush=True)
+        else:
+            print("Waterlagen laden...", flush=True)
 
     from tools.runscript_maken.waterlagen import main as open_runscript
 

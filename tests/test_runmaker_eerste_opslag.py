@@ -1,5 +1,6 @@
 """Toets herstel van de eerste opslag of uitvoering van een Runmaker-configuratie."""
 
+import json
 import os
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -18,12 +19,12 @@ from test_run_execution import _basis
 from test_runmaker_results import _files
 from test_runmaker_results import analysis_run as analysis_run
 from test_runmaker_results import standalone_model as standalone_model
-from tools.runscript_maken import drainage_design as design
-from tools.runscript_maken import drainage_input
-from tools.runscript_maken import drainage_runfile as runfile
-from tools.runscript_maken import run_execution
-from tools.runscript_maken.browser_app import RunApplication
 from waterlagen._run_lock import production_lock
+
+from tools.runscript_maken import drainage_design as design
+from tools.runscript_maken import drainage_input, run_execution
+from tools.runscript_maken import drainage_runfile as runfile
+from tools.runscript_maken.browser_app import RunApplication
 
 
 def _snapshot_arguments(app, snapshot):
@@ -71,6 +72,7 @@ def test_eerste_basisexport_kan_na_herstel_van_extra_doelen_draaien(
     frame = gpd.GeoDataFrame(geometry=[Point(10, 4)], crs=28992)
     frame.to_file(goals, layer="doelen")
     values = _basis(tmp_path / "uitvoer") | {"area_confirmed": True}
+    values["production"].update(mode="bounds", bounds=[0, 0, 20, 20])
     values["run"]["network"] = {"extraGoals": {"path": str(goals), "layer": "doelen"}}
     values["production"]["extra_options"] = [
         {"layer": "afwateringseenheden", "flag": flag, "value": value}
@@ -380,7 +382,7 @@ def test_eerste_opslag_met_eigen_waterverdeling_op_genest_pad(
     distribution = config.with_name("waterverdeling.gpkg")
     assert Path(saved["waterverdeling"]) == distribution
     binding = runfile.read_form(config)["metadata"]["waterverdeling"]
-    assert drainage_input.checksum(distribution) == binding["sha256"]
+    assert design.package_identity(distribution) == binding["sha256"]
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Toetst de padlimiet van Windows.")
@@ -404,3 +406,275 @@ def test_tekening_op_lange_locatie(short_output_root, length):
     saved = design.dispatch(app, "save-run", form)
     assert Path(saved["run_file"]) == expected
     assert Path(saved["area"]["file"]).is_file()
+
+
+def _named_draft(root, name, saved=None):
+    form = _basis(root)
+    form["run"].update(name=name, label=name)
+    form["production"]["run_id"] = name
+    if saved:
+        form["run"].update(
+            run_file=saved["run_file"], draft_revision=saved["config_sha256"]
+        )
+    return form
+
+
+def test_oude_uuid_map_wordt_bij_opslaan_de_gekozen_naam(tmp_path):
+    old_id = "run-" + str(uuid4())
+    source = _named_draft(tmp_path, old_id)
+    source["run"]["label"] = "eerste"
+    old = design._save_run(source)
+    renamed = design._save_run(_named_draft(tmp_path, "gek", old))
+    folder = tmp_path / "afwateringseenheden" / "waterschap_38" / "gek"
+    assert Path(renamed["run_directory"]) == folder
+    assert not Path(old["run_directory"]).exists()
+    stored = runfile.read_form(folder / "run.toml")
+    assert stored["run"]["label"] == stored["run"]["name"] == "gek"
+    assert stored["production"]["run_id"] == "gek"
+
+
+def test_runnaam_is_map_en_id_en_verhuist_voor_eerste_start(tmp_path):
+    saved = design._save_run(_named_draft(tmp_path, "concept"))
+    old = Path(saved["run_file"])
+    extra = old.with_name("notities.txt")
+    extra.write_text("behouden")
+    form = _named_draft(tmp_path, "aaenmaas_metbgt", saved)
+    result = design._save_run(form)
+    config = Path(result["run_file"])
+    assert (
+        config
+        == tmp_path / "afwateringseenheden/waterschap_38/aaenmaas_metbgt/run.toml"
+    )
+    assert not old.parent.exists()
+    assert config.with_name("notities.txt").read_text() == "behouden"
+    assert result["run_owner"] == saved["run_owner"]
+    stored = runfile.read_form(config)
+    assert stored["production"]["run_id"] == stored["run"]["name"] == "aaenmaas_metbgt"
+    assert "draft_revision" not in stored["run"]
+    assert not design._name_locked(config, stored)
+
+
+def test_dubbele_runnaam_per_gebied_ook_bij_hernoemen(tmp_path):
+    saved = design._save_run(_named_draft(tmp_path, "eerste"))
+    existing = design._save_run(_named_draft(tmp_path, "bezet"))
+    for source in (None, saved):
+        with pytest.raises(ValueError, match="bestaat al"):
+            design._save_run(_named_draft(tmp_path, "BEZET", source))
+    for result in (saved, existing):
+        assert (
+            drainage_input.checksum(Path(result["run_file"])) == result["config_sha256"]
+        )
+    other = _named_draft(tmp_path, "bezet")
+    other["production"]["authorities"] = ["25"]
+    assert design._save_run(other)["run_id"] == "bezet"
+
+
+def test_oude_run_met_uuid_blijft_herkenbaar(tmp_path):
+    old = _basis(tmp_path)
+    old["run"].update(name="run-abc123", label="berekend")
+    old["production"]["run_id"] = "run-abc123"
+    result = design._save_run(old)
+    with pytest.raises(ValueError, match="bestaat al"):
+        design._save_run(_named_draft(tmp_path, "berekend"))
+    assert Path(result["run_file"]).is_file()
+
+
+def test_na_start_zonder_resultaat_naam_aanpasbaar(tmp_path):
+    form = _named_draft(tmp_path, "aaenmaas_metbgt")
+    saved = design._save_run(
+        form, basis=design._run_path(form).parent, calculation=form["run"]
+    )
+    path = Path(saved["run_file"])
+    stored = runfile.read_form(path)
+    assert "name_locked" not in stored["metadata"]
+    stored["metadata"]["name_locked"] = True
+    assert not design._name_locked(path, stored)
+    moved = design._save_run(_named_draft(tmp_path, "nieuwe_naam", saved))
+    assert Path(moved["run_file"]).parent.name == "nieuwe_naam"
+    assert not path.exists()
+
+
+def test_hernoemen_herstelt_concept_bij_schrijffout(tmp_path, monkeypatch):
+    saved = design._save_run(_named_draft(tmp_path, "oud"))
+    path = Path(saved["run_file"])
+    monkeypatch.setattr(runfile, "write_form", _weiger_config)
+    with pytest.raises(OSError, match="tijdelijk mislukt"):
+        design._save_run(_named_draft(tmp_path, "nieuw", saved))
+    assert drainage_input.checksum(path) == saved["config_sha256"]
+    assert not (path.parent.parent / "nieuw").exists()
+
+
+def test_verouderd_concept_mag_niet_verplaatst_worden(tmp_path):
+    saved = design._save_run(_named_draft(tmp_path, "oud"))
+    stale = saved | {"config_sha256": "onbekend"}
+    with pytest.raises(ValueError, match="intussen gewijzigd"):
+        design._save_run(_named_draft(tmp_path, "nieuw", stale))
+    assert Path(saved["run_file"]).exists()
+
+
+def test_hernoem_concept_met_eigen_waterverdeling(request):
+    app, form, _, folder = request.getfixturevalue("analysis_run")
+    saved = design.dispatch(app, "save-run", form)
+    old = Path(saved["waterverdeling"])
+    digest = drainage_input.checksum(old)
+    form["run"].update(
+        name="nieuwe_naam",
+        label="nieuwe_naam",
+        run_file=saved["run_file"],
+        draft_revision=saved["config_sha256"],
+    )
+    form["production"]["run_id"] = "nieuwe_naam"
+    result = design.dispatch(app, "save-run", form)
+    new = Path(result["waterverdeling"])
+    assert new == folder.parent / "nieuwe_naam" / "waterverdeling.gpkg"
+    assert not old.exists()
+    assert drainage_input.checksum(new) == digest
+    opened = design.dispatch(app, "open-run", {"path": result["run_file"]})
+    assert Path(opened["run"]["source"]) == new
+    assert opened["run"]["wvOwned"]
+
+
+def test_gewijzigd_concept_blijft_na_opslaan_en_heropenen_in_dezelfde_map(tmp_path):
+    form = _named_draft(tmp_path, "gestopt")
+    folder = design._run_path(form).parent
+    saved = design._save_run(form, basis=folder)
+    changed = _named_draft(tmp_path, "gestopt", saved)
+    changed["run"]["brand"] = {"iso": 7}
+    config = Path(design._save_run(changed)["run_file"])
+    opened = runfile.read_form(config)
+    opened["run"]["run_file"] = str(config)
+    planned = design._execution_values(opened)
+    assert planned["run"]["brand"] == {"iso": 7}
+    assert design._run_path(planned) == folder / "run.toml"
+    assert planned["production"]["run_mode"] == "new"
+
+
+@pytest.mark.parametrize("status", [None, "failed", "running"])
+def test_gewijzigde_stap_een_na_stop_herstart_in_dezelfde_map(
+    tmp_path, monkeypatch, status
+):
+    app = RunApplication(Path.cwd(), Mock())
+    launch = Mock()
+    monkeypatch.setattr(run_execution, "start_run", launch)
+    monkeypatch.setattr(design, "remember_directory", Mock())
+    cli = Mock()
+    monkeypatch.setattr(drainage_cli, "cli", cli)
+    form = _named_draft(tmp_path, "gestopt") | {"area_confirmed": True, "managed": True}
+    saved = design.dispatch(app, "start-run", form)
+    config = Path(saved["run_file"])
+    folder = config.parent
+    if status:
+        record = {
+            "dataset": "afwateringseenheden",
+            "scope": folder.parent.name,
+            "run_id": folder.name,
+            "status": status,
+        }
+        (folder / "run.json").write_text(json.dumps(record), encoding="utf8")
+        (folder / "berekening").mkdir()
+        (folder / "berekening" / "oud.txt").write_text("oude invoer")
+    else:
+        launch.return_value.poll.return_value = None
+        launch.return_value.runmaker_input = tmp_path / "tijdelijke-opdracht.toml"
+        assert (
+            design.dispatch(app, "basis-progress", {"path": str(config)})["status"]
+            == "gewijzigd"
+        )
+    form["run"].update(run_file=str(config), draft_revision=saved["config_sha256"])
+    if status:
+        assert design.dispatch(app, "preview", form)["existing"]
+    form["run"]["brand"] = {"iso": 11}
+    preview = design.dispatch(app, "preview", form)
+    assert not preview["existing"] and preview["restart"] == bool(status)
+    assert not list(folder.parent.glob(".onderbroken-*"))
+    assert "--resume" not in preview["commands"]
+    saved2 = design.dispatch(app, "start-run", form)
+    assert saved2["run_file"] == str(config)
+    assert runfile.read_form(config)["run"]["brand"]["iso"] == 11
+    content = launch.call_args.args[1]
+    run_execution.execute(content, sha256(content).hexdigest(), None, app.project)
+    cli.assert_called_once()
+    args = cli.call_args.args[0]
+    assert args[args.index("--run-id") + 1] == "gestopt"
+    assert "--resume" not in args and "--overwrite" not in args
+    assert not (folder / "berekening").exists()
+    if status:
+        (archive,) = folder.parent.glob(".onderbroken-*")
+        assert (archive / "berekening" / "oud.txt").read_text() == "oude invoer"
+
+
+def test_voltooide_run_of_intussen_voltooid_nooit_opnieuw_beginnen(tmp_path):
+    from tools.runscript_maken.drainage_restart import (
+        archive_interrupted,
+        interrupted_revision,
+    )
+
+    form = _named_draft(tmp_path, "klaar")
+    folder = design._run_path(form).parent
+    saved = design._save_run(form, basis=folder, calculation=form["run"])
+    manifest = folder / "run.json"
+    record = {
+        "dataset": "afwateringseenheden",
+        "scope": folder.parent.name,
+        "run_id": folder.name,
+        "status": "running",
+    }
+    manifest.write_text(json.dumps(record))
+    attempt = interrupted_revision(folder)
+    assert attempt
+    manifest.write_text(json.dumps(record | {"status": "complete"}))
+    model = folder / "afwateringseenheden.gpkg"
+    model.write_bytes(b"behouden")
+    with pytest.raises(ValueError, match="intussen gewijzigd"):
+        archive_interrupted(folder, attempt)
+    form["run"].update(run_file=saved["run_file"], brand={"iso": 11})
+    with pytest.raises(ValueError, match="Aanpassen in een nieuwe run"):
+        design._execution_values(form)
+    assert model.read_bytes() == b"behouden"
+
+
+def test_onderbroken_run_met_onbekend_bestand_behoudt_alle_bestanden(tmp_path):
+    from tools.runscript_maken.drainage_restart import (
+        archive_interrupted,
+        interrupted_revision,
+    )
+
+    form = _named_draft(tmp_path, "gestopt")
+    folder = design._run_path(form).parent
+    design._save_run(form, basis=folder, calculation=form["run"])
+    manifest = folder / "run.json"
+    manifest.write_text(
+        json.dumps(
+            {
+                "dataset": "afwateringseenheden",
+                "scope": folder.parent.name,
+                "run_id": folder.name,
+                "status": "failed",
+            }
+        )
+    )
+    (folder / "eigen.gpkg").write_bytes(b"eigen")
+    (folder / "productie.log").write_bytes(b"log")
+    old = {x.name: x.read_bytes() for x in folder.iterdir()}
+    with pytest.raises(ValueError, match="onbekende bestanden"):
+        archive_interrupted(folder, interrupted_revision(folder))
+    assert old == {x.name: x.read_bytes() for x in folder.iterdir()}
+
+
+def test_gewijzigde_stap_een_mag_een_actieve_run_niet_herstarten(tmp_path):
+    form = _named_draft(tmp_path, "actief")
+    folder = design._run_path(form).parent
+    saved = design._save_run(form, basis=folder, calculation=form["run"])
+    form["run"].update(run_file=saved["run_file"], brand={"iso": 11})
+    (folder / "run.json").write_text(
+        json.dumps(
+            {
+                "dataset": "afwateringseenheden",
+                "scope": folder.parent.name,
+                "run_id": folder.name,
+                "status": "running",
+            }
+        )
+    )
+    with production_lock(folder), pytest.raises(ValueError, match="nog berekend"):
+        design._execution_values(form)

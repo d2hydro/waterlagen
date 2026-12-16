@@ -1,5 +1,6 @@
 """Hergebruik bewezen resultaten en publiceer de actuele kaartselectie."""
 
+import hashlib
 import json
 import os
 import sqlite3
@@ -7,14 +8,19 @@ import subprocess
 import sys
 from collections import deque
 from collections.abc import Callable
-from contextlib import closing
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import ExitStack, closing
+from threading import Lock
+from time import perf_counter
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TextIO
 
-from afwateringseenheden import area_sets, discharge_cli
+from afwateringseenheden import area_sets, discharge_cli, subareas
 from afwateringseenheden.analysis_plan import _TASKS
+from afwateringseenheden.analysis_resources import area_workers
+from afwateringseenheden.discharge_supply import supply_cache_path
 from afwateringseenheden.distribution_archive import (
     capture_raster,
     checksum,
@@ -29,9 +35,15 @@ from afwateringseenheden.management_input import (
     ManagementInput,
     managed_input,
 )
-from afwateringseenheden.model import MODEL_FILENAME, run_network_path
+from afwateringseenheden.model import MODEL_FILENAME, model_coverage, run_network_path
+from afwateringseenheden.runmaker_package import (
+    OpenPackageError,
+    check_writable_package,
+    package_identity,
+)
 from afwateringseenheden.scenario_routing import area_scenario
 from afwateringseenheden.source_version import capture_source_version
+from afwateringseenheden.upstream_files import _publish_analysis_files
 from afwateringseenheden.upstream_network import CompletedRun
 from waterlagen._run_lock import run_is_locked
 
@@ -56,15 +68,21 @@ def uses_standalone_model(path: Path, expected: str | None) -> bool:
     )
 
 
-def model_checksum(path: Path, *, for_status: bool = False) -> str:
-    """Controleer de identiteit van een gesloten, zelfstandig model."""
+def model_checksum(path: Path, *, expected: str | None = None) -> str:
+    """Vergelijk alleen de modelinhoud, ook als QGIS het model open heeft."""
+    from .drainage_model_identity import model_identity
+
     model = model_file(path)
     if not model.is_file():
-        raise ValueError(
-            f"Het afwateringsmodel ontbreekt. Wijs het opnieuw aan: {model}"
-        )
-    _check_sqlite_sidecars(model)
-    return status_checksum(model) if for_status else checksum(model)
+        raise ValueError(f"Het afwateringsmodel ontbreekt: {model}")
+    return model_identity(model, expected)
+
+
+def distribution_checksum(
+    path: Path, *, for_status: bool = False, expected: str | None = None
+) -> str:
+    """Lees de vastgelegde regels, ook wanneer QGIS de laag toont."""
+    return package_identity(path, expected)
 
 
 def check_local_path(path: Path) -> None:
@@ -73,18 +91,33 @@ def check_local_path(path: Path) -> None:
         raise ValueError(f"Dit pad verwijst naar een andere locatie: {path}")
 
 
-def _check_sqlite_sidecars(path: Path) -> None:
-    if any(
-        sidecar.exists() or sidecar.is_symlink()
-        for suffix in ("-wal", "-journal", "-shm")
-        for sidecar in (path.with_name(path.name + suffix),)
-    ):
-        raise ValueError(f"Sluit het GeoPackage en start opnieuw: {path}")
-
-
 def _sqlite(path: Path, *, writable: bool = False) -> sqlite3.Connection:
     mode = "rw" if writable else "ro"
     return sqlite3.connect(path.as_uri() + f"?mode={mode}", uri=True, timeout=0)
+
+
+def scenario_set_id(identifier: str, scenario: str) -> str:
+    """Herken dezelfde gebiedenset bij de keuze Alle scenario’s."""
+    return "set-" + hashlib.sha256(f"{identifier}:{scenario}".encode()).hexdigest()
+
+
+def _same_result(binding: dict, identity: dict) -> bool:
+    old, new = binding.get("resultaat"), identity["resultaat"]
+    if old == new:
+        return True
+    # Een losse keuze bewaart de set-id. Alle scenario’s leidt per scenario
+    # een id af van diezelfde set. Alleen die overgang mag de naam delen.
+    scenario = identity["rekenopties"].get("--kies-scenario")
+    if (
+        identity["soort"] != "bovenstrooms"
+        or not isinstance(old, str)
+        or not scenario
+        or binding.get("rekenopties", {}).get("--kies-scenario") != scenario
+    ):
+        return False
+    return old == scenario_set_id(new, scenario) or new == scenario_set_id(
+        old, scenario
+    )
 
 
 def _result_binding(path: Path) -> dict:
@@ -95,9 +128,7 @@ def _result_binding(path: Path) -> dict:
             return data if isinstance(data, dict) else {}
     except sqlite3.OperationalError as error:
         if error.sqlite_errorcode in {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED}:
-            raise ValueError(
-                f"Sluit het GeoPackage en start opnieuw: {path}"
-            ) from error
+            raise ValueError(f"Kan het analysebestand niet lezen: {path}") from error
         return {}
     except (sqlite3.Error, ValueError, TypeError):
         return {}
@@ -121,6 +152,26 @@ def _publish_result(
     staged: Path, item: "AnalysisStep", identity: dict, previous: dict
 ) -> None:
     target = item.target
+    if item.command[0] == subareas.SUBAREAS:
+        files: dict[Path, Path | None] = {}
+        for destination in item.outputs:
+            prepared = staged.with_name(destination.name)
+            _validate_target(destination)
+            check_writable_package(destination, "Starten")
+            if destination.exists() and (
+                not previous or _result_binding(destination) != previous
+            ):
+                raise ValueError(
+                    f"Het eerdere resultaat is intussen gewijzigd: {destination}"
+                )
+            with closing(_sqlite(prepared, writable=True)) as db, db:
+                db.execute(f"CREATE TABLE {_RESULT_TABLE} (identiteit TEXT NOT NULL)")
+                db.execute(
+                    f"INSERT INTO {_RESULT_TABLE} VALUES (?)", (json.dumps(identity),)
+                )
+            files[destination] = prepared
+        _publish_analysis_files(files, staged.parent / "backup")
+        return
     with closing(_sqlite(staged, writable=True)) as db, db:
         for option, field_name in (
             ("--waterverdeling", "waterverdeling"),
@@ -137,7 +188,7 @@ def _publish_result(
         db.execute(f"CREATE TABLE {_RESULT_TABLE} (identiteit TEXT NOT NULL)")
         db.execute(f"INSERT INTO {_RESULT_TABLE} VALUES (?)", (json.dumps(identity),))
     check_local_path(target)
-    _check_sqlite_sidecars(target)
+    check_writable_package(target, "Starten")
     if previous:
         if _result_binding(target) != previous:
             raise ValueError(f"Het eerdere resultaat is intussen gewijzigd: {target}")
@@ -145,15 +196,16 @@ def _publish_result(
             with closing(_sqlite(target, writable=True)) as db:
                 db.execute("BEGIN EXCLUSIVE")
         except sqlite3.Error as error:
-            raise ValueError(
-                f"Sluit het GeoPackage en start opnieuw: {target}"
-            ) from error
+            if error.sqlite_errorcode in (sqlite3.SQLITE_LOCKED, sqlite3.SQLITE_BUSY):
+                raise OpenPackageError(
+                    f"{target.name} is open in QGIS. Sluit het project in QGIS en klik opnieuw op Starten."
+                ) from error
+            raise ValueError(f"{target.name}: {error}") from error
         try:
             staged.replace(target)
-        except PermissionError as error:
-            raise PermissionError(
-                f"Sluit het GeoPackage en start opnieuw: {target}. {error}"
-            ) from error
+        except PermissionError:
+            check_writable_package(target, "Starten")
+            raise
     elif os.name == "nt":
         staged.rename(target)
     else:
@@ -213,9 +265,60 @@ def read_selection(folder: Path) -> dict:
             same_revision = False
         if not same_revision:
             data["status"] = "gewijzigd"
+    # Bewaar oude, aan deze run gekoppelde resultaten apart van actuele invoer.
+    contents = data.get("inhoud", {})
+    if isinstance(contents, dict):
+        for name in current.copy():
+            if name in contents:
+                try:
+                    valid = package_identity(folder / name) == contents[name]
+                except (ValueError, OSError):
+                    valid = False
+                if not valid:
+                    current.remove(name)
+                    data["status"] = "gewijzigd"
     data["resultaten"] = current
+    if data["status"] == "voltooid":
+        data["opgeplust"] = _topup_results(folder, current)
     data["eerdere_resultaten"] = [name for name in previous if name not in current]
+    if matching and planned_run and data["status"] == "gewijzigd" and not same_plan:
+        # Een uitgevinkte analyse blijft op schijf en wordt niet overschreven.
+        data["bijwerken"] = [
+            name for name in data["eerdere_resultaten"] if name in inputs
+        ]
+        data["vervangingen"] = {
+            name: info
+            for name, info in planned_run.output_plan.items()
+            if name in data["bijwerken"]
+        }
     return data
+
+
+def _topup_results(folder: Path, current: list[str]) -> dict:
+    """Lees de aanvulling per kunstwerk uit gecontroleerde, actuele scenario's."""
+    amounts = {}
+    for name in current:
+        relative = Path(name)
+        if relative.parent != Path(discharge_cli.STATIONARY_DISCHARGE_DIR):
+            continue
+        try:
+            with closing(_sqlite(folder / relative)) as db:
+                rows = db.execute(
+                    "SELECT code, q_aangeboden_m3s, q_bovenstrooms_m3s, q_aanvoer_extern_m3s "
+                    "FROM koppelingen_waterverdeling WHERE bronrol = 'aanvullen' "
+                    "AND aansluiting IN ('bron','begin')"
+                )
+                points = {
+                    code: {"target": target, "upstream": upstream, "extra": extra}
+                    for code, target, upstream, extra in rows
+                    if None not in (code, target, upstream, extra)
+                }
+        except sqlite3.OperationalError:
+            # Eerdere edities hebben geen kolom voor het bovenstroomse debiet.
+            continue
+        if points:
+            amounts[relative.stem] = points
+    return amounts
 
 
 def has_selection(folder: Path) -> bool:
@@ -268,7 +371,11 @@ def _selected_result_binding(folder: Path, name: str, selection: dict) -> dict:
     if (
         len(relative.parts) != 2
         or relative.parts[0]
-        not in {area_sets.AREA_DIRECTORY, discharge_cli.STATIONARY_DISCHARGE_DIR}
+        not in {
+            area_sets.AREA_DIRECTORY,
+            discharge_cli.STATIONARY_DISCHARGE_DIR,
+            subareas.SUBAREAS,
+        }
         or relative.suffix.casefold() != ".gpkg"
     ):
         return {}
@@ -281,15 +388,14 @@ def _selected_result_binding(folder: Path, name: str, selection: dict) -> dict:
         binding = _result_binding(target)
     except ValueError:
         return {}
-    kind = (
-        "bovenstrooms"
-        if relative.parts[0] == area_sets.AREA_DIRECTORY
-        else "afvoerkaart"
-    )
+    kind = {
+        area_sets.AREA_DIRECTORY: "bovenstrooms",
+        discharge_cli.STATIONARY_DISCHARGE_DIR: "afvoerkaart",
+        subareas.SUBAREAS: subareas.SUBAREAS,
+    }[relative.parts[0]]
     if (
         binding.get("format") == _FORMAT
         and binding.get("run") == selection.get("run")
-        and binding.get("model_sha256") == selection.get("model_sha256")
         and binding.get("soort") == kind
     ):
         return binding
@@ -368,6 +474,9 @@ def raster_identity(path: Path, *, for_status: bool = False) -> dict[str, str]:
 def status_checksum(path: Path) -> str:
     """Hash de huidige inhoud en controleer de bestandskenmerken tijdens het lezen."""
 
+    if path.suffix.casefold() == ".gpkg":
+        return package_identity(path)
+
     def stamp_for_file() -> tuple[int, int, int, int]:
         stat = path.stat()
         return stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns, stat.st_ino
@@ -407,16 +516,72 @@ def _distribution_identity(path: Path, scenario: str, *, fish: bool) -> dict:
     }
 
 
+class _AreaBatch:
+    """Houd alleen de subprocessen van deze tijdelijke groep bij."""
+
+    def __init__(self, threads: int) -> None:
+        self.threads = threads
+        self.lock = Lock()
+        self.processes: list[subprocess.Popen] = []
+        self.cancelled = False
+
+    def register(self, process: subprocess.Popen) -> None:
+        with self.lock:
+            if self.cancelled:
+                process.terminate()
+            else:
+                self.processes.append(process)
+
+    def cancel(self) -> None:
+        with self.lock:
+            self.cancelled = True
+            for process in self.processes:
+                if process.poll() is None:
+                    process.terminate()
+
+
 @dataclass(frozen=True)
 class _StepLog:
     output: TextIO
     origins: dict[str, str]
     model_sha256: str
     distribution_origin: str | None
+    supply_cache: Path | None = None
+    batch: _AreaBatch | None = None
+    prefix: str = ""
+
+
+def _print_warning_summary(warnings: list[str]) -> None:
+    """Houd de vraag om bevestiging zichtbaar, met alle details in het runlog."""
+    categories = {
+        "Gelijke verdeling aangenomen": "gelijke verdeling bij splitsingen",
+        "Kortste routes bij meerdere lusuitgangen": "kortste routes bij lussen",
+        "Lustak eindigt zonder bekende bestemming": "lustakken zonder bekende bestemming",
+    }
+    counts = dict.fromkeys(categories, 0)
+    other = []
+    for line in warnings:
+        for reason in categories:
+            if reason in line:
+                counts[reason] += 1
+                break
+        else:
+            other.append(line)
+    summary = [f"{n} × {categories[key]}" for key, n in counts.items() if n]
+    if other:
+        summary.append(f"overige meldingen ({len(other)})")
+    print(" · ".join(summary))
+    for line in other[:2]:
+        print(line.rstrip())
+    print(f"Bekijk alle meldingen in {ANALYSIS_LOG} in de runmap.", flush=True)
 
 
 def _run_step(step: list[str], log: _StepLog) -> None:
     env = os.environ | {"PYTHONIOENCODING": "utf-8"}
+    if step[0] == "bovenstrooms":
+        env["WATERLAGEN_AREA_START"] = str(perf_counter())
+        if log.batch:
+            env["WATERLAGEN_AREA_THREADS"] = str(log.batch.threads)
     task = _TASKS[step[0]]
     args = step[1:]
     if step[0] == "afvoerkaart":
@@ -425,10 +590,16 @@ def _run_step(step: list[str], log: _StepLog) -> None:
             "import sys; from pathlib import Path; "
             "from afwateringseenheden.discharge_cli import main; "
             "digest = sys.argv.pop(1); origin = sys.argv.pop(1); "
-            "main(prepared_model_sha256=digest, "
+            "cache = sys.argv.pop(1); "
+            "main(prepared_model_sha256=digest, supply_cache=Path(cache) if cache else None, "
             "distribution_origin=Path(origin) if origin else None)",
         )
-        args = [log.model_sha256, log.distribution_origin or "", *args]
+        args = [
+            log.model_sha256,
+            log.distribution_origin or "",
+            str(log.supply_cache or ""),
+            *args,
+        ]
     tail: deque[str] = deque(maxlen=5)
     with subprocess.Popen(
         [sys.executable, *task, *args],
@@ -439,13 +610,29 @@ def _run_step(step: list[str], log: _StepLog) -> None:
         errors="replace",
         env=env,
     ) as process:
+        if log.batch:
+            log.batch.register(process)
         assert process.stdout is not None
+        warnings = []
         for line in process.stdout:
             for staged, source in log.origins.items():
                 line = line.replace(staged, source)
+            if log.batch:
+                line = log.prefix + line
+                with log.batch.lock:
+                    log.output.write(line)
+            else:
+                log.output.write(line)
+            if step[0] == "afvoerkaart" and line.startswith("Waarschuwing: "):
+                warnings.append(line)
+                continue
+            if warnings:
+                _print_warning_summary(warnings)
+                warnings.clear()
             print(line, end="", flush=True)
-            log.output.write(line)
             tail.append(line.strip())
+        if warnings:
+            _print_warning_summary(warnings)
         if process.wait():
             raise ValueError(
                 " ".join(filter(None, tail)) or "De berekening is gestopt."
@@ -456,8 +643,11 @@ def _target_options(
     step: list[str], folder: Path
 ) -> tuple[Path, dict[str, str], set[str]]:
     options = _step_options(step)
-    code = options["--kies-scenario"]
-    if step[0] == "bovenstrooms":
+    if step[0] == subareas.SUBAREAS:
+        destination = folder / subareas.SUBAREAS / subareas.SUBAREA_FILE
+        required = {subareas.SUBAREAS, subareas.POINTS}
+        options.setdefault("--waterdoelen", "alle-stuwen")
+    elif step[0] == "bovenstrooms":
         destination = folder / area_sets.AREA_DIRECTORY / f"{options['--setnaam']}.gpkg"
         required = {"scenario", "doelen", "afvoergebied", "controle"}
         if "--met-waterlopen" in options:
@@ -465,6 +655,7 @@ def _target_options(
         if "--met-deelvlakken" in options:
             required.add("bijdragen")
     elif step[0] == "afvoerkaart":
+        code = options["--kies-scenario"]
         destination = folder / discharge_cli.STATIONARY_DISCHARGE_DIR / f"{code}.gpkg"
         required = {"scenario", "debieten", "waterbalans"}
     else:
@@ -476,7 +667,6 @@ def _target_options(
 
 def _validate_target(destination: Path) -> None:
     check_local_path(destination)
-    _check_sqlite_sidecars(destination)
     if destination.parent.is_dir():
         for sibling in destination.parent.iterdir():
             if (
@@ -494,6 +684,7 @@ class SavedAnalysisInputs:
     model_sha256: str
     inputs: dict[str, str]
     skipped: dict[str, str]
+    output_plan: dict[str, dict[str, str]]
 
 
 @dataclass(frozen=True)
@@ -504,6 +695,16 @@ class AnalysisStep:
     required_layers: set[str]
     inputs: dict
     copies: dict[str, Path]
+    cache_dir: Path | None = None
+
+    @property
+    def outputs(self) -> dict[Path, set[str]]:
+        outputs = {self.target: self.required_layers}
+        if self.command[0] == subareas.SUBAREAS:
+            outputs[self.target.with_name(subareas.CONTROL_FILE)] = set(
+                subareas.CONTROL_LAYERS
+            )
+        return outputs
 
 
 @dataclass
@@ -535,6 +736,17 @@ class AnalysisCopies:
         return self.rasters[source]
 
 
+def _goal_identity(
+    task: str, path: Path, layer: str | None, model: Path
+) -> dict[str, str]:
+    area = model_coverage(model)
+    if task == subareas.SUBAREAS:
+        return subareas.read_points(path, layer, area=area).identity()
+    return read_extra_goals(
+        path, layer, layer_option="--puntenlaag", area=area
+    ).identity()
+
+
 def describe_steps(
     folder: Path,
     steps: list[list[str]],
@@ -549,19 +761,22 @@ def describe_steps(
     for step in steps:
         target, options, required = _target_options(step, folder)
         copies = {"--bestaande-run": captured.model} if captured is not None else {}
-        scenario = options["--kies-scenario"]
+        scenario = options.get("--kies-scenario", "")
         area = step[0] == "bovenstrooms"
-        points = area and options["--waterdoelen"] != "alle-stuwen"
+        points = (area or step[0] == subareas.SUBAREAS) and options[
+            "--waterdoelen"
+        ] != "alle-stuwen"
         goals = None
         if points:
             source = Path(options["--waterdoelen"])
             if captured is not None:
                 copies["--waterdoelen"] = captured.goal_file(source)
-            goals = read_extra_goals(
+            goals = _goal_identity(
+                step[0],
                 copies.get("--waterdoelen", source),
                 options.get("--puntenlaag"),
-                layer_option="--puntenlaag",
-            ).identity()
+                captured.model if captured else Path(options["--bestaande-run"]),
+            )
             goals["path"] = str(source)
             options["--puntenlaag"] = goals["layer"]
         raster = None
@@ -584,7 +799,7 @@ def describe_steps(
                 )
             management = distributions[key]
         inputs: dict = {
-            "resultaat": set_ids[options["--setnaam"]] if area else scenario,
+            "resultaat": set_ids[options["--setnaam"]] if area else scenario or step[0],
             "soort": step[0],
             "invoerbinding": _INPUT_VERSION,
             "waterverdeling": management,
@@ -603,7 +818,14 @@ def describe_steps(
                 }
             },
         }
-        plan.append(AnalysisStep(step, target, options, required, inputs, copies))
+        cache_dir = (
+            captured.directory
+            if captured and raster and step[0] == "afvoerkaart"
+            else None
+        )
+        plan.append(
+            AnalysisStep(step, target, options, required, inputs, copies, cache_dir)
+        )
     return plan
 
 
@@ -632,9 +854,10 @@ def calculate_results(
         "invoer": analysis_inputs(folder, steps),
         "overgeslagen": skipped,
     }
+    previous_selection = _read_selection(folder)
+    selection["inhoud"] = dict(previous_selection.get("inhoud", {}))
     logfile = folder / ANALYSIS_LOG
     with _open_log(folder, owner) as log:
-        _write_selection(folder, selection)
 
         def progress(message: str) -> None:
             print(message, flush=True)
@@ -647,6 +870,10 @@ def calculate_results(
             )
             selection["status"] = "voltooid"
             progress("Kaartselectie bijgewerkt.")
+        except OpenPackageError:
+            if previous_selection:
+                _write_selection(folder, previous_selection)
+            raise
         except BaseException as error:
             reason = (
                 "De analyse is onderbroken."
@@ -664,8 +891,9 @@ def calculate_results(
 def analysis_inputs(folder: Path, steps: list[AnalysisStep]) -> dict[str, str]:
     """Koppel de vastgelegde invoer aan de geplande GeoPackages."""
     return {
-        step.target.relative_to(folder).as_posix(): manifest_hash(step.inputs)
+        path.relative_to(folder).as_posix(): manifest_hash(step.inputs)
         for step in steps
+        for path in step.outputs
     }
 
 
@@ -674,12 +902,22 @@ def _verify_step_inputs(
 ) -> None:
     """Controleer vóór publicatie of de originele bronnen nog overeenkomen."""
     options = item.options
-    if model_checksum(Path(options["--bestaande-run"])) != model_sha256:
+    if (
+        model_checksum(Path(options["--bestaande-run"]), expected=model_sha256)
+        != model_sha256
+    ):
         raise ValueError(
             "De inhoud van het afwateringsmodel is gewijzigd. Start opnieuw."
         )
-    if distribution_sha256 is not None and (
-        model_checksum(Path(options["--waterverdeling"])) != distribution_sha256
+    if (
+        distribution_sha256 is not None
+        and "--waterverdeling" in options
+        and (
+            distribution_checksum(
+                Path(options["--waterverdeling"]), expected=distribution_sha256
+            )
+            != distribution_sha256
+        )
     ):
         raise ValueError("De gekoppelde waterverdeling is gewijzigd. Start opnieuw.")
     goals = item.inputs["doelen"]
@@ -688,7 +926,13 @@ def _verify_step_inputs(
         raster is not None
         and raster_identity(Path(options["--afvoerraster"])) != raster
         or goals is not None
-        and read_extra_goals(Path(goals["path"]), goals["layer"]).identity() != goals
+        and _goal_identity(
+            item.command[0],
+            Path(goals["path"]),
+            goals["layer"],
+            Path(options["--bestaande-run"]),
+        )
+        != goals
     ):
         raise ValueError(
             f"Invoer is gewijzigd tijdens de berekening van {item.target.name}. Start opnieuw."
@@ -710,22 +954,32 @@ def _calculate_selected(
     version = capture_source_version(Path(discharge_cli.__file__)).metadata[
         "broncode_sha256"
     ]
+    # Het CLI-archief verwijst naar de daadwerkelijke tijdelijke rekenkopie.
+    archive_digest = None
     networks: dict[bool, CompletedRun] = {}
     area_inputs: dict[tuple[str, bool, Path | None], str] = {}
+    pending = []
+    # Eerst alle benodigde schrijfacties toetsen, vóór de eerste vervanging.
     for index, item in enumerate(steps, start=1):
         step, target, options = item.command, item.target, item.options
-        _validate_target(target)
-        scenario = options["--kies-scenario"]
+        for path in item.outputs:
+            _validate_target(path)
+        scenario = options.get("--kies-scenario", "")
         distribution = item.copies.get("--waterverdeling")
         area = step[0] == "bovenstrooms"
-        points = area and options["--waterdoelen"] != "alle-stuwen"
-        if points not in networks:
-            networks[points] = CompletedRun(
-                model, vector_only=True, keep_endpoint_nodes=points
-            )
-        run = networks[points]
-        assert run.model is not None
-        if area:
+        points = (area or step[0] == subareas.SUBAREAS) and options[
+            "--waterdoelen"
+        ] != "alle-stuwen"
+        if step[0] != subareas.SUBAREAS:
+            if points not in networks:
+                networks[points] = CompletedRun(
+                    model, vector_only=True, keep_endpoint_nodes=points
+                )
+            run = networks[points]
+            assert run.model is not None
+        if step[0] == subareas.SUBAREAS:
+            management = None
+        elif area:
             key = scenario, points, distribution
             if key not in area_inputs:
                 routing = area_scenario(
@@ -759,43 +1013,168 @@ def _calculate_selected(
             "raster": item.inputs["raster"],
             "rekenopties": item.inputs["rekenopties"],
         }
-        previous = _result_binding(target) if target.is_file() else {}
-        if target.exists() and (
-            previous.get("format") != _FORMAT
-            or previous.get("run") != selection["run"]
-            or previous.get("soort") != step[0]
-            or previous.get("resultaat") != identity["resultaat"]
-        ):
-            raise ValueError(
-                f"De naam hoort bij een ander resultaat: {target.name}. Kies een andere naam."
-            )
-        if previous == identity:
-            _validate_result(target, item.required_layers)
-            _verify_step_inputs(item, expected_model, distribution_sha256)
-            progress(f"Stap {index} van {len(steps)}. Hergebruik {target.name}.")
-        else:
-            progress(f"Stap {index} van {len(steps)}. Bereken {target.name}.")
-            target.parent.mkdir(exist_ok=True)
-            with TemporaryDirectory(dir=target.parent) as temp:
-                staged = Path(temp) / target.name
-                command = step.copy()
-                for option, path in item.copies.items():
-                    command[command.index(option) + 1] = str(path)
-                command[command.index("--uitvoer") + 1] = str(staged)
-                origins = {
-                    str(path): options[option] for option, path in item.copies.items()
-                }
-                origins[str(model)] = str(model_file(Path(options["--bestaande-run"])))
-                _run_step(
-                    command,
-                    _StepLog(
-                        log, origins, expected_model, options.get("--waterverdeling")
-                    ),
+        previous = {}
+        for path in item.outputs:
+            if not path.exists():
+                continue
+            binding = _result_binding(path)
+            if (
+                binding.get("format") != _FORMAT
+                or binding.get("run") != selection["run"]
+                or binding.get("soort") != step[0]
+                or not _same_result(binding, identity)
+                or previous
+                and previous != binding
+            ):
+                raise ValueError(
+                    f"De naam hoort bij een ander resultaat: {path.name}. Kies een andere naam."
                 )
-                _validate_result(staged, item.required_layers)
+            previous = binding
+        reuse = previous == identity and all(path.exists() for path in item.outputs)
+        for path in item.outputs:
+            name = path.relative_to(folder).as_posix()
+            recorded = selection["inhoud"].get(name)
+            if reuse and recorded and package_identity(path) != recorded:
+                reuse = False
+        if not reuse:
+            for path in item.outputs:
+                check_writable_package(path, "Starten")
+        pending.append((item, identity, previous, reuse))
+
+    _write_selection(folder, selection)
+    position = 0
+    while position < len(pending):
+        count = 0
+        for item, _, _, reuse in pending[position : position + 4]:
+            if item.command[0] != "bovenstrooms" or reuse:
+                break
+            count += 1
+        size, threads = area_workers(count) if count > 1 else (1, 0)
+        batch = _AreaBatch(threads) if size > 1 else None
+        jobs = []
+        group = pending[position : position + size]
+        with ExitStack() as stack:
+            for index, (item, _, _, reuse) in enumerate(group, start=position + 1):
+                target = item.target
+                action = "Hergebruik" if reuse else "Bereken"
+                progress(f"Stap {index} van {len(steps)}. {action} {target.name}.")
+                if reuse:
+                    continue
+                target.parent.mkdir(exist_ok=True)
+                temp = stack.enter_context(TemporaryDirectory(dir=target.parent))
+                if item.command[0] == "afvoerkaart" and archive_digest is None:
+                    archive_digest = checksum(model)
+                jobs.append(
+                    _prepare_job(
+                        item,
+                        Path(temp),
+                        model,
+                        archive_digest,
+                        expected_model,
+                        log,
+                        batch,
+                    )
+                )
+
+            if batch:
+                progress(
+                    f"{size} sets tegelijk met maximaal {threads} threads per set."
+                )
+                _run_area_batch(jobs, batch)
+            elif jobs:
+                _run_job(jobs[0])
+
+            # Publiceer alleen complete sets, in de oorspronkelijke volgorde.
+            for offset, (item, identity, previous, reuse) in enumerate(group):
+                started = perf_counter()
+                staged = item.target if reuse else jobs[offset].staged
+                for path, required in item.outputs.items():
+                    _validate_result(staged.with_name(path.name), required)
+                checked = perf_counter()
                 _verify_step_inputs(item, expected_model, distribution_sha256)
-                _publish_result(staged, item, identity, previous)
-        name = target.relative_to(folder).as_posix()
-        selection["resultaten"].append(name)
-        selection["bestanden"][name] = manifest_hash(identity)
-        _write_selection(folder, selection)
+                verified = perf_counter()
+                if not reuse:
+                    _publish_result(staged, item, identity, previous)
+                for path in item.outputs:
+                    name = path.relative_to(folder).as_posix()
+                    selection["resultaten"].append(name)
+                    selection["bestanden"][name] = manifest_hash(identity)
+                    selection["inhoud"][name] = package_identity(path)
+                _write_selection(folder, selection)
+                log.write(
+                    f"[{item.target.name}] Uitvoercontrole {checked - started:.2f} s, "
+                    f"broncontrole {verified - checked:.2f} s, "
+                    f"publicatie en inhoud {perf_counter() - verified:.2f} s.\n"
+                )
+        position += size
+
+
+@dataclass(frozen=True)
+class _Job:
+    command: list[str]
+    staged: Path
+    log: _StepLog
+
+
+def _prepare_job(
+    item: AnalysisStep,
+    temp: Path,
+    model: Path,
+    archive_digest: str | None,
+    expected_model: str,
+    log: TextIO,
+    batch: _AreaBatch | None,
+) -> _Job:
+    staged = temp / item.target.name
+    command = item.command.copy()
+    for option, path in item.copies.items():
+        command[command.index(option) + 1] = str(path)
+    command[command.index("--uitvoer") + 1] = str(staged)
+    origins = {str(path): item.options[option] for option, path in item.copies.items()}
+    origins[str(model)] = str(model_file(Path(item.options["--bestaande-run"])))
+    cache = (
+        supply_cache_path(item.cache_dir, archive_digest, item.inputs["raster"])
+        if item.cache_dir and archive_digest
+        else None
+    )
+    return _Job(
+        command,
+        staged,
+        _StepLog(
+            log,
+            origins,
+            archive_digest or expected_model,
+            item.options.get("--waterverdeling"),
+            cache,
+            batch,
+            f"[{staged.name}] ",
+        ),
+    )
+
+
+def _run_job(job: _Job) -> None:
+    started = perf_counter()
+    _run_step(job.command, job.log)
+    message = f"{job.log.prefix}Rekentijd inclusief opstarten {perf_counter() - started:.2f} s.\n"
+    if job.log.batch:
+        with job.log.batch.lock:
+            job.log.output.write(message)
+    else:
+        job.log.output.write(message)
+
+
+def _run_area_batch(jobs: list[_Job], batch: _AreaBatch) -> None:
+    """Stop de andere sets ook bij Ctrl+C, vóór het opruimen van de tijdelijke mappen."""
+    with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
+        futures = {}
+        try:
+            for job in jobs:
+                futures[pool.submit(_run_job, job)] = job.staged.name
+            for future in as_completed(futures):
+                try:
+                    future.result()
+                except Exception as error:
+                    raise ValueError(f"{futures[future]}: {error}") from error
+        except BaseException:
+            batch.cancel()
+            raise

@@ -59,9 +59,12 @@ def test_three_point_rules_are_stored_as_default_and_overrides(tmp_path):
     assert restored["vals"]["zomer"] == {"v": 40.0, "status": ""}
     with closing(sqlite3.connect(target)) as db:
         assert db.execute(
-            "SELECT winter_functie, winter_eenheid, zomer_droog_functie, "
-            "zomer_droog_eenheid FROM inlaten_doorlaten"
-        ).fetchone() == ("begrenzen", "m³/s", "externe aanvoer", "m³/s")
+            "SELECT regel, winter_regel, zomer_droog_regel FROM inlaten_doorlaten"
+        ).fetchone() == ("%", "m³/s max", "m³/s erbij")
+        fields = {r[1] for r in db.execute("PRAGMA table_info(inlaten_doorlaten)")}
+        assert not fields.intersection(
+            {"functie", "eenheid", "zomer_regel", "winter_functie", "winter_eenheid"}
+        )
     data = drainage_input.managed_input(target)
     assert {(r.scenario, r.function, r.kind, r.value) for r in data.point_rules} == {
         ("zomer", "verdelen", "percentage", 40),
@@ -123,8 +126,11 @@ def test_scenario_kettinghernoeming_bewaart_identiteit_en_regels(tmp_path):
     }
     with closing(sqlite3.connect(target)) as db:
         columns = {row[1] for row in db.execute("PRAGMA table_info(inlaten_doorlaten)")}
-        assert not {"a", "a_functie", "a_eenheid", "b_functie", "b_eenheid"} & columns
-        assert {"b", "c", "c_functie", "c_eenheid"} <= columns
+        assert (
+            not {"a", "a_regel", "a_functie", "a_eenheid", "b_functie", "b_eenheid"}
+            & columns
+        )
+        assert {"b", "c", "c_regel", "regel"} <= columns
         overrides = _read_metadata(db)["punten"]["ST1"]["overrides"]
         assert {k: v["bronregel"] for k, v in overrides.items()} == {
             "b": "bron-a",
@@ -321,3 +327,118 @@ def test_aansluiting_alleen_in_uitgezet_seizoen_blijft_weg_in_actief_seizoen(tmp
         drainage_input.managed_input(target).group_rules
         == drainage_input.managed_input(source).group_rules
     )
+
+
+def test_runmaker_leest_oude_regel_en_bewaart_nieuwe_naam(tmp_path):
+    from afwateringseenheden.management_input import create_management_input
+    from osgeo import ogr
+
+    old, new = tmp_path / "oud.gpkg", tmp_path / "nieuw.gpkg"
+    create_management_input(old, scenarios=("zomer", "winter"))
+    with ogr.Open(str(old), update=1) as dataset:
+        layer = dataset.GetLayerByName("inlaten_doorlaten")
+        f = ogr.Feature(layer.GetLayerDefn())
+        f.SetGeometry(ogr.CreateGeometryFromWkt("POINT (123000 456000)"))
+        for field, value in {
+            "code": "K1",
+            "functie": "inlaten",
+            "classificatie": "inlaat",
+            "eenheid": "m³/s",
+            "zomer": 0.075,
+            "winter": 0,
+        }.items():
+            f.SetField(field, value)
+        assert layer.CreateFeature(f) == 0
+    before = old.read_bytes()
+    run = drainage_input.read_input(old)
+    run["source"] = str(old)
+    item = run["points"][0]
+    item["vals"]["zomer"]["functie"] = "aanvullen"
+    item["rulesChanged"] = True
+    drainage_input.save_input(new, run)
+    assert old.read_bytes() == before
+    rebuilt = drainage_input.read_input(new)
+    assert rebuilt["points"][0]["vals"]["winter"]["v"] == 0
+    assert {
+        q.scenario: q.function for q in drainage_input.managed_input(new).point_rules
+    } == {"zomer": "aanvullen", "winter": "inlaten"}
+    with closing(sqlite3.connect(new)) as db:
+        assert db.execute(
+            "SELECT regel, zomer_regel, zomer FROM inlaten_doorlaten"
+        ).fetchone() == ("m³/s gevraagd", "m³/s altijd", 0.075)
+
+
+def test_open_en_dicht_blijven_onderscheiden_bij_opnieuw_opslaan(tmp_path):
+    source, target = tmp_path / "a.gpkg", tmp_path / "b.gpkg"
+    item = point("P", "verdelen", {"a": {"v": None}, "b": {"v": None}})
+    item["eenheid"] = ""
+    run = {
+        "scenarios": [{"code": x} for x in ("a", "b")],
+        "points": [item],
+        "groups": [],
+    }
+    drainage_input.save_input(source, run)
+    with closing(sqlite3.connect(source)) as db, db:
+        db.execute(
+            "ALTER TABLE inlaten_doorlaten ADD COLUMN b_regel TEXT DEFAULT 'dicht'"
+        )
+    run = drainage_input.read_input(source)
+    assert run["points"][0]["vals"]["b"]["status"] == "dicht"
+    drainage_input.save_input(target, run | {"source": str(source)})
+    assert [
+        (r.scenario, r.state) for r in drainage_input.managed_input(target).point_rules
+    ] == [("b", "dicht")]
+    with closing(sqlite3.connect(target)) as db:
+        assert db.execute("SELECT regel FROM inlaten_doorlaten").fetchone() == ("open",)
+
+
+def test_opslaan_oude_run_met_alleen_naamwijziging(tmp_path):
+    from copy import deepcopy
+    from afwateringseenheden.management_input import create_management_input
+    from afwateringseenheden.runmaker_package import package_identity
+    from osgeo import ogr
+
+    design = importlib.import_module("runscript_tool_tests.drainage_design")
+    old = tmp_path / "waterverdeling.gpkg"
+    create_management_input(old, scenarios=("zomer",))
+    with ogr.Open(str(old), update=1) as dataset:
+        layer = dataset.GetLayerByName("inlaten_doorlaten")
+        f = ogr.Feature(layer.GetLayerDefn())
+        f.SetGeometry(ogr.CreateGeometryFromWkt("POINT (123000 456000)"))
+        for field, value in {
+            "code": "K1",
+            "functie": "aanvullen",
+            "classificatie": "inlaat",
+            "eenheid": "m³/s",
+            "zomer": 0.1,
+        }.items():
+            f.SetField(field, value)
+        assert layer.CreateFeature(f) == 0
+    run = drainage_input.read_input(old)
+    run.pop("path")
+    run.update(name="oud", source=old.name)
+    prior = {
+        "run": deepcopy(run),
+        "metadata": {
+            "waterverdeling": {"bestand": old.name, "sha256": package_identity(old)}
+        },
+    }
+    run["name"] = "nieuw"
+    toml = tmp_path / "run.toml"
+    toml.write_text('name="oud"', encoding="utf8")
+    design._commit_run(
+        toml,
+        {"run": deepcopy(run), "production": {}},
+        run,
+        tmp_path,
+        {},
+        prior,
+        overwrite=True,
+        calculation=None,
+    )
+    with closing(sqlite3.connect(old)) as db:
+        assert db.execute("SELECT regel, zomer FROM inlaten_doorlaten").fetchone() == (
+            "m³/s altijd",
+            0.1,
+        )
+    assert drainage_input.read_input(old)["points"][0]["functie"] == "aanvullen"

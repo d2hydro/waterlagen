@@ -603,9 +603,11 @@ def apply_water_distribution(
     physical_controls: dict[Passage, tuple[str, Rule, str]] = {}
     physical_links: dict[Passage, dict] = {}
     external_supply: dict[Passage, float] = {}
+    supply_edges: set[Passage] = set()
     relation_rules = {}
     starts = None
     begin_links = defaultdict(list)
+    discharges = defaultdict(float)
     for row in selected.itertuples():
         rule = _routing_rule(row)
         relation_id = _text(row.verdeelrelatieid)
@@ -623,8 +625,28 @@ def apply_water_distribution(
         point_id = _text(row.verdeelpuntid)
         role = _text(points.at[point_id, "bronrol"])
         connection = _text(points.at[point_id, "aansluiting"])
-        external = role == "externe bron"
+        external = role in {"externe bron", "aanvullen"}
         category = _text(points.at[point_id, "soortverdeelpunt"]).casefold()
+        if external and category == "lozing" and connection == "lozing":
+            segment = int(points.at[point_id, "segment_id"])
+            _check_segment(
+                network, segment, _text(points.at[point_id, "bron_id"]), point_id
+            )
+            value = 0.0 if state == "dicht" else rule.value
+            discharges[segment] += value
+            links.append(
+                {
+                    "verdeelpuntid": point_id,
+                    "code": _text(points.at[point_id, "code"]),
+                    "bronrol": role,
+                    "aansluiting": "lozing",
+                    "segment_id": segment,
+                    "q_aangeboden_m3s": rule.value,
+                    "q_aanvoer_extern_m3s": value,
+                    "geometry": points.at[point_id, "geometry"],
+                }
+            )
+            continue
         if external and connection == "begin":
             if starts is None:
                 starts = get_point(network.segments.geometry, 0)
@@ -642,10 +664,7 @@ def apply_water_distribution(
                 "Bevestig de externe herkomst, beschikbare aanvoer en gerichte passage."
             )
         elif connection != expected_connection:
-            reason = (
-                "Er ontbreekt een bevestigde gerichte passage. Geef aanvoer van "
-                "buiten het netwerk expliciet op als m³/s extern."
-            )
+            reason = "Er ontbreekt een bevestigde gerichte passage. Controleer de ligging van het punt."
         if reason:
             links.append(
                 {
@@ -682,7 +701,7 @@ def apply_water_distribution(
         )
         if rule.kind == "debiet" and state != "dicht" and not external:
             links[-1]["vraag_m3s"] = rule.value
-        if edge in physical_controls or edge in external_supply:
+        if edge in physical_controls or edge in supply_edges:
             raise ValueError(f"Meerdere regels voor passage {source} → {target}.")
         if external:
             if state != "dicht" and rule.kind != "debiet":
@@ -692,11 +711,16 @@ def apply_water_distribution(
             supply = 0.0 if state == "dicht" else rule.value
             if rule.maximum is not None:
                 supply = min(supply, rule.maximum)
-            external_supply[edge] = supply
+            # Een aanvulling is pas bekend als de regionale passage is berekend.
+            supply_edges.add(edge)
+            if role != "aanvullen":
+                external_supply[edge] = supply
             links[-1].update(
                 q_aangeboden_m3s=rule.value if rule.kind == "debiet" else None,
-                q_aanvoer_extern_m3s=supply,
-                bronaanname="Bevestigde externe herkomst en voldoende aanbod.",
+                q_aanvoer_extern_m3s=external_supply.get(edge),
+                bronaanname="Vul alleen het tekort aan."
+                if role == "aanvullen"
+                else "Bevestigde externe herkomst en voldoende aanbod.",
             )
             continue
         physical_controls[edge] = point_id, rule, state
@@ -835,6 +859,9 @@ def apply_water_distribution(
         else:
             external_at_start[target] = begin_connections[0]["q_aanvoer_extern_m3s"]
 
+    for segment, value in discharges.items():
+        external_at_start[segment] = external_at_start.get(segment, 0.0) + value
+
     point_rules = {
         edge: entry
         for edge, entry in physical_controls.items()
@@ -881,6 +908,7 @@ def apply_water_distribution(
             )
             physical_links[intake_link.intake].update(
                 koppelstatus="te beoordelen",
+                regelprobleem=True,
                 splitsingssegmenten=split_segments,
                 kandidaattakken=candidate_text,
                 kandidaat_passages=intake_link.review_splits,
@@ -914,6 +942,14 @@ def apply_water_distribution(
                     (intake_link.point_id, intake_link.request_at(edge))
                 )
 
+    shared_codes: dict[int, set[str]] = defaultdict(set)
+    for link in intake_links:
+        for source, _ in link.splits:
+            if source in shared and link.at_split:
+                shared_codes[source].add(
+                    _text(points.at[link.point_id, "code"]) or link.point_id
+                )
+
     applied_proposals: set[tuple[str, Passage]] = set()
     for edge, candidates in proposals.items():
         direct = point_rules.get(edge)
@@ -930,7 +966,11 @@ def apply_water_distribution(
             )
         )
         if edge[0] in shared:
-            reason = f"Splitsing bij segment {edge[0]} blijft vrij. De inlaatregels zijn daar samen niet uitvoerbaar."
+            names = ", ".join(sorted(shared_codes[edge[0]]))
+            reason = (
+                f"Werkt niet: de regels van {names} kunnen bij splitsing {edge[0]} "
+                "niet samen. De splitsing blijft vrij."
+            )
         elif (
             direct
             or len({rule for _, rule in candidates}) != 1
@@ -948,6 +988,7 @@ def apply_water_distribution(
                         "segment_id": edge[0],
                         "naar_segment": edge[1],
                         "reden": reason,
+                        "regelprobleem": True,
                         "geometry": points.at[point_id, "geometry"],
                     }
                 )
@@ -967,6 +1008,7 @@ def apply_water_distribution(
             link["toegepaste_passages"] = applied
             if len(applied) != len(arms):
                 link["koppelstatus"] = "te beoordelen"
+                link["regelprobleem"] = True
                 link["reden"] = (
                     "Een deel van de gelijke verdeling vervalt door een andere actieve afspraak."
                 )

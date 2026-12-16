@@ -8,6 +8,7 @@ from afwateringseenheden import omweg_bronnen
 from afwateringseenheden.model import CONNECTIONS_LAYER, SEGMENTS_LAYER
 from afwateringseenheden.omweg_bronnen import OmwegBronnen
 from afwateringseenheden.omwegen import assess_omwegen
+from afwateringseenheden.scenario_routing import model_vispassages
 from afwateringseenheden.upstream_network import CompletedRun, DrainageNetwork
 from afwateringseenheden.vispassages import (
     recognize_model_vispassages,
@@ -20,6 +21,7 @@ from test_inlaatomwegen import (
     DIRECT,
     ENTRANCE,
     FISH_EVIDENCE,
+    bgt_fish,
     intake,
     parallel_network,
 )
@@ -73,8 +75,8 @@ def test_eigen_stuw_hergebruikt_alleen_eenduidig_lokaal_gkw_bewijs(
     run.omweg_netwerk.structures[key] = {ENTRANCE}
     run.omweg_bronnen = sources
     _, blocked, options = assess_omwegen(run, intake(run), DIRECT)
-    assert blocked == DIRECT | {ENTRANCE}
-    assert options.bron.tolist() == ["HyDAMO/GKW"]
+    assert blocked == DIRECT
+    assert options.status.tolist() == ["te beoordelen"]
 
     # De eigen bron met een ingevulde kolom is leidend, ook bij een andere functie.
     frame.assign(
@@ -132,7 +134,7 @@ def test_bgt_bewijs_is_takspecifiek_zonder_beheerinvoer(
         assert "vis1" in result.routes.reden.iloc[0]
 
 
-def test_visstuw_is_geen_referentie_voor_de_gewone_parallelle_route():
+def test_bgt_ligt_op_de_andere_tak_dan_de_stuw_met_nevenfunctie():
     bgt = gpd.GeoDataFrame(
         {"id": ["nabij-gewone-stuw"]},
         geometry=[Point(6.5, 2).buffer(0.1)],
@@ -140,17 +142,18 @@ def test_visstuw_is_geen_referentie_voor_de_gewone_parallelle_route():
     )
     network = DrainageNetwork(*parallel_network())
     result = recognize_vispassages(network, OmwegBronnen(bgt, FISH_EVIDENCE, True))
-    assert result.routes.bron.tolist() == ["HyDAMO/GKW"]
-    assert result.routes.ingangen.tolist() == ["[[1, 4]]"]
+    assert result.routes.bron.tolist() == ["BGT"]
+    assert result.routes.ingangen.tolist() == ["[[1, 2]]"]
+    without_hint = recognize_vispassages(network, OmwegBronnen(bgt, {}, True))
+    assert result.routes.equals(without_hint.routes)
+    assert result.controls.reden.str.contains("nevenfunctie").any()
 
 
 def test_omgekeerd_opgeslagen_referentie_behoudt_gerichte_herkenning():
     segments, connections = parallel_network()
     order = ["naar_segment", "van_segment", "naar_eindzijde", "van_eindzijde"]
     connections[order] = connections[order].iloc[:, [1, 0, 3, 2]].to_numpy()
-    result = recognize_vispassages(
-        DrainageNetwork(segments, connections), OmwegBronnen(None, FISH_EVIDENCE, True)
-    )
+    result = recognize_vispassages(DrainageNetwork(segments, connections), bgt_fish())
     assert result.routes.ingangen.tolist() == ["[[1, 4]]"]
 
 
@@ -187,9 +190,9 @@ def test_eigen_hydamo_met_overige_waterschappen_gebruikt_ook_gkw(tmp_path):
     assert sources.visstuwen == {
         "stuw:39.stuw.G1": "GKW-stuw G1: vispasseerbaarheid ondersteunen."
     }
-    assert recognize_vispassages(network, sources).routes.ingangen.tolist() == [
-        "[[1, 4]]"
-    ]
+    result = recognize_vispassages(network, sources)
+    assert result.routes.empty
+    assert result.controls.reden.str.contains("GKW-stuw G1").any()
 
 
 def test_gkw_visstuw_net_buiten_waterloopbereik_blijft_herkenbaar(tmp_path):
@@ -209,4 +212,95 @@ def test_gkw_visstuw_net_buiten_waterloopbereik_blijft_herkenbaar(tmp_path):
     ).to_file(stuwen, layer="stuw")
     metadata = {"parameters": {}, "inputs": {"hydamo": {"path": str(stuwen)}}}
     result = recognize_model_vispassages(network, metadata, tolerance=1)
+    assert result.routes.empty
+    assert result.controls.reden.str.contains("GKW-stuw V1").any()
+
+
+@pytest.mark.parametrize("with_nevenfunctie", [False, True])
+def test_bgt_vindt_eigen_tak_ook_zonder_gewone_referentiestuw(with_nevenfunctie):
+    network = DrainageNetwork(
+        *parallel_network(visstuw_at=None, ordinary_structure=with_nevenfunctie)
+    )
+    stuwen = (
+        {"stuw:38.stuw.S1": "vispasseerbaarheid ondersteunen"}
+        if with_nevenfunctie
+        else {}
+    )
+    bgt = gpd.GeoDataFrame(
+        {"id": ["vis1", "vis2"]},
+        geometry=[Point(6.5, -2).buffer(0.1), Point(3.5, -2).buffer(0.1)],
+        crs=CRS,
+    )
+    result = recognize_vispassages(network, OmwegBronnen(bgt, stuwen, True))
     assert result.routes.ingangen.tolist() == ["[[1, 4]]"]
+    assert result.routes.verbindingen.tolist() == ["[[1, 4], [4, 5], [5, 6]]"]
+    assert all(code in result.routes.reden.iloc[0] for code in bgt.id)
+    assert model_vispassages(result.routes, set(), CRS)[0] == {(1, 4)}
+    assert not model_vispassages(result.routes, {(4, 5)}, CRS)[0]
+
+
+@pytest.mark.parametrize("extra", ["zijtak", "gedeelde_ingang", "teruglus"])
+def test_bgt_zonder_referentiestuw_sluit_geen_onzekere_tak(extra):
+    network = DrainageNetwork(
+        *parallel_network(extra, visstuw_at=None, ordinary_structure=False)
+    )
+    bgt = gpd.GeoDataFrame(
+        {"id": ["vis"]}, geometry=[Point(3.5, -2).buffer(0.1)], crs=CRS
+    )
+    result = recognize_vispassages(network, OmwegBronnen(bgt, {}, True))
+    assert result.routes.empty
+    assert len(result.controls) == 1
+    assert "vis" in result.controls.reden.iloc[0]
+
+
+@pytest.mark.parametrize(
+    "locations",
+    [
+        [Point(2, 0)],
+        [Point(6.5, -2), Point(6.5, 2)],
+        [Point(100, 100)],
+    ],
+)
+def test_bgt_bij_beide_takken_of_buiten_bereik_blijft_open(locations):
+    network = DrainageNetwork(
+        *parallel_network(visstuw_at=None, ordinary_structure=False)
+    )
+    bgt = gpd.GeoDataFrame(
+        {"id": [f"vis{i}" for i in range(len(locations))]},
+        geometry=[p.buffer(0.1) for p in locations],
+        crs=CRS,
+    )
+    result = recognize_vispassages(network, OmwegBronnen(bgt, {}, True))
+    assert result.routes.empty
+    assert len(result.controls) == len(locations)
+
+
+@pytest.mark.parametrize("factor,closed", [(25, True), (26, False)])
+def test_bgt_bewaakt_maximale_routelengte(factor, closed):
+    from shapely.affinity import scale
+
+    segments, connections = parallel_network(visstuw_at=None, ordinary_structure=False)
+    for frame in (segments, connections):
+        frame.geometry = frame.geometry.map(
+            lambda geom: scale(geom, xfact=factor, yfact=factor, origin=(0, 0))
+        )
+    network = DrainageNetwork(segments, connections)
+    bgt = gpd.GeoDataFrame(
+        {"id": ["vis"]},
+        geometry=[Point(6.5 * factor, -2 * factor).buffer(0.1)],
+        crs=CRS,
+    )
+    result = recognize_vispassages(network, OmwegBronnen(bgt, {}, True))
+    assert (not result.routes.empty) == closed
+
+
+def test_bgt_op_beide_parallelle_stuwtakken_laat_een_doorgaande_route_vrij():
+    network = DrainageNetwork(*parallel_network())
+    bgt = gpd.GeoDataFrame(
+        {"id": ["links", "rechts"]},
+        geometry=[Point(6.5, -2).buffer(0.1), Point(6.5, 2).buffer(0.1)],
+        crs=CRS,
+    )
+    result = recognize_vispassages(network, OmwegBronnen(bgt, FISH_EVIDENCE, True))
+    assert result.routes.empty
+    assert result.controls.reden.str.contains("Geen open tak").any()

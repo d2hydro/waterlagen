@@ -17,7 +17,12 @@ from .management_input import (
     managed_input,
     text,
 )
-from .management_link import link_management, management_point_passages
+from .management_link import (
+    _Connections,
+    closing_point,
+    link_management,
+    management_point_passages,
+)
 from .specific_discharge import Flow, Passage, Rule, downstream
 from .upstream_network import DrainageNetwork
 from .water_distribution import (
@@ -80,13 +85,20 @@ class ScenarioRouting:
         """Volg fysieke doorgangen en verdeelgroepen die water kunnen doorgeven."""
         parents: dict[int, set[int]] = defaultdict(set)
         external = self.managed.external_supply if self.managed is not None else {}
+        # Een nul bij een aanvulling of lozing sluit de doorgaande waterloop niet.
+        additive = {
+            (row.get("segment_id"), row.get("naar_segment"))
+            for row in (self.managed.links if self.managed else ())
+            if row.get("bronrol") == "aanvullen"
+            or row.get("soortverdeelpunt") == "lozing"
+        }
         for source, targets in self.graph.items():
             for target in targets:
                 edge = source, target
                 if (
                     edge not in self.blocked
                     and not _zero(self.rules.get(edge))
-                    and external.get(edge, 1) != 0
+                    and (edge in additive or external.get(edge, 1) != 0)
                 ):
                     parents[target].add(source)
         return parents
@@ -145,6 +157,208 @@ def _technical_passages(
     return result
 
 
+def _rule_explanation(reason: str) -> str:
+    """Verkort de melding zonder de uitkomst van de berekening te wijzigen."""
+    if "geen voedende tak" in reason:
+        return "Geen aanvoer aan het begin van de waterloop."
+    if "Tegenstrijdige klassen" in reason:
+        return "Dezelfde doorgang moet tegelijk open en dicht zijn."
+    if reason.endswith("De lozing is niet toegevoegd."):
+        if "meerdere ontvangende waterlopen" in reason:
+            return "Lozing vervalt omdat meerdere waterlopen mogelijk zijn."
+    if reason.startswith("Een deel van de gelijke verdeling vervalt"):
+        return "Een andere regel vervangt een deel van de gelijke verdeling."
+    return reason
+
+
+def _rule_problems(name: str, reasons: list[str]) -> list[str]:
+    """Noem dezelfde strijdige regel maar één keer per punt en scenario."""
+    conflicts = set()
+    notes = []
+    for reason in reasons:
+        names = _conflicting_rules(reason)
+        if names:
+            conflicts.update(names)
+        else:
+            notes.append(_rule_explanation(reason))
+    if conflicts:
+        others = sorted(conflicts - {name})
+        if others:
+            codes = " en ".join(filter(None, [", ".join(others[:-1]), others[-1]]))
+            notes.append(f"Regel vervalt waar die botst met {codes}.")
+        else:
+            notes.append("De regels bij deze splitsing botsen.")
+    return list(dict.fromkeys(notes))
+
+
+def _conflicting_rules(reason: str) -> list[str]:
+    if "Strijdige regels van " in reason:
+        names = reason.split("Strijdige regels van ")[-1].removesuffix(".")
+    elif (
+        reason.startswith("Werkt niet: de regels van ") and " bij splitsing " in reason
+    ):
+        names = (
+            reason.removeprefix("Werkt niet: de regels van ")
+            .split(" bij splitsing ")[0]
+            .removesuffix(" kunnen")
+        )
+    else:
+        return []
+    return names.split(", ")
+
+
+class PointReview:
+    """Gebruik dezelfde scenariobesluiten als de berekening, met een vaste ruimtelijke index."""
+
+    def __init__(self, network: DrainageNetwork, tolerance: float, fish=None) -> None:
+        self.network = network
+        self.fish = fish
+        self.lookup = _Connections(
+            network, downstream(network), gpd.GeoDataFrame(), tolerance
+        )
+
+    def _explain_passages(
+        self, point: pd.Series, edges: set[Passage], function: str
+    ) -> tuple[str, bool]:
+        """Een kaartkeuze mag alleen een bestaande stroomrichting volgen."""
+        name = point.code
+        if len(edges) > 1:
+            sources = {a for a, _ in edges}
+            targets = {b for _, b in edges}
+            if len(targets) == 1:
+                return (
+                    f"Kies de aanvoer uit {len(sources)} waterlopen.",
+                    True,
+                )
+            if len(sources) == 1:
+                return (
+                    f"Kies de afvoer uit {len(targets)} waterlopen.",
+                    True,
+                )
+            return (
+                f"Bij {name} zijn {len(edges)} routes mogelijk.",
+                True,
+            )
+        if not edges:
+            connections = self.network.connections
+            if {"kunstwerk_code", "van_eindzijde", "naar_eindzijde"} <= set(
+                connections
+            ):
+                nearby = connections.sindex.query(
+                    point.geometry, predicate="dwithin", distance=self.lookup.tolerance
+                )
+                pairs = [
+                    row
+                    for row in connections.iloc[nearby].itertuples()
+                    if text(row.kunstwerk_code).casefold() == name.casefold()
+                ]
+                if len(pairs) == 1 and pairs[0].van_segment != pairs[0].naar_segment:
+                    sides = {pairs[0].van_eindzijde, pairs[0].naar_eindzijde}
+                    if sides == {"begin"}:
+                        return (
+                            f"Volgens de bron stromen beide waterlopen van {name} af.",
+                            False,
+                        )
+                    if sides == {"eind"}:
+                        return (
+                            f"Volgens de bron stromen beide waterlopen naar {name} toe.",
+                            False,
+                        )
+            distance = f"{self.lookup.tolerance:.2f}".replace(".", ",")
+            if not self.network.segments.sindex.query(
+                point.geometry, predicate="dwithin", distance=self.lookup.tolerance
+            ).size:
+                # Een losse keuze van de ontvangende waterloop kan bij verdelen
+                # de ontbrekende aanvoertak binnen de zoekafstand niet vervangen.
+                if function.casefold() == "verdelen":
+                    return (
+                        f"Geen waterloop binnen {distance} m van deze locatie.",
+                        False,
+                    )
+                return (
+                    f"Geen waterloop binnen {distance} m.",
+                    True,
+                )
+            return (
+                f"Geen doorgaande verbinding binnen {distance} m.",
+                True,
+            )
+        return f"Controleer bij {name} welke waterloop het water ontvangt.", True
+
+    def route(self, data: ManagementInput, code: str) -> ScenarioRouting:
+        """Gebruik voor beide schermen dezelfde regels en de geladen netwerkindex."""
+        return prepare_scenario(
+            self.network,
+            self.fish,
+            Scenario(code, code, code, None, None, 100),
+            data,
+            self.lookup.tolerance,
+            lookup=self.lookup,
+        )
+
+    def check(self, data: ManagementInput, scenarios: list[str]) -> dict:
+        points = data.points.to_crs(self.network.crs)
+        results = {}
+        for code in scenarios:
+            selected = {}
+            rules = {r.code: r for r in data.point_rules if r.scenario == code}
+            problems: dict[str, list[str]] = {}
+            routing = self.route(data, code)
+            for item in routing.decisions:
+                name = item.get("code")
+                if name not in points.index or "te beoordelen" not in (
+                    item.get("koppelstatus"),
+                    item.get("aansluiting"),
+                ):
+                    continue
+                point = points.loc[name]
+                row = selected.setdefault(name, {"status": "telt mee"})
+                reason = item.get("reden", "")
+                if item.get("ontvanger_fout"):
+                    # Een lozing heeft alleen een ontvangende lijn nodig, geen passage.
+                    row.update(
+                        status="geen waterloop",
+                        selectable=True,
+                        reden=item["ontvanger_fout"],
+                        candidates=[],
+                    )
+                    continue
+                if item.get("regelprobleem") or point.classificatie == "lozing":
+                    problems.setdefault(name, []).append(reason)
+                    continue
+                rule = rules.get(name)
+                if code == "inlaten_dicht":
+                    point = closing_point(point)
+                edges = self.lookup.passages(
+                    point,
+                    rule.source if rule else point.van_waterloop,
+                    rule.target if rule else point.naar_waterloop,
+                )
+                candidates = [
+                    {
+                        "source": int(a),
+                        "target": int(b),
+                        "van": text(self.network.segments.at[a, "bron_id"]),
+                        "naar": text(self.network.segments.at[b, "bron_id"]),
+                    }
+                    for a, b in sorted(edges)
+                ]
+                reason, selectable = self._explain_passages(
+                    point, edges, rule.function if rule else text(point.functie)
+                )
+                row.update(
+                    selectable=selectable,
+                    status="kies waterloop" if len(edges) > 1 else "geen waterloop",
+                    reden=reason,
+                    candidates=candidates,
+                )
+            for name, reasons in problems.items():
+                notes = _rule_problems(name, reasons)
+                selected[name].update(reasons=notes, issue=" ".join(notes))
+            results[code] = selected
+        return results
+
+
 def model_vispassages(
     routes: gpd.GeoDataFrame | None, explicit: set[Passage], crs
 ) -> tuple[set[Passage], gpd.GeoDataFrame]:
@@ -162,7 +376,14 @@ def model_vispassages(
     for index, row in decisions.iterrows():
         entrances = {tuple(edge) for edge in json.loads(row.ingangen)}
         passages = {tuple(edge) for edge in json.loads(row.verbindingen)}
-        if explicit & passages:
+        # Een oude basis kan de nevenfunctie van de stuw als enig bewijs bevatten.
+        # Laat die aanwijzing nooit zelfstandig een netwerkingang blokkeren.
+        if str(row.bron).strip().casefold() != "bgt":
+            decisions.loc[index, ["status", "reden"]] = (
+                "open",
+                "Geen BGT-vispassage op deze tak vastgelegd. De gewone scenarioregels gelden.",
+            )
+        elif explicit & passages:
             open_entrances.update(entrances)
             decisions.loc[index, ["status", "reden"]] = (
                 "open",
@@ -182,9 +403,15 @@ def prepare_scenario(
     tolerance: float,
     *,
     local_flows: dict[int, Flow] | None = None,
+    lookup: _Connections | None = None,
 ) -> ScenarioRouting:
     """Gebruik dezelfde gekoppelde passages voor gebieden en stationaire afvoer."""
-    graph = downstream(network)
+    # Groepen voegen virtuele takken toe. Houd de index van het fysieke netwerk onveranderd.
+    graph = (
+        downstream(network)
+        if lookup is None
+        else {key: targets.copy() for key, targets in lookup.downstream.items()}
+    )
     fixed = scenario.code in DEFAULT_SCENARIOS
     points = []
     if (
@@ -198,7 +425,8 @@ def prepare_scenario(
                 network,
                 graph,
                 tolerance,
-                None if fixed else scenario.code,
+                scenario.code,
+                lookup=lookup,
             )
         elif distribution is not None:
             points = _technical_passages(distribution, network, graph)
@@ -238,6 +466,7 @@ def prepare_scenario(
                     if conflicts or not edges
                     else "dicht",
                     "reden": details,
+                    "regelprobleem": bool(conflicts),
                     "passages": json.dumps(sorted(edges)),
                     "geometry": geometry,
                 }
@@ -246,7 +475,13 @@ def prepare_scenario(
         linked = None
         if isinstance(distribution, ManagementInput):
             linked = link_management(
-                distribution, scenario, network, graph, gpd.GeoDataFrame(), tolerance
+                distribution,
+                scenario,
+                network,
+                graph,
+                gpd.GeoDataFrame(),
+                tolerance,
+                lookup=lookup,
             )
             distribution = linked.distribution
             uncertain = linked.uncertain

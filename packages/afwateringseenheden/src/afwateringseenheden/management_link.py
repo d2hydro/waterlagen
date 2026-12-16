@@ -169,6 +169,14 @@ class _Connections:
             if edge[1] in self.downstream.get(edge[0], ())
         }
 
+    def inlet_start_passage(self, point: pd.Series) -> set[Passage]:
+        """Sluit alleen de vastgelegde stuwpassage naar het gekozen beginsegment."""
+        targets = self.endpoint(point, "begin")
+        if len(targets) != 1:
+            return set()
+        matches = {edge for edge in self._saved(point) if edge[1] in targets}
+        return matches if len(matches) == 1 else set()
+
     def passages(
         self, row: pd.Series, source_selector: str, target_selector: str
     ) -> set[Passage]:
@@ -215,7 +223,24 @@ class _Connections:
             targets, downstream
         ):
             return set()
+        # Alleen een expliciete kaartkeuze mag gelijknamige segmenten onderscheiden.
+        choice = text(row.get("gekozen_passage"))
+        if choice and pairs:
+            selected = tuple(json.loads(choice))
+            if selected in pairs:
+                return {selected}
         return pairs
+
+    def receiving_segment(self, point, selector):
+        """Een lozing mag ook midden op een waterloop uitkomen."""
+        lines = self.network.segments.geometry
+        if selector:
+            candidates = self._segments(_selectors(selector))
+        else:
+            candidates = self._near(lines, point.geometry)
+        return self._nearest(
+            candidates, lambda segment: lines.at[segment].distance(point.geometry)
+        )
 
     def _source(self, segment: int) -> str:
         return text(self.network.segments.at[segment, "bron_id"]).casefold()
@@ -265,30 +290,69 @@ def _technical_rule(
     }
 
 
+def closing_point(point: pd.Series) -> pd.Series:
+    """Houd een handmatige keuze bij Inlaten dicht los van een groepsuitgang."""
+    raw = text(point.get("sluitroute"))
+    if not raw:
+        return point
+    try:
+        selection = json.loads(raw)
+        if not isinstance(selection, dict) or not text(selection.get("naar")):
+            raise ValueError
+    except (ValueError, TypeError) as exc:
+        raise ValueError(
+            f"Ongeldige sluitroute voor {point.code}. Kies opnieuw een waterloop bij Inlaten dicht."
+        ) from exc
+    selected = point.copy()
+    selected["aansluiting"] = "passage"
+    selected["van_waterloop"] = text(selection.get("van"))
+    selected["naar_waterloop"] = text(selection["naar"])
+    selected["gekozen_passage"] = json.dumps(selection.get("passage") or [])
+    return selected
+
+
 def management_point_passages(
     data: ManagementInput,
     network: DrainageNetwork,
     graph: dict[int, set[int]],
     tolerance: float,
-    scenario: str | None,
+    scenario: str,
+    *,
+    lookup: _Connections | None = None,
 ) -> list[tuple[str, str, set[Passage], Point]]:
     """Koppel expliciete puntlocaties zonder seizoenswaarden aan het netwerk."""
-    lookup = _Connections(network, graph, gpd.GeoDataFrame(), tolerance)
+    lookup = lookup or _Connections(network, graph, gpd.GeoDataFrame(), tolerance)
     rules = {rule.code: rule for rule in data.point_rules if rule.scenario == scenario}
     result = []
     for _, point in data.points.to_crs(network.crs).iterrows():
         kind = text(point.classificatie).casefold()
+        if kind == "lozing" or text(point.get("uitgeschakeld")) == "ja":
+            continue
         if not kind and text(point.functie).casefold() in {
             "inlaten",
             "rijkswaterinlaat",
         }:
             kind = "inlaat"
+        if scenario == "inlaten_dicht" and kind == "inlaat":
+            point = closing_point(point)
         passages = set()
-        if text(point.aansluiting).casefold() in {"", "passage", "bron"}:
+        state = text(point.aansluiting).casefold()
+        if scenario == "inlaten_dicht" and kind == "inlaat" and state == "begin":
+            # De groepsuitgang is het begin van de ontvangende tak. Alleen de
+            # referentie sluit de fysieke passage, de groep blijft ongewijzigd.
+            passages = lookup.inlet_start_passage(point)
+        elif state in {"", "passage", "bron"}:
             rule = rules.get(point.code)
             source = rule.source if rule else text(point.van_waterloop)
             target = rule.target if rule else text(point.naar_waterloop)
             passages = lookup.passages(point, source, target)
+            if (
+                scenario == "inlaten_dicht"
+                and kind == "inlaat"
+                and not (source or target)
+                and len(passages) > 1
+            ):
+                passages = set()
         result.append((point.code, kind, passages, point.geometry))
     return result
 
@@ -300,9 +364,12 @@ def link_management(
     graph: dict[int, set[int]],
     classes: gpd.GeoDataFrame,
     tolerance: float,
+    *,
+    lookup: _Connections | None = None,
 ) -> LinkedManagement:
     """Vertaal de gekozen beheerregels naar bestaande interne rekenobjecten."""
-    lookup = _Connections(network, graph, classes, tolerance)
+    if lookup is None:
+        lookup = _Connections(network, graph, classes, tolerance)
     points = data.points.to_crs(network.crs)
     point_rows: list[dict] = []
     relation_rows: list[dict] = []
@@ -375,13 +442,53 @@ def link_management(
                 reason += " Een nadere reden is niet vastgelegd."
             notices.append(_notice(point, f"{label} {reason}"))
             continue
-        external = rule.function == "externe aanvoer"
+        external = rule.function in {"externe aanvoer", "aanvullen"}
         is_intake = rule.function in {"inlaten", "rijkswaterinlaat"}
         connected = (
             set()
             if state == "begin"
             else lookup.passages(point, rule.source, rule.target)
         )
+        if (
+            external
+            and text(point.classificatie).casefold() == "lozing"
+            and len(connected) != 1
+        ):
+            targets = lookup.receiving_segment(point, rule.target or rule.source)
+            if rule.state == "dicht" or rule.value == 0:
+                continue
+            if not targets:
+                distance = f"{tolerance:.2f}".replace(".", ",")
+                reason = (
+                    "De gekozen waterloop ontbreekt in het netwerk."
+                    if rule.target or rule.source
+                    else f"Geen waterloop binnen {distance} m voor deze lozing."
+                )
+                notices.append(
+                    _notice(point, f"{label} {reason} De lozing is niet toegevoegd.")
+                    | {"ontvanger_fout": reason}
+                )
+                continue
+            if len(targets) > 1 or rule.state == "onbekend":
+                reason = (
+                    "Het lozingsdebiet is onbekend."
+                    if rule.state == "onbekend"
+                    else "Er zijn meerdere ontvangende waterlopen."
+                )
+                notices.append(
+                    _notice(point, f"{label} {reason} De lozing is niet toegevoegd.")
+                    | {"regelprobleem": True}
+                )
+                continue
+            segment = targets.pop()
+            key = identifier("punt", rule.code, "lozing")
+            point_rows.append(
+                _point(point, key, "lozing", segment, None, rule.function, lookup)
+            )
+            rules.append(
+                _technical_rule(scenario, key, None, rule.kind, rule.value, rule.state)
+            )
+            continue
         if (is_intake or external) and not connected and state in {"", "begin"}:
             begin_point = point.copy()
             begin_point["van_waterloop"] = rule.source
@@ -398,12 +505,15 @@ def link_management(
                     )
                     continue
                 if not external:
+                    if rule.state == "dicht" or rule.value == 0:
+                        continue
                     notices.append(
                         _notice(
                             point,
-                            f"{label} Dit beginsegment heeft geen voedende tak. Gebruik m³/s extern voor aanvoer van buiten het netwerk.",
+                            f"{label} Dit beginsegment heeft geen voedende tak. Gebruik m³/s altijd om het debiet hier aan te vullen.",
                             segment,
                         )
+                        | {"regelprobleem": True}
                     )
                     continue
                 if rule.kind != "debiet":
@@ -487,6 +597,7 @@ def link_management(
                         f"Scenario {scenario.code}: de waarde bij {rule.code} is onbekend.",
                         source,
                     )
+                    | {"regelprobleem": True}
                 )
                 continue
             key = identifier("punt", rule.code, str(source), str(target))

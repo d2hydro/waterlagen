@@ -6,10 +6,15 @@ editorial_status: ai
 
 <span id="starten"></span>
 
-1. Open **Afwateringseenheden** in de [Runmaker](index.md). Laat **Nieuwe afwateringseenheden berekenen** geselecteerd. Vul eventueel een **Naam** in. Zonder naam herken je de run aan het gebied, de datum en het tijdstip.
-2. <span id="gebied-kiezen"></span>Open **Gebied**. Kies een of meer waterschappen, heel Nederland, een rechthoek, een bestand met polygonen of een eigen tekening. Kies voor een tekening na minimaal drie hoekpunten **Polygoon sluiten**. Bevestig het gebied met **Gereed** bovenaan. Bij het opslaan komt een getekende polygoon als GeoPackage in de runmap.
-3. <span id="waternetwerk-kiezen"></span>Open **Waternetwerk**. Kies **GKW en rijkswateren** of selecteer via **Eigen HyDAMO-levering** het GeoPackage van het waterschap.
-4. <span id="run-controleren-en-starten"></span>Kies bovenaan **Runnen** en controleer de instellingen. Kies **Starten** om de instellingen op te slaan en de berekening te starten.
+1. Open **Afwateringseenheden** in de [Runmaker](index.md). Kies **Nieuwe run**. Werk je al in een run? Kies **Wissel van run → Nieuwe run**. Klik op het potlood en geef de run een unieke naam binnen dit gebied, bijvoorbeeld `aaenmaas_metbgt`.
+2. <span id="gebied-kiezen"></span>Open **Gebied** in stap 1. Kies **Waterschap** en selecteer de naam in de lijst of op de kaart.
+   Kies **Eigen gebied** voor een kleiner gebied. Teken op de kaart, sleep een rechthoek of kies een bestand. Klik na minstens drie hoekpunten op **Klaar** om een tekening te sluiten.
+3. <span id="waternetwerk-kiezen"></span>Open **Waternetwerk**. Kies **GKW en rijkswateren** of **Eigen HyDAMO-levering → Kies bestand…**.
+4. <span id="run-controleren-en-starten"></span>Kies **Runnen**. Controleer het gebied en de instellingen en kies **Starten**.
+
+Open stap 2 zodra de afwateringseenheden zijn berekend. Kies je scenario’s. Ook stap 3 tot en met 5 zijn nu beschikbaar.
+
+Begin de naam met een letter of cijfer. Gebruik maximaal 100 letters (a-z, A-Z), cijfers, koppeltekens of underscores. De naam wordt ook de mapnaam en de run-ID, bijvoorbeeld `--run-id aaenmaas_metbgt`.
 
 <span id="doelmodi-en-bronnen"></span>
 <span id="duikers-sifons-en-hevels"></span>
@@ -23,11 +28,11 @@ editorial_status: ai
 <span id="optionele-brandlagen"></span>
 <span id="test-met-eigen-gebied-en-brandlagen"></span>
 
-Kies **Extra waterlopen en duikers** om bijvoorbeeld BGT-duikers in te branden. Bekijk de [basisinstellingen](afwateringseenheden-instellen.md) voor de brandwaarde, hoogtebron en eisen aan eigen HyDAMO.
+Open **Extra waterlopen + duikers** en vink bij **BGT** de optie **Duikers** aan om ze in te branden. Controleer bij **Runnen** of **BGT – duikers** in het overzicht staat. Bekijk de [instellingen voor afwateringseenheden](afwateringseenheden-instellen.md) voor de brandwaarde, hoogtebron en eisen aan eigen HyDAMO.
 
 ## Hoogtebron
 
-Open **Afwateringseenheden → Bronnen en rekeninstellingen** en kies **Hoogtebron**. In het algemene laagoverzicht staat deze keuze bij **Afwateringseenheden → Laagopties**. Standaard kiest een nieuwe run per kilometerblad de nieuwste gepubliceerde [AHN-generatie](../bronlagen/ahn.md), in de volgorde AHN6, AHN5, AHN4. Kies **AHN4**, **AHN5** of **AHN6** om één generatie te gebruiken. Controleer de keuze bij **Runnen**. De keuze wordt bewaard bij het opslaan en exporteren van de run. Bij een bestaand model staat de vastgelegde keuze onder **Gegevens van het model**.
+Open **Gebied en afwateringseenheden → Hoogtedata**. Standaard kiest Waterlagen per kilometerblad de nieuwste beschikbare [AHN-generatie](../bronlagen/ahn.md). Kies **AHN4**, **AHN5** of **AHN6** voor één generatie. Controleer de keuze bij **Runnen**.
 
 Start een standaardrun vanuit het productiepakket of geef AHN4 expliciet op.
 
@@ -52,13 +57,37 @@ Een bestaand script zonder versiekeuze kan bij een nieuwe run andere uitkomsten 
 
 ## Uitvoer openen of hervatten
 
-Open `afwateringseenheden.gpkg` in QGIS. Deel dit bestand om de afwateringseenheden en het netwerk op een andere machine te bekijken. [Bekijk de controlebestanden](afwateringseenheden-qgis.md).
+Open `afwateringseenheden.gpkg` in QGIS. Je kunt de kaart openhouden tijdens een analyse. De Runmaker controleert de modelgegevens en negeert de kaartstijl. [Bekijk de controlebestanden](afwateringseenheden-qgis.md).
 
-Bevestig het gebied met **Gereed** en kies bovenaan **Opslaan**. De instellingen en alle scenario’s staan in `processed_data/afwateringseenheden/<gebied>/<run-id>/run.toml`, samen met een eventuele tekening en eigen `waterverdeling.gpkg`. Een gekozen resultatenmap vervangt `processed_data`. Kies **Runmap openen** voor de bestanden. Bij een basisberekening komen hier ook `run.json`, `productie.log` en de basisbestanden.
+Kies **Opslaan**. De runmap bevat `run.toml`, je tekening en eventuele `waterverdeling.gpkg`. Bij het rekenen komen hier `run.json`, `productie.log` en de berekende afwateringseenheden bij.
 
-De eerste runmap verschijnt zodra de instellingen en invoer zijn opgeslagen. Herstel een fout vóór dat moment en probeer het opnieuw met dezelfde runnaam. Is het concept al zichtbaar, open het via **Bestaande run** om verder te gaan.
+Wijzig de naam van een concept met het potlood en kies **Opslaan**. De runmap krijgt de nieuwe naam. Vanaf de eerste start staat de naam vast.
 
-Kies **Bestaande run** om verder te werken aan een opgeslagen configuratie. Via **Runbestand openen…** kies je zelf een `run.toml`. Met **Opslaan als…** maak je een onafhankelijke kopie van de instellingen en invoer. Een ander gebied of afwateringsmodel krijgt een nieuwe runmap. De eerdere resultaten blijven beschikbaar.
+Klik op het kopieericoon onder de runnaam om het volledige pad te kopiëren. Wijs het pad aan voor de berekeningsdatum.
+
+Kies **Wissel van run** en klik op een run om verder te werken. De Runmaker opent bij het starten de laatst gebruikte opgeslagen run.
+
+### Na een onderbreking verdergaan
+
+Open **Gebied en afwateringseenheden**. Pas de instellingen aan en kies **Runnen → Starten**. De runnaam blijft gelijk. Bij gewijzigde instellingen zet de Runmaker eerdere tussenresultaten apart en begint stap 1 opnieuw. Met dezelfde instellingen kun je een onderbroken berekening hervatten.
+
+### Berekende afwateringseenheden aanpassen
+
+1. Open stap 1 en kies **Aanpassen in een nieuwe run…**. Je krijgt dezelfde instellingen, scenario’s en waterverdeling. De oorspronkelijke run blijft intact.
+2. Pas de voorgestelde naam en de instellingen aan. Kies **Opslaan** om de nieuwe run te bewaren.
+3. Kies **Runnen** om de afwateringseenheden opnieuw te berekenen.
+
+### Run uit een andere map gebruiken
+
+1. Kies **Wissel van run → Run uit andere map…** en open `run.toml`.
+2. Kies een andere naam als de naam al bestaat in dit gebied.
+3. Kies **Opslaan**. De Runmaker bewaart de invoer in je actieve datastore. De bronmap blijft ongewijzigd.
+
+Kopieer bij overdracht de hele runmap. Staat er **Afwateringseenheden van …**? Kopieer die runmap ook en houd de mappen op dezelfde plek ten opzichte van elkaar. Bij verschillende schijven blijft het volledige pad nodig.
+
+Houd de bronmap beschikbaar, ook na **Opslaan**. Als de afwateringseenheden daar veranderen, stopt **Runnen** met een melding. Kies in stap 1 **Zelf opnieuw berekenen** om onafhankelijk van die map te werken.
+
+De eerste runmap verschijnt zodra de instellingen en invoer zijn opgeslagen. Herstel een fout vóór dat moment en probeer het opnieuw. Open een opgeslagen concept via **Wissel van run**.
 
 Bij een herhaling worden ongewijzigde resultaten hergebruikt. Een gewijzigde zomerbelasting raakt alleen de zomerafvoer. Een wijziging van 50% naar 60% verandert bij gelijke doorgangen alleen de afvoer. Een wijziging naar 0% kan ook de afwateringsgebieden wijzigen. Uitvinken of verwijderen werkt bij de volgende uitvoering de kaartselectie bij. De bestanden blijven in de runmap.
 
@@ -102,10 +131,12 @@ Het script heeft Pixi, de oorspronkelijke projectmap, de datastore en de gekoppe
 
 ## Verder rekenen
 
-Kies onder **Afwateringseenheden** voor **Bestaande afwateringseenheden gebruiken** en open via **Model kiezen…** het zelfstandige GeoPackage. De modeldekking en het netwerk verschijnen op de kaart. Open een van de onderdelen rechts om de invoer te bewerken. **Terug naar overzicht** bewaart je keuzes in het concept.
+Open via **Wissel van run** een berekende run. De Runmaker laadt het afwateringsmodel uit de bijbehorende runmap. Klik op de naam van een stap om de instellingen uit te klappen. Open je een andere stap, dan blijven je wijzigingen behouden. Kies **Opslaan** om ze in de run te bewaren.
 
-De analyse-run bewaart het pad en een inhoudscontrole van het model. Als het model is verplaatst of hernoemd, wijs hetzelfde bestand opnieuw aan. Bij ontbrekende invoer kun je de runinstellingen nog openen. Kies **Ander model kiezen…** om verder te gaan met gewijzigde modelinhoud in een nieuwe run. Controleer de meldingen bij **Waterverdeling** en **Runnen**. Een oud model zonder de vereiste modellagen vraagt om een nieuwe basisberekening.
+### Koppeling herstellen
+
+Kies bij een ontbrekend model **Ander model kiezen…** en open `run.toml` van de bronrun. De Runmaker controleert of de afwateringseenheden overeenkomen. Ga bij gewijzigde inhoud verder in een nieuwe run. Controleer daarna **Waterverdeling** en **Runnen**.
 
 - [Waterverdeling invoeren](waterverdeling.md)
-- [Afwateringsgebieden berekenen](afstroomgebieden.md)
+- [Afwateringsdeelgebieden en volledige afwateringsgebieden berekenen](afstroomgebieden.md)
 - [Afvoerkaarten berekenen](afvoerkaarten.md)

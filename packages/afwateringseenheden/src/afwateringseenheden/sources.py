@@ -8,7 +8,6 @@ import geopandas as gpd
 import pandas as pd
 import pyogrio
 from shapely.geometry.base import BaseGeometry
-from waterlagen import _geopandas as wgpd
 from waterlagen._production import _file_identity
 from waterlagen.areas import parse_authority_codes
 from waterlagen.logger import get_logger
@@ -122,9 +121,22 @@ def _validate_own_source(path: Path, code: str) -> None:
     for layer in sorted(
         {"hydroobject", "gemaal", "stuw", "duikersifonhevel"} | (available & {"sluis"})
     ):
-        features = wgpd.read_file(path, layer=layer, fid_as_index=True)
-        if features.crs is None:
+        info = pyogrio.read_info(path, layer=layer)
+        if not info["crs"]:
             raise ValueError(f"{path} / {layer}: missing CRS")
+        fields = {"nen3610id", "code", "bron_fid"}
+        if layer == "hydroobject":
+            fields.update(
+                (CATEGORIE_OPPERVLAKTEWATER_COLUMN, "categorieoppervlaktewater")
+            )
+        # Identificaties moeten ook buiten het gebied uniek en geldig blijven.
+        features = pyogrio.read_dataframe(
+            path,
+            layer=layer,
+            columns=sorted(fields),
+            read_geometry=False,
+            fid_as_index=True,
+        )
         if len(authority_codes) == 1 and "nen3610id" in features:
             features["nen3610id"] = qualify_local_ids(
                 features, layer, authority_codes[0]
@@ -284,13 +296,17 @@ def read_watersysteem_sources(
     )
     logger.info("RWS duikersifonhevel layer present: %s", rws_culverts_present)
     if rws_culverts_present:
-        rws_culverts = read_duikersifonhevel(rijkswateren_path)
-        _check_identifiers(
-            rws_culverts, f"{rijkswateren_path} / duikersifonhevel", "80"
+        identifiers = pyogrio.read_dataframe(
+            rijkswateren_path,
+            layer="duikersifonhevel",
+            columns=["nen3610id"],
+            read_geometry=False,
+            fid_as_index=True,
         )
-        rws_culverts = rws_culverts.loc[
-            rws_culverts.intersects(spatial_selection)
-        ].copy()
+        _check_identifiers(identifiers, f"{rijkswateren_path} / duikersifonhevel", "80")
+        rws_culverts = read_duikersifonhevel(
+            rijkswateren_path, spatial_selection=spatial_selection
+        )
         culverts = pd.concat([culverts, rws_culverts], ignore_index=True)
     _check_identifiers(culverts, "Selected duikersifonhevel")
     culverts = _source_ids(gpd.GeoDataFrame(culverts, crs=settings.crs))

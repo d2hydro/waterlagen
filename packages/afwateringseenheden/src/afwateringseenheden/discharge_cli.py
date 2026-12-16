@@ -140,6 +140,7 @@ class DischargeOptions:
     managed_raster_percentage: float | None = None
     output: Path | None = None
     prepared_model_sha256: str | None = None
+    supply_cache: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -368,6 +369,7 @@ def analyse_discharge(options: DischargeOptions) -> DischargeAnalysis:
         options.constant,
         options.raster,
         raster_percentage=options.raster_percentage,
+        cache=options.supply_cache,
     )
     original_blocked: set[Passage] = set()
     bypasses = gpd.GeoDataFrame(geometry=[], crs=run.network.crs)
@@ -474,6 +476,15 @@ def analyse_discharge(options: DischargeOptions) -> DischargeAnalysis:
             segment: supply.get(segment, Flow()) + Flow(unknown=True)
             for segment in water_from_unknown_sources
         }
+    minimum_flows = {}
+    if managed is not None:
+        for link in managed.links:
+            if link.get("bronrol") == "aanvullen" and link.get("aansluiting") == "bron":
+                edge = link["segment_id"], link["naar_segment"]
+                minimum_flows[edge] = (
+                    f"Scenario {capture.scenario.code}, kunstwerk {link['code']}",
+                    link["q_aangeboden_m3s"],
+                )
     result = route_discharge(
         graph,
         supply,
@@ -488,10 +499,14 @@ def analyse_discharge(options: DischargeOptions) -> DischargeAnalysis:
         boundaries=managed.boundaries if managed is not None else None,
         virtual_passages=managed.virtual_passages if managed is not None else None,
         group_intakes=managed.group_intakes if managed is not None else None,
+        minimum_flows=minimum_flows,
         loop_lengths=run.network.segments.geometry.length.to_dict()
         if options.prefer_loop_main_route and options.prefer_shortest_loop_route
         else None,
     )
+    if managed is not None:
+        managed.external_supply.update(result.topups)
+        rules.external_supply.update(result.topups)
     blocked = blocked | result.unused_loop_passages
     for check in loop_route_checks:
         if (
@@ -622,14 +637,27 @@ def _record_point_discharge(
     """Leg het totaal en de externe bijdrage per kunstwerk vast."""
     connection = link.get("aansluiting")
     external = link.get("q_aanvoer_extern_m3s")
-    if connection == "begin" and external is not None:
+    if connection == "lozing" and external is not None:
+        total = Flow(external)
+    elif connection == "begin" and external is not None:
+        link["q_bovenstrooms_m3s"] = 0.0
         total = Flow(external)
     elif connection in {"passage", "bron"} and link.get("naar_segment") is not None:
         edge = link["segment_id"], link["naar_segment"]
         passage = (
             Flow() if edge in blocked else result.passages.get(edge, Flow(unknown=True))
         )
+        link["q_bovenstrooms_m3s"] = passage.value
         if connection == "bron":
+            if link.get("bronrol") == "aanvullen":
+                external = result.topups[edge]
+                link["q_aanvoer_extern_m3s"] = external
+                requested = link["q_aangeboden_m3s"]
+                if passage.known > requested + 1e-12:
+                    link["reden"] = (
+                        f"Van bovenstrooms komt al {passage.known:g} m³/s, meer dan de opgegeven "
+                        f"{requested:g} m³/s. Er is niets opgeplust."
+                    )
             if external is None:
                 return
             total = passage + Flow(external)
@@ -1350,6 +1378,7 @@ def _write_managed_controls(control: Path, analysis: DischargeAnalysis) -> None:
         "uit_bron_id",
         "grensbestemming",
         "q_aangeboden_m3s",
+        "q_bovenstrooms_m3s",
         "q_aanvoer_extern_m3s",
         "bronaanname",
         "koppelstatus",
@@ -1875,6 +1904,7 @@ def _parser() -> argparse.ArgumentParser:
 def main(
     *,
     prepared_model_sha256: str | None = None,
+    supply_cache: Path | None = None,
     distribution_origin: Path | None = None,
 ) -> None:
     """Start de opdracht en vraag zo nodig in de terminal om bevestiging."""
@@ -1959,6 +1989,7 @@ def main(
                 selected=args.kies_scenario,
                 output=args.uitvoer,
                 prepared_model_sha256=prepared_model_sha256,
+                supply_cache=supply_cache,
             )
         print(f"Stationaire afvoerkaart berekenen voor {options.basisrun}.", flush=True)
         analysis = analyse_discharge(options)
@@ -1985,7 +2016,12 @@ def main(
                     2,
                     "Waarschuwingen vereisen bevestiging in een interactieve terminal of via --accepteer-waarschuwingen.\n",
                 )
-            reply = input("Waarschuwingen gelezen en doorgaan met opslaan? [j/N] ")
+            # De Runmaker geeft alleen volledige regels door aan de terminal.
+            print(
+                "Doorgaan en de afvoerkaart opslaan? Typ j en druk op Enter [j/N].",
+                flush=True,
+            )
+            reply = input()
             confirmed = reply.strip().casefold() in {"j", "ja"}
             if not confirmed:
                 parser.exit(1, "Afvoerkaart geannuleerd.\n")

@@ -16,7 +16,7 @@ from urllib.request import Request, urlopen
 
 import geopandas as gpd
 import pytest
-from shapely.geometry import Point, box, mapping, shape
+from shapely.geometry import LineString, Point, box, mapping, shape
 from test_afwateringseenheden_watersysteem import standalone_model as standalone_model
 from test_runscript_maken import REPOSITORY, generator
 
@@ -80,13 +80,60 @@ def test_scenario_lifecycle_in_edge(application, tmp_path, monkeypatch):
 
 
 def test_distribution_groups_in_edge(application, tmp_path, monkeypatch):
-    _run_edge_probe(
-        application,
-        tmp_path,
-        monkeypatch,
-        "run_maken_verdeelpunt.cjs",
-        "--waterverdeling",
+    from shapely.geometry import box, mapping
+
+    application.boundaries = {
+        "authorities": {
+            "type": "FeatureCollection",
+            "features": [
+                {
+                    "type": "Feature",
+                    "properties": {"code": "38", "name": "Aa en Maas"},
+                    "geometry": mapping(box(5.1, 51.3, 5.85, 51.85)),
+                }
+            ],
+        },
+        "country": None,
+    }
+    _run_edge_probe(application, tmp_path, monkeypatch, "run_maken_verdeelpunt.cjs")
+
+
+def test_point_review_in_edge(application, tmp_path, monkeypatch, request):
+    """Toets met het echte netwerk en dezelfde webserver als de Runmaker."""
+    drainage = importlib.import_module("runscript_tool_tests.drainage_design")
+    model = request.getfixturevalue("standalone_model")
+    source = os.environ.get("WATERLAGEN_CONTROLE_RUN")
+    if source:
+        run = drainage.drainage_runfile.read_form(Path(source) / "run.toml")["run"]
+    else:
+        run = {"basis": str(model), "basis_sha256": drainage.model_checksum(model)}
+    fixture = tmp_path / "model.json"
+    fixture.write_text(json.dumps(run), encoding="utf-8")
+    store = SimpleNamespace(
+        processed_data_dir=tmp_path / "processed",
+        source_data_dir=tmp_path / "source_data",
     )
+    for module in (app, drainage):
+        monkeypatch.setattr(module, "DataStore", lambda: store)
+    monkeypatch.setattr(drainage, "recent_basis", lambda root: None)
+    server = server_module.create_server(
+        application.dispatch, tmp_path / "tiles", entry="drainage_design.html"
+    )
+    thread = threading.Thread(target=server.serve_forever)
+    thread.start()
+    try:
+        _run_edge_probe(
+            application,
+            tmp_path,
+            monkeypatch,
+            "run_maken_puntstatus.cjs",
+            server.url,
+            str(fixture),
+        )
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
 
 
 def test_complete_workspace_in_edge(application, tmp_path, monkeypatch, request):
@@ -116,18 +163,73 @@ def test_complete_workspace_in_edge(application, tmp_path, monkeypatch, request)
     area = tmp_path / "Eigen gebied.gpkg"
     gpd.GeoDataFrame(geometry=[polygon], crs=4326).to_file(area, layer="grens")
     goals = tmp_path / "Doelen buiten het model.gpkg"
-    gpd.GeoDataFrame(geometry=[Point(10, 0)], crs=28992).to_file(goals, layer="doelen")
+    # Eén punt ligt binnen het model maar te ver van een lijn, het andere buiten de selectie.
+    gpd.GeoDataFrame(geometry=[Point(3, -3), Point(10, 0)], crs=28992).to_file(
+        goals, layer="doelen"
+    )
     export = tmp_path / "Gecontroleerde opzet.ps1"
     relocated = tmp_path / "Ander model.gpkg"
     shutil.copyfile(model, relocated)
-    model_choices = iter([area, model, relocated])
-    own_files = iter([area, goals])
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "voorkeuren"))
+    broken = tmp_path / "verplaatst" / "run.toml"
+    broken.parent.mkdir()
+    broken.write_bytes(
+        drainage.drainage_runfile.encode_form(
+            {
+                "run": {
+                    "name": "verplaatst",
+                    "basis": str(tmp_path / "ontbrekende-run"),
+                    "basis_sha256": drainage.model_checksum(model),
+                },
+                "when": "analyse",
+            }
+        )
+    )
+
+    def model_config(path):
+        config = path.parent / "run.toml"
+        config.write_bytes(
+            drainage.drainage_runfile.encode_form(
+                {
+                    "run": {
+                        "name": "bronrun",
+                        "basis": str(path),
+                        "basis_sha256": drainage.model_checksum(path),
+                    },
+                    "when": "analyse",
+                }
+            )
+        )
+        return config
+
+    model_choices = iter([area, model_config(model), model_config(relocated)])
+    open_broken = iter([False, True])
+    culverts = tmp_path / "Eigen duikers.gpkg"
+    gpd.GeoDataFrame(
+        geometry=[LineString([(5.40, 51.8), (5.45, 51.81)])], crs=4326
+    ).to_crs(28992).to_file(culverts, layer="duikers")
+    hydamo = tmp_path / "Eigen HyDAMO.gpkg"
+    gpd.GeoDataFrame(
+        {"nen3610id": ["p1"], "categorieoppwaterlichaam": ["primair"]},
+        geometry=[LineString([(5.40, 51.8), (5.45, 51.81)])],
+        crs=4326,
+    ).to_file(hydamo, layer="hydroobject")
+    for kind in ("stuw", "gemaal", "duikersifonhevel"):
+        gpd.GeoDataFrame(
+            {"nen3610id": [kind]}, geometry=[Point(5.41, 51.8)], crs=4326
+        ).to_file(hydamo, layer=kind)
+    own_files = iter([area, culverts, goals])
 
     def open_file(purpose, *args, **kwargs):
-        if purpose == "Zelfstandig afwateringsmodel kiezen":
+        if purpose == "Kies run.toml van de bronrun":
+            assert args == ("run.toml",)
             return next(model_choices)
         if purpose == "Run openen":
+            if next(open_broken):
+                return broken
             return next(processed.glob("afwateringseenheden/*/*/run.toml"))
+        if purpose == "Eigen HyDAMO (.gpkg)":
+            return hydamo
         if purpose == "Bestand kiezen":
             return next(own_files)
         return area
@@ -164,8 +266,13 @@ def test_complete_workspace_in_edge(application, tmp_path, monkeypatch, request)
         server.server_close()
         thread.join()
     configs = list(processed.glob("afwateringseenheden/*/*/run.toml"))
-    assert len(configs) == 1
-    saved = drainage.drainage_runfile.read_form(configs[0])
+    # Zowel de nieuwe run als de analyse met een onvolledige puntenkeuze is opgeslagen.
+    assert len(configs) == 2
+    forms = [drainage.drainage_runfile.read_form(path) for path in configs]
+    (saved,) = [form for form in forms if not form["run"].get("basis")]
+    (draft,) = [form for form in forms if form["run"].get("basis")]
+    assert Path(draft["run"]["basis"]) == model
+    assert draft["run"]["analyses"]["sets"][0]["source"] == "puntenbestand"
     settings = saved["run"]
     assert settings["brand"]["own"][0]["layer"] == "grens"
     assert len(settings["area"]["draw"]) == 3
@@ -179,6 +286,146 @@ def test_complete_workspace_in_edge(application, tmp_path, monkeypatch, request)
             if option["flag"] == "ahn-version"
         ] == [{"layer": "afwateringseenheden", "flag": "ahn-version", "value": "4"}]
     assert not list(processed.rglob("brandlagen.toml"))
+
+
+def test_berekende_run_aanpassen_in_nieuwe_run_in_edge(
+    application, tmp_path, monkeypatch, request
+):
+    """Een nieuwe run krijgt eigen invoer en geen verwijzing naar berekende resultaten."""
+    drainage = importlib.import_module("runscript_tool_tests.drainage_design")
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "voorkeuren"))
+    store = SimpleNamespace(
+        processed_data_dir=tmp_path / "actief", source_data_dir=tmp_path / "bronnen"
+    )
+    for module in (app, drainage):
+        monkeypatch.setattr(module, "DataStore", lambda: store)
+    root = store.processed_data_dir / "afwateringseenheden"
+    source = root / "testgebied" / "proef"
+    source.mkdir(parents=True)
+    model = source / "afwateringseenheden.gpkg"
+    shutil.copyfile(request.getfixturevalue("standalone_model"), model)
+    run = {
+        "name": "proef",
+        "basis": str(model),
+        "basis_local": True,
+        "basis_sha256": drainage.model_checksum(model),
+        "area": {"mode": "waterschap", "codes": ["38"]},
+        "settings": {"workers": 7, "ahn": "4"},
+        "scenarios": [{"code": "winter", "calc": True, "load": {"mmd": 2}}],
+        "points": [
+            {
+                "code": "S1",
+                "klass": "doorlaat",
+                "functie": "verdelen",
+                "eenheid": "%",
+                "aansl": "passage",
+                "vals": {"winter": {"v": 50}},
+                "van": "a",
+                "naar": "c",
+                "x": 400,
+                "y": 350,
+            }
+        ],
+        "analyses": {
+            "sets": [{"name": "stuwen", "source": "alle-stuwen", "scenario": "winter"}]
+        },
+    }
+    (source / "run.toml").write_bytes(
+        drainage.drainage_runfile.encode_form(
+            {"run": run, "when": "analyse", "production": {}},
+            metadata={"name_locked": True, "run_owner": "test"},
+        )
+    )
+    (source / "kaartselectie.json").write_text(
+        json.dumps(
+            {"format": 1, "run": "test", "status": "voltooid", "resultaten": []}
+        ),
+        encoding="utf-8",
+    )
+    before = {p: p.read_bytes() for p in source.iterdir()}
+    server = server_module.create_server(
+        application.dispatch, tmp_path / "tiles", entry="drainage_design.html"
+    )
+    thread = threading.Thread(target=server.serve_forever)
+    thread.start()
+    try:
+        _run_edge_probe(
+            application, tmp_path, monkeypatch, "run_maken_kopie.cjs", server.url
+        )
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+    assert before == {p: p.read_bytes() for p in source.iterdir()}
+    target = root / "waterschap_38" / "proef_2"
+    saved = drainage.drainage_runfile.read_form(target / "run.toml")
+    assert not saved["run"].get("basis")
+    assert not saved["run"].get("basis_sha256")
+    assert not (target / model.name).exists()
+    assert saved["production"]["run_id"] == "proef_2"
+    assert saved["run"]["settings"]["workers"] == 8
+    assert saved["run"]["analyses"]["sets"][0]["name"] == "stuwen"
+    package = drainage.drainage_input.read_input(target / "waterverdeling.gpkg")
+    assert package["points"][0]["vals"]["winter"]["v"] == 50
+
+
+def test_run_uit_andere_map_in_edge(application, tmp_path, monkeypatch, request):
+    """Open, bewaar en ontkoppel een echte basis zonder de bronmap te wijzigen."""
+    drainage = importlib.import_module("runscript_tool_tests.drainage_design")
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "voorkeuren"))
+    store = SimpleNamespace(
+        processed_data_dir=tmp_path / "actief", source_data_dir=tmp_path / "bronnen"
+    )
+    for module in (app, drainage):
+        monkeypatch.setattr(module, "DataStore", lambda: store)
+    source = tmp_path / "ontvangen" / "testgebied" / "voorbeeld"
+    source.mkdir(parents=True)
+    model = source / "afwateringseenheden.gpkg"
+    shutil.copyfile(request.getfixturevalue("standalone_model"), model)
+    config = source / "run.toml"
+    config.write_bytes(
+        drainage.drainage_runfile.encode_form(
+            {
+                "run": {
+                    "name": "voorbeeld",
+                    "basis": str(model),
+                    "basis_local": True,
+                    "basis_sha256": drainage.model_checksum(model),
+                    "area": {"mode": "waterschap", "codes": ["38"]},
+                },
+                "when": "analyse",
+                "production": {"output_root": str(source.parent.parent.parent)},
+            },
+            metadata={"name_locked": True},
+        )
+    )
+    before = {p: p.read_bytes() for p in source.iterdir()}
+    application.dialogs = Mock(open=Mock(side_effect=[None, config, config]))
+    server = server_module.create_server(
+        application.dispatch, tmp_path / "tiles", entry="drainage_design.html"
+    )
+    thread = threading.Thread(target=server.serve_forever)
+    thread.start()
+    try:
+        _run_edge_probe(
+            application,
+            tmp_path,
+            monkeypatch,
+            "run_maken_andere_map.cjs",
+            server.url,
+            str(config),
+        )
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+    assert before == {p: p.read_bytes() for p in source.iterdir()}
+    target = store.processed_data_dir / "afwateringseenheden/testgebied/voorbeeld"
+    saved = drainage.drainage_runfile.read_form(target / "run.toml")
+    assert saved["run"]["basis"] == str(model)
+    assert saved["run"]["basis_sha256"] == drainage.model_checksum(model)
+    assert not saved["run"]["basis_local"]
+    assert not (target / model.name).exists()
 
 
 def test_extra_goals_in_edge(application, tmp_path, monkeypatch):
@@ -781,8 +1028,9 @@ def test_native_dialog_rejects_second_request_and_accepts_retry(monkeypatch):
 @pytest.mark.parametrize("host_result", ["blocked", "uninitialized", "closed"])
 @pytest.mark.parametrize("browser_works", [True, False])
 def test_windows_host_uses_existing_session_on_fallback(
-    monkeypatch, tmp_path, host_result, browser_works
+    monkeypatch, tmp_path, host_result, browser_works, capsys
 ):
+    monkeypatch.setenv("PIXI_ENVIRONMENT_NAME", "afwateringseenheden")
     native = importlib.import_module("runscript_tool_tests.native_dialogs")
     original_server = server_module.create_server
     pending = []
@@ -790,8 +1038,7 @@ def test_windows_host_uses_existing_session_on_fallback(
     opened = []
 
     def create_server(dispatch, cache):
-        server = original_server(dispatch, cache)
-        return server
+        return original_server(lambda action, values: {}, cache)
 
     def after(delay, callback):
         pending.append(callback)
@@ -831,7 +1078,14 @@ def test_windows_host_uses_existing_session_on_fallback(
         with urlopen(url, timeout=3) as response:
             assert response.status == 200
         if browser_works:
-            root.after(0, root.quit)
+            assert "De Runmaker is geopend" not in capsys.readouterr().out
+            for _ in range(2):
+                req = Request(
+                    url + "api/bootstrap", b"{}", {"Content-Type": "application/json"}
+                )
+                with urlopen(req, timeout=3) as reply:
+                    assert json.load(reply) == {}
+            root.after(0, lambda: root.after(0, root.quit))
         return browser_works
 
     monkeypatch.setattr(server_module.subprocess, "Popen", host)
@@ -842,6 +1096,11 @@ def test_windows_host_uses_existing_session_on_fallback(
     else:
         server_module.open_browser(tmp_path)
     assert len(opened) == (0 if host_result == "closed" else 1)
+    output = capsys.readouterr().out
+    assert "http://" not in output
+    assert output.count("De Runmaker is geopend. Laat dit venster open.") == int(
+        bool(opened) and browser_works
+    )
 
 
 def test_empty_authority_selection_shows_runmaker_message(application, values):
@@ -851,3 +1110,37 @@ def test_empty_authority_selection_shows_runmaker_message(application, values):
         "--waterbeheercode"
         in application.commands({**values, "authorities": ["12"]})[0]
     )
+
+
+def test_afvoerraster_kaartvoorbeeld(tmp_path):
+    import base64
+    from io import BytesIO
+
+    import numpy as np
+    import rasterio
+    from PIL import Image
+
+    design = importlib.import_module("runscript_tool_tests.drainage_design")
+    path = tmp_path / "afvoer.tif"
+    with rasterio.open(
+        path,
+        "w",
+        driver="GTiff",
+        width=1024,
+        height=128,
+        count=1,
+        dtype="float32",
+        nodata=-999,
+        crs=28992,
+        transform=rasterio.transform.from_origin(160000, 400000, 5, 5),
+    ) as dst:
+        data = np.ones((128, 1024), dtype="float32")
+        data[:, 0:50] = -999
+        data[:, 500:] = 2
+        dst.write(data, 1)
+    result = design.dispatch(None, "raster-preview", {"path": str(path)})
+    image = Image.open(BytesIO(base64.b64decode(result["png"])))
+    assert image.size == (512, 64)
+    assert image.getpixel((1, 32))[3] == 0
+    assert image.getpixel((100, 32))[0] > image.getpixel((400, 32))[0]
+    assert 5 < result["bounds"][0] < 6

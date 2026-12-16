@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import asdict, dataclass
 from importlib.util import find_spec
 from math import isfinite
@@ -603,6 +605,20 @@ def extra_arguments(
     return arguments
 
 
+_goal_checks: ContextVar[dict | None] = ContextVar("goal_checks", default=None)
+
+
+@contextmanager
+def preview_goal_checks():
+    """Deel alleen binnen één voorcontrole de controle van dezelfde puntenlaag."""
+    counts = {}
+    token = _goal_checks.set(counts)
+    try:
+        yield counts
+    finally:
+        _goal_checks.reset(token)
+
+
 def _extra_goals_from_arguments(arguments: list[str | Path]) -> None:
     path_flag = "--extra-afwateringsdoelen"
     layer_flag = "--extra-afwateringsdoelen-laag"
@@ -610,7 +626,8 @@ def _extra_goals_from_arguments(arguments: list[str | Path]) -> None:
         if layer_flag in arguments:
             raise ValueError(f"{layer_flag} vereist {path_flag}.")
         return
-    from afwateringseenheden.extra_goals import read_extra_goals
+    import pyogrio
+    from afwateringseenheden.extra_goals import extra_goal_layers
 
     source = Path(arguments[arguments.index(path_flag) + 1])
     layer = (
@@ -618,4 +635,25 @@ def _extra_goals_from_arguments(arguments: list[str | Path]) -> None:
         if layer_flag in arguments
         else None
     )
-    read_extra_goals(source, layer)
+    checks = _goal_checks.get()
+    key = (source, layer)
+    if checks is not None and key in checks:
+        return
+
+    layers, required = extra_goal_layers(source)
+    if layer is None and required:
+        raise ValueError(
+            f"{source.name}: kies een puntenlaag met {layer_flag} ({', '.join(layers)})."
+        )
+    chosen = layers[0] if layer is None else layer
+    if chosen not in layers:
+        raise ValueError(f"{source.name}: {chosen} is geen puntenlaag.")
+    info = pyogrio.read_info(source, layer=chosen)
+    if not info["crs"]:
+        raise ValueError(f"{source.name} · {chosen}: het coördinatenstelsel ontbreekt.")
+    count = int(info["features"])
+    if count == 0:
+        raise ValueError(f"{source.name} · {chosen}: de puntenlaag is leeg.")
+    # Bij Starten controleert extra_goal_identity de punten in het rekengebied.
+    if checks is not None:
+        checks[key] = count

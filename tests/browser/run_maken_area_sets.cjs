@@ -11,7 +11,7 @@ async function checkSets() {
   const fixture = JSON.parse(await fs.readFile(process.argv[2], "utf8"));
   const browser = await launchOfflineEdge();
   try {
-    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    const page = await browser.newPage({ viewport: { width: 1280, height: 640 } });
     page.setDefaultTimeout(5000);
     let saved;
     await page.route(origin + "/**", async route => {
@@ -44,7 +44,10 @@ async function checkSets() {
     });
 
     await page.goto(origin + "/drainage_design.html");
-    await page.waitForFunction(() => S.run);
+    await page.getByRole("button", { name: "Nieuwe run", exact: true }).click();
+    await page.locator("#rename-run").click();
+    await page.locator("#run-label").fill("gebiedsproef");
+    await page.locator("#run-label").press("Enter");
     await page.evaluate(() => {
       S.run.basis = "D:/data/afwateringseenheden/test";
       S.run.status = "voltooid";
@@ -53,45 +56,167 @@ async function checkSets() {
     const sets = page.locator("[data-area-set]");
     const add = page.getByRole("button", { name: "Set toevoegen" });
     assert.equal(await sets.count(), 0);
-    await add.click();
-    assert.equal(await sets.first().getByLabel("Scenario").inputValue(), "alles_open");
-    assert.equal(await sets.first().getByLabel("Setnaam").inputValue(), "alle_stuwen-alles_open");
-    await sets.first().getByText("Extra kaartlagen in GeoPackage").click();
-    assert.equal(await sets.first().getByLabel("Bijdragende waterlopen").isChecked(), false);
-    assert.equal(await sets.first().getByLabel("Afwateringseenheden per doel").isChecked(), false);
-    await sets.first().getByLabel("Bijdragende waterlopen").check();
-    await sets.first().getByRole("button", { name: "Dupliceren" }).click();
-    assert.equal(await sets.nth(1).getByLabel("Setnaam").inputValue(), "alle_stuwen-alles_open-2");
-    await sets.nth(1).getByRole("button", { name: "Verwijderen" }).click();
-
+    const full = page.getByRole("checkbox", {name: "Volledige afwateringsgebieden"});
+    const parts = page.getByRole("checkbox", {name: "Afwateringsdeelgebieden"});
+    const choices = page.locator(".sc.prod");
+    assert.equal(await choices.count(), 2);
+    assert.ok(!await full.isChecked() && !await parts.isChecked());
+    assert.equal(await add.count(), 0);
+    await page.getByText("alles wat naar een stuw of eigen punt afwatert").click();
+    assert.ok(await full.isChecked());
+    const bounds = await choices.last().boundingBox();
+    assert.ok(bounds.y > 0 && bounds.y + bounds.height <= 640);
+    const fullBlock = page.getByRole("region", {name: "Volledige afwateringsgebieden"});
+    const partsBlock = page.getByRole("region", {name: "Afwateringsdeelgebieden"});
+    const firstSet = await sets.first().boundingBox();
+    assert.ok(firstSet.y + firstSet.height <= bounds.y);
+    await page.getByText("het gebied tussen opeenvolgende stuwen of punten").click();
+    assert.ok(await full.isChecked() && await parts.isChecked());
+    assert.doesNotMatch(await partsBlock.innerText(), /scenario/i);
+    await full.uncheck();
+    assert.ok(await parts.isChecked());
+    assert.doesNotMatch(await page.locator("#step-3A").innerText(), /scenario|alles open/i);
+    await full.check();
+    for(const block of [fullBlock,partsBlock]){
+      const source=block.locator("[data-set-source]");
+      assert.equal(await block.locator("[data-set-source]:checked").inputValue(),"alle-stuwen");
+      assert.deepEqual(await source.evaluateAll(items=>items.map(el=>el.parentElement.innerText.trim())),["Alle stuwen","Eigen punten"]);
+    }
+    assert.ok(await fullBlock.locator("[data-set-scenario]").first().isVisible());
+    assert.equal(await fullBlock.getByLabel("Setnaam").count(),0);
+    const autoName = () => page.evaluate(() => inputData().analyses.sets[0].name);
+    assert.ok(await page.locator("#step-3A").isVisible());
+    for(const input of ["[data-set-source]", "[data-set-scenario]", "#subareas [data-set-source]"]){
+      const field = await page.locator(input).first().boundingBox();
+      assert.ok(field.y>0 && field.y+field.height<=640, input+" buiten beeld");
+    }
+    const sources = partsBlock.locator("[data-set-source]:checked");
+    assert.ok(await partsBlock.getByText("Afwateringsdoelen",{exact:true}).evaluate(el=>el.scrollWidth<=el.clientWidth));
     await page.evaluate(() => {
-      S.run.scenarios.find(s=>s.code==="alles_open").available=false;
-      S.run.scenarios.find(s=>s.code==="winter").available=true;
+      S.run.analyses.subareas = {source: "aanvullen", path: "oud.gpkg"};
       render();
     });
-    await add.click();
-    const own = sets.nth(1);
-    assert.equal(await own.getByLabel("Scenario").inputValue(), "");
-    await own.getByLabel("Scenario").selectOption("winter");
-    await own.getByLabel("Afwateringsdoelen").selectOption("puntenbestand");
-    await own.getByRole("button", { name: "GeoPackage kiezen…" }).click();
-    await page.getByRole("dialog").getByRole("button", { name: "uitlaten" }).click();
-    await own.getByText("D:/data/gemalen.gpkg · uitlaten").waitFor();
-    assert.equal(await own.getByLabel("Setnaam").inputValue(), "gemalen-winter");
-    await own.getByLabel("Setnaam").fill("winterproef");
+    assert.equal(await sources.count(), 0);
+    assert.match(await page.evaluate(() => JSON.stringify(runReviewErrors(S.run))), /Alle stuwen of Eigen punten/);
+    await partsBlock.locator("[data-set-source][value=puntenbestand]").check();
+    await partsBlock.getByText("oud.gpkg",{exact:true}).waitFor();
+    await partsBlock.getByRole("button",{name:"Ander bestand…"}).click();
+    await page.getByRole("dialog").getByRole("button", {name: "gemalen"}).click();
+    await page.locator("#subareas").getByText(/gemalen.gpkg/).waitFor();
+    await parts.uncheck();
+    assert.ok(await parts.evaluate(element => element === document.activeElement));
+    assert.equal(await page.evaluate(() => inputData().analyses.subareas), undefined);
+    await parts.press("Space");
+    assert.equal(await sources.inputValue(), "puntenbestand");
+    await page.locator("#subareas").getByText(/gemalen.gpkg/).waitFor();
+    await parts.uncheck();
+    assert.equal(await sets.first().locator("[data-set-scenario]:checked").inputValue(), "*");
+    assert.equal(await sets.first().locator("[data-set-scenario]:checked").evaluate(el=>el.parentElement.innerText.trim()),"Alle scenario’s");
+    assert.equal(await autoName(), "alle_stuwen");
+    const id=await page.evaluate(()=>inputData().analyses.sets[0].id);
+    assert.ok(id);
+    await full.uncheck();
     await page.evaluate(async () => {
       await saveDraft();
       await openRun({ path: "D:/data/afwateringseenheden/test/run.toml" });
       go("upstream");
     });
-    assert.equal(await sets.first().getByLabel("Scenario").inputValue(), "");
-    assert.equal(await sets.first().getByLabel("Setnaam").inputValue(), "alle_stuwen-alles_open");
-    assert.equal(await own.getByLabel("Setnaam").inputValue(), "winterproef");
-    assert.equal(await own.getByLabel("Scenario").inputValue(), "winter");
-    await own.getByText("D:/data/gemalen.gpkg · uitlaten").waitFor();
-    assert.equal(saved.run.analyses.sets[0].scenario, "alles_open");
-    assert.equal(saved.run.analyses.sets[0].withLines, true);
-    assert.equal(saved.run.analyses.sets[1].layer, "uitlaten");
+    assert.ok(!await full.isChecked());
+    await full.check();
+    assert.equal(await page.evaluate(()=>inputData().analyses.sets[0].id),id);
+    await sets.first().locator("[data-set-scenario][value=alles_open]").check();
+    assert.equal(await autoName(), "alle_stuwen-alles_open");
+    assert.ok(await fullBlock.getByText("Volgt het netwerk zonder inlaten te blokkeren.").isVisible());
+    assert.ok(await fullBlock.getByText("Toon de waterlopen die naar de gekozen stuw of het gekozen punt afwateren.").isVisible());
+    assert.equal(await sets.first().getByLabel("Bijbehorende waterlopen").isChecked(), true);
+    assert.equal(await sets.first().getByLabel("Afwateringseenheden per doel").count(), 0);
+    assert.equal(await fullBlock.getByRole("button", {name: "Dupliceren"}).count(), 0);
+    assert.equal(await add.count(),0);
+    assert.equal(await fullBlock.getByRole("button", {name: "Verwijderen"}).count(),0);
+    assert.equal(await sets.count(),1);
+    const own=sets.first();
+    await own.locator('[data-set-scenario][value="*"]').check();
+    await page.evaluate(() => {
+      for(const row of S.run.scenarios)row.available=false;
+      render();
+    });
+    assert.match(await page.evaluate(()=>JSON.stringify(runReviewErrors(S.run))),/Maak eerst een scenario beschikbaar/);
+    await page.evaluate(async () => {
+      for(const row of S.run.scenarios)row.available=["winter","zomer"].includes(row.code);
+      await saveDraft();
+      await openRun({ path: "D:/data/afwateringseenheden/test/run.toml" });
+      go("upstream");
+    });
+    assert.equal(await own.locator("[data-set-scenario]:checked").inputValue(),"*");
+    const summary=await page.evaluate(()=>upstreamSummary(S.run,true));
+    assert.match(summary,/Winter/);
+    assert.match(summary,/Zomer/);
+    assert.doesNotMatch(summary,/Alles open/);
+    assert.deepEqual(await page.evaluate(()=>runReviewErrors(S.run)),[]);
+    await own.locator("[data-set-scenario][value=winter]").check();
+    await own.locator("[data-set-source][value=puntenbestand]").check();
+    await own.getByRole("button", { name: "Kies bestand…" }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "uitlaten" }).click();
+    await own.getByText(/· uitlaten/).waitFor();
+    assert.equal(await own.locator(".fname").getAttribute("title"),"D:/data/gemalen.gpkg");
+    assert.ok(await own.getByRole("button",{name:"Ander bestand…"}).isVisible());
+    assert.ok(!(await own.innerText()).includes("D:/data/"));
+    assert.equal(await autoName(), "gemalen-winter");
+    assert.ok(await own.getByLabel("Bijbehorende waterlopen").isChecked());
+    await own.getByLabel("Bijbehorende waterlopen").uncheck();
+    await parts.check();
+    await partsBlock.locator("[data-set-source][value=puntenbestand]").check();
+    await partsBlock.getByRole("button",{name:"Kies bestand…"}).click();
+    await page.getByRole("dialog").getByRole("button",{name:"gemalen"}).click();
+    await partsBlock.getByText(/· gemalen/).waitFor();
+    await own.getByRole("button",{name:"Ander bestand…"}).click();
+    await page.getByRole("dialog").getByRole("button",{name:"Annuleren"}).click();
+    await own.getByText(/· uitlaten/).waitFor();
+    assert.ok(await page.locator("#body").evaluate(el=>el.scrollWidth<=el.clientWidth));
+    assert.ok(await page.locator("#step-3A").evaluate(el=>el.clientHeight<=el.closest("#body").clientHeight));
+    for(const block of [fullBlock,partsBlock]){
+      const row = block.locator(".file");
+      assert.ok(await row.evaluate(el=>el.scrollWidth<=el.clientWidth));
+      assert.ok(await row.getByRole("button",{name:"Ander bestand…"}).isVisible());
+    }
+    await parts.uncheck();
+    await full.uncheck();
+    assert.equal(await sets.count(), 0);
+    assert.deepEqual(await page.evaluate(() => inputData().analyses.sets), []);
+    await page.evaluate(() => saveDraft());
+    assert.deepEqual(saved.run.analyses.sets, []);
+    assert.equal(saved.run.analyses.subareas, undefined);
+    await full.check();
+    assert.equal(await sets.count(), 1);
+    assert.equal(await autoName(), "gemalen-winter");
+    await page.evaluate(async () => {
+      await saveDraft();
+      await openRun({ path: "D:/data/afwateringseenheden/test/run.toml" });
+      go("upstream");
+    });
+    assert.equal(await autoName(), "gemalen-winter");
+    assert.equal(await own.locator("[data-set-scenario]:checked").inputValue(), "winter");
+    await own.getByText(/· uitlaten/).waitFor();
+    assert.equal(await own.locator(".fname").getAttribute("title"),"D:/data/gemalen.gpkg");
+    assert.ok(await own.getByRole("button",{name:"Ander bestand…"}).isVisible());
+    assert.ok(!(await own.innerText()).includes("D:/data/"));
+    assert.equal(saved.run.analyses.sets.length,1);
+    assert.ok(!saved.run.analyses.sets[0].withSub);
+    assert.equal(saved.run.analyses.sets[0].withLines, false);
+    assert.equal(await own.getByLabel("Bijbehorende waterlopen").isChecked(), false);
+    assert.equal(saved.run.analyses.sets[0].layer, "uitlaten");
+    // Open een oudere run met twee afzonderlijke puntenkeuzes.
+    saved.run.analyses.sets.push({name:"stuwen-zomer", scenario:"zomer", source:"alle-stuwen"});
+    await page.evaluate(async () => {
+      await openRun({ path: "D:/data/afwateringseenheden/test/run.toml" });
+      go("upstream");
+    });
+    assert.equal(await sets.count(),2);
+    assert.equal(await sets.nth(1).locator("[data-set-scenario]:checked").inputValue(),"zomer");
+    await sets.nth(1).locator("[data-set-scenario][value=winter]").check();
+    await page.evaluate(()=>saveDraft());
+    assert.equal(saved.run.analyses.sets[1].scenario,"winter");
+    assert.equal(saved.run.analyses.sets[0].layer,"uitlaten");
     assert.equal(await page.getByText("Punten op de kaart kiezen").count(), 0);
   } finally {
     await browser.close();

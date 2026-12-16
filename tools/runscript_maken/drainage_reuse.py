@@ -22,10 +22,26 @@ from afwateringseenheden.management_input import (
     managed_input,
 )
 from geopandas import GeoDataFrame
+from shapely.geometry.base import BaseGeometry
+from waterlagen._sources import SourcePreparation
+from waterlagen.areas import area_from_bounds, area_from_file, resolve_area
+from waterlagen.datastore import DataStore
 
 from .browser_app import area_arguments
 from .upstream_run import BASIS_FILENAME, basis_metadata
 from .waterlagen import _scope
+
+
+def production_geometry(production: dict) -> BaseGeometry:
+    """Gebruik dezelfde lokale gebiedsgrens als bij de productie."""
+    flag, *values = area_arguments(production, validate_file=False)
+    if flag == "--bounds":
+        return area_from_bounds(values).geometry
+    if flag == "--area-file":
+        return area_from_file(Path(values[0]), layer=values[2]).geometry
+    return resolve_area(
+        values[0], DataStore(), SourcePreparation(offline=True)
+    ).geometry
 
 
 def extra_goal_identity(production: dict) -> dict[str, str] | None:
@@ -39,7 +55,9 @@ def extra_goal_identity(production: dict) -> dict[str, str] | None:
     if not source:
         return None
     return read_extra_goals(
-        Path(source), choices.get("extra-afwateringsdoelen-laag")
+        Path(source),
+        choices.get("extra-afwateringsdoelen-laag"),
+        area=production_geometry(production),
     ).identity()
 
 

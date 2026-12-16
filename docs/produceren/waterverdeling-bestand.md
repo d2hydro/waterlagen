@@ -15,8 +15,12 @@ Vul de drie tabellen in.
 | Laag | Wat je invult |
 | --- | --- |
 | `scenario` | Geef elk scenario een unieke naam. `afvoerfactor_pct` schaalt de rasterbelasting van het scenario. Zie de [standaardwaarden](afvoerkaarten.md). |
-| `inlaten_doorlaten` | Gebruik één punt per fysieke locatie. Vul de kunstwerkcode, functie, eenheid (`%` of `m³/s`) en de numerieke waarde per scenario in. Gebruik de functie `externe aanvoer` met `m³/s` voor water van buiten het model. Beschrijf het punt zo nodig met kunstwerktype, classificatie, waterloop en opmerkingen. Een leeg scenarioveld levert geen afspraak op. Een waarde `0` is een expliciete opgave. |
-| `verdeelgroepen` | Maak voor elke aansluiting en elk scenario één rij. Vul `groep`, `scenario`, `aansluiting` en `richting` in. Kies `%`, `m³/s` of `max m³/s` met een getal. Laat beide velden leeg bij `In` om alle aanvoer te gebruiken. Kies zo nodig `Restant` bij `Uit` en laat de waarde leeg. |
+| `inlaten_doorlaten` | Geef elk punt een code en een classificatie. Kies de regel en vul per scenario een getal in. Laat het veld leeg voor open of vul 0 in voor dicht. |
+| `verdeelgroepen` | Maak per aansluiting en scenario één rij. Laat bij `In` de regel en waarde leeg voor alle aanvoer. Kies bij `Uit` een percentage, gevraagd debiet, maximum of `restant`. Laat bij `restant` de waarde leeg. |
+
+**Open een bestand uit de Runmaker.** In `regel` staat de standaardkeuze, bijvoorbeeld `%`, `m³/s gevraagd`, `m³/s max`, `m³/s altijd` of `m³/s erbij`. Een afwijkende keuze staat in bijvoorbeeld `zomer_regel`. Kies voor een lozing **m³/s erbij**. Bekijk [hoe de regels werken](waterverdeling.md).
+
+**Open een ouder bestand of een leeg sjabloon uit de terminal.** Vul `functie` en `eenheid` in of open het bestand in de Runmaker. Bij opslaan schrijft de Runmaker de nieuwe regelnamen.
 
 Plaats de punten op hun aansluiting. Valideer het bestand voor je de analyse start.
 

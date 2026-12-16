@@ -160,11 +160,59 @@ def read_form_bytes(content: bytes, *, snapshot_directory: Path | None = None) -
     return form
 
 
+def _relative_path(path: str, folder: Path) -> str:
+    """Maak de verwijzing relatief aan de uiteindelijke runmap, ook bij tijdelijke opslag."""
+    try:
+        return os.path.relpath(path, folder)
+    except ValueError:
+        # Windows kan geen relatief pad maken tussen twee stations.
+        return path
+
+
+def encode_run(folder: Path, values: dict, metadata: dict) -> bytes:
+    """Bewaar alleen in run.toml relatieve verwijzingen. Startopdrachten blijven zelfstandig."""
+    run = dict(values["run"])
+    metadata = dict(metadata)
+    production = dict(values["production"])
+    if isinstance(metadata.get("basis_production"), dict):
+        metadata["basis_production"] = dict(metadata["basis_production"])
+    for record, key in _run_paths(run, metadata, production):
+        if record.get(key) and Path(record[key]).is_absolute():
+            record[key] = _relative_path(record[key], folder)
+    return encode_form(
+        {"run": run, "production": production, "when": values.get("when", "")},
+        metadata=metadata,
+    )
+
+
+def _run_paths(
+    run: dict, metadata: dict, production: dict
+) -> Iterator[tuple[dict, str]]:
+    """Laat de bronbestanden voor herberekening en de lokale waterverdeling ongemoeid."""
+    yield run, "basis"
+    yield run, "outputRoot"
+    yield metadata, "basis_result"
+    yield production, "output_root"
+    if isinstance(metadata.get("basis_production"), dict):
+        yield metadata["basis_production"], "output_root"
+
+
 def read_form(path: Path) -> dict:
     """Lees een TOML-runbestand vanaf schijf."""
     if path.suffix.casefold() != ".toml":
         raise ValueError("Kies een runbestand met de extensie .toml.")
-    return read_form_bytes(path.read_bytes(), snapshot_directory=path.resolve().parent)
+    folder = path.resolve().parent
+    form = read_form_bytes(path.read_bytes(), snapshot_directory=folder)
+    if form["kind"] == "run":
+        # Ook oude runbestanden mogen de actieve datastore niet vervangen.
+        form.pop("datastore", None)
+        for record, key in _run_paths(
+            form["run"], form.get("metadata", {}), form["production"]
+        ):
+            value = record.get(key)
+            if value and isinstance(value, str) and not Path(value).is_absolute():
+                record[key] = os.path.normpath(folder / value)
+    return form
 
 
 def write_form(path: Path, content: bytes, *, overwrite: bool) -> None:
@@ -204,12 +252,17 @@ def initialize_run(folder: Path) -> Iterator[Path]:
         yield staged
         if folder.parent.resolve() != folder.parent:
             raise ValueError(f"Deze runmap verwijst naar een andere locatie: {folder}")
-        try:
-            _rename_new_directory(staged, folder)
-        except FileExistsError as error:
-            raise ValueError(
-                "Deze runnaam bestaat al in dit gebied. Kies een vrije runnaam."
-            ) from error
+        rename_run_directory(staged, folder)
+
+
+def rename_run_directory(source: Path, destination: Path) -> None:
+    """Hernoem een concept zonder ooit een andere map te vervangen."""
+    try:
+        _rename_new_directory(source, destination)
+    except FileExistsError as error:
+        raise ValueError(
+            "Deze runnaam bestaat al in dit gebied. Kies een vrije runnaam."
+        ) from error
 
 
 def _rename_new_directory(source: Path, destination: Path) -> None:

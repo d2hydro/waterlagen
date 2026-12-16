@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from contextlib import closing
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TypeVar
+from typing import TYPE_CHECKING, TypeVar
 
 import geopandas as gpd
 import pandas as pd
@@ -23,6 +23,9 @@ from waterlagen.settings import settings
 from .duikers import _decode_culvert_ids, _read_hydamo_culvert_codes
 from .lines import connection_end_sides
 
+if TYPE_CHECKING:
+    from .upstream_network import DrainageNetwork
+
 MODEL_FILENAME = "afwateringseenheden.gpkg"
 MODEL_VERSION = 1
 UNITS_LAYER = "afvoergebiedaanvoergebied"
@@ -33,6 +36,15 @@ VISPASSAGES_LAYER = "vispassages"
 NETWORK_LAYERS = (SEGMENTS_LAYER, CONNECTIONS_LAYER)
 _SPATIAL_LAYERS = (UNITS_LAYER, *NETWORK_LAYERS, COVERAGE_LAYER)
 _NodeMember = TypeVar("_NodeMember")
+
+
+def model_coverage(path: Path) -> BaseGeometry:
+    """Read only the coverage of the selected drainage model in the project CRS."""
+    model = path / MODEL_FILENAME if path.is_dir() else path
+    frame = read_file(model, layer=COVERAGE_LAYER, columns=[])
+    if not same_crs(frame.crs, settings.crs):
+        frame = frame.to_crs(settings.crs)
+    return frame.geometry.union_all()
 
 
 def run_network_path(run_dir: Path) -> Path:
@@ -74,6 +86,7 @@ class CoupledStructure:
     authority: str | None
     point: Point
     incoming_segments: tuple[int, ...]
+    source_segments: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -153,7 +166,14 @@ class DrainageModel:
                             self.segments.geometry.loc[identifier], point
                         )
                     ]
-                result.append(CoupledStructure(*identity, point, tuple(incoming)))
+                result.append(
+                    CoupledStructure(
+                        *identity,
+                        point,
+                        tuple(incoming),
+                        tuple(sorted(group)) if not incoming else (),
+                    )
+                )
         return result
 
 
@@ -272,6 +292,23 @@ def read_model(path: Path) -> DrainageModel:
     ValueError
         The file is missing, outdated or invalid.
     """
+    return _load_model(path, keep_endpoint_nodes=None)[0]
+
+
+def read_model_network(
+    path: Path, *, keep_endpoint_nodes: bool
+) -> tuple[DrainageModel, "DrainageNetwork"]:
+    """Herbruik het gecontroleerde netwerk bij het openen van een zelfstandig model."""
+    model, network = _load_model(path, keep_endpoint_nodes=keep_endpoint_nodes)
+    assert network is not None
+    return model, network
+
+
+def _load_model(
+    path: Path, *, keep_endpoint_nodes: bool | None
+) -> tuple[DrainageModel, "DrainageNetwork | None"]:
+    from .upstream_network import DrainageNetwork
+
     path = Path(path)
     if not path.is_file():
         raise ValueError(f"Afwateringseenhedenmodel ontbreekt: {path}")
@@ -351,8 +388,17 @@ def read_model(path: Path) -> DrainageModel:
         vispassages = None
         if VISPASSAGES_LAYER in layers:
             vispassages = read_file(path, layer=VISPASSAGES_LAYER)
-            _validate_vispassages(vispassages, segments, connections)
-        return DrainageModel(
+        network = None
+        if keep_endpoint_nodes is not None:
+            network = DrainageNetwork(
+                segments,
+                connections,
+                recover_legacy_gaps="waterloop_snapafstand" not in parameters,
+                keep_endpoint_nodes=keep_endpoint_nodes,
+            )
+        if vispassages is not None:
+            _validate_vispassages(vispassages, segments, connections, network=network)
+        model = DrainageModel(
             path,
             metadata["gebiedsnaam"],
             metadata["run_id"],
@@ -368,6 +414,7 @@ def read_model(path: Path) -> DrainageModel:
             vispassages,
             culvert_codes,
         )
+        return model, network
     except (OSError, RuntimeError, sqlite3.Error, KeyError, TypeError) as error:
         raise ValueError(
             f"Kan afwateringseenhedenmodel niet lezen: {path}. {error}"
@@ -468,6 +515,8 @@ def _validate_vispassages(
     routes: gpd.GeoDataFrame,
     segments: gpd.GeoDataFrame,
     connections: gpd.GeoDataFrame,
+    *,
+    network: "DrainageNetwork | None" = None,
 ) -> None:
     """Check that proven entrances refer to directed passages in this model."""
     required = {"ingangen", "verbindingen", "bron", "reden"}
@@ -485,7 +534,8 @@ def _validate_vispassages(
 
     from .upstream_network import DrainageNetwork
 
-    network = DrainageNetwork(segments, connections)
+    if network is None:
+        network = DrainageNetwork(segments, connections)
     for row in routes.itertuples(index=False):
         entrances = _read_directed_pairs(row.ingangen)
         passages = _read_directed_pairs(row.verbindingen)

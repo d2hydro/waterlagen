@@ -82,7 +82,11 @@ def write_basis(basis: Path) -> None:
     recognized = recognize_vispassages(
         DrainageNetwork(segments, connections),
         OmwegBronnen(
-            None, {fish: "HyDAMO-stuw V1: vispasseerbaarheid ondersteunen."}, True
+            gpd.GeoDataFrame(
+                {"id": ["vis"]}, geometry=[Point(bypass).buffer(0.1)], crs=CRS
+            ),
+            {},
+            False,
         ),
     )
     assert recognized.routes.ingangen.tolist() == ["[[1, 4]]"]

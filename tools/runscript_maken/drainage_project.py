@@ -14,7 +14,9 @@ from afwateringseenheden.area_sets import AREA_DIRECTORY
 from afwateringseenheden.discharge_cli import STATIONARY_DISCHARGE_DIR
 from afwateringseenheden.discharge_delivery import package_project
 from afwateringseenheden.qgis_project import create_run_project
+from afwateringseenheden.subareas import CONTROL_FILE, SUBAREA_FILE, SUBAREAS
 
+from .drainage_model_identity import copy_verified_model
 from .drainage_results import check_local_path, model_checksum, read_selection
 
 
@@ -134,7 +136,7 @@ def publish_run_project(
             if analyses
             else []
         )
-        if model_checksum(model) != expected_model:
+        if model_checksum(model, expected=expected_model) != expected_model:
             raise ValueError(f"Het afwateringsmodel is gewijzigd: {model}")
         candidate = folder / f"{stem}.qgz"
         check_local_path(candidate)
@@ -145,12 +147,20 @@ def publish_run_project(
             owner=owner,
             title=title,
             areas=[path for path in paths if path.parent.name == AREA_DIRECTORY],
+            subareas=(
+                folder / SUBAREAS / SUBAREA_FILE
+                if all(
+                    folder / SUBAREAS / name in paths
+                    for name in (SUBAREA_FILE, CONTROL_FILE)
+                )
+                else None
+            ),
             discharge=[
                 path for path in paths if path.parent.name == STATIONARY_DISCHARGE_DIR
             ],
             distribution=distribution,
         )
-        if model_checksum(model) != expected_model:
+        if model_checksum(model, expected=expected_model) != expected_model:
             project.unlink()
             raise ValueError(f"Het afwateringsmodel is gewijzigd: {model}")
         log.write(f"QGIS-project opgeslagen: {project.name}\n")
@@ -158,7 +168,10 @@ def publish_run_project(
             destination = project.with_suffix(".zip")
             check_local_path(destination)
             package_project(
-                project, destination, source_checksums={model: expected_model}
+                project,
+                destination,
+                source_checksums={model: expected_model},
+                copy_bound_source=copy_verified_model,
             )
             log.write(f"Overdrachts-ZIP opgeslagen: {destination.name}\n")
     except (

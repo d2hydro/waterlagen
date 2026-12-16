@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 
 logger = get_logger(__name__)
 _VISFUNCTIE = "vispasseerbaarheid ondersteunen"
-_BGT_DISTANCE = 25.0
+BGT_DISTANCE = 25.0
 
 
 def _bgt(
@@ -43,7 +43,7 @@ def _bgt(
         files.append(root / metadata.get("scope", "") / "bgt_kunstwerkdeel.gpkg")
         if code:
             files.append(root / f"waterschap_{code}" / "bgt_kunstwerkdeel.gpkg")
-    extent = gpd.GeoSeries([coverage.envelope.buffer(_BGT_DISTANCE)], crs=crs)
+    extent = gpd.GeoSeries([coverage.envelope.buffer(BGT_DISTANCE)], crs=crs)
     for path in dict.fromkeys(files):
         if not path.is_file():
             continue
@@ -203,10 +203,6 @@ class OmwegBronnen:
     def evidence(
         self, run: "CompletedRun", route: Route, geometry: BaseGeometry
     ) -> tuple[str, str]:
-        edges = route.passages
-        for key, reason in self.visstuwen.items():
-            if edges & run.omweg_netwerk.structures.get(key, set()):
-                return "HyDAMO/GKW", reason
         return self.bgt_evidence(run.network.segments, route, geometry)
 
     def bgt_evidence(
@@ -221,7 +217,7 @@ class OmwegBronnen:
         if self.bgt is not None:
             nearby = self.bgt.iloc[
                 self.bgt.sindex.query(
-                    geometry, predicate="dwithin", distance=_BGT_DISTANCE
+                    geometry, predicate="dwithin", distance=BGT_DISTANCE
                 )
             ]
             for row in nearby.itertuples():
@@ -240,12 +236,11 @@ class OmwegBronnen:
                         "BGT",
                         f"Vispassage {identifier} op {dist:.2f} m van deze omweg.",
                     )
-        unavailable = []
-        if self.bgt is None:
-            unavailable.append("BGT-vispassages")
-        if not self.hydamo_available:
-            unavailable.append("HyDAMO-nevenfuncties")
+        return "", self.no_evidence_reason()
+
+    def no_evidence_reason(self) -> str:
+        """Benoem ontbrekende bronnen bij een onbewezen parallelle route."""
         reason = "Open parallelle route. Geen eenduidig bewijs voor afsluiting."
-        if unavailable:
-            reason += " Bron niet beschikbaar: " + ", ".join(unavailable) + "."
-        return "", reason
+        if self.bgt is None:
+            reason += " Bron niet beschikbaar: BGT-vispassages."
+        return reason

@@ -81,8 +81,8 @@ def save_points(source: Path | None, target: Path, changes: list[dict]) -> dict:
                     feature = ogr.Feature(layer.GetLayerDefn())
                     feature.SetField("code", code)
                     kind = change["kind"]
-                    if kind not in {"Inlaat", "Doorlaat", "Uitlaat"}:
-                        raise ValueError("Kies inlaat, doorlaat of uitlaat.")
+                    if kind not in {"Inlaat", "Doorlaat", "Uitlaat", "Lozing"}:
+                        raise ValueError("Kies inlaat, doorlaat, uitlaat of lozing.")
                     feature.SetField("classificatie", kind)
                     feature.SetField("functie", change["function"])
                     if change["function"] not in {
@@ -90,6 +90,7 @@ def save_points(source: Path | None, target: Path, changes: list[dict]) -> dict:
                         "verdelen",
                         "begrenzen",
                         "externe aanvoer",
+                        "aanvullen",
                         "rijkswaterinlaat",
                     }:
                         raise ValueError("Kies een geldige functie.")

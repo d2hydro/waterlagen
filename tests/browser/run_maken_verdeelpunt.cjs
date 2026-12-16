@@ -52,9 +52,23 @@ async function run() {
     });
     await page.goto(origin + "/drainage_design.html");
     await page.waitForFunction(() => defaults);
-    const saveDraft=page.locator(".chosen-run").getByRole("button",{name:"Opslaan",exact:true});
+    const saveDraft=page.locator("#run-toolbar").getByRole("button",{name:"Opslaan",exact:true});
     const distributionOnly=process.argv.includes("--waterverdeling");
-    if(!distributionOnly){
+    const newRun=page.getByRole("button",{name:"Nieuwe run",exact:true});
+    if(distributionOnly){
+      await newRun.click();
+    }else{
+      await page.getByText("Geen opgeslagen runs gevonden.").waitFor();
+      assert.equal(await newRun.count(),1);
+      assert.equal(await page.getByRole("button",{name:"Runnen"}).count(),0);
+      const startHelp=page.getByRole("link",{name:"Handleiding · Runs",exact:true});
+      assert.match(await startHelp.getAttribute("href"), /afwateringseenheden\/#starten$/);
+      await page.context().route("https://d2hydro.github.io/waterlagen/**", route=>
+        route.fulfill({contentType:"text/html",body:'<h1 id="starten">Afwateringseenheden produceren</h1>'}));
+      const [manual] = await Promise.all([page.waitForEvent("popup"), startHelp.click()]);
+      assert.match(manual.url(), /afwateringseenheden\/#starten$/);
+      await manual.close();
+      await newRun.click();
       for (const tiles of ["streets", "aerial"]) {
         for (const zoom of [8, 11, 15]) {
           await page.evaluate(z => zoomAt(z, M.w / 2, M.h / 2), zoom);
@@ -64,26 +78,17 @@ async function run() {
         }
         await page.locator("#map-background").click();
       }
-      const startHelp=page.getByRole("link",{name:"Handleiding · Runs",exact:true});
-      assert.match(await startHelp.getAttribute("href"), /afwateringseenheden\/#starten$/);
-      await page.context().route("https://d2hydro.github.io/waterlagen/**", route=>
-        route.fulfill({contentType:"text/html",body:'<h1 id="starten">Afwateringseenheden produceren</h1>'}));
-      const [manual] = await Promise.all([page.waitForEvent("popup"), startHelp.click()]);
-      assert.match(manual.url(), /afwateringseenheden\/#starten$/);
-      await manual.close();
       const runButton=page.getByRole("button",{name:"Runnen",exact:true});
       assert.equal(await runButton.count(),1);
-      assert.ok(await runButton.isEnabled());
-      const saveCopy=page.getByRole("button",{name:"Opslaan als…",exact:true});
-      assert.ok(await saveDraft.isDisabled() && await saveCopy.isDisabled());
-      await page.locator('[data-go="area"]').click();
-      await page.getByRole("button",{name:"Gereed",exact:true}).click();
+      await page.locator("#rename-run").click();
+      await page.locator("#run-label").fill("kaartproef");
+      await page.locator("#run-label").press("Enter");
+      await page.locator('[data-open=area]').click();
+      await page.locator('[data-act=wsdrop]').click();
+      await page.locator('#authorities input').first().click();
       await page.waitForFunction(()=>!document.querySelector('[data-act="saverun"]').disabled);
-      assert.ok(await saveDraft.isEnabled() && await saveCopy.isEnabled());
-      await saveCopy.click();
-      assert.ok(await page.getByLabel("Nieuwe runnaam").isVisible());
-      await page.getByRole("button",{name:"Annuleren",exact:true}).click();
-      const firstStep=await page.locator(".run-step").first().boundingBox();
+      assert.ok(await saveDraft.isEnabled());
+      const firstStep=await page.locator("[data-step]").first().boundingBox();
       const runBounds=await runButton.boundingBox();
       assert.ok(runBounds.y+runBounds.height<firstStep.y);
       assert.ok(await page.locator("#foot").isHidden());
@@ -92,11 +97,11 @@ async function run() {
       assert.ok(await transfer.isVisible() && !await transfer.isChecked());
       await transfer.check();
       assert.ok(await page.evaluate(()=>payload().run.discharge.zip && draftRun().discharge.zip));
-      await page.getByRole("button",{name:"Terug naar overzicht"}).click();
+      await page.locator("#foot [data-go=home]").click();
       await runButton.click();
       assert.ok(await transfer.isChecked());
       await transfer.uncheck();
-      await page.getByRole("button",{name:"Terug naar overzicht"}).click();
+      await page.locator("#foot [data-go=home]").click();
       await page.evaluate(()=>{
         Object.assign(S.run.area,{mode:"eigen",how:"teken",draw:[]});
         go("area");
@@ -111,7 +116,7 @@ async function run() {
         assert.ok(await drawingTools.isVisible());
         assert.equal(await drawingTools.getByRole("button").count(),3);
         const closePolygon=drawingTools.getByRole("button",{name:"Polygoon sluiten"});
-        const confirmArea=page.getByRole("button",{name:"Gereed",exact:true});
+        const confirmArea=saveDraft;
         assert.ok(await closePolygon.isDisabled() && await confirmArea.isDisabled());
         await page.mouse.click(x+50,y+90);
         await page.mouse.click(x,y);
@@ -130,6 +135,7 @@ async function run() {
         await closePolygon.tap();
         assert.equal(await page.evaluate(()=>S.run.area.draw.length),3);
         assert.deepEqual(await drawingTools.boundingBox(),tools);
+        await page.waitForFunction(()=>areaConfirmed(S.run));
         assert.ok(await closePolygon.isDisabled() && await confirmArea.isEnabled());
         assert.ok(await page.locator("#drawbar").isHidden());
         await drawingTools.getByRole("button",{name:"Sluiting ongedaan maken"}).press("Enter");
@@ -147,6 +153,11 @@ async function run() {
     ]) {
       await page.evaluate(preview=>importWaterverdeling(preview),preview);
       assert.equal(await page.locator(firstField).count(),1);
+      assert.ok(await page.locator(".import-form").evaluate(form=>{
+        const fields=[...form.querySelectorAll("label.field select")].filter(el=>el.offsetWidth).map(el=>el.getBoundingClientRect());
+        const submit=document.querySelector("#dlgfoot .primary").getBoundingClientRect();
+        return fields.length>0&&fields.every((r,i)=>Math.abs(r.left-fields[0].left)<1&&(!i||r.top>=fields[i-1].bottom))&&submit.bottom<=innerHeight;
+      }));
       assert.equal(await page.locator(":focus").getAttribute("id"),firstField.slice(1));
       await page.getByRole("button",{name:"Annuleren",exact:true}).click();
     }
@@ -212,35 +223,42 @@ async function run() {
     async function assertTableInView() {
       const [tableRect, panelRect] = await Promise.all([table.boundingBox(), panel.boundingBox()]);
       assert.ok(tableRect.x >= panelRect.x && tableRect.x + tableRect.width <= panelRect.x + panelRect.width + 1);
-      assert.ok(tableRect.y >= panelRect.y && tableRect.y + tableRect.height <= panelRect.y + panelRect.height + 1);
+      const viewport=page.locator("#step-water");
+      assert.ok(await viewport.evaluate(el=>el.clientWidth>=el.scrollWidth));
+      for(const row of [table.locator("thead"), table.locator("tbody tr").last()]){
+        await row.scrollIntoViewIfNeeded();
+        const box=await row.boundingBox(), bounds=await viewport.boundingBox();
+        assert.ok(box.y>=bounds.y-1 && box.y+box.height<=bounds.y+bounds.height+1);
+      }
+      assert.equal(await panel.locator("[data-step]").count(),5);
+      assert.equal(await page.evaluate(()=>window.scrollY),0);
     }
 
     await assertTableInView();
-    const removeGroup = panel.getByRole("button", {name: "Verdeelpunt verwijderen", exact: true});
+    const removeGroup = panel.getByRole("button", {name: "Verdeelregel verwijderen", exact: true});
     assert.equal(await removeGroup.count(), 1);
-    assert.equal(await panel.locator(".vp-heading").getByRole("button", {name: "Verdeelpunt verwijderen"}).count(), 1);
+    assert.equal(await panel.locator(".vrtop").getByRole("button", {name: "Verdeelregel verwijderen"}).count(), 1);
     assert.ok((await removeGroup.boundingBox()).x > (await heading.boundingBox()).x);
-    page.once("dialog", dialog => dialog.dismiss());
     await removeGroup.click();
+    await page.getByRole("dialog").getByRole("button",{name:"Annuleren"}).click();
     assert.equal(await heading.innerText(), "Peelkanaal");
     const layout = await table.evaluate(t => ({
       width:t.getBoundingClientRect().width, pane:document.querySelector("#body").clientWidth,
       border:getComputedStyle(t.querySelector("tbody tr[data-connection] td")).borderBottomWidth,
     }));
     assert.ok(layout.width >= layout.pane * 0.85);
-    assert.equal(layout.border, "0px");
-    const placement = panel.getByRole("group", {name: "Plaatsen op de kaart", exact: true});
-    assert.equal(await placement.locator(".placement-label svg").count(), 1);
-    assert.deepEqual(await placement.getByRole("button").allTextContents(), ["＋ Inlaat", "＋ Uitlaat"]);
-    assert.deepEqual(await table.getByRole("columnheader").allTextContents().then(labels=>labels.slice(0,2)), ["Van","Naar"]);
+    assert.ok(parseFloat(layout.border)<=1);
+    const placement=panel.locator(".vp-overview .bar").first();
+    assert.deepEqual((await placement.getByRole("button").allTextContents()).map(s=>s.trim()),["Aanvoer kiezen","Bestemming kiezen"]);
+    assert.deepEqual((await table.getByRole("columnheader").allTextContents()).slice(0,2), ["Punt","Rol"]);
     const column = (name,index) => row(name).locator(":scope > :is(td,th)").nth(index);
     assert.equal(await column("INL-Peelkanaal",0).locator("input").inputValue(), "INL-Peelkanaal");
-    assert.equal(await column("INL-Peelkanaal",1).innerText(), "Peelkanaal");
-    assert.equal(await column("DRL-Kanaal",0).innerText(), "Peelkanaal");
-    assert.equal(await column("DRL-Kanaal",1).locator("input").inputValue(), "DRL-Kanaal");
+    assert.equal(await column("INL-Peelkanaal",1).innerText(), "aanvoer");
+    assert.equal(await column("DRL-Kanaal",1).innerText(), "bestemming");
+    assert.equal(await column("DRL-Kanaal",0).locator("input").inputValue(), "DRL-Kanaal");
     const inButton = await panel.locator("[data-linkstep=in]").boundingBox();
     const outButton = await panel.locator("[data-linkstep=out]").boundingBox();
-    assert.ok(inButton.height >= 40 && outButton.height >= 40);
+    assert.ok(inButton.height >= 28 && outButton.height >= 28);
     assert.ok(outButton.x >= inButton.x + inButton.width);
     assert.equal(inButton.y, outButton.y);
     const [panelBox, mapBox] = await Promise.all([
@@ -248,31 +266,32 @@ async function run() {
     ]);
     assert.ok(mapBox.x + mapBox.width <= panelBox.x + 1, "De kaart blijft links van het formulier.");
     assert.ok(Math.abs(panelBox.y - mapBox.y) < 1, "Het formulier en de kaart beginnen op dezelfde hoogte.");
+    assert.ok(await panel.locator(".vrname h2").isVisible());
+    assert.equal(await column("INL-Peelkanaal",0).locator("input").evaluate(
+      el => getComputedStyle(el).fontWeight
+    ), "600", "Een bewerkbare puntnaam blijft halfvet.");
     assert.ok(await page.locator("#panel").evaluate(p => (p.compareDocumentPosition(document.querySelector("#mapwrap")) & Node.DOCUMENT_POSITION_PRECEDING) !== 0));
-    assert.deepEqual(await panel.evaluate(element => [...element.querySelectorAll("*")]
-      .filter(node => node.getClientRects().length && Number(getComputedStyle(node).fontWeight) > 500)
-      .map(node => node.tagName)
-    ), ["H2"]);
     assert.equal(await panel.getByRole("table").count(), 1);
     assert.equal(await table.locator("thead").count(), 1);
     assert.equal(await table.locator("tbody").count(), 1);
-    assert.equal(await table.getByRole("columnheader", {name: "Functie", exact: true}).count(), 1);
-    assert.deepEqual(await table.locator("td.vp-function").allTextContents(),
-      ["Inlaat", "Inlaat", "Inlaat", "Uitlaat", "Uitlaat", "Uitlaat"]);
+    assert.equal(await table.getByRole("columnheader",{name:"Rol"}).count(),1);
+    assert.deepEqual(await table.locator("td.rol").allTextContents(),
+      ["aanvoer","aanvoer","aanvoer","bestemming","bestemming","bestemming"]);
     for (const side of ["in", "out"]) {
       const connections = table.locator('tr[data-group-side="' + side + '"][data-connection]');
       assert.equal(await connections.count(), 3);
       assert.equal(await connections.locator('[data-gdel]').count(), 3);
+      await connections.last().scrollIntoViewIfNeeded();
       const last = await connections.last().boundingBox();
       assert.ok(last.y + last.height <= panelBox.y + panelBox.height);
     }
     assert.doesNotMatch(await table.innerText(), /in gebruik/i);
     for (const scenario of ["zomer", "winter", "zomer_droog"]) {
-      const toggle = table.getByRole("checkbox", {name: scenario + ": verdeelpunt gebruiken", exact: true});
+      const toggle = table.getByRole("checkbox", {name: scenario + ": verdeelregel gebruiken", exact: true});
       assert.equal(await toggle.isChecked(), scenario !== "winter");
-      assert.equal(await toggle.locator("..").innerText(), scenario);
+      assert.equal(await toggle.locator("..").innerText(), await page.evaluate(k=>scenarioLabel(k),scenario));
     }
-    for (const label of ["Inlaat", "Uitlaat"]) {
+    for (const label of ["Aanvoer kiezen", "Bestemming kiezen"]) {
       assert.match(await panel.innerText(), new RegExp(label));
     }
     assert.equal(await panel.getByRole("button", {name: /^(⋯|Plek verplaatsen|Regels)$/}).count(), 0);
@@ -323,11 +342,11 @@ async function run() {
     assert.deepEqual(updated.winter, rulesBefore.winter);
     assert.deepEqual(updated.zomer_droog, rulesBefore.zomer_droog);
     assert.equal(await saved(), false);
-    assert.match(await page.locator("#foot").innerText(), /Niet bewaarde wijzigingen/);
+    assert.ok(await saveDraft.evaluate(el=>el.classList.contains("dirty")));
     assert.equal(saves.length, 0);
 
     const example = panel.locator("#vp-example");
-    await example.getByText("Bekijk rekenvoorbeeld", {exact: true}).click();
+    await example.getByText("Rekenvoorbeeld", {exact: true}).click();
     assert.equal(await example.evaluate(element => element.open), true);
     assert.equal(await example.locator("[data-example-inlet]").count(), 3);
     assert.match(await example.innerText(), /8,5 m³\/s/);
@@ -336,7 +355,7 @@ async function run() {
     await scenarioExample.selectOption("winter");
     assert.match(await example.innerText(), /staat uit in dit scenario/);
     await scenarioExample.selectOption("zomer");
-    const finalExampleRow = example.getByRole("list",{name:"Via uitlaten"}).getByRole("listitem").last();
+    const finalExampleRow = example.getByRole("list").getByRole("listitem").last();
     await finalExampleRow.scrollIntoViewIfNeeded();
     const exampleRowBox = await finalExampleRow.boundingBox();
     assert.ok(exampleRowBox.y >= 0 && exampleRowBox.y + exampleRowBox.height <= 640);
@@ -361,7 +380,7 @@ async function run() {
     await field("DRL-Beek").fill("20");
     await field("DRL-Beek").press("Enter");
     assert.match(await example.innerText(), /6,5 m³\/s/);
-    await example.getByText("Bekijk rekenvoorbeeld", {exact: true}).click();
+    await example.getByText("Rekenvoorbeeld", {exact: true}).click();
     await table.scrollIntoViewIfNeeded();
     await assertTableInView();
 
@@ -405,14 +424,14 @@ async function run() {
 
     await page.evaluate(() => { M.z = 13; drawMap(); });
     const mapView = () => page.evaluate(() => [M.z, M.c]);
-    for (const [label, step] of [["＋ Inlaat", "in"], ["＋ Uitlaat", "out"]]) {
+    for (const [label, step] of [["Aanvoer kiezen", "in"], ["Bestemming kiezen", "out"]]) {
       const previous = await mapView();
       await panel.getByRole("button", {name: label, exact: true}).click();
       assert.equal(await page.evaluate(() => S.linkStep), step);
       if (step === "out") {
         assert.match(await page.locator("#drawbar").innerText(), /Klik buiten het netwerk voor RWS of ander water/);
       }
-      await panel.locator("[data-act=linkstop]").click();
+      await page.locator("#drawbar [data-act=linkstop]").click();
       assert.equal(await page.evaluate(() => S.linkStep), null);
       assert.deepEqual(await mapView(), previous);
     }
@@ -426,9 +445,11 @@ async function run() {
     await page.waitForFunction(() => S.run.wvSaved);
     assert.equal(saves.length, 1);
     assert.equal(saves[0].run.groups[0].rules.zomer.r["DRL-Beek"].regel, "max");
+    assert.ok(await saveDraft.isDisabled());
     await page.evaluate(()=>openGroup("G"));
+    assert.ok(await page.locator("[data-step=water][aria-expanded=true]").isVisible());
     assert.equal(await saved(), true);
-    assert.match(await page.locator("#foot").innerText(), /Opgeslagen in waterverdeling.gpkg/);
+    assert.ok(await saveDraft.isDisabled());
     if(distributionOnly){
       assert.deepEqual(errors,[]);
       return;
@@ -444,19 +465,22 @@ async function run() {
       M.z = 13;
       drawMap();
     });
+    const newPoint = page.locator('[data-pt="nieuwe-aanvoer"]');
+    assert.ok(await newPoint.evaluate(el=>Number(getComputedStyle(el).opacity)<0.5));
     const pickPoint = id => page.evaluate(id => {
       const target = document.querySelector('[data-pt="' + id + '"]');
       const box = target.getBoundingClientRect();
       mapClick({target, clientX: box.x + box.width / 2, clientY: box.y + box.height / 2});
     }, id);
-    await panel.getByRole("button", {name: "＋ Inlaat", exact: true}).click();
+    await panel.getByRole("button", {name: "Aanvoer kiezen", exact: true}).click();
     await pickPoint("nieuwe-aanvoer");
+    assert.equal(await newPoint.evaluate(el=>getComputedStyle(el).opacity),"1");
     assert.equal(await table.locator('tr[data-group-side="in"][data-connection="INL-Nieuw"]').count(), 1);
     assert.equal(await page.evaluate(() => S.linkStep), null);
-    await panel.getByRole("button", {name: "＋ Uitlaat", exact: true}).click();
+    await panel.getByRole("button", {name: "Bestemming kiezen", exact: true}).click();
     await pickPoint("nieuwe-afvoer");
     assert.match(await page.locator("#dlgbody").innerText(), /De onderstaande regels verdwijnen uit de puntenlijst/);
-    await page.getByRole("button", {name: "Verdeelpunt gebruiken"}).click();
+    await page.getByRole("button", {name: "Verdeelregel gebruiken"}).click();
     assert.equal(await table.locator('tr[data-group-side="out"][data-connection="DRL-Bestaand"]').count(), 1);
     assert.equal(await page.evaluate(() => S.linkStep), null);
     assert.deepEqual(await page.evaluate(() => ({
@@ -484,16 +508,16 @@ async function run() {
     const beforeRemove = await groupState();
     await row("INL-Sluis").getByRole("button", {name: "INL-Sluis uit de inlaten verwijderen"}).click();
     assert.equal(await row("INL-Sluis").count(), 0);
-    for (const rules of Object.values((await groupState()).rules)) assert.equal(rules.in["INL-Sluis"], undefined);
+    for (const rules of Object.values((await groupState()).rules)) assert.equal(rules.in?.["INL-Sluis"], undefined);
     await undo.click();
     assert.deepEqual(await groupState(), beforeRemove);
-    const removeRws = row("RWS").getByRole("button", {name: "Rijkswater (RWS) uit de uitlaten verwijderen"});
+    const removeRws = row("RWS").getByRole("button", {name: "RWS uit de uitlaten verwijderen"});
     await removeRws.click();
     assert.equal(await page.locator("#dlg").evaluate(dialog => dialog.open), false);
     assert.equal(await row("RWS").count(), 0);
     const removed = await groupState();
     assert.ok(!removed.outs.includes("RWS") && !removed.pos.RWS && !removed.bindings.RWS);
-    for (const rules of Object.values(removed.rules)) assert.equal(rules.r.RWS, undefined);
+    for (const rules of Object.values(removed.rules)) assert.equal(rules.r?.RWS, undefined);
     assert.ok(!removed.rules.winter.members.includes("RWS"));
     assert.ok(!removed.skip.winter.includes("RWS"));
     await undo.click();
@@ -521,7 +545,7 @@ async function run() {
       await assertCell("DRL-Kanaal", String(amount).replace(".", ","), rule);
     }
     await page.evaluate(() => { delete S.run.groups[0].rules.zomer.r["DRL-Kanaal"]; render(); });
-    assert.match(await row("DRL-Kanaal").innerText(), /Alles/);
+    assert.equal(await kind("DRL-Kanaal").inputValue(), "restant");
     assert.deepEqual(await page.evaluate(() => inputData().groups[0].rules.zomer.r["DRL-Kanaal"]), {regel: "restant"});
 
     await page.evaluate(() => {
@@ -539,8 +563,7 @@ async function run() {
     const lastBox = await last.boundingBox();
     assert.ok(lastBox.y >= 0 && lastBox.y + lastBox.height <= 640);
     assert.equal(await page.evaluate(() => window.scrollY), 0);
-    const footer = await page.locator("#foot").boundingBox();
-    assert.ok(footer.y + footer.height <= 640);
+    assert.ok(await page.locator("#foot").isHidden());
     const scrollLayout = await panel.evaluate(element => ({
       body: element.scrollTop > 0,
       nested: [...element.querySelectorAll("*")].some(child => child.scrollTop > 0),
@@ -549,20 +572,21 @@ async function run() {
     }));
     assert.ok(scrollLayout.body || scrollLayout.nested, "De aansluitingen scrollen binnen het paneel.");
     assert.ok(scrollLayout.width <= scrollLayout.client, "De groepstabel past horizontaal.");
-    await page.locator('#foot [data-go="points"]').click();
-    const groupLink = panel.getByRole("button",{name:/^Peelkanaal benedenstrooms/});
+    await page.locator('#all-rules').click();
+    const groupLink = panel.locator("[data-grpsel]",{hasText:"Peelkanaal benedenstrooms"});
     await page.evaluate(()=>{M.z=7; M.c=[5.3,52.1]; drawMap();});
     await groupLink.click();
     assert.equal(await heading.innerText(),"Peelkanaal benedenstrooms");
     assert.ok(await page.evaluate(()=>M.z>7));
-    await page.locator('#foot [data-go="points"]').click();
+    await page.locator('#all-rules').click();
+    await page.locator("[data-wtab=pt]").click();
     const listMap = await page.locator("#mapwrap").boundingBox();
     assert.equal(listMap.x, mapBox.x, "De kaart blijft links bij teruggaan naar de puntenlijst.");
     const listPanel = await page.locator("#panel").boundingBox();
-    assert.equal(await page.locator("#map-scenario").isVisible(), false);
+    assert.ok(await page.locator("#map-scenario").isVisible(), "Kies ook bij de punten het scenario op de kaart.");
     assert.ok(Math.abs(listPanel.width - panelBox.width) <= 1, "De puntenlijst en het verdeelpunt gebruiken dezelfde paneelbreedte.");
     await page.evaluate(() => {
-      const scenario = S.run.scenarios[0];
+      const scenario = S.run.scenarios.find(s=>s.code==="zomer");
       const point = S.run.points[0];
       point.vals[scenario.code] = {v: 2, eenheid: "%", functie: "verdelen"};
       S.run.scenarios = [scenario];
@@ -570,7 +594,8 @@ async function run() {
       S.run.groups = [];
       render();
     });
-    const pointList = panel.getByRole("table", {name: "Waterverdeling", exact: true});
+    if(!await page.evaluate(()=>W().edit))await panel.locator('[data-wa=edit]').click();
+    const pointList=panel.locator('#distribution-list table');
     const alignment = await pointList.evaluate(table => {
       const center = element => {
         const {y, height} = element.getBoundingClientRect();
@@ -579,11 +604,12 @@ async function run() {
       const row = table.tBodies[0].rows[0];
       return {
         headers: [...table.tHead.rows[0].cells].map(center),
-        labels: [...table.querySelectorAll("th button span")].map(center),
-        fields: [...row.querySelectorAll(".point-row-code, select, .point-fields input, .point-remove")].map(center),
+        labels: [...table.querySelectorAll("th button")].map(center),
+        fields: [...row.querySelectorAll("[data-wf]")].map(center),
         overflow: table.parentElement.scrollWidth - table.parentElement.clientWidth,
       };
     });
+    assert.ok(alignment.fields.length>=3);
     assert.ok(Math.max(...alignment.headers) - Math.min(...alignment.headers) <= 1);
     assert.ok(Math.max(...alignment.labels) - Math.min(...alignment.labels) <= 1);
     assert.ok(Math.max(...alignment.fields) - Math.min(...alignment.fields) <= 1);
@@ -596,12 +622,12 @@ async function run() {
       S.run.groups = [group];
       render();
     });
-    const linkedAlignment = await pointList.getByRole("link", {name: "◆ verdeeld"}).evaluate(link => {
+    const linkedAlignment = await pointList.locator("[data-grpsel]").first().evaluate(link => {
       const center = element => {
         const {y, height} = element.getBoundingClientRect();
         return y + height / 2;
       };
-      return Math.abs(center(link) - center(link.closest("tr").querySelector("[data-list-kind]")));
+      return Math.abs(center(link) - center(link.closest("tr").querySelector("[data-wf=t]")));
     });
     assert.ok(linkedAlignment <= 1);
     await page.evaluate(() => {
@@ -616,30 +642,31 @@ async function run() {
       }];
       openGroup("balance");
     });
-    await example.getByText("Bekijk rekenvoorbeeld", {exact: true}).click();
+    await example.getByText("Rekenvoorbeeld", {exact: true}).click();
     const available=example.locator("[data-example-inlet]");
     assert.equal(await available.inputValue(), "10");
     const balance=async(label,value)=>{
-      const amount=label==="Te verdelen na de inlaten"
-        ?example.locator("[data-example-result] strong")
-        :example.locator(".vp-flow-out li, .vp-flow-balance li").filter({hasText:label}).locator("strong");
-      assert.equal(await amount.innerText(),value+" m³/s");
+      const result=await page.evaluate(()=>distributionExample(S.run.groups[0],S.run.scenarios[0].code));
+      if(label==="Te verdelen na de inlaten"){assert.equal(result.supply,Number(value));return;}
+      const text=await example.innerText();
+      if(label==="Onverdeeld")assert.ok(text.includes(value+" m³/s krijgt geen bestemming"),text);
+      else if(label==="Regionaal")assert.ok(text.includes(value+" m³/s gaat niet naar de verdeelregel"),text);
+      else assert.ok(text.includes(label+" krijgt "+value+" m³/s"),text);
     };
-    assert.equal(await example.getByRole("list",{name:"Via inlaten"}).locator("strong").innerText(),"5 m³/s");
     await balance("Te verdelen na de inlaten","5");
     await balance("Uit A","1");
     await balance("Uit B","1");
     await balance("Onverdeeld","3");
-    await balance("Gaat niet naar het verdeelpunt","5");
+    await balance("Regionaal","5");
     await available.fill("4");
     await balance("Te verdelen na de inlaten","4");
     await balance("Onverdeeld","2");
-    assert.equal(await example.locator(".vp-flow-balance li").filter({hasText:"Gaat niet naar het verdeelpunt"}).count(),0);
+    assert.doesNotMatch(await example.innerText(), /gaat niet naar de verdeelregel/);
     await kind("Bron").selectOption("%");
     await field("Bron").fill("50");
     await field("Bron").press("Enter");
     await balance("Te verdelen na de inlaten","2");
-    await balance("Gaat niet naar het verdeelpunt","2");
+    await balance("Regionaal","2");
     await kind("Bron").selectOption("max");
     await field("Bron").fill("3");
     await field("Bron").press("Enter");
@@ -648,47 +675,45 @@ async function run() {
     const screens = {
       home:"afwateringseenheden/#starten", area:"afwateringseenheden/#gebied-kiezen", network:"afwateringseenheden/#waternetwerk-kiezen",
       brand:"afwateringseenheden-instellen/#extra-duikers-en-waterlopen-inbranden", settings:"afwateringseenheden-instellen/#hoofdbestand-of-hoogtebron-kiezen",
-      points:"waterverdeling/", scenarios:"afvoerkaarten/",
+      points:"waterverdeling/", scenarios:"afvoerkaarten/",terrain:"afwateringseenheden/#hoogtebron",
       upstream:"afstroomgebieden/", script:"afwateringseenheden/#run-controleren-en-starten",
     };
     for (const width of [1280,1600]) {
       await page.setViewportSize({width,height:640});
       const firstPanelX = (await panel.boundingBox()).x;
       for (const [view,topic] of Object.entries(screens)) {
-        await page.evaluate(view=>go(view), view);
-        const title = view==="home"?page.locator(".run-chooser"):panel.locator(".screen-heading").first();
-        const help = title.getByRole("link",{name:/^Handleiding/});
+        await page.evaluate(view=>{
+          const r=S.run=freshRun("new");
+          if(["points","scenarios","upstream"].includes(view))Object.assign(r,{basis:'test',status:'voltooid'});
+          go(view);
+        },view);
+        const title=page.locator("#run-toolbar");
+        const help=title.locator("#run-help a");
         assert.equal(await help.getAttribute("target"),"_blank");
         assert.ok((await help.getAttribute("href")).endsWith("/produceren/"+topic),view);
         assert.ok(Math.abs((await panel.boundingBox()).x-firstPanelX)<=1,view);
         const geometry = await title.evaluate(element=>{
-          const h=element.querySelector("h2, [data-act=new]"), a=element.querySelector("a");
+          const h=element.querySelector(".rpath:not([hidden])"), a=element.querySelector("#run-help a");
           const r=h.getBoundingClientRect(), l=a.getBoundingClientRect();
           return {font:getComputedStyle(h).fontFamily,size:getComputedStyle(h).fontSize,
             y:r.y+r.height/2-(l.y+l.height/2), spread:l.right-element.getBoundingClientRect().right};
         });
         assert.match(geometry.font,/Segoe UI/);
-        assert.equal(geometry.size,view==="home"?"13px":"24px");
-        assert.ok(Math.abs(geometry.y)<=1 && Math.abs(geometry.spread)<=1,view);
+        assert.ok(parseFloat(geometry.size)>=12);
+        assert.ok(Math.abs(geometry.y)<=2,view);
+        assert.ok(geometry.spread<=0,view);
         assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth),view);
-        if (view === "settings") {
-          const heightSource = page.getByLabel("Hoogtebron", {exact: true});
-          assert.equal(await heightSource.inputValue(), "");
-          assert.deepEqual(await heightSource.locator("option").evaluateAll(options =>
-            options.map(option => [option.value, option.textContent])
-          ), [
-            ["", "Standaard (nieuwste bij nieuwe run)"],
-            ["latest", "Nieuwste beschikbare AHN"],
-            ["6", "AHN6"],
-            ["5", "AHN5"],
-            ["4", "AHN4"],
-          ]);
+        if(view==="terrain"){
+          const heightSource = page.locator("[name=ahn]");
+          assert.deepEqual(await heightSource.evaluateAll(items=>items.map(el=>el.value)),["latest","4","5","6"]);
+          assert.ok(await heightSource.first().isChecked());
+        }
         }
       }
-    }
     await page.setViewportSize({width:1280,height:640});
     await page.evaluate(()=>{go("home");S.run.wvSaved=false;});
-    await page.getByRole("button",{name:"Nieuwe run",exact:true}).click();
+    await page.getByRole("button",{name:"Wissel van run",exact:true}).click();
+    await newRun.click();
     const dialog=page.getByRole("dialog");
     const box=await dialog.boundingBox();
     for(const action of await dialog.getByRole("button").all()){
@@ -699,6 +724,40 @@ async function run() {
     await dialog.getByRole("button",{name:"Annuleren",exact:true}).click();
     assert.equal(await dialog.count(),0);
     assert.equal(await page.evaluate(()=>S.run.wvSaved),false);
+    // Een omschrijving is geen verwijzing. Controleer alleen actieve, expliciete codes.
+    const pointChecks=await page.evaluate(()=>{
+      const run=freshRun("new");
+      run.basis="D:/testbasis";
+      run.status="voltooid";
+      run.scenarios=[{code:"zomer",calc:true},{code:"winter",calc:false}];
+      LINES=[{source:"hydroobject:38.Hydroobject.34"}];
+      const point={code:"P",waterloop:"RWZI Oijen",van:"",naar:"",aansl:"",
+        vals:{zomer:{v:0.4},winter:{v:0}}};
+      run.points=[point];
+      const check=()=>waterwayLinks(run,run.scenarios.filter(s=>s.calc));
+      const description=check();
+      point.van="vervallen";
+      const absent=check();
+      point.vals.zomer.van_waterloop="38.Hydroobject.34";
+      const override=check();
+      point.vals.zomer.naar_waterloop="vervallen";
+      const wrongTarget=check();
+      point.vals.zomer.status="te beoordelen";
+      const deferred=check();
+      run.scenarios[1].calc=true;
+      const zero=check();
+      point.aansl="te beoordelen";
+      const review=check();
+      point.uit=true;
+      const switchedOff=check();
+      delete point.uit;
+      point.aansl="";point.van="";
+      run.groups=[{name:"Groep",ins:["P"],outs:[],rules:{zomer:{active:true}}}];
+      const group=check();
+      return {description,absent,override,wrongTarget,deferred,zero,review,switchedOff,group};
+    });
+    for(const key of ["description","override","switchedOff","group"])assert.deepEqual(pointChecks[key],[],key);
+    for(const key of ["absent","wrongTarget","zero","deferred","review"])assert.equal(pointChecks[key].length,1,key);
     const sourceChange=await page.evaluate(()=>{
       const run=freshRun("new");
       run.basis="D:/testbasis";

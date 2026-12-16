@@ -33,6 +33,10 @@ async function checkScenarios() {
             lines: { features: [] }, works: [], previous: [], scope: "waterschap_38",
           },
           "drainage-design-choose": { path: "D:/data/afvoer.tif" },
+          "drainage-design-raster-preview": {
+            bounds:[5.44,51.58,5.75,51.81],
+            png:"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNgYAAAAAMAASsJTYQAAAAASUVORK5CYII=",
+          },
           "drainage-design-open-input": {
             format:"points", name:"Bron.gpkg", source:"D:/data/Bron.gpkg",
             layers:[{name:"punten",count:1,columns:["code","soort","unit","ZOMER","Hoogwater"],
@@ -51,16 +55,16 @@ async function checkScenarios() {
     });
 
     await page.goto(origin + "/drainage_design.html");
-    await page.waitForFunction(() => S.run);
+    await page.getByRole("button", { name: "Nieuwe run", exact: true }).click();
     await page.evaluate(() => {
       S.run.status = "voltooid";
       S.run.basis = "D:/data/afwateringseenheden/test";
       render();
     });
     const panel = page.locator("#body");
-    const scenarioButton = panel.getByRole("button", { name: /^Scenario’s/ });
+    const scenarioButton = panel.locator('[data-step="2"]');
     const settings = () => scenarioButton.click();
-    const done = () => page.getByRole("button", { name: "Terug naar overzicht", exact: true }).click();
+    const done = () => scenarioButton.click();
     const available = label => page.getByRole("checkbox", { name: label + " beschikbaar", exact: true });
     await settings();
     const expected = ["Alles open", "Inlaten dicht", "Winter", "Zomer", "Zomer droog"];
@@ -70,14 +74,15 @@ async function checkScenarios() {
       [s.load.mmd, s.factor, s.available, s.calc])),
     [[6, 100, true, false], [6, 100, false, false], [6, 100, false, false],
       [1, 16.67, false, false], [0.1, 5, false, false]]);
-    assert.ok(await available("Inlaten dicht").isDisabled());
-    assert.ok(await page.getByText("Voeg een inlaat toe in Waterverdeling.").isVisible());
+    await available("Inlaten dicht").check();
+    assert.ok(await panel.locator('[data-act=addinlet]').isVisible());
+    await available("Inlaten dicht").uncheck();
     await available("Alles open").uncheck();
     assert.deepEqual(await page.evaluate(() => availableScenarios(S.run)), []);
     await available("Alles open").check();
     await available("Zomer droog").check();
 
-    await page.getByRole("button", {name: "Scenario toevoegen"}).click();
+    await page.getByRole("button", {name: "Eigen scenario"}).click();
     const name = page.locator("[data-sc]");
     await name.fill("proef");
     await name.press("Tab");
@@ -105,13 +110,12 @@ async function checkScenarios() {
     await done();
     assert.ok(await scenarioButton.evaluate(button => button === document.activeElement));
     await panel.locator('[data-step="3B"]').click();
-    await page.getByText("Meer opties", {exact:true}).click();
-    const shortest = page.getByRole("checkbox", {name: "Bij een onbesliste lus de kortste route gebruiken"});
+    await page.locator("[data-more=moreDis]").click();
+    const shortest = page.getByRole("checkbox", {name: "Bij een onbesliste lus de kortste route nemen"});
     const warnings = page.getByRole("checkbox", {name: "Waarschuwingen vooraf accepteren"});
     assert.ok(await shortest.isChecked());
-    assert.ok(!(await warnings.isChecked()));
+    assert.equal(await warnings.count(), 0);
     await shortest.uncheck();
-    await warnings.check();
     assert.ok(!(await shortest.isChecked()));
     assert.equal(await panel.getByText(/Vergelijk stuwgebieden|QGIS-project per scenario|Resultatenmap/).count(), 0);
     assert.equal(await page.getByRole("checkbox", {name: "Bereken peil"}).count(), 0);
@@ -122,30 +126,35 @@ async function checkScenarios() {
     assert.ok(!(await page.evaluate(() => pendingRunFiles({
       ...S.run, wvSaved:false, points:[], groups:[],
     }).water)));
-    const load = page.getByLabel("Belasting voor Zomer droog");
-    assert.equal(await page.getByLabel("mm/dag voor Zomer droog").inputValue(), "0.1");
-    assert.equal(await page.getByLabel("Rasterfactor voor Zomer droog").count(), 0);
-    await load.selectOption("kaart");
-    assert.equal(await page.getByLabel("Rasterfactor voor Zomer droog").inputValue(), "5");
+    const load = type=>page.locator(`[name=load4][value="${type}"]`).check();
+    assert.equal(await page.getByLabel("Specifieke afvoer Zomer droog in mm/dag").inputValue(), "0.1");
+    assert.equal(await page.getByLabel("Rasterfactor Zomer droog in procent").count(), 0);
+    await load("kaart");
+    assert.equal(await page.getByLabel("Rasterfactor Zomer droog in procent").inputValue(), "5");
     assert.ok(await page.getByText("Kies een GeoTIFF.", {exact:true}).isVisible());
     assert.deepEqual(await page.evaluate(() => selectedDischarge(S.run).map(s=>s.code)), ["alles_open"]);
     await page.getByRole("button", {name: "GeoTIFF kiezen…"}).click();
-    await page.getByRole("button", {name: "afvoer.tif"}).waitFor();
-    await page.getByLabel("Rasterfactor voor Zomer droog").fill("9");
-    await page.getByLabel("Rasterfactor voor Zomer droog").press("Tab");
-    await load.selectOption("vast");
-    assert.equal(await page.getByLabel("mm/dag voor Zomer droog").inputValue(), "0.1");
-    await load.selectOption("kaart");
-    assert.equal(await page.getByLabel("Rasterfactor voor Zomer droog").inputValue(), "9");
-    assert.ok(await page.getByRole("button", {name:"afvoer.tif"}).isVisible());
+    await page.getByRole("button", {name: "afvoer.tif",exact:true}).waitFor();
+    await page.locator(".raster-preview").waitFor();
+    assert.ok(await panel.locator("#step-3B").evaluate(el=>el.scrollWidth<=el.clientWidth));
+    await page.locator('[data-clear-raster].remove-file').click();
+    assert.equal(await page.locator(".raster-preview").count(),0);
+    assert.ok(await page.getByText("Kies een GeoTIFF.", {exact:true}).isVisible());
+    await page.getByRole("button", {name: "GeoTIFF kiezen…"}).click();
+    await page.getByLabel("Rasterfactor Zomer droog in procent").fill("9");
+    await page.getByLabel("Rasterfactor Zomer droog in procent").press("Tab");
+    await load("vast");
+    assert.equal(await page.getByLabel("Specifieke afvoer Zomer droog in mm/dag").inputValue(), "0.1");
+    await load("kaart");
+    assert.equal(await page.getByLabel("Rasterfactor Zomer droog in procent").inputValue(), "9");
+    assert.ok(await page.getByRole("button", {name:"afvoer.tif",exact:true}).isVisible());
 
     await panel.locator('[data-step="3A"]').click();
-    await panel.locator('[data-go="upstream"]').click();
-    assert.equal(await page.getByLabel("Afwateringsdoelen").inputValue(), "alle-stuwen");
-    const upstream = page.getByLabel("Scenario", {exact: true});
-    assert.equal(await upstream.inputValue(), "");
-    assert.equal(await upstream.locator('option[value="peil"]').count(), 0);
-    assert.ok(await upstream.getByText("peil is niet beschikbaar").count());
+    assert.ok(await panel.locator("#step-3A").isVisible());
+    assert.equal(await panel.locator("[data-set-source]:checked").inputValue(), "alle-stuwen");
+    assert.equal(await panel.locator("[data-set-scenario]:checked").count(), 0);
+    assert.equal(await panel.locator('[data-set-scenario][value="peil"]').count(), 0);
+    assert.ok(await panel.getByText("peil is niet beschikbaar.").isVisible());
     await page.evaluate(() => go("home"));
 
     await page.evaluate(() => saveDraft());
@@ -153,9 +162,7 @@ async function checkScenarios() {
     await page.evaluate(path => openRun({path}), runfile);
     assert.ok(await page.getByText(/afvoerkaart --opnieuw/).isVisible());
     assert.equal(await page.evaluate(() => S.run.discharge.replay), undefined);
-    assert.deepEqual(await page.evaluate(() => [
-      S.run.discharge.shortestLoopRoute, S.run.discharge.accept,
-    ]), [false, true]);
+    assert.equal(await page.evaluate(() => S.run.discharge.shortestLoopRoute), false);
     assert.deepEqual(await page.evaluate(() => [
       S.run.scenarios.find(s=>s.code==="peil").available,
       S.run.scenarios.find(s=>s.code==="zomer_droog").load.mmd,
@@ -186,12 +193,12 @@ async function checkScenarios() {
       go("points");
     });
     const openImport=async()=>{
-      await page.getByRole("button",{name:"Importeren…",exact:true}).click();
+      await panel.locator("[data-wa=file]").click();
       await page.getByRole("heading",{name:"Waterverdeling importeren",exact:true}).waitFor();
     };
     const importButton=page.getByRole("button",{name:"Importeren",exact:true});
     const before=await page.evaluate(()=>JSON.stringify(draftRun()));
-    assert.equal(await panel.locator("[data-point-cell]").count(),0);
+    assert.equal(await panel.locator("[data-wsort=winter], [data-wsort=eigen]").count(),0);
     await openImport();
     const mapping=page.locator("#scenario-fields select");
     assert.deepEqual(await mapping.evaluateAll(nodes=>nodes.map(node=>node.dataset.scenario)),
@@ -200,7 +207,7 @@ async function checkScenarios() {
     assert.equal(await page.getByLabel("Winter",{exact:true}).inputValue(),"");
     await page.getByLabel("eigen",{exact:true}).selectOption("ZOMER");
     await importButton.click();
-    assert.ok(await page.getByText(/1 punt en 1 verdeelpunt/).isVisible());
+    assert.ok(await page.getByText(/1 punt en 1 verdeelregel/).isVisible());
     await page.getByRole("button",{name:"Annuleren",exact:true}).click();
     assert.equal(await page.evaluate(()=>JSON.stringify(draftRun())),before);
     assert.equal(imported,undefined);
@@ -212,9 +219,9 @@ async function checkScenarios() {
     assert.deepEqual(imported.mapping,[{field:"ZOMER",scenario:"zomer"},{field:"ZOMER",scenario:"eigen"}]);
     assert.equal(await page.evaluate(()=>S.run.scenarios.some(s=>s.code==="hoogwater")),false);
     assert.equal(await page.evaluate(()=>S.run.scenarios.find(s=>s.code==="zomer_droog").factor),9);
-    assert.equal(await panel.locator("[data-point-cell]").count(),0);
+    assert.equal(await panel.locator("[data-wsort=winter], [data-wsort=eigen]").count(),0);
     await page.evaluate(()=>{S.run.scenarios.find(s=>s.code==="eigen").available=true;render();});
-    assert.ok(await panel.locator("[data-point-cell][data-scenario=eigen]").count());
+    assert.ok(await panel.locator("[data-wsort=eigen]").count());
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

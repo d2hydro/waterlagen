@@ -6,22 +6,29 @@ editorial_status: ai
 
 ## Extra duikers en waterlopen inbranden
 
-1. Open **Extra waterlopen en duikers**.
-2. Vink bijvoorbeeld **BGT – duikers** aan. Selecteer een eigen GeoPackage en laag via **Eigen laag uit GeoPackage…**.
-3. Controleer de brandwaarde en prioriteit. Een negatieve waarde verlaagt het terrein. De hoogste prioriteit wint bij overlap.
-4. Kies **Opslaan** om de instellingen in `run.toml` te bewaren. Met **Terug naar overzicht** ga je terug naar de onderdelen van de run.
+1. Open **Extra waterlopen + duikers**.
+2. Vink **Duikers** bij **BGT** aan. Kies voor eigen duikers **Eigen laag toevoegen** en selecteer de laag in je GeoPackage.
+3. Klik op de naam van een eigen laag om in te zoomen. Alleen eigen bestanden krijgen een kaartvoorbeeld.
+4. Controleer de brandwaarde en prioriteit. Een negatieve waarde verlaagt het terrein. De hoogste prioriteit wint bij overlap.
+5. Kies bovenaan **Opslaan** om de instellingen in `run.toml` te bewaren.
 
 [Werking van brandlagen](../bewerkte-lagen/afwateringseenheden.md#optionele-brandlagen)
 
 ## Hoofdbestand of hoogtebron kiezen
 
-Open **Waternetwerk** voor een eigen HyDAMO-levering. Open **Bronnen en rekeninstellingen** om de [hoogtebron](afwateringseenheden.md#hoogtebron), rastermethode, koppelafstand voor duikers of het aantal workers te wijzigen.
+Kies **Waternetwerk → Eigen HyDAMO-levering** en open je GeoPackage. Zoom in om ook de kunstwerken uit je bestand te zien.
+
+Kies bij **Extra afwateringsdoelen** een puntenlaag. Zoom in om de oranje punten te controleren. De kaart toont maximaal 2.000 punten binnen het kaartbeeld. Kies je een ander gebied, dan ververst de selectie automatisch.
+
+Klik op de prullenbak om een bestand uit de run te halen. Het bronbestand blijft staan.
+
+Stel bij **Hoogtedata** de [hoogtebron](afwateringseenheden.md#hoogtebron) en rastermethode in. Kies bij **Rekeninstellingen** het aantal workers.
 
 ??? info "De hoogte per rekencel kiezen"
 
     <span id="dem-resampling-kiezen"></span>
 
-    Standaard gebruikt het rekenraster de laagste AHN-waarde (`min`) per cel van 2 × 2 meter. Met een andere methode kunnen ook de afwateringsgrenzen veranderen. Kies daarvoor een nieuwe runnaam.
+    Standaard gebruikt het rekenraster de laagste AHN-waarde (`min`) per cel van 2 × 2 meter. Met een andere methode kunnen ook de afwateringsgrenzen veranderen. Kies daarvoor **Wissel van run → Nieuwe run**.
 
 ??? info "Opties voor afwateringseenheden"
 
@@ -45,10 +52,10 @@ Open **Waternetwerk** voor een eigen HyDAMO-levering. Open **Bronnen en rekenins
 
 ## Waterlopen verbinden
 
-1. Open **Bronnen en rekeninstellingen → Geavanceerd**. Vul bij **Waterlopen verbinden tot (m)** de maximale afstand in. Een nieuwe basisrun gebruikt standaard 2 m. Kies 0 om vrije uiteinden met een onderbreking ongemoeid te laten. Aansluitingen via kunstwerken blijven gelden.
+1. Open **Waternetwerk → Meer instellingen**. Vul bij **Gaten dichten** de maximale afstand in meters in. Standaard is dit 2 m. Kies 0 om open uiteinden ongemoeid te laten. Aansluitingen via kunstwerken blijven gelden.
 2. Open **Controle basisrun → Aansluitingen waterlopen** in QGIS, of laad `primaire_aansluitingen` uit `controle.gpkg`. Een groen punt markeert een gelegde verbinding. Een oranje punt toont een mogelijke aansluiting die je moet beoordelen.
 
-Klik op een punt om de segmenten, afstand en reden te zien. Verander je de snapafstand? Kies dan een nieuwe runnaam.
+Klik op een punt om de segmenten, afstand en reden te zien. Zijn de afwateringseenheden al berekend? Kies dan **Aanpassen in een nieuwe run…** om de snapafstand te wijzigen.
 
 ```console
 pixi run --locked --environment afwateringseenheden afwateringseenheden --area waterschap_38 --run-id snap-1m --waterloop-snapafstand 1
@@ -76,9 +83,10 @@ pixi run --locked --environment afwateringseenheden afwateringseenheden --area w
 
 ## Extra afwateringsdoelen kiezen
 
-1. Open **Afwateringseenheden → Waternetwerk → Extra afwateringsdoelen** en kies een GeoPackage. Kies bij meerdere lagen de gewenste puntenlaag. Zorg dat ieder punt een geldige geometrie heeft en dat de laag een coördinatenstelsel heeft.
-2. Bewaar de run om bestand en laag vast te leggen in `run.toml`.
-3. Bekijk na de berekening eventuele niet-gekoppelde punten in de laag `extra_afwateringsdoelen` van `controle.gpkg`. Gebruik bij een gewijzigde puntenlaag of geometrie een nieuwe basisberekening.
+1. Open **Gebied en afwateringseenheden → Waternetwerk → Extra afwateringsdoelen** en kies een GeoPackage. Kies bij meerdere lagen de gewenste puntenlaag. Zorg dat ieder punt een geldige geometrie heeft en dat de laag een coördinatenstelsel heeft.
+2. Kies **Runnen** en controleer de bestandsnaam en laag. Kies **Waternetwerk openen** bij de melding over een grote laag als je de keuze wilt wijzigen.
+3. Kies **Starten**. De berekening gebruikt alle punten in het gekozen gebied en tot 2 m buiten de grens. Zo kunnen ook punten vlak buiten het gebied op een waterloop aansluiten.
+4. Bekijk na de berekening eventuele niet-gekoppelde punten in de laag `extra_afwateringsdoelen` van `controle.gpkg`. Bereken stap 1 opnieuw als je punten in het rekengebied wijzigt.
 
 Geef de puntenlaag in de terminal mee met `--extra-afwateringsdoelen` en `--extra-afwateringsdoelen-laag`. Laat de tweede optie weg als het GeoPackage één laag bevat.
 

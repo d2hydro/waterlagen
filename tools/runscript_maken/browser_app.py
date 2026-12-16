@@ -171,6 +171,7 @@ class RunApplication:
         self.waterverdeling_lock = Lock()
         self._production_roots: set[Path] = set()
         self._production_windows: list[Popen] = []
+        self.drainage_starts: dict[Path, Popen] = {}
         self.production_profile_selected = True
         self._profile_lock = Lock()
         self._publication_app: PublicationApplication | None = None

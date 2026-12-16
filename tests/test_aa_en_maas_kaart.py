@@ -41,7 +41,7 @@ def _scenario_groups(root):
     (group,) = [
         group
         for group in root.findall("./layer-tree-group/layer-tree-group")
-        if group.get("name", "").partition(" ")[2] == "Scenario’s"
+        if group.get("name", "").partition(" ")[2] == "Afvoerkaarten"
     ]
     return group
 

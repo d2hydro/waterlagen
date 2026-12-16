@@ -4,12 +4,13 @@ editorial_status: ai
 
 # Waterverdeling importeren
 
-1. Kies **Waterverdeling → Importeren…** en open een GeoPackage, Shapefile of FileGDB.
-2. Controleer bij een puntenbestand de laag, codekolom en soort punt. Kies **Te beoordelen** als het soort onbekend is.
+1. Open **Waterverdeling**. Kies **Punten uit een bestand halen** of, bij een gevulde tabel, **Uit bestand…**. Open een GeoPackage, Shapefile of FileGDB.
+2. Controleer bij een puntenbestand de laag, codekolom en soort punt. Controleer of de soort overeenkomt met de bron. Een rwzi krijgt de soort **Lozing**.
 3. Controleer bij **Ook scenariowaarden importeren** de bronkolom per runscenario, ook voor uitgevinkte scenario’s. Namen zoals `ZOMER` worden gekoppeld aan `zomer`. Je kunt dezelfde kolom voor meerdere scenario’s kiezen en de regels daarna onafhankelijk bewerken. Kies **Leeg laten** voor een scenario zonder bronwaarden. Zet het vinkje uit om alleen locaties te importeren.
-4. Kies **Importeren**. Staan er al punten of verdeelpunten in de run, kies dan **Vervangen** om de volledige waterverdeling over te nemen. **Annuleren** behoudt je invoer.
+4. Kies bij **Eenheid** voor **m³/s**, **%** of de kolom met de eenheid. Dit veld verschijnt bij een puntenbestand zodra je een scenariowaarde koppelt.
+5. Kies **Importeren**. Staan er al punten of verdeelregels in de run, kies dan **Vervangen** om de volledige waterverdeling over te nemen. **Annuleren** behoudt je invoer.
 
-Controleer de invoer in **Waterverdeling** en kies bij de run **Opslaan**. Het bronbestand blijft ongewijzigd.
+Controleer **Aandacht nodig** en de bronnotities bij **ⓘ**. Kies **Opslaan** om de wijzigingen in de run te bewaren. Het bronbestand blijft ongewijzigd.
 
 ## Levering van Aa en Maas
 

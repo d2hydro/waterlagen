@@ -66,12 +66,12 @@ from ._coverage import _land_area
 from ._resampling import _validate_dem_resampling
 from .brandlagen import _empty_brandlagen
 from .brandlagen_overzicht import _write_brandlagen_overzicht
-from .runmaker_draft import is_runmaker_draft, validate_runmaker_revision
 from .complexen import COMPLEX_POLICY, validate_complex_length
 from .duikers import CULVERT_POLICY, _culvert_code_map, _validate_culvert_options
 from .endpoint_gaps import PRIMARY_ENDPOINT_GAP_M, validate_snapafstand
 from .extra_goals import EXTRA_GOALS, read_extra_goals
 from .model import MODEL_FILENAME
+from .runmaker_draft import is_runmaker_draft, validate_runmaker_revision
 from .signalen import BGT_SOURCE, write_duiker_signaalkaart
 from .waternet import WATERNET_POLICY, prepare_waternet
 from .workflow import (
@@ -338,11 +338,6 @@ def main(
         raise ValueError(
             "--extra-afwateringsdoelen-laag vereist --extra-afwateringsdoelen."
         )
-    extra_goals = (
-        read_extra_goals(Path(extra_afwateringsdoelen), extra_afwateringsdoelen_laag)
-        if extra_afwateringsdoelen is not None
-        else None
-    )
     if any(
         value is not None
         for value in (inlaten_doorlaten, classificatielaag, classificatieveld)
@@ -368,6 +363,15 @@ def main(
         overwrite=overwrite,
     )
     selected = resolve_area(area, store, preparation)
+    extra_goals = (
+        read_extra_goals(
+            Path(extra_afwateringsdoelen),
+            extra_afwateringsdoelen_laag,
+            area=selected.geometry,
+        )
+        if extra_afwateringsdoelen is not None
+        else None
+    )
     workers = resolve_workers(workers, settings.afwateringseenheden_workers)
     tile_size, tile_buffer = DEFAULT_TILE_SIZE_M, _DEFAULT_TILE_BUFFER_M
     tiles = _tiles_for_gebied(
@@ -619,7 +623,7 @@ def main(
             puntobjecten_context=sources.points_context,
             waterloop_snapafstand=waterloop_snapafstand,
             extra_afwateringsdoelen=extra_goals.points
-            if extra_goals is not None
+            if extra_goals is not None and not extra_goals.points.empty
             else None,
         )
         network_path = write_watersysteem(

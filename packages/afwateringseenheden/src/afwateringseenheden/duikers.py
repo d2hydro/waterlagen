@@ -12,10 +12,9 @@ import geopandas as gpd
 import pandas as pd
 import pyogrio
 from pyogrio.errors import DataLayerError, DataSourceError
-from shapely import force_2d, line_merge
+from shapely import force_2d, line_merge, to_wkb
 from shapely.geometry import LineString, MultiLineString, Point, box
 from shapely.ops import substring
-
 from waterlagen.logger import get_logger
 
 from .lines import _ensure_bron_id, _prepare_hydroobjecten, _to_project_crs
@@ -153,6 +152,15 @@ def _frame_identity(features: gpd.GeoDataFrame) -> str:
     )
     columns = sorted(features.columns)
     digest.update(json.dumps(columns).encode())
+    # Houd dezelfde hash voor bestaande runs, zonder per punt een Series te maken.
+    if columns == [features.geometry.name]:
+        for offset in range(0, len(features), 32768):
+            batch = features.geometry.iloc[offset : offset + 32768]
+            for index, wkb in zip(
+                batch.index, to_wkb(batch.array, hex=True), strict=True
+            ):
+                digest.update(json.dumps([str(index), wkb], ensure_ascii=True).encode())
+        return digest.hexdigest()
     for index, row in features.iterrows():
         values: list[str | None] = [str(index)]
         for column in columns:
