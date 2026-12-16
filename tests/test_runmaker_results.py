@@ -1445,3 +1445,55 @@ def test_afwateringskeuzes_in_dezelfde_run(analysis_run):
     execute()
     assert _versions([winter, summer]) == original[:2]
     assert _versions([parts]) != original[2:]
+
+
+def test_preview_en_starten_controleren_alleen_vervangingen(analysis_run, monkeypatch):
+    app, form, launcher, folder = analysis_run
+    run_execution.execute(*_prepare(app, form, launcher))
+    run = form["run"]
+    run["points"][0]["vals"]["winter"]["v"] = 60.0
+    run["wvSaved"] = False
+    expected = ["stationaire_afvoer/winter.gpkg"]
+    preview = form | {"managed": True, "review_links": True}
+    checked = drainage_design.dispatch(app, "preview", preview)
+    assert checked["replacements"]["bijwerken"] == expected
+    saved = drainage_design.dispatch(app, "save-run", form)
+    run.update(saved_at=saved["saved_at"])
+    assert saved["analysis_progress"]["bijwerken"] == expected
+    before = {f: f.stat().st_mtime_ns for f in _files(folder)}
+    args = _prepare(app, form, launcher)
+    selected = drainage_results._read_selection(folder)
+    original = drainage_results.check_writable_package
+
+    def locked(path, action):
+        assert path != _files(folder)[0], "De bereikbaarheid verandert niet"
+        if path == _files(folder)[1]:
+            raise drainage_results.OpenPackageError("winter.gpkg is open in QGIS")
+        original(path, action)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(drainage_results, "check_writable_package", locked)
+        with pytest.raises(drainage_results.OpenPackageError, match="winter.gpkg"):
+            drainage_design.dispatch(app, "preview", preview)
+        with pytest.raises(drainage_results.OpenPackageError, match="winter.gpkg"):
+            run_execution.execute(*args)
+        assert selected == drainage_results._read_selection(folder)
+    run_execution.execute(*args)
+    assert [
+        p.relative_to(folder).as_posix()
+        for p, stamp in before.items()
+        if stamp != p.stat().st_mtime_ns
+    ] == expected
+
+
+def test_aangepast_resultaat_staat_bij_vervangingen(analysis_run):
+    app, form, launcher, folder = analysis_run
+    run_execution.execute(*_prepare(app, form, launcher))
+    path = _files(folder)[2]
+    with closing(sqlite3.connect(path)) as db:
+        db.execute("CREATE TABLE aantekeningen (opmerking TEXT)")
+        db.execute("INSERT INTO aantekeningen VALUES ('belangrijk')")
+        db.commit()
+    status = drainage_results.read_selection(folder)
+    assert status["status"] == "gewijzigd"
+    assert status["bijwerken"] == ["stationaire_afvoer/zomer.gpkg"]

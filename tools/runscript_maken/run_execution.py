@@ -739,14 +739,8 @@ def saved_analysis_inputs(folder: Path) -> "SavedAnalysisInputs":
         model,
         analysis_inputs(folder, steps),
         skipped,
-        {
-            path.relative_to(folder).as_posix(): {
-                "analyse": step.command[0],
-                "scenario": step.options.get("--kies-scenario", ""),
-            }
-            for step in steps
-            for path in step.outputs
-        },
+        steps,
+        basis,
     )
 
 

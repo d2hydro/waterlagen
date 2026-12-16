@@ -1278,11 +1278,10 @@ function updateReviewDescription(run){
   const description=$("review-run");
   if(description)description.textContent=[run.label,runDescription(run)].filter(Boolean).join(" · ");
 }
-function showReplacements(run){
+function showReplacements(run,progress=S.analysisProgress){
   const block=$("run-replacements");
   if(!block)return;
-  const progress=S.analysisProgress;
-  const files=progress?.status==="gewijzigd"&&progress.bijwerken;
+  const files=progress?.bijwerken;
   block.hidden=willRunBasis(run)||!files?.length;
   block.replaceChildren();
   if(block.hidden)return;
@@ -1390,6 +1389,7 @@ V.script=()=>{
       });
       if(!pre.isConnected)return;
       progress.hidden=true;
+      if(data.replacements)showReplacements(r,data.replacements);
       rememberModelChecks(data.model_checks,checkedInput);
       if(goalFile&&data.large_goal_layer){
         const count=data.extra_goal_count<0?"veel":data.extra_goal_count.toLocaleString("nl-NL");

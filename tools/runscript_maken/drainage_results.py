@@ -276,21 +276,29 @@ def read_selection(folder: Path) -> dict:
                     valid = False
                 if not valid:
                     current.remove(name)
+                    data["resultaat_gewijzigd"] = True
                     data["status"] = "gewijzigd"
     data["resultaten"] = current
     if data["status"] == "voltooid":
         data["opgeplust"] = _topup_results(folder, current)
     data["eerdere_resultaten"] = [name for name in previous if name not in current]
-    if matching and planned_run and data["status"] == "gewijzigd" and not same_plan:
-        # Een uitgevinkte analyse blijft op schijf en wordt niet overschreven.
-        data["bijwerken"] = [
-            name for name in data["eerdere_resultaten"] if name in inputs
+    if matching and planned_run and data["status"] == "gewijzigd":
+        # Ook een aangepast resultaat met ongewijzigde invoer wordt vervangen.
+        changed = set(data["eerdere_resultaten"])
+        steps = [
+            step
+            for step in planned_run.steps
+            if any(
+                path.relative_to(folder).as_posix() in changed for path in step.outputs
+            )
         ]
-        data["vervangingen"] = {
-            name: info
-            for name, info in planned_run.output_plan.items()
-            if name in data["bijwerken"]
-        }
+        try:
+            data.update(
+                replacements(folder, planned_run.model, steps, data, check_writes=False)
+            )
+        except (OSError, ValueError, RuntimeError):
+            # Een onuitvoerbaar plan mag het openen niet blokkeren. Runnen toont de fout.
+            pass
     return data
 
 
@@ -684,7 +692,8 @@ class SavedAnalysisInputs:
     model_sha256: str
     inputs: dict[str, str]
     skipped: dict[str, str]
-    output_plan: dict[str, dict[str, str]]
+    steps: list["AnalysisStep"]
+    model: Path
 
 
 @dataclass(frozen=True)
@@ -870,9 +879,11 @@ def calculate_results(
             )
             selection["status"] = "voltooid"
             progress("Kaartselectie bijgewerkt.")
-        except OpenPackageError:
-            if previous_selection:
-                _write_selection(folder, previous_selection)
+        except OpenPackageError as error:
+            if previous_selection and not selection["resultaten"]:
+                selection = previous_selection
+            else:
+                selection.update(status="mislukt", fout=str(error))
             raise
         except BaseException as error:
             reason = (
@@ -939,33 +950,31 @@ def _verify_step_inputs(
         )
 
 
-def _calculate_selected(
+def _result_plan(
     folder: Path,
     model: Path,
     steps: list[AnalysisStep],
     selection: dict,
-    distribution_sha256: str | None,
-    progress: Callable[[str], None],
-    log: TextIO,
-) -> None:
+    *,
+    check_writes: bool,
+) -> list[tuple[AnalysisStep, dict, dict, bool]]:
+    """Gebruik voor de aankondiging en de uitvoering dezelfde hergebruiktoets."""
     expected_model = selection["model_sha256"]
-    if not steps:
-        return
     version = capture_source_version(Path(discharge_cli.__file__)).metadata[
         "broncode_sha256"
     ]
-    # Het CLI-archief verwijst naar de daadwerkelijke tijdelijke rekenkopie.
-    archive_digest = None
     networks: dict[bool, CompletedRun] = {}
     area_inputs: dict[tuple[str, bool, Path | None], str] = {}
     pending = []
     # Eerst alle benodigde schrijfacties toetsen, vóór de eerste vervanging.
-    for index, item in enumerate(steps, start=1):
-        step, target, options = item.command, item.target, item.options
+    for item in steps:
+        step, options = item.command, item.options
         for path in item.outputs:
             _validate_target(path)
         scenario = options.get("--kies-scenario", "")
         distribution = item.copies.get("--waterverdeling")
+        if distribution is None and "--waterverdeling" in options:
+            distribution = Path(options["--waterverdeling"])
         area = step[0] == "bovenstrooms"
         points = (area or step[0] == subareas.SUBAREAS) and options[
             "--waterdoelen"
@@ -1033,14 +1042,54 @@ def _calculate_selected(
         reuse = previous == identity and all(path.exists() for path in item.outputs)
         for path in item.outputs:
             name = path.relative_to(folder).as_posix()
-            recorded = selection["inhoud"].get(name)
+            recorded = selection.get("inhoud", {}).get(name)
             if reuse and recorded and package_identity(path) != recorded:
                 reuse = False
-        if not reuse:
+        if check_writes and not reuse:
             for path in item.outputs:
                 check_writable_package(path, "Starten")
         pending.append((item, identity, previous, reuse))
 
+    return pending
+
+
+def replacements(
+    folder: Path,
+    model: Path,
+    steps: list[AnalysisStep],
+    selection: dict,
+    *,
+    check_writes: bool,
+) -> dict:
+    plan = _result_plan(folder, model, steps, selection, check_writes=check_writes)
+    outputs = {
+        path.relative_to(folder).as_posix(): {
+            "analyse": item.command[0],
+            "scenario": item.options.get("--kies-scenario", ""),
+        }
+        for item, _, _, reuse in plan
+        if not reuse
+        for path in item.outputs
+        if path.is_file()
+    }
+    return {"bijwerken": list(outputs), "vervangingen": outputs}
+
+
+def _calculate_selected(
+    folder: Path,
+    model: Path,
+    steps: list[AnalysisStep],
+    selection: dict,
+    distribution_sha256: str | None,
+    progress: Callable[[str], None],
+    log: TextIO,
+) -> None:
+    expected_model = selection["model_sha256"]
+    if not steps:
+        return
+    pending = _result_plan(folder, model, steps, selection, check_writes=True)
+    # Het CLI-archief verwijst naar de daadwerkelijke tijdelijke rekenkopie.
+    archive_digest = None
     _write_selection(folder, selection)
     position = 0
     while position < len(pending):

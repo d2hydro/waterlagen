@@ -75,6 +75,8 @@ from .brandlagen import (
 from .browser_app import area_arguments
 from .drainage_results import (
     _read_selection,
+    describe_steps,
+    replacements,
     check_local_path,
     has_selection,
     model_checksum,
@@ -785,6 +787,36 @@ def _network(
         "lines": lines.to_crs(4326).to_geo_dict(na="null", drop_id=True),
         "works": [row + [classes_by_code.get(row[1].casefold(), "")] for row in works],
     }
+
+
+def _preview_replacements(
+    app, run: dict, commands: list[str], outputs: AnalysisOutputs
+) -> dict | None:
+    """Controleer de actuele keuze, ook voordat wijzigingen zijn opgeslagen."""
+    from .run_execution import _planned_steps
+
+    folder = outputs.result_directory
+    if not folder or not outputs.model or not (previous := _read_selection(folder)):
+        return None
+    steps = _planned_steps(app.project, commands)
+    ids = {item["name"]: item["id"] for item in area_sets(run)}
+    with TemporaryDirectory() as temp:
+        if not run.get("wvSaved", True) and any(
+            "--waterverdeling" in step for step in steps
+        ):
+            source = Path(temp) / RUN_DISTRIBUTION
+            _write_distribution(source, run)
+            for step in steps:
+                if "--waterverdeling" in step:
+                    step[step.index("--waterverdeling") + 1] = str(source)
+        plan = describe_steps(folder, steps, ids, for_status=True)
+        return replacements(
+            folder,
+            outputs.model,
+            plan,
+            previous | {"model_sha256": outputs.model_sha256},
+            check_writes=True,
+        )
 
 
 def _preview_commands(app, values: dict, outputs: AnalysisOutputs) -> list[str]:
@@ -2665,6 +2697,9 @@ def dispatch(app, action: str, values: dict) -> dict:
                 "steps": details,
                 "existing": outputs.existing,
                 "restart": outputs.restart,
+                "replacements": _preview_replacements(app, run, commands, outputs)
+                if powershell and values.get("review_links")
+                else None,
                 "extra_goal_count": next(iter(goal_counts.values()), None),
                 "large_goal_layer": any(
                     count < 0 or count > GOAL_PREVIEW_LIMIT

@@ -611,7 +611,7 @@ def matches(layer,field):
     context=QgsExpressionContext()
     context.appendScopes(QgsExpressionContextUtils.globalProjectLayerScopes(layer))
     rules=layer.renderer().rootRule().children()
-    highlight=next(r for r in rules if r.label().startswith(("Ontvangend punt","Bij geselecteerde punten")))
+    highlight=next(r for r in rules if r.label().startswith(("Ontvangend punt","Bij geselecteerde punten","Voor het gekozen doel")))
     expression=QgsExpression(highlight.filterExpression())
     assert not expression.hasParserError(),expression.parserErrorString()
     result=set()

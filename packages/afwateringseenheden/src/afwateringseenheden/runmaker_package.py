@@ -4,6 +4,7 @@ import hashlib
 import marshal
 import os
 import sqlite3
+import sys
 import time
 from collections import deque
 from contextlib import closing
@@ -140,6 +141,8 @@ class OpenPackageError(ValueError):
 
 def _in_use_on_windows(path: Path) -> bool:
     """Vraag alleen een leeshandle zonder delen. Schrijf of verwijder niets."""
+    if sys.platform != "win32":
+        return False
     import ctypes
     from ctypes import wintypes
 

@@ -10,7 +10,7 @@ editorial_status: ai
 2. <span id="gebied-kiezen"></span>Open **Gebied** in stap 1. Kies **Waterschap** en selecteer de naam in de lijst of op de kaart.
    Kies **Eigen gebied** voor een kleiner gebied. Teken op de kaart, sleep een rechthoek of kies een bestand. Klik na minstens drie hoekpunten op **Klaar** om een tekening te sluiten.
 3. <span id="waternetwerk-kiezen"></span>Open **Waternetwerk**. Kies **GKW en rijkswateren** of **Eigen HyDAMO-levering → Kies bestand…**.
-4. <span id="run-controleren-en-starten"></span>Kies **Runnen**. Controleer het gebied en de instellingen en kies **Starten**.
+4. <span id="run-controleren-en-starten"></span>Kies **Runnen**. Controleer het gebied en de instellingen. Bij een herhaling zie je welke uitkomsten **Starten** vervangt. Klik op het aantal bestanden voor de paden. Kies **Starten**.
 
 Open stap 2 zodra de afwateringseenheden zijn berekend. Kies je scenario’s. Ook stap 3 tot en met 5 zijn nu beschikbaar.
 

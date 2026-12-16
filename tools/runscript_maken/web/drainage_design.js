@@ -1388,7 +1388,7 @@ function showRunWarnings(run){
   const previous=S.analysisProgress?.status==="gewijzigd";
   const files=S.analysisProgress?.bijwerken;
   let changed="";
-  if(previous&&Array.isArray(files)){
+  if(previous&&!S.analysisProgress.resultaat_gewijzigd&&Array.isArray(files)){
     if(!files.length)changed='<p class="previous-analysis analysis-update">De selectie is gewijzigd. Klik op Runnen om de kaart bij te werken.</p>';
   }else if(previous){
     changed='<div class="previous-analysis" role="status"><span>De invoer is gewijzigd na deze berekening. De resultaten horen bij de vorige invoer.</span><button type="button" id="recalculate-analysis">Opnieuw berekenen</button></div>';
