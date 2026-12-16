@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -137,10 +138,16 @@ def _lock(project: Path, *, check: bool) -> None:
     ]
     max_attempts = 1 if check else 4
     for attempt in range(1, max_attempts + 1):
+        env = None
+        if attempt > 1:
+            # Pixi also caches PyPI index responses in its wheel cache.
+            cache = tempfile.mkdtemp(prefix="pypi-cache-", dir=project.resolve())
+            env = {**os.environ, "PIXI_CACHE_PYPI_WHEELS_DIR": cache}
         try:
             result = subprocess.run(
                 command,
                 cwd=project,
+                env=env,
                 check=True,
                 stderr=subprocess.PIPE,
                 encoding="utf-8",
