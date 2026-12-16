@@ -4,9 +4,11 @@ import hashlib
 import json
 import re
 import subprocess
+import sys
 import tempfile
 import tomllib
 from pathlib import Path
+from time import sleep
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 from tools.build_production_bundle import REPO_ROOT, RUNSCRIPT_FILES, UPDATER_FILES
@@ -107,20 +109,60 @@ def render_manifest(
     )
 
 
+def _missing_direct_pypi_pin(manifest_path: Path, stderr: str) -> bool:
+    """Recognize the resolver's missing-version error for a direct exact pin."""
+    if "failed to resolve pypi dependencies" not in stderr:
+        return False
+    diagnostic = " ".join(stderr.split())
+    manifest = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
+    for package, requirement in manifest.get("pypi-dependencies", {}).items():
+        if isinstance(requirement, str) and requirement.startswith("=="):
+            pin = f"{package}{requirement}"
+            if f"there is no version of {pin} and you require {pin}," in diagnostic:
+                return True
+    return False
+
+
 def _lock(project: Path, *, check: bool) -> None:
-    subprocess.run(
-        [
-            "pixi",
-            "lock",
-            "--manifest-path",
-            str(project / "pixi.toml"),
-            "--no-config",
-            "--quiet",
-            *(["--check"] if check else []),
-        ],
-        cwd=project,
-        check=True,
-    )
+    """Check a saved lock once or retry a solve for a temporarily missing pin."""
+    manifest_path = project / "pixi.toml"
+    command = [
+        "pixi",
+        "lock",
+        "--manifest-path",
+        str(manifest_path),
+        "--no-config",
+        "--quiet",
+        *(["--check"] if check else []),
+    ]
+    max_attempts = 1 if check else 4
+    for attempt in range(1, max_attempts + 1):
+        try:
+            result = subprocess.run(
+                command,
+                cwd=project,
+                check=True,
+                stderr=subprocess.PIPE,
+                encoding="utf-8",
+                errors="replace",
+            )
+        except subprocess.CalledProcessError as error:
+            stderr = error.stderr or ""
+            sys.stderr.write(stderr)
+            if attempt == max_attempts or not _missing_direct_pypi_pin(
+                manifest_path, stderr
+            ):
+                raise
+            delay = 5 * 2 ** (attempt - 1)
+            print(
+                f"Retrying Pixi lock in {delay}s (attempt {attempt + 1}/{max_attempts}).",
+                file=sys.stderr,
+                flush=True,
+            )
+            sleep(delay)
+        else:
+            sys.stderr.write(result.stderr)
+            return
 
 
 def zip_files(path: Path, files: dict[str, bytes]) -> None:
