@@ -607,7 +607,7 @@ def apply_water_distribution(
     relation_rules = {}
     starts = None
     begin_links = defaultdict(list)
-    discharges = defaultdict(float)
+    discharges: defaultdict[int, float] = defaultdict(float)
     for row in selected.itertuples():
         rule = _routing_rule(row)
         relation_id = _text(row.verdeelrelatieid)
@@ -943,11 +943,12 @@ def apply_water_distribution(
                 )
 
     shared_codes: dict[int, set[str]] = defaultdict(set)
-    for link in intake_links:
-        for source, _ in link.splits:
-            if source in shared and link.at_split:
+    for intake_link in intake_links:
+        for source, _ in intake_link.splits:
+            if source in shared and intake_link.at_split:
                 shared_codes[source].add(
-                    _text(points.at[link.point_id, "code"]) or link.point_id
+                    _text(points.at[intake_link.point_id, "code"])
+                    or intake_link.point_id
                 )
 
     applied_proposals: set[tuple[str, Passage]] = set()

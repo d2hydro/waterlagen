@@ -60,7 +60,7 @@ def _match_objects(
             geometry, max_distance=BGT_DISTANCE, return_distance=True
         )
         distance = float(distances[0]) if distances.size else float("inf")
-        nearest = frozenset()
+        nearest: frozenset[int] = frozenset()
         if distances.size:
             indices = spatial.query(
                 geometry, predicate="dwithin", distance=distance + 1e-6
@@ -278,8 +278,8 @@ def recognize_vispassages(
     }
     for match in matches:
         if match.segments:
-            route = confirmed.get(min(match.segments))
-            if route and match.segments.issubset(route.segments):
+            found = confirmed.get(min(match.segments))
+            if found and match.segments.issubset(found.segments):
                 continue
             if len(match.segments) > 1:
                 reason = "Meerdere waterloopsegmenten liggen even dichtbij en horen niet bij één bewezen vispassage."

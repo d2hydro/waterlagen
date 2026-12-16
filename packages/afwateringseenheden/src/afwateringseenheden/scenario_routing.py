@@ -300,12 +300,12 @@ class PointReview:
         points = data.points.to_crs(self.network.crs)
         results = {}
         for code in scenarios:
-            selected = {}
+            selected: dict[str, dict] = {}
             rules = {r.code: r for r in data.point_rules if r.scenario == code}
             problems: dict[str, list[str]] = {}
             routing = self.route(data, code)
             for item in routing.decisions:
-                name = item.get("code")
+                name = text(item.get("code"))
                 if name not in points.index or "te beoordelen" not in (
                     item.get("koppelstatus"),
                     item.get("aansluiting"),

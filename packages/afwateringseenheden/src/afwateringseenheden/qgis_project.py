@@ -14,7 +14,6 @@ from collections.abc import Callable, Mapping, Sequence
 from contextlib import suppress
 from datetime import datetime
 from io import BytesIO
-from itertools import count
 from math import isfinite
 from pathlib import Path
 from typing import BinaryIO
@@ -374,11 +373,13 @@ def _new_map_directory(project: Path) -> Path:
     if root.resolve(strict=True) != root:
         raise ValueError(f"De kaartlagenmap is een verwijzing: {root.name}.")
     stamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")
-    for number in count(1):
+    number = 1
+    while True:
         directory = root / (stamp if number == 1 else f"{stamp}-{number}")
         try:
             directory.mkdir(parents=True)
         except FileExistsError:
+            number += 1
             continue
         return directory
 

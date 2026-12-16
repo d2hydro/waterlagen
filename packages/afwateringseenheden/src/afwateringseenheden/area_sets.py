@@ -302,8 +302,8 @@ def _plan_unions(
     groups: list[frozenset[int]],
 ) -> dict[frozenset[int], Future[BaseGeometry]]:
     """Plan eerst kleine gebieden. Gebruik nooit een eenheid twee keer binnen één doel."""
-    reusable = []
-    jobs = {}
+    reusable: list[frozenset[int]] = []
+    jobs: dict[frozenset[int], Future[BaseGeometry]] = {}
     for ids in sorted(dict.fromkeys(groups), key=len):
         if not ids:
             continue
@@ -339,7 +339,7 @@ def _goal_areas(
             batch = []
             count = 0
             for goal in todo:
-                selected = ()
+                selected: tuple[int, ...] = ()
                 if goal.segments and not goal.finding:
                     selected = tuple(routing.select(run.network, list(goal.segments)))
                 ids = frozenset(available.intersection(selected))

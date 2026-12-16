@@ -478,6 +478,7 @@ def analyse_discharge(options: DischargeOptions) -> DischargeAnalysis:
         }
     minimum_flows = {}
     if managed is not None:
+        assert capture is not None
         for link in managed.links:
             if link.get("bronrol") == "aanvullen" and link.get("aansluiting") == "bron":
                 edge = link["segment_id"], link["naar_segment"]
