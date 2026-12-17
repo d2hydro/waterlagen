@@ -471,7 +471,9 @@ def point_area_layers(path, compact_waterways=None):
         if result is None:
             continue
         expression = predicate
-        if result is compact_waterways:
+        if result is area:
+            expression = f'"doel_id" = {key}'
+        elif result is compact_waterways:
             token = f"attribute({_selected_feature(selector)}, 'fid')"
             expression = _selection_filter(
                 selector, f"""strpos("doel_fids", ',' || {token} || ',') > 0"""

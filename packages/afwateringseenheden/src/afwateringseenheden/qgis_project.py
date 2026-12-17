@@ -401,6 +401,7 @@ def create_run_project(
         stationary_raster_identity,
     )
     from .management_input import FUNCTIONS, RUN_SCENARIOS
+    from .upstream_area_index import index_area_results
 
     project = project.parent.resolve(strict=True) / project.name
     model = model.resolve(strict=True)
@@ -473,6 +474,8 @@ def create_run_project(
     source_dir = _new_map_directory(project)
     layer_source = source_dir / "kaartlagen.gpkg"
     try:
+        for area in areas:
+            index_area_results(area, existing=True)
         with (
             tempfile.TemporaryDirectory(
                 prefix="raster-", dir=source_dir.parent

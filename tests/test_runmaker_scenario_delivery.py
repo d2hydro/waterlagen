@@ -2,8 +2,10 @@
 
 import json
 import os
+from contextlib import closing
 from hashlib import sha256
 from pathlib import Path
+from sqlite3 import connect
 from unittest.mock import Mock
 from xml.etree import ElementTree
 from zipfile import ZipFile
@@ -17,6 +19,8 @@ import test_afwateringseenheden_upstream
 from afwateringseenheden import qgis_project
 from afwateringseenheden.analysis_plan import execute_plan
 from afwateringseenheden.management_input import create_management_input
+from afwateringseenheden.runmaker_package import OpenPackageError, package_identity
+from afwateringseenheden.upstream_area_index import index_area_results
 from rasterio.transform import from_origin
 from shapely.geometry import LineString, Point, box
 from test_afwateringseenheden_watersysteem import standalone_model as standalone_model
@@ -29,6 +33,41 @@ from tools.runscript_maken.run_execution import _input_digest, execute, export_r
 from tools.runscript_maken.script import read_commands
 
 completed_run = test_afwateringseenheden_upstream.completed_run
+
+
+def test_gebiedsindex_behoudt_identiteit_en_slaat_open_resultaat_over(
+    tmp_path, monkeypatch
+):
+    from afwateringseenheden import upstream_area_index
+
+    path = tmp_path / "gebied.gpkg"
+    for table in ("afvoergebied", "waterlopen"):
+        gpd.GeoDataFrame(
+            {"doel_id": ["stuw-A"]}, geometry=[Point(0, 0)], crs=28992
+        ).to_file(path, layer=table)
+    digest = package_identity(path)
+
+    def plan(table):
+        with closing(connect(path)) as db:
+            return db.execute(
+                f"EXPLAIN QUERY PLAN SELECT fid FROM {table} WHERE doel_id = ?",
+                ("stuw-A",),
+            ).fetchone()[-1]
+
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            upstream_area_index,
+            "check_writable_package",
+            Mock(side_effect=OpenPackageError("Bestand open in QGIS")),
+        )
+        index_area_results(path, existing=True)
+        assert "SCAN" in plan("afvoergebied")
+
+    index_area_results(path, existing=True)
+    for table in ("afvoergebied", "waterlopen"):
+        assert f"idx_{table}_doel_id" in plan(table)
+    assert package_identity(path) == digest
+    index_area_results(path, existing=True)
 
 
 @pytest.mark.parametrize(
@@ -424,7 +463,7 @@ if mode in {"sets", "gemengd"}:
     branches, targets = [], []
     selector, = project.mapLayersByName("Punt kiezen (met Objecten selecteren)")
     assert root.findLayer(selector.id()).parent() == group.parent()
-    assert selector.isInScaleRange(100000) and not selector.isInScaleRange(100001)
+    assert selector.isInScaleRange(100000) and selector.isInScaleRange(400000)
     for name, scenario in (("set-a", "Alles open"), ("set-b", "Winter")):
         title = scenario if mode == "gemengd" else f"Alles open · {name}"
         branch = group.findGroup(title)
@@ -484,6 +523,14 @@ if mode in {"afvoer", "gemengd"}:
         for node in branch.findLayers():
             if node.name().startswith("Specifieke afvoer"):
                 assert not node.itemVisibilityChecked() and branch.children()[-1] == node
+                order = root.layerOrder()
+                flow_nodes = branch.findGroup("Afvoerkaart").findLayers()
+                assert all(order.index(item.layer()) < order.index(node.layer()) for item in flow_nodes)
+                drainage_nodes = root.findGroup("02 Afwatering").findLayers()
+                assert all(
+                    order.index(item.layer()) < order.index(node.layer())
+                    for item in drainage_nodes if item.layer().isSpatial()
+                )
         flow, = [node.layer() for node in branch.findLayers() if node.name() == "Totale afvoer (m³/s)"]
         assert any("q_m3s" in rule.filterExpression() for rule in flow.renderer().rootRule().children())
         flow_group = branch.findGroup("Afvoerkaart")

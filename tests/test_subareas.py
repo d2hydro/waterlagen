@@ -585,8 +585,8 @@ _QGIS = r"""
 import os
 
 from qgis.core import (
-    QgsApplication, QgsExpression, QgsExpressionContext, QgsExpressionContextUtils,
-    QgsMapSettings, QgsProject,
+    QgsApplication, QgsExpression, QgsExpressionContext, QgsExpressionContextScope,
+    QgsExpressionContextUtils, QgsMapSettings, QgsProject,
 )
 
 app = QgsApplication([], False)
@@ -615,18 +615,26 @@ units, = project.mapLayersByName("Afwateringseenheden")
 assert root.findLayer(units.id()) == drainage.children()[-1]
 assert root.findLayer(units.id()).isVisible()
 rules = areas.renderer().rootRule().children()
-assert [rule.label() for rule in rules] == ["Deelgebied", "Deelgebied van de gekozen stuw"]
-base, highlight = [rule.symbol() for rule in rules]
+assert [rule.label() for rule in rules] == [
+    "Deelgebied", "Deelgebied van de gekozen stuw", "Stuw waar het gekozen deelgebied op afwatert",
+]
+base, highlight, receiving = [rule.symbol() for rule in rules]
+receiver_expression = QgsExpression(receiving.symbolLayer(0).geometryExpression())
+assert not receiver_expression.hasParserError(), receiver_expression.parserErrorString()
 assert base.color().name() == "#d4d4d4" and abs(base.opacity() - 0.30) < 0.001
 assert highlight.color().getRgb() == (15, 74, 132, 165)
 rules = points.renderer().rootRule().children()
-assert points.hasScaleBasedVisibility() and not points.isInScaleRange(400000)
-assert points.isInScaleRange(100000)
-assert [rule.label() for rule in rules] == ["Stuw", "Stuw waar het gekozen deelgebied op afwatert"]
+assert not points.hasScaleBasedVisibility()
+assert [rule.label() for rule in rules] == ["Stuw"]
 for rule in rules:
-    assert all(rule.isScaleOK(scale) for scale in (25000, 60000, 100000))
-    assert not rule.isScaleOK(100001)
-    assert rule.symbol().dataDefinedSize().expressionString() == "scale_linear(@map_scale, 25000, 100000, 5.4, 3.0)"
+    assert all(rule.isScaleOK(scale) for scale in (10000, 25000, 100000, 265000, 300000, 400000))
+    for scale, size in ((10000, 5.4), (25000, 5.4), (100000, 2.6), (300000, 1.6), (400000, 1.6)):
+        context = QgsExpressionContext()
+        scope = QgsExpressionContextScope()
+        scope.setVariable("map_scale", scale)
+        context.appendScope(scope)
+        expression = QgsExpression(rule.symbol().dataDefinedSize().expressionString())
+        assert abs(expression.evaluate(context) - size) < 0.0001
 assert areas.selectionProperties().selectionColor() != points.selectionProperties().selectionColor()
 complete = os.environ["FULL"] == "1"
 full_group = drainage.findGroup("Afwateringsgebieden")
@@ -655,9 +663,9 @@ def matches(layer, field, rule):
     return result
 
 def picked(layer, field):
-    return matches(layer, field, layer.renderer().rootRule().children()[-1])
+    return matches(layer, field, layer.renderer().rootRule().children()[1 if layer is areas else -1])
 
-def check_full(n):
+def check_full(n, *, waterways_visible=None):
     if not complete:
         return
     layers = project.mapLayersByName("Afwateringsgebied van de gekozen stuw")
@@ -667,9 +675,8 @@ def check_full(n):
         assert len(picked(layer, "doel_id")) == n
         assert layer.opacity() < 1
     for layer in waterways:
-        assert bool(picked(layer, "segment_id")) == bool(n)
+        assert bool(picked(layer, "segment_id")) == (bool(n) if waterways_visible is None else waterways_visible)
 
-assert not picked(points, "code")
 assert not picked(areas, "deelgebied_id")
 assert not picked(local_lines, "segment_id")
 check_full(0)
@@ -680,14 +687,26 @@ check_full(1)
 points.selectByIds([feature.id() for feature in points.getFeatures() if feature["code"] in ("A", "B")])
 assert {1, 2} <= picked(areas, "deelgebied_id")
 assert picked(local_lines, "segment_id") == {1, 2, 3}
-check_full(2)
+check_full(0, waterways_visible=True)
 points.removeSelection()
-areas.selectByIds([feature.id() for feature in areas.getFeatures() if feature["deelgebied_id"] == 2])
-assert picked(points, "code") == {"A", "B"}
+area, = (feature for feature in areas.getFeatures() if feature["deelgebied_id"] == 2)
+areas.selectByIds([area.id()])
+receiver_rule = areas.renderer().rootRule().children()[-1]
+assert matches(areas, "deelgebied_id", receiver_rule) == {2}
+context = QgsExpressionContext()
+context.appendScopes(QgsExpressionContextUtils.globalProjectLayerScopes(areas))
+context.setFeature(area)
+geometry = receiver_expression.evaluate(context)
+assert not receiver_expression.hasEvalError(), receiver_expression.evalErrorString()
+expected = [
+    feature.geometry().asPoint() for feature in points.getFeatures() if feature["code"] in ("A", "B")
+]
+assert {(point.x(), point.y()) for point in geometry.asMultiPoint()} == {
+    (point.x(), point.y()) for point in expected
+}
 assert picked(local_lines, "segment_id") == {1}
-check_full(2)
+check_full(0, waterways_visible=True)
 areas.removeSelection()
-assert not picked(points, "code")
 assert not picked(areas, "deelgebied_id")
 assert not picked(local_lines, "segment_id")
 check_full(0)

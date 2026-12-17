@@ -8,6 +8,7 @@ from qgis.core import (
     Qgis,
     QgsExpression,
     QgsFillSymbol,
+    QgsGeometryGeneratorSymbolLayer,
     QgsMapLayerDependency,
     QgsProperty,
     QgsRuleBasedRenderer,
@@ -47,51 +48,37 @@ def _highlight(layer, color):
     props.setSelectionColor(QColor(color))
 
 
-def _style_points(points, areas=None, *, own_points=False):
+_GOAL_SIZE = """CASE WHEN @map_scale <= 100000
+    THEN scale_linear(@map_scale, 25000, 100000, 5.4, 2.6)
+    ELSE scale_linear(@map_scale, 100000, 300000, 2.6, 1.6) END"""
+
+
+def _structure_predicate(kind):
+    return (
+        "coalesce(nullif(lower(trim(\"type\")), ''), 'punt') = "
+        + QgsExpression.quotedString(kind)
+    )
+
+
+def _style_points(points, *, own_points=False):
     renderer = QgsRuleBasedRenderer(QgsRuleBasedRenderer.Rule(None))
     root = renderer.rootRule()
     fields = points.fields().names()
     types = _structure_types(points, "type") or ["punt" if own_points else "stuw"]
-    size = QgsProperty.fromExpression(
-        "scale_linear(@map_scale, 25000, 100000, 5.4, 3.0)"
-    )
-    receiver = _receiver(areas) if areas is not None else None
-    target = "Punt" if own_points else "Stuw"
+    size = QgsProperty.fromExpression(_GOAL_SIZE)
     for kind in types:
         symbol_kind = "duiker/sifon/hevel" if kind == "duiker" else kind
         symbol = _structure_marker(symbol_kind, inlet=False, goal=False)
         symbol.setSize(5.4)
         symbol.setDataDefinedSize(size)
-        predicate = (
-            f"coalesce(nullif(lower(trim(\"type\")), ''), 'punt') = {QgsExpression.quotedString(kind)}"
-            if "type" in fields
-            else "true"
-        )
+        predicate = _structure_predicate(kind) if "type" in fields else "true"
         root.appendChild(
             QgsRuleBasedRenderer.Rule(
-                symbol,
-                0,
-                100001,
-                filterExp=f"({predicate}) AND NOT ({receiver})"
-                if receiver
-                else predicate,
-                label=kind.capitalize(),
+                symbol, filterExp=predicate, label=kind.capitalize()
             )
         )
-        if receiver:
-            marker = _structure_marker(symbol_kind, inlet=False, goal=True)
-            marker.setDataDefinedSize(size)
-            root.appendChild(
-                QgsRuleBasedRenderer.Rule(
-                    marker,
-                    0,
-                    100001,
-                    filterExp=f"({predicate}) AND ({receiver})",
-                    label=f"{target} waar het gekozen deelgebied op afwatert",
-                )
-            )
-    points.setScaleBasedVisibility(True)
-    points.setMinimumScale(100001)
+    points.setScaleBasedVisibility(False)
+    points.setCustomProperty("waterlagen/rol", "afwateringsdoelen")
     points.setRenderer(renderer)
     display_fields = [
         QgsExpression.quotedColumnRef(field)
@@ -143,7 +130,40 @@ def _style_areas(areas, points, *, own_points):
             label=f"Deelgebied van {selected_name(own_points)}",
         )
     )
+    source = QgsExpression.quotedString(points.id())
+    area_id = QgsExpression.quotedString(areas.id())
+    kinds = _structure_types(points, "type") or ["punt" if own_points else "stuw"]
+    label = "Punt" if own_points else "Stuw"
+    for kind in kinds:
+        predicate = (
+            _structure_predicate(kind) if "type" in points.fields().names() else "true"
+        )
+        geometry = f"""collect_geometries(aggregate({source}, 'array_agg', $geometry,
+            filter:=({predicate}) AND array_contains(
+                string_to_array("deelgebied_ids", ', '),
+                to_string(attribute(@parent, 'deelgebied_id')))))"""
+        marker = _structure_marker(
+            "duiker/sifon/hevel" if kind == "duiker" else kind, inlet=False, goal=True
+        )
+        marker.setDataDefinedSize(QgsProperty.fromExpression(f"({_GOAL_SIZE}) + 1"))
+        overlay = QgsGeometryGeneratorSymbolLayer.create(
+            {"geometryModifier": geometry, "SymbolType": "Marker"}
+        )
+        flags = Qgis.SymbolLayerUserFlag.DisableSelectionRecoloring
+        overlay.setUserFlags(flags)
+        for symbol_layer in marker.symbolLayers():
+            symbol_layer.setUserFlags(flags)
+        overlay.setSubSymbol(marker)
+        root.appendChild(
+            QgsRuleBasedRenderer.Rule(
+                QgsFillSymbol([overlay]),
+                filterExp=f"is_selected({area_id}, @feature)",
+                label=f"{label} waar het gekozen deelgebied op afwatert",
+            )
+        )
     areas.setRenderer(renderer)
+    if not areas.setDependencies({QgsMapLayerDependency(points.id())}):
+        raise ValueError(f"Kan {areas.name()} niet aan de gekozen punten koppelen.")
     areas.setDisplayExpression('"deelgebied_id"')
     _highlight(areas, "#0f4a84")
 
@@ -207,7 +227,7 @@ def add_subareas(project, parent, path, model):
         project.addMapLayer(layer, False)
     parent.insertLayer(0, points).setExpanded(True)
     group.addLayer(areas).setExpanded(False)
-    _style_points(points, areas, own_points=own_points)
+    _style_points(points, own_points=own_points)
     _style_areas(areas, points, own_points=own_points)
     _add_subarea_waterways(project, group, path, model, points, areas)
     checks = group.addGroup("Controle")
@@ -226,6 +246,29 @@ def link_full_areas(layer, selector, subareas, *, compact=False):
     points, areas = subareas
     source = QgsExpression.quotedString(points.id())
     polygons = QgsExpression.quotedString(areas.id())
+    rule = layer.renderer().rootRule().children()[0]
+    if layer.geometryType() == Qgis.GeometryType.Polygon and layer.name().startswith(
+        "Afwateringsgebied van "
+    ):
+        goals = QgsExpression.quotedString(selector.id())
+        key = f"attribute({_selected_feature(points)}, 'aanvoersegmenten')"
+        target = (
+            f"attribute(get_feature({goals}, 'aanvoersegmenten', {key}), 'doel_id')"
+        )
+        # Alleen de rechterkant varieert met de selectie. OGR kan de gelijkheid
+        # zo aan SQLite doorgeven en de index op doel_id benutten.
+        rule.setFilterExpression(
+            f""""doel_id" = if(num_selected({source}) = 1 AND {key} <> '[]', {target}, NULL)"""
+        )
+        rule.setSymbol(
+            QgsFillSymbol.createSimple({"color": "#58b4f7", "outline_style": "no"})
+        )
+        layer.setOpacity(0.45)
+        if not layer.setDependencies(
+            {QgsMapLayerDependency(other.id()) for other in (selector, points)}
+        ):
+            raise ValueError(f"Kan {layer.name()} niet aan de selecties koppelen.")
+        return
     selected = _selected(points, "aanvoersegmenten")
     receivers = f"""aggregate({source}, 'array_agg', "aanvoersegmenten",
         filter:={_receiver(areas)})"""
@@ -254,18 +297,9 @@ def link_full_areas(layer, selector, subareas, *, compact=False):
             raise ValueError(f"Kan {layer.name()} niet aan de gekozen punten koppelen.")
         condition = f"""array_contains({keys}, "doel_aanvoersegmenten")"""
 
-    rule = layer.renderer().rootRule().children()[0]
     rule.setFilterExpression(f"""CASE
         WHEN num_selected({source}) > 0 OR num_selected({polygons}) > 0
         THEN {condition} ELSE false END""")
-    if layer.geometryType() == Qgis.GeometryType.Polygon and layer.name().startswith(
-        "Afwateringsgebied van "
-    ):
-        # Eén dekking voor de laag als geheel voorkomt donkerdere overlap.
-        rule.setSymbol(
-            QgsFillSymbol.createSimple({"color": "#58b4f7", "outline_style": "no"})
-        )
-        layer.setOpacity(0.45)
     if not layer.setDependencies(
         {QgsMapLayerDependency(other.id()) for other in (selector, points, areas)}
     ):

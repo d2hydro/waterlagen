@@ -40,10 +40,10 @@ open hebt, kun je de instellingen terughalen door de kaart weer aan te vinken.
 
 ## Een stuw kiezen in QGIS
 
-1. Zoom in tot **1:100.000** of verder.
+1. Zoom zo nodig in tot je de stuw die je wilt goed kunt aanklikken.
 2. Klik in het lagenpaneel op **Stuw kiezen**. Gebruik **Punt kiezen** bij eigen punten.
 3. Klik op ![Select Features](img/qgis-select-features.png) **Select Features** (**Objecten selecteren**) op de werkbalk en klik op een stuw.
-4. Bekijk de deelgebieden in **Afwateringsdeelgebieden**. Vink **Afwateringsgebieden** aan voor het volledige gebied en de bijbehorende waterlopen. Wissel van scenario om dezelfde stuw te vergelijken.
+4. Bekijk de deelgebieden in **Afwateringsdeelgebieden**. Vink **Afwateringsgebieden** aan voor het volledige gebied bij één geselecteerde stuw en de bijbehorende waterlopen. Wissel van scenario om dezelfde stuw te vergelijken.
 
 **Waterlopen in het deelgebied** licht op bij de gekozen stuw of het gekozen deelgebied. Bereken de deelgebieden opnieuw als deze laag ontbreekt.
 
