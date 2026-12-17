@@ -319,7 +319,10 @@ def execute(
                 archive_interrupted(folder, attempted)
                 values["production"]["run_mode"] = "new"
             discard_run_project(
-                folder, saved, transfer=bool(run.get("discharge", {}).get("zip"))
+                folder,
+                saved,
+                analyses=False,
+                transfer=bool(run.get("discharge", {}).get("zip")),
             )
         if values["kind"] == "snapshot" and (folder / "run.json").is_file():
             values["production"]["run_mode"] = "resume"

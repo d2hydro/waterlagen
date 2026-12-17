@@ -211,7 +211,7 @@ def test_runmaker_project_opent_met_exact_de_gekozen_resultaten(
     content = encode_form(form, snapshot=True)
     execute(content, sha256(content).hexdigest(), _input_digest(form), Path.cwd())
     directory = root / "afwateringseenheden/testgebied/proef"
-    project = directory / "proef.qgz"
+    project = directory / "proef - Scenarioresultaten.qgz"
     assert list(directory.rglob("*.qgz")) == [project]
     expected = (
         {basis, basis.parent / "signaalkaart.gpkg"} if mode == "gemengd" else {basis}
@@ -227,7 +227,7 @@ def test_runmaker_project_opent_met_exact_de_gekozen_resultaten(
         qgis_project._qgis_command(env), env, directory, _CHECK_RUN.encode("utf-8")
     )
     assert basis.read_bytes() == original_model
-    package = directory / "proef.zip"
+    package = directory / "proef - Scenarioresultaten.zip"
     assert package.is_file() == (mode == "gemengd")
     if mode != "gemengd":
         return
@@ -325,7 +325,7 @@ def test_basisproductie_levert_herkenbare_kaart_met_beschikbare_basislagen(
         snapshot=True,
     )
     execute(content, sha256(content).hexdigest(), None, Path.cwd())
-    (project,) = folder.glob("Aa en Maas ????-??-?? ??-??-??.qgz")
+    (project,) = folder.glob("Aa en Maas ????-??-?? ??-??-?? - Afwateringseenheden.qgz")
     assert _project_groups(project) == [
         "01 Afwatering",
         "02 Watersysteem",

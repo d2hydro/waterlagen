@@ -38,9 +38,11 @@ def _read_owner(archive: ZipFile, name: str) -> str | None:
     return None
 
 
-def discard_run_project(folder: Path, form: dict, *, transfer: bool = False) -> None:
+def discard_run_project(
+    folder: Path, form: dict, *, analyses: bool = True, transfer: bool = False
+) -> None:
     """Ruim de eigen kaart op. Vervang een overdrachts-ZIP alleen op verzoek."""
-    _, stem = _project_name(folder, form)
+    _, stem = _project_name(folder, form, analyses=analyses)
     owner = form["metadata"]["run_owner"]
     for extension in (".qgz", ".zip") if transfer else (".qgz",):
         path = folder / (stem + extension)
@@ -64,12 +66,13 @@ def discard_run_project(folder: Path, form: dict, *, transfer: bool = False) -> 
 
 def discard_changed_run_project(folder: Path, previous: dict, current: dict) -> None:
     """Maak de vorige kaart ongeldig voordat gewijzigde invoer wordt opgeslagen."""
-    _, stem = _project_name(folder, previous)
+    name = _project_name(folder, previous, analyses=True)
+    _, stem = name
     if not (folder / f"{stem}.qgz").exists() and not (folder / f"{stem}.zip").exists():
         return
     before, after = previous["run"], current["run"]
     if (
-        _project_name(folder, previous) != _project_name(folder, current)
+        name != _project_name(folder, current, analyses=True)
         or previous["production"] != current["production"]
         or any(
             before.get(key) != after.get(key)
@@ -88,7 +91,7 @@ def discard_changed_run_project(folder: Path, previous: dict, current: dict) -> 
         discard_run_project(folder, previous)
 
 
-def _project_name(folder: Path, form: dict) -> tuple[str, str]:
+def _project_name(folder: Path, form: dict, *, analyses: bool) -> tuple[str, str]:
     run = form["run"]
     title = str(run.get("label") or "").strip()
     if not title:
@@ -106,13 +109,16 @@ def _project_name(folder: Path, form: dict) -> tuple[str, str]:
             title = f"{area} {date}".strip()
     stem = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "-", title).strip(" .")
     # Houd ruimte voor de extensie en QGIS-hulpbestanden op Windows.
-    stem = stem[: min(100, max(12, 244 - len(str(folder))))].rstrip(" .")
+    kind = "Scenarioresultaten" if analyses else "Afwateringseenheden"
+    suffix = f" - {kind}"
+    max_length = min(100, max(len(suffix) + 12, 244 - len(str(folder))))
+    stem = stem[: max_length - len(suffix)].rstrip(" .")
     if re.fullmatch(
         r"CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²³]",
         stem.partition(".")[0].rstrip().upper(),
     ):
         stem = f"Run {stem}"
-    return title, stem or "Afwateringseenheden"
+    return title + suffix, (stem or "Run") + suffix
 
 
 def publish_run_project(
@@ -129,7 +135,7 @@ def publish_run_project(
     """Schrijf de gezamenlijke kaart onder het runslot en log kaartfouten."""
     project = None
     try:
-        title, stem = _project_name(folder, form)
+        title, stem = _project_name(folder, form, analyses=analyses)
         owner = form["metadata"]["run_owner"]
         paths = (
             [folder / name for name in read_selection(folder).get("resultaten", ())]

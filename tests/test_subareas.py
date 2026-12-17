@@ -554,15 +554,15 @@ def test_runmaker_subareas(tmp_path, complete, pyqgis):
         )
         assert "waterlopen" in layers and "bijdragen" not in layers
     assert read_form(folder / "run.toml")["run"]["scenarios"] == run["scenarios"]
-    assert (folder / "proef.qgz").exists(), (folder / "analyse.log").read_text(
-        encoding="utf-8"
-    )
-    with ZipFile(folder / "proef.zip") as archive:
+    assert (folder / "proef - Scenarioresultaten.qgz").exists(), (
+        folder / "analyse.log"
+    ).read_text(encoding="utf-8")
+    with ZipFile(folder / "proef - Scenarioresultaten.zip") as archive:
         archive.extractall(tmp_path / "overdracht")
     env = os.environ | {
         "QT_QPA_PLATFORM": "offscreen",
         "PYTHONUTF8": "1",
-        "RUNMAKER_PROJECT": str(tmp_path / "overdracht/proef.qgz"),
+        "RUNMAKER_PROJECT": str(tmp_path / "overdracht/proef - Scenarioresultaten.qgz"),
         "FULL": str(int(complete)),
     }
     for key in (

@@ -4,7 +4,12 @@ editorial_status: ai
 
 # Afwateringseenheden controleren in QGIS
 
-Open het QGZ-project in de runmap. De kaart opent met **zomer** als dat scenario is berekend.
+Open in de runmap de kaart die je nodig hebt.
+
+- **… - Afwateringseenheden.qgz** toont de basisrun met het watersysteem en de aansluitcontroles.
+- **… - Scenarioresultaten.qgz** toont de gekozen analyses. De kaart opent met **zomer** als dat scenario is berekend.
+
+## Scenarioresultaten bekijken
 
 - Open **Afwatering → Afwateringsdeelgebieden** om [deelgebieden en ontvangende punten](afstroomgebieden.md#afwateringsdeelgebieden-berekenen) te bekijken. Deze groep staat standaard aan als de deelgebieden zijn berekend.
 - Zet **Afwateringseenheden** aan voor de losse vlakken of **Afwateringsgebieden** voor het volledige gebied bij een gekozen doel.
@@ -25,7 +30,7 @@ Verpak het bestaande QGZ-project met `afvoerkaart-leveren --zip` voor een
 klantlevering. Pak de ZIP uit en open de QGZ in de uitgepakte map.
 
 ```powershell
-pixi run --locked --environment afwateringseenheden afvoerkaart-leveren "Aa en Maas.qgz" --zip "Aa en Maas.zip"
+pixi run --locked --environment afwateringseenheden afvoerkaart-leveren "Aa en Maas - Scenarioresultaten.qgz" --zip "Aa en Maas.zip"
 ```
 
 ## Losse basislagen bekijken

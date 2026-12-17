@@ -309,7 +309,7 @@ def test_kaart_raster_publiceert_identieke_inhoud_een_keer(
     run["analyses"]["sets"] = []
     run["scenarios"][0].update(load={"type": "kaart", "file": str(raster)}, factor=25)
     run["scenarios"][1]["calc"] = False
-    project = folder / "proef.qgz"
+    project = folder / "proef - Scenarioresultaten.qgz"
     cache = folder / "QGIS_hulplagen" / "rasters"
 
     run_execution.execute(*_prepare(app, form, launcher))
@@ -564,7 +564,7 @@ def test_kaartselectie_vernieuwt_met_eigen_naam_en_behoudt_bestanden(
     run_execution.execute(*_prepare(app, form, launcher))
     paths = _files(folder)
     initial = _versions(paths)
-    project = folder / "Winter & eigen punten.qgz"
+    project = folder / "Winter & eigen punten - Scenarioresultaten.qgz"
     original = project.read_bytes()
     copied = folder / "handmatige-kopie.qgz"
     copied.write_bytes(original)
@@ -589,7 +589,7 @@ def test_kaartselectie_vernieuwt_met_eigen_naam_en_behoudt_bestanden(
     form["run"]["label"] = "Nieuwe naam"
     with pytest.raises(ValueError, match="naam staat vast"):
         drainage_design.dispatch(app, "save-run", form)
-    assert not (folder / "Nieuwe naam.qgz").exists()
+    assert not (folder / "Nieuwe naam - Scenarioresultaten.qgz").exists()
     assert _qgis_groups(project) >= {"01 Afwatering"}
     form["run"]["label"] = "Winter & eigen punten"
     run_execution.execute(*_prepare(app, form, launcher))
@@ -1232,13 +1232,16 @@ def test_afvoerwaarschuwingen_kort_in_terminal_volledig_in_log(
 
 def test_gewone_herberekening_behoudt_klant_zip(tmp_path, monkeypatch):
     form = {"run": {"name": "proef"}, "metadata": {"run_owner": "run-eigenaar"}}
-    kaart = tmp_path / "proef.qgz"
-    levering = tmp_path / "proef.zip"
+    kaart = tmp_path / "proef - Scenarioresultaten.qgz"
+    basiskaart = tmp_path / "proef - Afwateringseenheden.qgz"
+    levering = tmp_path / "proef - Scenarioresultaten.zip"
     kaart.write_bytes(b"kaart")
+    basiskaart.write_bytes(b"basiskaart")
     levering.write_bytes(b"levering")
     monkeypatch.setattr(drainage_project, "_project_owner", lambda _: "run-eigenaar")
     drainage_project.discard_run_project(tmp_path, form)
     assert not kaart.exists()
+    assert basiskaart.read_bytes() == b"basiskaart"
     assert levering.read_bytes() == b"levering"
     drainage_project.discard_run_project(tmp_path, form, transfer=True)
     assert not levering.exists()
@@ -1348,7 +1351,7 @@ db.close()
         run_execution.execute(*args)
         assert drainage_results.read_selection(folder)["status"] == "voltooid"
         assert all(path.is_file() for path in _files(folder))
-        with ZipFile(folder / "proef.zip") as archive:
+        with ZipFile(folder / "proef - Scenarioresultaten.zip") as archive:
             (member,) = [
                 name for name in archive.namelist() if name.endswith("/" + model.name)
             ]
