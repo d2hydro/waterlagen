@@ -100,22 +100,17 @@ def format_discharge_fields(layer: QgsVectorLayer) -> None:
 
 
 STRUCTURE_SIZE_FACTOR = 1.08
-_CANVAS_FACTOR = (
-    "CASE WHEN coalesce(@map_scale, 0) > 0 THEN "
-    "coalesce(clamp(0.70, 1000 * min(@map_extent_width, @map_extent_height) / @map_scale / 180, 1), 1) "
-    "ELSE 1 END"
-)
 
 
 def responsive_size(expression: str) -> QgsProperty:
-    """Scale a size in millimetres using the short side of the RD map canvas."""
-    return QgsProperty.fromExpression(f"({expression}) * ({_CANVAS_FACTOR})")
+    """Houd de maat in millimeters onafhankelijk van de breedte van de kaart."""
+    return QgsProperty.fromExpression(expression)
 
 
 def responsive_waterway(
     color: str, detail: float, overview: float, *, stroke: str = "solid"
 ) -> QgsLineSymbol:
-    """Give waterways a lighter line at overview scales and on smaller canvases."""
+    """Give waterways a lighter line at overview scales."""
     symbol = QgsLineSymbol.createSimple(
         {"line_color": color, "line_width": str(detail), "line_style": stroke}
     )
@@ -454,6 +449,32 @@ def style_feature_details(
     layer.setLabelsEnabled(True)
     layer.setDisplayExpression(label)
     layer.setMapTipTemplate(tip)
+
+
+def style_attention_points(layer, counts):
+    """Geef elk soort een eigen vinkje met het aantal punten in dit scenario."""
+    renderer = QgsRuleBasedRenderer(QgsMarkerSymbol.createSimple({}))
+    root = renderer.rootRule()
+    root.removeChildAt(0)
+    kinds = {
+        "Bestemming onbekend": "Bestemming onbekend",
+        "Lustak zonder bekende bestemming": "Lustak zonder bekende bestemming",
+        "Lus met onzekere stroomroute": "Lussen met onzekere stroomroute",
+        "Gelijke verdeling aangenomen": "Automatisch gelijk verdeelde afvoer",
+    }
+    for kind, marker_kind in kinds.items():
+        if not counts[kind]:
+            continue
+        rule = QgsRuleBasedRenderer.Rule(control_marker(marker_kind))
+        rule.setLabel(f"{kind} ({counts[kind]})")
+        rule.setFilterExpression(f'"soort" = {QgsExpression.quotedString(kind)}')
+        if kind == "Gelijke verdeling aangenomen":
+            rule.setActive(False)
+            rule.setMinimumScale(60001)
+        root.appendChild(rule)
+    layer.setRenderer(renderer)
+    layer.setDisplayExpression("""concat("soort", ' · ', "code")""")
+    layer.setMapTipTemplate('<b>[% "soort" %] · [% "code" %]</b><br>[% "reden" %]')
 
 
 def style_issue_points(layer, *, labels=True):

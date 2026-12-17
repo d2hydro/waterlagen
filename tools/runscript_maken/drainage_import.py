@@ -24,7 +24,7 @@ from geopandas import GeoDataFrame
 
 from . import drainage_input
 
-KINDS = {"inlaat", "doorlaat", "uitlaat"}
+KINDS = {"inlaat", "doorlaat", "uitlaat", "lozing"}
 
 
 def _dataset(source: Path) -> str:
@@ -148,7 +148,9 @@ def _scenario_values(attributes, fields, unit, code, function):
             raise ValueError(f"{label}: verwacht een eindig getal.")
         values[scenario] = {
             "v": value,
-            "status": "dicht" if value == 0 and function != "externe aanvoer" else "",
+            "status": "dicht"
+            if value == 0 and function not in {"externe aanvoer", "aanvullen"}
+            else "",
         }
     return values
 
@@ -213,10 +215,13 @@ def _point_input(
             )
         raw_function = text(attributes[function_field]) if function_field else ""
         function = raw_function.casefold()
-        if function == "rwzi":
+        if function == "rwzi" or classification == "lozing":
+            classification = "lozing"
             function = "externe aanvoer"
+            if fields and point_unit == "%":
+                raise ValueError(f"{code}: geef de lozing in m³/s op.")
         unresolved = bool(function_field) and function not in FUNCTIONS
-        if not function_field or unresolved:
+        if (not function_field or unresolved) and classification != "lozing":
             function = "inlaten" if classification == "inlaat" else "verdelen"
         values = _scenario_values(attributes, fields, point_unit, code, function)
         if unresolved:

@@ -9,6 +9,7 @@ from contextlib import contextmanager, nullcontext
 from contextvars import ContextVar
 from logging.handlers import QueueHandler, QueueListener
 from pathlib import Path
+from threading import Event, Thread
 
 from tqdm import tqdm
 
@@ -29,8 +30,9 @@ class _ContextFilter(logging.Filter):
 class _RunWriter(logging.Handler):
     """Keep all file I/O in the listener, including nested-production messages."""
 
-    def __init__(self, level: int) -> None:
+    def __init__(self, level: int, *, terminal_steps: bool) -> None:
         super().__init__(level)
+        self.terminal_steps = terminal_steps
         self.file: logging.FileHandler | None = None
         self.terminal = logging.StreamHandler(sys.stderr)
         self.terminal.setFormatter(
@@ -40,16 +42,22 @@ class _RunWriter(logging.Handler):
         self.parent_pid = os.getpid()
 
     def emit(self, record: logging.LogRecord) -> None:
+        step = getattr(record, "terminal_step", False)
         if record.levelno >= logging.WARNING or (
-            record.levelno >= logging.INFO and record.process == self.parent_pid
+            record.levelno >= logging.INFO
+            and record.process == self.parent_pid
+            and (step or not self.terminal_steps)
         ):
-            pause = (
-                tqdm.external_write_mode(file=sys.stderr)
-                if sys.stderr.isatty()
-                else nullcontext()
-            )
-            with pause:
-                self.terminal.handle(record)
+            if step and self.terminal_steps and record.levelno == logging.INFO:
+                tqdm.write(record.getMessage(), file=sys.stderr)
+            else:
+                pause = (
+                    tqdm.external_write_mode(file=sys.stderr)
+                    if sys.stderr.isatty()
+                    else nullcontext()
+                )
+                with pause:
+                    self.terminal.handle(record)
         if self.file is None:
             self.pending.append(record)
         else:
@@ -107,6 +115,27 @@ def console_progress(
     )
 
 
+@contextmanager
+def refresh_console_progress(progress: tqdm) -> Iterator[None]:
+    """Werk de verstreken tijd ook bij terwijl een rekentaak nog loopt."""
+    if progress.disable:
+        yield
+        return
+    stopped = Event()
+
+    def refresh() -> None:
+        while not stopped.wait(1):
+            progress.refresh()
+
+    thread = Thread(target=refresh, name="console-progress", daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        stopped.set()
+        thread.join()
+
+
 def _queue_handler(queue, level: int) -> QueueHandler:
     handler = QueueHandler(queue)
     handler.setLevel(level)
@@ -116,7 +145,10 @@ def _queue_handler(queue, level: int) -> QueueHandler:
 
 @contextmanager
 def production_logging(
-    *, debug: bool = False, namespaces: tuple[str, ...] = ()
+    *,
+    debug: bool = False,
+    namespaces: tuple[str, ...] = (),
+    terminal_steps: bool = False,
 ) -> Iterator[None]:
     """Collect production logs without permanently changing caller handlers.
 
@@ -126,6 +158,8 @@ def production_logging(
         Include diagnostic messages in the run file, default False.
     namespaces : tuple of str, optional
         Collect these producer logger namespaces as well as Waterlagen.
+    terminal_steps : bool, optional
+        Show marked steps and warnings in the terminal. Keep all records in the log.
 
     Yields
     ------
@@ -143,7 +177,7 @@ def production_logging(
     previous = [(logger.handlers, logger.level, logger.propagate) for logger in loggers]
     level = logging.DEBUG if debug else logging.INFO
     queue = multiprocessing.get_context("spawn").Queue()
-    writer = _RunWriter(level)
+    writer = _RunWriter(level, terminal_steps=terminal_steps and not debug)
     listener = QueueListener(queue, writer, respect_handler_level=True)
     _queue, _writer = queue, writer
     handler = _queue_handler(queue, level)

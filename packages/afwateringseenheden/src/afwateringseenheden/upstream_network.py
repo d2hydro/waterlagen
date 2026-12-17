@@ -27,6 +27,7 @@ from .model import (
     SEGMENTS_LAYER,
     connected_segment_groups,
     read_model,
+    read_model_network,
     run_network_path,
 )
 from .raster import DEM_FILENAME, has_target_cells
@@ -40,6 +41,7 @@ class DrainageNode:
     y: float
     member: int
     incoming: tuple[int, ...]
+    source_segments: tuple[int, ...] = ()
 
 
 class DrainageNetwork:
@@ -94,8 +96,11 @@ class DrainageNetwork:
         )
         by_node: dict[tuple[float, float], list[tuple[int, int]]] = defaultdict(list)
         recorded_sides: dict[tuple[float, float, int], set[str]] = defaultdict(set)
-        for row in connections.itertuples(index=False):
-            xy = row.geometry.x, row.geometry.y
+        coordinates = get_coordinates(connections.geometry).tolist()
+        for row, (x, y) in zip(
+            connections.itertuples(index=False), coordinates, strict=True
+        ):
+            xy = x, y
             by_node[xy].append((row.van_segment, row.naar_segment))
             if has_end_sides:
                 recorded_sides[*xy, row.van_segment].add(row.van_eindzijde)
@@ -128,7 +133,12 @@ class DrainageNetwork:
                     self.parents[b].add(a)
                 incoming_here = frozenset(incoming)
                 if keep_endpoint_nodes:
-                    node = DrainageNode(*xy, min(group), tuple(sorted(incoming)))
+                    node = DrainageNode(
+                        *xy,
+                        min(group),
+                        tuple(sorted(incoming)),
+                        tuple(sorted(outgoing)) if not incoming else (),
+                    )
                     for segment in incoming:
                         self.endpoint_nodes[segment, "eind"].add(node)
                     for segment in outgoing:
@@ -205,17 +215,12 @@ class CompletedRun:
         self.metadata: dict
         if path.suffix.lower() == ".gpkg" and (vector_only or path.is_file()):
             if vector_only:
-                self.model = read_model(self.path)
+                self.model, self.network = read_model_network(
+                    self.path, keep_endpoint_nodes=keep_endpoint_nodes
+                )
                 self.metadata = {"parameters": self.model.parameters}
                 self.identity = self.model.identity
                 self.units_path = self.model.path
-                self.network = DrainageNetwork(
-                    self.model.segments,
-                    self.model.connections,
-                    recover_legacy_gaps="waterloop_snapafstand"
-                    not in self.model.parameters,
-                    keep_endpoint_nodes=keep_endpoint_nodes,
-                )
                 self.coverage = self.model.coverage
                 self.resolution = float(self.model.parameters["resolution_m"])
                 self.tolerance = math.sqrt(2) * self.resolution

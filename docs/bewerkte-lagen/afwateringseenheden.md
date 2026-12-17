@@ -90,13 +90,14 @@ Primaire waterloopsegmenten dienen als afwateringsdoel. De stroomrichting wordt 
 
     **Vispassages vastleggen**
 
-    Bij de basisberekening worden parallelle routes rond gekoppelde kunstwerken
-    onderzocht met aanwijzingen uit [BGT](../bronlagen/bgt.md) en
-    [HyDAMO via GKW](../bronlagen/hydamo.md). Dit werkt ook zonder waterverdeling.
-    Het model legt de gerichte ingangen en verbindingen van bewezen routes vast.
-    Bij een onzekere koppeling of een ingang die ook toegang geeft tot een andere
-    tak blijft de route open. De locatie en de reden staan in `controle.gpkg`,
-    laag `vispassages`.
+    Waterlagen sluit een parallelle tak als een [BGT-vispassage](../bronlagen/bgt.md)
+    daar eenduidig op aansluit en er een doorgaande route openblijft. Dit gebeurt
+    bij de basisberekening, ook zonder waterverdeling.
+
+    Bij twijfel blijft de tak open. Een stuw met de nevenfunctie
+    vispasseerbaarheid in [HyDAMO via GKW](../bronlagen/hydamo.md) levert alleen
+    een controlepunt op. Bekijk de locatie en reden in de laag `vispassages` van
+    `controle.gpkg`.
 
 <span id="waterlopen-en-duikers-inbranden"></span>
 

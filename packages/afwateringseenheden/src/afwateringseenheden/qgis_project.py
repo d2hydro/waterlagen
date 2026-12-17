@@ -11,6 +11,8 @@ import sys
 import tempfile
 import zlib
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import suppress
+from datetime import datetime
 from io import BytesIO
 from math import isfinite
 from pathlib import Path
@@ -320,6 +322,68 @@ def _share_effective_rasters(
     return shared
 
 
+def _compact_waterways(area: Path, destination: Path, table: str) -> bool:
+    """Bewaar voor grote sets één geometrie per segment met de nummers van de doelen."""
+    import sqlite3
+    from contextlib import closing
+
+    import pyogrio
+
+    with closing(sqlite3.connect(area.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        if not db.execute(
+            "SELECT 1 FROM gpkg_contents WHERE table_name = 'waterlopen'"
+        ).fetchone():
+            return False
+        # Bij kleine sets is rechtstreeks tekenen sneller en blijft de brontabel zichtbaar.
+        if not db.execute("SELECT 1 FROM waterlopen LIMIT 1 OFFSET 25000").fetchone():
+            return False
+        columns = {row[1] for row in db.execute("PRAGMA table_info(waterlopen)")}
+        if not {"fid", "segment_id", "bron_id", "doel_id"} <= columns:
+            return False
+        # area_sets schrijft steeds de volledige segmentlijn. Gebruik korte numerieke
+        # sleutels, zodat ook eigen doelcodes met komma's of quotes ondubbelzinnig zijn.
+        rows = db.execute(
+            """
+            SELECT w.segment_id, min(w.fid), group_concat(d.fid), count(*), count(d.fid)
+            FROM waterlopen w LEFT JOIN doelen d ON w.doel_id = d.doel_id
+            GROUP BY w.segment_id
+            """
+        )
+        fids = []
+        memberships = {}
+        for segment, fid, ids, count, matched in rows:
+            if matched != count or segment is None:
+                return False
+            fids.append(fid)
+            memberships[segment] = f",{ids},"
+    lines = pyogrio.read_dataframe(
+        area, layer="waterlopen", fids=fids, columns=["segment_id", "bron_id"]
+    )
+    lines["doel_fids"] = lines.segment_id.map(memberships)
+    if set(lines.segment_id) != memberships.keys():
+        raise ValueError(f"Niet alle waterlopen zijn gelezen uit {area.name}.")
+    pyogrio.write_dataframe(lines, destination, layer=table)
+    return True
+
+
+def _new_map_directory(project: Path) -> Path:
+    """Reserveer per QGIS-versie eigen lagen, ook bij gelijktijdig schrijven."""
+    root = project.parent / "QGIS_hulplagen"
+    root.mkdir(exist_ok=True)
+    if root.resolve(strict=True) != root:
+        raise ValueError(f"De kaartlagenmap is een verwijzing: {root.name}.")
+    stamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")
+    number = 1
+    while True:
+        directory = root / (stamp if number == 1 else f"{stamp}-{number}")
+        try:
+            directory.mkdir(parents=True)
+        except FileExistsError:
+            number += 1
+            continue
+        return directory
+
+
 def create_run_project(
     project: Path,
     model: Path,
@@ -327,6 +391,7 @@ def create_run_project(
     owner: str,
     title: str,
     areas: Sequence[Path],
+    subareas: Path | None = None,
     discharge: Sequence[Path],
     distribution: Path | None,
 ) -> Path:
@@ -335,20 +400,39 @@ def create_run_project(
         stationary_project_scenarios,
         stationary_raster_identity,
     )
-    from .management_input import FUNCTIONS
+    from .management_input import FUNCTIONS, RUN_SCENARIOS
+    from .upstream_area_index import index_area_results
 
     project = project.parent.resolve(strict=True) / project.name
     model = model.resolve(strict=True)
     if distribution is not None:
         distribution = distribution.resolve(strict=True)
     scenarios = stationary_project_scenarios(discharge, distribution)
+    # Een analyse kan een model uit een andere run gebruiken. De signaalkaart
+    # hoort bij die afwateringseenheden. Een losse signaalkaart kan in QGIS_hulplagen staan.
+    signal_file = next(
+        (
+            folder / "signaalkaart.gpkg"
+            for folder in (
+                model.parent,
+                project.parent,
+                project.parent / "QGIS_hulplagen",
+            )
+            if (folder / "signaalkaart.gpkg").is_file()
+            and (folder / "signaalkaart.gpkg").resolve() == folder / "signaalkaart.gpkg"
+        ),
+        project.parent / "signaalkaart.gpkg",
+    )
     data = {
         "name": project.name,
         "owner": owner,
         "title": title,
         "folder": str(project.parent),
+        "signal_folder": str(signal_file.parent),
         "model": str(model),
         "areas": list(map(str, areas)),
+        "area_labels": {code: row[0] for code, row in RUN_SCENARIOS.items()},
+        "subareas": str(subareas) if subareas else None,
         "scenarios": scenarios,
         "functions": sorted(FUNCTIONS),
         "distribution": str(distribution) if distribution else None,
@@ -367,6 +451,8 @@ def create_run_project(
                 "./projectlayers/maplayer"
             ):
                 uri = layer.findtext("datasource") or ""
+                if layer.get("type") == "group" and not uri:
+                    continue
                 if layer.findtext("provider") == "wms" and uri.startswith("type=xyz&"):
                     continue
                 file, separator, options = uri.partition("|")
@@ -374,7 +460,7 @@ def create_run_project(
                 if source.is_relative_to(project.parent):
                     if Path(file).is_absolute():
                         raise ValueError(f"Lokale kaartbron is niet relatief: {file}")
-                elif source != model:
+                elif source not in {model, signal_file}:
                     raise ValueError(f"Onverwachte externe kaartbron: {source}")
                 else:
                     replacements[uri] = source.as_posix() + separator + options
@@ -385,15 +471,24 @@ def create_run_project(
                 contents = output.getvalue()
         candidate.write_bytes(contents)
 
-    source_dir = Path(tempfile.mkdtemp(prefix="kaartlagen-", dir=project.parent))
+    source_dir = _new_map_directory(project)
     layer_source = source_dir / "kaartlagen.gpkg"
     try:
+        for area in areas:
+            index_area_results(area, existing=True)
         with (
             tempfile.TemporaryDirectory(
-                prefix="raster-", dir=project.parent
+                prefix="raster-", dir=source_dir.parent
             ) as raster_temp,
             tempfile.TemporaryDirectory(prefix="waterlagen-qgis-") as directory,
         ):
+            data["waterway_layers"] = {
+                str(path): table
+                for index, path in enumerate(areas)
+                if _compact_waterways(
+                    path, layer_source, table := f"waterlopen_{index}"
+                )
+            }
             generated = _effective_rasters(
                 scenarios, Path(raster_temp), materialize=True
             )
@@ -407,9 +502,7 @@ def create_run_project(
                         raise ValueError(
                             f"Het berekende afvoerraster is gewijzigd: {raster.name}."
                         )
-            shared = _share_effective_rasters(
-                generated, project.parent / "kaartlagen-rasters"
-            )
+            shared = _share_effective_rasters(generated, source_dir.parent / "rasters")
             for scenario in scenarios:
                 if effective := scenario.get("effective_raster"):
                     scenario["effective_raster"] = shared[effective]
@@ -504,7 +597,7 @@ def create_discharge_overview(
     }
     # Reserve one source directory per project edition. Its name is independent
     # of the QGZ name, so Save As or a rename keeps the same relative source.
-    source_dir = Path(tempfile.mkdtemp(prefix="kaartlagen-", dir=project.parent))
+    source_dir = _new_map_directory(project)
     layer_source = source_dir / "kaartlagen.gpkg"
 
     generated_sources = [layer_source]
@@ -546,6 +639,9 @@ def _discard_unused_sources(
         for generated in directory.iterdir():
             generated.unlink(missing_ok=True)
         directory.rmdir()
+        # Alleen een lege verzamelmap kan weg. Andere edities en rasters blijven staan.
+        with suppress(OSError):
+            directory.parent.rmdir()
 
 
 def _uses_layer_source(project: Path, layer_source: Path) -> bool:

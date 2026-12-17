@@ -37,7 +37,10 @@ from qgis.PyQt.QtGui import QColor
 WRITER_DIR = Path(os.environ["WATERLAGEN_QGIS_WRITER_DIR"])
 sys.path.insert(0, str(WRITER_DIR))
 
+from point_rule_labels import RULE_LABELS  # noqa: E402
+
 from _discharge_project_layers import (  # noqa: E402
+    attention_layer,
     control_layers,
     disabled_codes,
     equal_assumption_layer,
@@ -236,6 +239,8 @@ def _scenario_tree(
     memberships,
     units,
     report,
+    *,
+    compact=False,
 ):
     area = Path(scenario["area"])
     display = scenario["name"]
@@ -255,8 +260,10 @@ def _scenario_tree(
         if value is not None:
             group.setCustomProperty(f"waterlagen/scenario/{key}", value)
     group.setExpanded(index == 0)
-    discharge = group.addGroup("Afvoerkaart")
+    discharge = group.addGroup("Afvoerkaart" if compact else "Debiet en stroomrichting")
     discharge.setCustomProperty("waterlagen/rol", "afvoerkaart")
+    if compact:
+        discharge.setExpanded(False)
     flow = load(area, "debieten", "Totale afvoer (m³/s)")
     if flow is None:
         raise ValueError(f"Geen berekende afvoer in {area}.")
@@ -268,7 +275,7 @@ def _scenario_tree(
     arrows.setReadOnly(True)
     style_flow_direction(arrows)
     add_layer(project, discharge, arrows, "stroomrichting", scenario=code)
-    if scenario.get("effective_raster"):
+    if not compact and scenario.get("effective_raster"):
         _add_effective_raster(project, discharge, scenario)
 
     if selector is not None:
@@ -292,25 +299,26 @@ def _scenario_tree(
         upstream.setExpanded(False)
 
     supply, source_issues = supply_layers(
-        project, attached, prefix, scenario, crs, excluded, report
-    )
-    controls, notices = control_layers(
-        project, attached, prefix, scenario, crs, source_issues
+        project, attached, prefix, scenario, crs, excluded, report, compact=compact
     )
     calculated_groups = group_layers(project, attached, prefix, scenario, crs)
-    equal = equal_assumption_layer(project, attached, prefix, scenario, crs, notices)
     if supply or calculated_groups:
         supply_group = group.addGroup("Aanvoer en waterverdeling")
         supply_group.setCustomProperty("waterlagen/rol", "aanvoer")
+        show_rules = compact and any(
+            layer.name() == "Verdeelregels" for _, layer in supply
+        )
         for role, layer in supply:
-            add_layer(
+            node = add_layer(
                 project,
                 supply_group,
                 layer,
                 role,
-                checked=role != "opgaven",
+                checked=role != "opgaven" or show_rules,
                 scenario=code,
             )
+            if show_rules and role == "opgaven":
+                node.setExpanded(True)
         for index_group, (
             group_id,
             name,
@@ -319,7 +327,11 @@ def _scenario_tree(
             outgoing,
             scheme,
         ) in enumerate(calculated_groups):
-            division = supply_group.insertGroup(index_group, name)
+            division = (
+                group.insertGroup(1 + index_group, name)
+                if compact
+                else supply_group.insertGroup(index_group, name)
+            )
             division.setCustomProperty("waterlagen/rol", f"groep/{group_id}")
             division.setExpanded(False)
             if center is not None:
@@ -354,6 +366,26 @@ def _scenario_tree(
                     extent_layer if extent_layer.featureCount() else outgoing,
                 )
                 bookmarks.add(group_id)
+    if compact:
+        attention = attention_layer(project, attached, prefix, scenario, crs)
+        if attention is not None:
+            add_layer(
+                project,
+                group,
+                attention,
+                "aandachtspunten",
+                checked=False,
+                scenario=code,
+            )
+        if scenario.get("effective_raster"):
+            # Teken het raster achter de lijnen en de verdeelregels.
+            _add_effective_raster(project, group, scenario)
+        return group, flow
+
+    controls, notices = control_layers(
+        project, attached, prefix, scenario, crs, source_issues
+    )
+    equal = equal_assumption_layer(project, attached, prefix, scenario, crs, notices)
     if controls or equal is not None:
         control_group = group.addGroup("Controles en onzekerheden")
         control_group.setCustomProperty("waterlagen/rol", "controle")
@@ -419,10 +451,32 @@ def _validate_field(layer, field, expression, text):
         layer.setFieldConstraint(index, QgsFieldConstraints.ConstraintExpression)
 
 
-def _configure_group_rules(layer, scenarios):
+def configure_point_rules(layer, names):
+    """Configureer de regelkeuze en controleer de waarden per scenario."""
+    options = [(label, label) for label in RULE_LABELS]
+    _field_value_map(layer, "regel", options)
+    for name, _ in names:
+        key = QgsExpression.quotedColumnRef(name)
+        field = f"{name}_regel"
+        rule = '"regel"'
+        if field in layer.fields().names():
+            _field_value_map(layer, field, options)
+            rule = f"""coalesce(nullif({QgsExpression.quotedColumnRef(field)}, ''), "regel")"""
+        _validate_field(
+            layer,
+            name,
+            f"""{key} IS NULL OR ({key}>=0 AND ({rule} <> '%' OR {key}<=100)
+            AND {rule} <> 'open' AND ({rule} <> 'dicht' OR {key}=0))""",
+            "Laat open leeg. Vul bij dicht nul in en bij een percentage hoogstens 100.",
+        )
+
+
+def _configure_group_rules(layer, scenarios, *, labelled=False):
     direction = """lower(trim(coalesce("richting", '')))"""
     rule = """lower(trim(coalesce("regel", '')))"""
-    discharge_units = "('m³/s', 'm3/s', 'max m³/s', 'max m3/s')"
+    discharge_units = (
+        "('m³/s gevraagd', 'm³/s max', 'm³/s', 'm3/s', 'max m³/s', 'max m3/s')"
+    )
     has_discharge = f"{rule} IN {discharge_units}"
     _field_value_map(layer, "scenario", scenarios)
     _field_value_map(layer, "richting", [("In", "In"), ("Uit", "Uit")])
@@ -431,8 +485,8 @@ def _configure_group_rules(layer, scenarios):
         "regel",
         [
             ("Percentage (%)", "%"),
-            ("Debiet (m³/s)", "m³/s"),
-            ("Maximumdebiet (m³/s)", "max m³/s"),
+            ("m³/s gevraagd", "m³/s gevraagd" if labelled else "m³/s"),
+            ("m³/s max", "m³/s max" if labelled else "max m³/s"),
             ("Restant", "restant"),
             ("Dicht", "dicht"),
         ],
@@ -533,9 +587,7 @@ def _add_input(
     if distribution is None:
         return 0
     root = project.layerTreeRoot()
-    group = root.addGroup(
-        group_title or f"{first_number:02d} Invoer voor waterverdeling"
-    )
+    group = root.addGroup(group_title or f"{first_number:02d} Invoer waterverdeling")
     group.setExpanded(False)
     names = [
         (row["scenario"], row["scenario"])
@@ -544,6 +596,7 @@ def _add_input(
     ]
     basic_units = [("Percentage (%)", "%"), ("Debiet (m³/s)", "m3/s")]
     functions = [(value.capitalize(), value) for value in known_functions]
+    labelled = False
     for table, title, aliases in (
         (
             "scenario",
@@ -557,6 +610,7 @@ def _add_input(
                 "code": "Kunstwerkcode",
                 "kunstwerktype": "Type kunstwerk",
                 "waterloop": "Waterloop",
+                "regel": "Regel",
                 "functie": "Functie",
                 "classificatie": "Classificatie",
                 "eenheid": "Eenheid",
@@ -580,12 +634,18 @@ def _add_input(
         if layer is None:
             continue
         if table == "inlaten_doorlaten":
+            labelled = "regel" in layer.fields().names()
+            if labelled:
+                configure_point_rules(layer, names)
             aliases.update({name: name for name, _ in names})
             aliases["opmerkingen"] = "Opmerkingen"
             for name, _ in names:
                 aliases[f"{name}_eenheid"] = f"{name} · eenheid"
                 aliases[f"{name}_functie"] = f"{name} · functie"
                 aliases[f"{name}_status"] = f"{name} · stand"
+                if labelled:
+                    aliases[f"{name}_regel"] = f"{name} · regel"
+                    continue
                 key = QgsExpression.quotedColumnRef(name)
                 unit = QgsExpression.quotedColumnRef(f"{name}_eenheid")
                 if f"{name}_eenheid" not in layer.fields().names():
@@ -614,7 +674,7 @@ def _add_input(
                 "Vul een positieve specifieke afvoer of nul in.",
             )
         if table == "verdeelgroepen":
-            _configure_group_rules(layer, names)
+            _configure_group_rules(layer, names, labelled=labelled)
         _field_value_map(layer, "eenheid", basic_units)
         add_layer(project, group, layer, f"invoer-{table}", checked=False)
 
@@ -703,7 +763,7 @@ def _secondary_waterways(base, params):
     return layers
 
 
-def _group_waterways(project, system, primary, secondary):
+def _group_waterways(project, system, primary, secondary, *, checked=False):
     group = system.addGroup("Waterlopen")
     request = QgsFeatureRequest()
     request.setFlags(Qgis.FeatureRequestFlag.NoGeometry).setNoAttributes().setLimit(1)
@@ -714,12 +774,14 @@ def _group_waterways(project, system, primary, secondary):
         role = "waterlopen" if is_primary else "secundaire-waterlopen"
         add_layer(project, group, layer, role, checked=is_primary)
     if group.children():
-        group.setItemVisibilityChecked(False)
+        group.setItemVisibilityChecked(checked)
+        if checked:
+            group.setExpanded(False)
     else:
         system.removeChildNode(group)
 
 
-def _add_signals(project, base, number):
+def _add_signals(project, base, drainage):
     """Show the basis run's culvert signals independently of the scenario."""
     path = base / "signaalkaart.gpkg"
     lines = load(path, "duikers_afwateringsgrens", "BGT-duikerlijnen", read_only=True)
@@ -729,7 +791,7 @@ def _add_signals(project, base, number):
     if lines is None and polygons is None:
         return False
 
-    group = project.layerTreeRoot().addGroup(f"{number:02d} Signaalkaart")
+    group = drainage.addGroup("Signaalkaart")
     group.setExpanded(True)
     group.setItemVisibilityChecked(False)
     if lines is not None:
@@ -781,7 +843,7 @@ def _base(project, attached, base, closed, excluded, number):
 def _add_drainage_units(project, units):
     if units is None:
         return
-    group = project.layerTreeRoot().addGroup("01 Afwateringseenheden")
+    group = project.layerTreeRoot().addGroup("01 Afwatering")
     group.setExpanded(False)
     units.setReadOnly(True)
     # The layer tree preview uses the base stroke without a map scale.
@@ -803,6 +865,7 @@ def _add_drainage_units(project, units):
         edge.setDataDefinedProperty(prop, QgsProperty.fromExpression(expression))
     units.setRenderer(QgsSingleSymbolRenderer(symbol))
     add_layer(project, group, units, "afwateringseenheden")
+    return group
 
 
 def _comparison(project, selector, closed, opened, number):
@@ -890,7 +953,17 @@ def _draw_points_in_front(root):
             layer.setCustomProperty("rendering/renderAboveLabels", True)
 
 
-def _finish_project(project, scenario_group, scenarios, flow):
+def _activate_scenario(group, areas):
+    """Bewaar alleen afwateringsgebieden van hetzelfde scenario in het kaartthema."""
+    group.setItemVisibilityChecked(True)
+    code = group.customProperty("waterlagen/scenario")
+    for area_code, branch in areas:
+        branch.setItemVisibilityChecked(area_code == code)
+
+
+def _finish_project(
+    project, scenario_group, scenarios, flow, *, areas=(), initial=None
+):
     # The mutually exclusive tree keeps one scenario active and leaves the canvas extent alone.
     scenario_group.setIsMutuallyExclusive(True, 0)
     root = project.layerTreeRoot()
@@ -903,10 +976,14 @@ def _finish_project(project, scenario_group, scenarios, flow):
             format_discharge_fields(layer)
     model = QgsLayerTreeModel(root)
     for group in scenarios:
-        group.setItemVisibilityChecked(True)
+        _activate_scenario(group, areas)
         theme = QgsMapThemeCollection.createThemeFromCurrentState(root, model)
         project.mapThemeCollection().insert(group.name(), theme)
-    scenarios[0].setItemVisibilityChecked(True)
+    active = initial or scenarios[0]
+    _activate_scenario(active, areas)
+    if initial is not None:
+        for group in scenarios:
+            group.setExpanded(group == active)
     extent = QgsRectangle(flow.extent())
     extent.scale(1.05)
     project.viewSettings().setDefaultViewExtent(
@@ -949,9 +1026,11 @@ def main():
         if base is not None
         else None
     )
-    _add_drainage_units(project, references)
+    drainage = _add_drainage_units(project, references)
+    if drainage is not None:
+        drainage.setName("02 Afwatering")
     scenario_number = 2 if references is not None else 1
-    scenarios_root = root.addGroup(f"{scenario_number:02d} Scenario’s")
+    scenarios_root = root.insertGroup(0, "01 Afvoerkaarten")
     scenarios_root.setCustomProperty("waterlagen/rol", "scenarioselectie")
     structures = None
     classification = None
@@ -989,9 +1068,11 @@ def main():
         scenario_nodes.append(node)
         if first_flow is None:
             first_flow = flow
-    signal_number = scenario_number + 2
-    has_signals = base is not None and _add_signals(project, base, signal_number)
-    comparison_number = signal_number + has_signals
+    if base is not None:
+        if drainage is None:
+            drainage = root.insertGroup(1, "02 Afwatering")
+        _add_signals(project, base, drainage)
+    comparison_number = scenario_number + 2
     has_comparison = _comparison(project, selector, closed, opened, comparison_number)
     first_input_number = max(4, comparison_number + has_comparison)
     _point_areas(project, data.get("point_areas", {}))

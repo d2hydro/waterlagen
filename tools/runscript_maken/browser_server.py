@@ -55,10 +55,10 @@ def create_server(
                 "Content-Security-Policy",
                 "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'",
             )
-            self.end_headers()
             try:
+                self.end_headers()
                 self.wfile.write(content)
-            except (BrokenPipeError, ConnectionResetError):
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                 pass
 
         def do_GET(self) -> None:
@@ -87,6 +87,9 @@ def create_server(
                     folder = cache() if callable(cache) else cache
                     content, mime = tile(folder, provider, int(level), int(x), int(y))
                     self.reply(content, mime, cached=True)
+                except (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
+                    # De kaart is inmiddels verschoven en de browser heeft de tegel geannuleerd.
+                    return
                 except Exception:
                     self.send_error(502, "Kaarttegel niet beschikbaar")
                 return
@@ -134,6 +137,8 @@ def create_server(
                 self.reply(
                     json.dumps(result, allow_nan=False).encode(), "application/json"
                 )
+                if action == "bootstrap":
+                    self.server.page_ready.set()
                 if result.get("closing"):
                     self.server.closing = True
             except (ValueError, TypeError, KeyError, OSError) as error:
@@ -159,6 +164,7 @@ def create_server(
     server.last_seen = time.monotonic()
     server.active_requests = 0
     server.closing = False
+    server.page_ready = threading.Event()
     return server
 
 
@@ -185,13 +191,16 @@ def open_browser(project: Path, *, publication: bool = False) -> None:
         application.dispatch,
         tile_cache,
     )
-    if os.environ.get("PIXI_ENVIRONMENT_NAME") == "afwateringseenheden":
+    announce_open = os.environ.get("PIXI_ENVIRONMENT_NAME") == "afwateringseenheden"
+    if announce_open:
         server.entry = "drainage_design.html"
     elif publication:
         server.url += "#publicatie"
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
-    print(f"Run maken: {server.url}", flush=True)
+    if not announce_open:
+        # De afzonderlijke pakketstarter herkent deze regel in zijn eigen log.
+        print(f"Run maken: {server.url}", flush=True)
 
     desktop = None
 
@@ -202,7 +211,10 @@ def open_browser(project: Path, *, publication: bool = False) -> None:
     browser_error = None
 
     def check_closed() -> None:
-        nonlocal desktop, browser_error
+        nonlocal desktop, browser_error, announce_open
+        if announce_open and server.page_ready.is_set():
+            announce_open = False
+            print("De Runmaker is geopend. Laat dit venster open.", flush=True)
         if server.closing:
             root.quit()
             return
@@ -225,7 +237,12 @@ def open_browser(project: Path, *, publication: bool = False) -> None:
             return
         root.after(1000, check_closed)
 
+    close_identity = None
     try:
+        if announce_open and sys.platform == "win32":
+            from afwateringseenheden.windows_file_use import register_runmaker
+
+            close_identity = register_runmaker()
         if sys.platform == "win32":
             # Pixi starts hidden; open the Windows Runmaker maximized.
             startup = subprocess.STARTUPINFO()
@@ -254,4 +271,6 @@ def open_browser(project: Path, *, publication: bool = False) -> None:
 
         server.shutdown()
         server.server_close()
+        if close_identity is not None:
+            close_identity()
         root.destroy()

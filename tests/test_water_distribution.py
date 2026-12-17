@@ -884,10 +884,13 @@ def test_qgis_toont_scenario_afvoer_richting_en_waterverdeling(
         layers
     )
     scenario = root.find(
-        f"./layer-tree-group/layer-tree-group[@name='02 Scenario’s']/layer-tree-group[@name='{name}']"
+        f"./layer-tree-group/layer-tree-group[@name='01 Afvoerkaarten']/layer-tree-group[@name='{name}']"
     )
     assert scenario is not None
-    assert scenario.find("./layer-tree-group[@name='Afvoerkaart']") is not None
+    assert (
+        scenario.find("./layer-tree-group[@name='Debiet en stroomrichting']")
+        is not None
+    )
     assert (
         scenario.find("./layer-tree-group[@name='Aanvoer en waterverdeling']")
         is not None
@@ -897,7 +900,7 @@ def test_qgis_toont_scenario_afvoer_richting_en_waterverdeling(
     assert all(not uri.startswith("attachment:") for uri in sources)
     group_source = layers["Waterverdeling (m³/s)"].findtext("datasource")
     path, _, table = group_source.partition("|layername=")
-    assert path.startswith("./kaartlagen-") and path.endswith("/kaartlagen.gpkg")
+    assert path.startswith("./QGIS_hulplagen/") and path.endswith("/kaartlagen.gpkg")
     assert table in {name for name, _ in pyogrio.list_layers(project.parent / path)}
 
     flow = layers["Totale afvoer (m³/s)"]
@@ -1045,7 +1048,7 @@ def test_ouderloos_begin_telt_alleen_expliciete_externe_aanvoer_mee(
         assert "extern aanbod" in link.bronaanname
     else:
         assert link.aansluiting == "te beoordelen"
-        assert "m³/s extern" in link.reden
+        assert "gerichte passage" in link.reden
 
 
 @pytest.mark.parametrize(

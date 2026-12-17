@@ -266,11 +266,10 @@ def _isolate_datastore_env(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def _isolate_local_preferences(request, monkeypatch, tmp_path_factory):
-    """Bewaar Runmaker-voorkeuren tijdelijk tijdens tests."""
-    if request.node.path.name.startswith("test_runscript_"):
-        preferences = tmp_path_factory.mktemp("waterlagen-preferences")
-        monkeypatch.setenv("LOCALAPPDATA", str(preferences))
+def _isolate_local_preferences(monkeypatch, tmp_path_factory):
+    """Isoleer ook indirecte Runmaker-aanroepen, ongeacht de testbestandsnaam."""
+    preferences = tmp_path_factory.mktemp("waterlagen-preferences")
+    monkeypatch.setenv("LOCALAPPDATA", str(preferences))
 
 
 @pytest.fixture(autouse=True)

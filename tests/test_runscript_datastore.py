@@ -302,3 +302,18 @@ def test_relocated_profile_keeps_references_and_unc_paths(tmp_path, monkeypatch)
     assert store.bag_file == expected["BAG_FILE"]
     if sys.platform == "win32":
         assert store.bag_file.as_posix() == "//server/share/bag.gpkg"
+
+
+def test_afwateringseenheden_toont_startmelding(monkeypatch, tmp_path, capsys):
+    from tools.runscript_maken import waterlagen
+
+    main = runpy.run_path(str(LAUNCHER))["main"]
+    monkeypatch.setitem(
+        main.__globals__, "choose_datastore", lambda *args, **kwargs: True
+    )
+    monkeypatch.setattr(waterlagen, "main", lambda: 0)
+    monkeypatch.setattr(sys, "argv", [str(LAUNCHER)])
+    monkeypatch.setenv("PIXI_ENVIRONMENT_NAME", "afwateringseenheden")
+    monkeypatch.chdir(tmp_path)
+    assert main() == 0
+    assert capsys.readouterr().out == "Waterlagen wordt gestart...\n"

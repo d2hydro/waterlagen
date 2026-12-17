@@ -12,8 +12,7 @@
   border-block: 1px solid var(--line);
 }
 .point-file-actions { display: flex; align-items: center; gap: 10px; margin-left: auto; }
-.distribution-layout #body { overflow: hidden; }
-.distribution-screen { display: flex; flex-direction: column; height: 100%; }
+.distribution-screen { display: flex; flex-direction: column; }
 .distribution-screen .point-files { background: #f5f6f8; border: 1px solid var(--line); border-radius: 10px; padding: 6px 8px; margin: 8px 0 0; }
 .point-file-actions { gap: 6px; }
 .distribution-screen .point-file-actions .btn { padding: 6px 10px; min-height: 36px; }
@@ -42,7 +41,7 @@
 .review-filter input { margin: 0; width: 16px; height: 16px; }
 #distribution-count { color: var(--muted); font-size: 13px; white-space: nowrap; }
 .distribution-table {
-  flex: 0 1 auto;
+  max-height: clamp(165px, calc(100vh - 455px), 480px);
   min-height: 0;
   overflow: auto;
   border: 1px solid var(--line);

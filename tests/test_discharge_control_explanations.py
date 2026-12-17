@@ -107,6 +107,19 @@ def test_kaart_behoudt_bijdragen_en_volgt_alleen_onzekere_aanvoer(tmp_path, pyqg
         control,
         layer="meldingen",
     )
+    pyogrio.write_dataframe(
+        gpd.GeoDataFrame(
+            {
+                "lusgroep": [7, 8],
+                "koppelstatus": ["te beoordelen", "toegepast"],
+                "reden": ["Twee routes", "Bekende route"],
+            },
+            geometry=[Point(7, 1), Point(8, 1)],
+            crs=28992,
+        ),
+        control,
+        layer="lusafvoer",
+    )
     env = os.environ.copy()
     for key in (
         "PYTHONHOME",
@@ -139,12 +152,23 @@ from qgis.core import QgsApplication, QgsCoordinateReferenceSystem, QgsProject
 sys.path.insert(0, os.environ["WATERLAGEN_QGIS_WRITER_DIR"])
 from qgis.core import QgsGeometry, QgsVectorLayer, QgsVariantUtils
 from _discharge_project_findings import source_check, unresolved_reason
-from _discharge_project_layers import _managed_outlet_passages, _result_issue, control_layers, equal_assumption_layer
+from _discharge_project_layers import _managed_outlet_passages, _result_issue, attention_layer, control_layers, equal_assumption_layer
 from _discharge_project_styles import _discharge_fields
+from _discharge_project_layers import style_point_rules
+from base64 import b64decode
+from xml.etree import ElementTree
 
 app = QgsApplication([], False)
 app.initQgis()
 project = QgsProject.instance()
+points = QgsVectorLayer("Point?crs=EPSG:28992", "regels", "memory")
+style_point_rules(points, '"regel"', {"m³/s gevraagd"})
+cup, = points.renderer().rootRule().children()
+svg = ElementTree.fromstring(b64decode(cup.symbol().symbolLayer(0).path().removeprefix("base64:")))
+circle, mark = svg
+assert circle.get("fill") == "#1f6fb2"
+assert mark.get("d") == "M6 6L7.5 19H16.5L18 6"
+assert mark.get("fill") == "none" and mark.get("stroke") == "white"
 flow = QgsVectorLayer(str(Path("deels.gpkg").resolve()) + "|layername=debieten", "Afvoer", "ogr")
 assert flow.isValid()
 _discharge_fields(flow)
@@ -199,6 +223,16 @@ assert len(merged["bronmelding"].splitlines()) == 2 and "7, 8" in merged["bronme
 assert merged["reden"] == "Zonder verdeelregel krijgt elke uitgaande tak 50% van de aanvoer."
 assert assumptions["6"]["label"] == "50% per lusuitgang"
 
+attention = attention_layer(project, attachment, "voorbeeld", scenario, crs)
+assert attention.featureCount() == 4
+assert not attention.hasScaleBasedVisibility()
+loop, equal = attention.renderer().rootRule().children()
+assert loop.label() == "Lus met onzekere stroomroute (1)" and loop.active()
+assert equal.label() == "Gelijke verdeling aangenomen (3)" and not equal.active()
+assert equal.isScaleOK(60000) and not equal.isScaleOK(60002)
+assert loop.isScaleOK(429000)
+assert {f["code"] for f in attention.getFeatures()} == {"7","3, 4","5","6"}
+
 from qgis.PyQt.QtCore import QSize
 from qgis.core import QgsExpressionContext, QgsExpressionContextScope, QgsSymbolLayerUtils
 from _discharge_project_styles import _CONTROL_MARKS, control_marker
@@ -222,7 +256,7 @@ for kind in _CONTROL_MARKS:
     laptop = size_at(symbol, 325000, 132)
     desktop = size_at(symbol, 325000, 238)
     detail = size_at(symbol, 26000, 238)
-    assert 2.4 < laptop < desktop < detail, (kind, laptop, desktop, detail)
+    assert 2.4 < laptop == desktop < detail, (kind, laptop, desktop, detail)
     image = QgsSymbolLayerUtils.symbolPreviewPixmap(symbol, QSize(22, 22)).toImage()
     pixels = tuple(image.pixel(x, y) for y in range(image.height()) for x in range(image.width()))
     assert len(set(pixels)) > 2 and pixels not in swatches, (kind, swatches.get(pixels))

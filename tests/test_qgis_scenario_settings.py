@@ -204,7 +204,7 @@ for prop in (size, width):
     overview = evaluate(prop, 1500, 850, 65)
     laptop = evaluate(prop, 950, 550, 65)
     detail = evaluate(prop, 1500, 850, 5)
-    assert 0.79 < laptop / overview < 0.82
+    assert abs(laptop - overview) < 0.001
     assert detail > overview
 os._exit(0)
 """

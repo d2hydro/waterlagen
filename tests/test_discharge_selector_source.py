@@ -24,7 +24,7 @@ def _project_selector(project):
     )
     assert selector is not None
     uri = selector.findtext("datasource")
-    assert uri.startswith("./kaartlagen-")
+    assert uri.startswith("./QGIS_hulplagen/")
     assert uri.endswith("/kaartlagen.gpkg|layername=stuwselectie")
     return (project.parent / uri.partition("|")[0]).resolve()
 
@@ -102,7 +102,7 @@ assert b64decode(marker.path().removeprefix("base64:")) == bytes(icon.readAll())
 assert marker.dataDefinedProperties().property(QgsSymbolLayer.Property.Name).isActive()
 assert not selector.mapTipsEnabled()
 assert selector.selectionProperties().selectionRenderingMode() == Qgis.SelectionRenderingMode.CustomSymbol
-group, = project.layerTreeRoot().findGroup("02 Scenario’s").children()
+group, = project.layerTreeRoot().findGroup("01 Afvoerkaarten").children()
 upstream = group.findGroup("Afwateringsgebieden")
 assert not upstream.itemVisibilityChecked()
 upstream.setItemVisibilityChecked(True)
@@ -119,10 +119,28 @@ app.exitQgis()
         Path(env["WATERLAGEN_QGIS_LAYERS"]).write_bytes(b"onvolledige generatie")
         raise RuntimeError("Opzettelijk afgebroken")
 
-    directories = set(output.glob("kaartlagen-*"))
+    layers = output / "QGIS_hulplagen"
+    assert not list(output.glob("kaartlagen-*"))
+    directories = set(layers.iterdir())
+    assert directories == {first_source.parent, _project_selector(second).parent}
     monkeypatch.setattr(qgis_project, "_run_qgis", fail)
     with pytest.raises(RuntimeError, match="Opzettelijk afgebroken"):
         qgis_project.create_discharge_overview([area], output / "afgebroken.qgz")
     assert not (output / "afgebroken.qgz").exists()
-    assert set(output.glob("kaartlagen-*")) == directories
+    assert set(layers.iterdir()) == directories
     assert first_source.read_bytes() == original_selector
+
+
+def test_gelijktijdige_kaarten_krijgen_eigen_map(tmp_path, monkeypatch):
+    from datetime import datetime
+    from unittest.mock import Mock
+
+    clock = Mock()
+    clock.now.return_value = datetime(2026, 12, 16, 20, 37, 11)
+    monkeypatch.setattr(qgis_project, "datetime", clock)
+    project = tmp_path.resolve() / "kaart.qgz"
+    first = qgis_project._new_map_directory(project)
+    second = qgis_project._new_map_directory(project)
+    assert first == project.parent / "QGIS_hulplagen" / "2026-12-16_203711"
+    assert second == first.with_name("2026-12-16_203711-2")
+    assert first.is_dir() and second.is_dir()

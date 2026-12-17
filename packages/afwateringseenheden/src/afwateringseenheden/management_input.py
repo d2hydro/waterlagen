@@ -16,6 +16,7 @@ import pandas as pd
 import pyogrio
 from waterlagen._geopandas import read_file
 
+from .point_rule_labels import rule_settings
 from .water_distribution import Scenario, WaterDistribution, read_water_distribution
 
 POINTS = "inlaten_doorlaten"
@@ -53,11 +54,19 @@ GROUP_FIELDS = {
     "prioriteit": "INTEGER",
 }
 OVERRIDES = ("functie", "eenheid", "status", "van_waterloop", "naar_waterloop")
-FUNCTIONS = {"verdelen", "inlaten", "externe aanvoer", "rijkswaterinlaat", "begrenzen"}
+FUNCTIONS = {
+    "verdelen",
+    "inlaten",
+    "externe aanvoer",
+    "aanvullen",
+    "rijkswaterinlaat",
+    "begrenzen",
+}
 ROLES = {
     "verdelen": "verdeling",
     "inlaten": "inname",
     "externe aanvoer": "externe bron",
+    "aanvullen": "aanvullen",
     "rijkswaterinlaat": "rijkswaterinlaat",
     "begrenzen": "verdeling",
 }
@@ -85,9 +94,15 @@ def _scenario_code(value: str) -> bool:
         and value not in POINT_FIELDS + LINK_FIELDS
         and value
         not in {
+            "regel",
             "fid",
             "geom",
             "geometry",
+            "bronclassificatie",
+            "uitgeschakeld",
+            "bronnotities",
+            "gekozen_passage",
+            "sluitroute",
         }
     )
 
@@ -310,7 +325,9 @@ def _read_management_input(
     if normalize_scenario_codes:
         scenario_columns = set(scenarios.code)
         scenario_columns.update(
-            f"{code}_{suffix}" for code in scenarios.code for suffix in OVERRIDES
+            f"{code}_{suffix}"
+            for code in scenarios.code
+            for suffix in (*OVERRIDES, "regel")
         )
         points = points.rename(
             columns={
@@ -324,7 +341,11 @@ def _read_management_input(
     )
     if "regel" not in groups:
         _require_fields(groups, GROUPS, {"verdeelwijze", "eenheid"})
-    _require_fields(points, POINTS, {"code", "functie", "eenheid"})
+    _require_fields(
+        points,
+        POINTS,
+        {"code", "regel"} if "regel" in points else {"code", "functie", "eenheid"},
+    )
     if (
         not points.crs
         or not points.geom_type.eq("Point").all()
@@ -348,7 +369,7 @@ def _read_management_input(
         if not _scenario_code(code) or any(
             f"{other}_{suffix}" == code
             for other in scenarios.index
-            for suffix in OVERRIDES
+            for suffix in (*OVERRIDES, "regel")
         ):
             raise ValueError(
                 f"Ongeldige scenarionaam {code!r}. Kies een unieke kolomnaam met kleine letters, cijfers en underscores."
@@ -372,6 +393,7 @@ def _read_management_input(
     review_reasons = _restore_point_metadata(
         points, metadata.get("punten", {}), renamed
     )
+    _read_point_labels(points, list(scenarios.index), metadata.get("punten", {}))
     group_rules = _group_rules(
         groups, points, set(scenarios.index), metadata.get("aansluitingen", {})
     )
@@ -380,6 +402,49 @@ def _read_management_input(
     return ManagementInput(
         points, scenarios, point_rules, group_rules, metadata.get("groepen", {})
     )
+
+
+def _read_point_labels(
+    points: gpd.GeoDataFrame, scenarios: list[str], metadata: dict
+) -> None:
+    """Lees zichtbare regels vóór de berekening, ook na een bewerking in QGIS."""
+    if "regel" not in points:
+        return
+    for scenario in scenarios:
+        for field in ("functie", "eenheid"):
+            points[f"{scenario}_{field}"] = None
+    for code, row in points.iterrows():
+        kind = text(row.get("classificatie"))
+        base = text(row.regel) or "open"
+        roles = metadata.get(code, {}).get("rekenrollen", {})
+        try:
+            function, unit = rule_settings(base, kind, roles.get("", ""))
+        except ValueError as exc:
+            raise ValueError(f"Punt {code}: {exc}") from exc
+        points.at[code, "functie"] = function
+        points.at[code, "eenheid"] = unit
+        for scenario in scenarios:
+            override = text(row.get(f"{scenario}_regel"))
+            label = (override or base).casefold()
+            value = row.get(scenario)
+            description = f"Punt {code}, scenario {scenario}"
+            try:
+                fn, measure = rule_settings(
+                    label, kind, roles.get(scenario, roles.get("", ""))
+                )
+            except ValueError as exc:
+                raise ValueError(f"{description}: {exc}") from exc
+            if label == "open" and not pd.isna(value):
+                raise ValueError(f"{description}: laat de waarde bij open leeg.")
+            if label == "dicht":
+                if not pd.isna(value) and value != 0:
+                    raise ValueError(f"{description}: vul bij dicht nul in.")
+                if pd.isna(value):
+                    points.at[code, f"{scenario}_status"] = "dicht"
+            if fn != function:
+                points.at[code, f"{scenario}_functie"] = fn
+            if measure != unit:
+                points.at[code, f"{scenario}_eenheid"] = measure
 
 
 def review_context(row: pd.Series | dict, scenario: str) -> dict:
@@ -501,6 +566,8 @@ def _point_rules(
 ) -> tuple[PointRule, ...]:
     rules = []
     for _, row in points.iterrows():
+        if text(row.get("uitgeschakeld")) == "ja":
+            continue
         connection = text(row.aansluiting).casefold()
         if connection not in {
             "",
@@ -539,6 +606,15 @@ def _point_rules(
                 function, function
             )
             unit = (text(row.get(f"{code}_eenheid")) or text(row.eenheid)).casefold()
+            classification = text(row.get("classificatie")).casefold()
+            if function == "aanvullen" and classification in {"uitlaat", "lozing"}:
+                raise ValueError(
+                    f"{label}: m³/s altijd kan alleen bij een inlaat of doorlaat."
+                )
+            if classification == "lozing" and function != "externe aanvoer":
+                raise ValueError(
+                    f"{label}: gebruik m³/s erbij of dicht bij een lozing."
+                )
             if function not in FUNCTIONS:
                 raise ValueError(
                     f"{label}: gebruik als functie {', '.join(sorted(FUNCTIONS))}."
@@ -546,7 +622,8 @@ def _point_rules(
             if (
                 unit not in {"%", "m3/s", "m³/s"}
                 or unit == "%"
-                and function in {"externe aanvoer", "rijkswaterinlaat", "begrenzen"}
+                and function
+                in {"externe aanvoer", "aanvullen", "rijkswaterinlaat", "begrenzen"}
             ):
                 raise ValueError(f"{label}: geef een passende eenheid op (% of m3/s).")
             if unit == "%" and value is not None and value > 100:
@@ -760,12 +837,14 @@ def _group_value(row, direction: str, label: str) -> tuple[str, float | None]:
             "%": "percentage",
             "m³/s": "debiet",
             "m3/s": "debiet",
+            "m³/s gevraagd": "debiet",
+            "m³/s max": "maximum",
             "max m³/s": "maximum",
             "max m3/s": "maximum",
         }.get(rule)
         if kind and value is not None:
             return kind, value
-        options = "%, m³/s of max m³/s"
+        options = "%, m³/s gevraagd of m³/s max"
         if direction == "uit":
             options += ", of Restant zonder waarde"
         raise ValueError(

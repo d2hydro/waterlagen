@@ -29,6 +29,7 @@ NEW_PRODUCT_MODULES = {
     "import_water_supply_source.py",
     "loop_routing.py",
     "management_input.py",
+    "point_rule_labels.py",
     "management_link.py",
     "management_migration.py",
     "omweg_bronnen.py",

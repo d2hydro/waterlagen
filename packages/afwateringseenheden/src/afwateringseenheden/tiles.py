@@ -26,7 +26,11 @@ from waterlagen._geopackage import (
     write_geopackage_layer,
     write_geopackage_layer_atomically,
 )
-from waterlagen._run_logging import console_progress, executor_logging
+from waterlagen._run_logging import (
+    console_progress,
+    executor_logging,
+    refresh_console_progress,
+)
 from waterlagen.datastore import DataStore
 from waterlagen.ahn.gti import verify_snapshot
 from waterlagen.ahn.productie import default_ahn_mosaic, local_ahn_mosaic
@@ -890,11 +894,18 @@ def _calculate_tiles_parallel(
         return []
     results: dict[str, AfwateringseenhedenTileResult] = {}
     failures: dict[str, str] = {}
-    logger.info("Calculating %s tiles with %s worker processes", len(jobs), workers)
+    worker_count = min(workers, len(jobs))
+    logger.info(
+        "%s tegels berekenen met %s processen",
+        len(jobs),
+        worker_count,
+        extra={"terminal_step": True},
+    )
     with (
-        console_progress("Afwateringseenheden", len(jobs), "tegels") as progress,
+        console_progress("Tegels berekenen", len(jobs), "tegels") as progress,
+        refresh_console_progress(progress),
         ProcessPoolExecutor(
-            max_workers=min(workers, len(jobs)),
+            max_workers=worker_count,
             mp_context=multiprocessing.get_context("spawn"),
             **executor_logging(),
         ) as executor,
@@ -942,7 +953,10 @@ def _run_tile_jobs(
     tile_results = []
     failures = []
     errors = []
-    with console_progress("Afwateringseenheden", len(jobs), "tegels") as progress:
+    with (
+        console_progress("Tegels berekenen", len(jobs), "tegels") as progress,
+        refresh_console_progress(progress),
+    ):
         for job in jobs:
             try:
                 tile_results.append(_calculate_tile_timed(job))
@@ -1284,7 +1298,10 @@ def calculate_afwateringseenheden_tiles(
         if result.skipped_reason is not None
     ]
 
-    logger.info("Tegels samenvoegen en afwateringseenheden wegschrijven.")
+    logger.info(
+        "Tegelresultaten samenvoegen en afwateringseenheden schrijven",
+        extra={"terminal_step": True},
+    )
     merged_subcatchments, gap_fill = _merge_with_gap_fill(
         tile_results, output_area, resolution_m
     )

@@ -9,6 +9,7 @@ from pathlib import Path
 from waterlagen._run_lock import _file_guard
 
 _TASKS = {
+    "afwateringsdeelgebieden": ("-m", "afwateringseenheden.subareas_cli"),
     "bovenstrooms": ("-m", "afwateringseenheden.upstream_cli"),
     "afvoerkaart": ("-m", "afwateringseenheden.discharge_cli"),
     "afvoerkaart-leveren": ("-m", "afwateringseenheden.discharge_delivery"),

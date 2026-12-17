@@ -133,6 +133,7 @@ def test_export_bevriest_de_geselecteerde_extra_doelenlaag(tmp_path, monkeypatch
     points.to_file(source, layer="gemalen")
     points.to_file(source, layer="uitlaten")
     values = _basis(tmp_path)
+    values["production"].update(mode="bounds", bounds=[0, 0, 20, 20])
     network = {"extraGoals": {"path": str(source), "layer": "gemalen"}}
     values["run"]["network"] = network
     values["production"]["extra_options"] = [
@@ -353,6 +354,7 @@ def test_start_gebruikt_eigen_kopie(tmp_path, monkeypatch):
     path = Path(command.split("run_execution '")[1].split("'")[0])
     try:
         assert path.read_bytes() == content
+        assert "Sluiten onderbreekt de berekening." in command
         assert "finally" in command
     finally:
         path.unlink()

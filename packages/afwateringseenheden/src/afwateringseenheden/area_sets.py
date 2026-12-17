@@ -2,30 +2,36 @@
 
 import json
 import os
+from collections import defaultdict
+from collections.abc import Iterator
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
+from time import perf_counter
 from tempfile import TemporaryDirectory
 
 import geopandas as gpd
 import pandas as pd
 import pyogrio
 from pyproj import CRS
-from shapely import get_parts
+from shapely import get_num_coordinates, get_parts, union_all
+from shapely.errors import GEOSException
 from shapely.geometry import MultiPolygon, Point
+from shapely.geometry.base import BaseGeometry
 from waterlagen._geopandas import read_file
 from waterlagen._production import validate_run_options
 from waterlagen.logger import get_logger
 
 from .extra_goals import EXTRA_GOAL_DISTANCE_M, read_extra_goals
 from .lines import POSITION_TOLERANCE
-from .model import MODEL_FILENAME, UNITS_LAYER
+from .model import MODEL_FILENAME, UNITS_LAYER, DrainageModel
 from .scenario_routing import (
     ScenarioRouting,
     area_scenario,
     scenario_decisions,
     write_scenario_decisions,
 )
-from .upstream import _WholeAreaCache
+from .upstream_area_index import index_area_results
 from .upstream_network import CompletedRun, DrainageNetwork, DrainageNode
 from .upstream_scenario import ALL_WEIRS
 
@@ -45,6 +51,7 @@ class _Goal:
     source_id: str | None = None
     structure_code: str | None = None
     finding: str | None = None
+    source_segments: tuple[int, ...] = ()
 
 
 def calculate_area_set(
@@ -93,9 +100,16 @@ def calculate_area_set(
     output = output or model_path.parent / AREA_DIRECTORY / f"{name}.gpkg"
     if output.suffix.casefold() != ".gpkg" or output.exists() or output.is_symlink():
         raise ValueError(f"Kies een nieuw uitvoer-GeoPackage: {output}")
+    started = perf_counter()
     run = CompletedRun(
         model_path, vector_only=True, keep_endpoint_nodes=source != ALL_WEIRS
     )
+    if launch := os.environ.get("WATERLAGEN_AREA_START"):
+        logger.info(
+            "Opstarten %.2f s, model laden %.2f s.",
+            started - float(launch),
+            perf_counter() - started,
+        )
     assert run.model is not None
     routing = area_scenario(
         run.network, run.model.vispassages, scenario, distribution, run.tolerance
@@ -105,20 +119,11 @@ def calculate_area_set(
             raise ValueError(
                 "Gebruik --puntenlaag bij een GeoPackage met eigen punten."
             )
-        goals = [
-            _Goal(
-                f"stuw-{i}",
-                structure.name or structure.code or f"Stuw {i}",
-                structure.point,
-                structure.point,
-                structure.incoming_segments,
-                source_id=structure.source_id,
-                structure_code=structure.code,
-            )
-            for i, structure in enumerate(run.model.linked_structures("stuw"), start=1)
-        ]
+        goals = weir_goals(run.model)
     else:
-        points = read_extra_goals(Path(source), layer, layer_option="--puntenlaag")
+        points = read_extra_goals(
+            Path(source), layer, layer_option="--puntenlaag", area=run.model.coverage
+        )
         layer = points.layer
         source = points.path
         goals = [
@@ -147,6 +152,7 @@ def calculate_area_set(
             data = pd.DataFrame(passages).astype({"waarde": "float64"})
             pyogrio.write_dataframe(data, target, layer="passages")
         pyogrio.write_dataframe(pd.DataFrame([metadata]), target, layer="scenario")
+        index_area_results(target)
         # Publish only a closed GeoPackage and protect an existing result.
         if os.name == "nt":
             target.rename(output)
@@ -154,6 +160,23 @@ def calculate_area_set(
             output.hardlink_to(target)
     logger.info("Set %s opgeslagen in %s.", name, output)
     return output
+
+
+def weir_goals(model: DrainageModel) -> list[_Goal]:
+    """Gebruik dezelfde gekoppelde stuwen en aanvoersegmenten voor beide kaarten."""
+    return [
+        _Goal(
+            f"stuw-{i}",
+            structure.name or structure.code or f"Stuw {i}",
+            structure.point,
+            structure.point,
+            structure.incoming_segments,
+            source_id=structure.source_id,
+            structure_code=structure.code,
+            source_segments=structure.source_segments,
+        )
+        for i, structure in enumerate(model.linked_structures("stuw"), start=1)
+    ]
 
 
 def _point_goal(network: DrainageNetwork, fid: int, point: Point) -> _Goal:
@@ -186,7 +209,13 @@ def _point_goal(network: DrainageNetwork, fid: int, point: Point) -> _Goal:
             if not nodes:
                 x, y = line.coords[0 if side == "begin" else -1][:2]
                 nodes = {
-                    DrainageNode(x, y, segment, (segment,) if side == "eind" else ())
+                    DrainageNode(
+                        x,
+                        y,
+                        segment,
+                        (segment,) if side == "eind" else (),
+                        (segment,) if side == "begin" else (),
+                    )
                 }
             endpoints.update(dict.fromkeys(nodes, distance))
         matches.append(endpoints)
@@ -209,7 +238,137 @@ def _point_goal(network: DrainageNetwork, fid: int, point: Point) -> _Goal:
         node.incoming,
         min(ends[node] for ends in matches),
         line_distance,
+        source_segments=node.source_segments,
     )
+
+
+# Begrens de gedeelde geometrieën en netwerkselecties per scenario.
+_MAX_GOALS = 2048
+_MIN_SHARE = 16
+
+
+@dataclass(frozen=True)
+class _AreaLimits:
+    workers: int
+    segments: int
+    waterways: int
+    areas: int
+
+
+def _area_limits() -> _AreaLimits:
+    """Houd ruimte over voor de Runmaker, QGIS en andere toepassingen."""
+    try:
+        from psutil import virtual_memory
+
+        available = virtual_memory().available
+    except (ImportError, OSError, NotImplementedError):
+        available = 0
+    cores = os.cpu_count() or 1
+    limit = os.environ.get("WATERLAGEN_AREA_THREADS", "")
+    if limit.isdecimal():
+        cores = min(cores, max(1, int(limit)))
+    if available >= 8 * 1024**3:
+        return _AreaLimits(min(8, cores), 3_000_000, 3_000_000, _MAX_GOALS)
+    return _AreaLimits(min(4, cores), 700_000, 100_000, 128)
+
+
+def _merge_units(
+    geometries: dict[int, list[BaseGeometry]],
+    ids: frozenset[int],
+    remaining: frozenset[int],
+    upstream: list[Future[BaseGeometry]],
+) -> BaseGeometry:
+    """Combineer volledige deelverzamelingen met de nog ontbrekende eenheden."""
+    # Alle afhankelijke taken staan eerder in de wachtrij en zijn strikte deelverzamelingen.
+    pieces = [task.result() for task in upstream]
+    try:
+        if remaining:
+            pieces.append(
+                union_all([g for sid in sorted(remaining) for g in geometries[sid]])
+            )
+        # Voeg de grote, al samengevoegde vlakken als laatste toe.
+        pieces.sort(key=get_num_coordinates)
+        merged = pieces[0]
+        for part in pieces[1:]:
+            merged = merged.union(part)
+    except GEOSException:
+        if not upstream:
+            raise
+        return union_all([g for sid in sorted(ids) for g in geometries[sid]])
+    return merged
+
+
+def _plan_unions(
+    pool: ThreadPoolExecutor,
+    geometries: dict[int, list[BaseGeometry]],
+    groups: list[frozenset[int]],
+) -> dict[frozenset[int], Future[BaseGeometry]]:
+    """Plan eerst kleine gebieden. Gebruik nooit een eenheid twee keer binnen één doel."""
+    reusable: list[frozenset[int]] = []
+    jobs: dict[frozenset[int], Future[BaseGeometry]] = {}
+    for ids in sorted(dict.fromkeys(groups), key=len):
+        if not ids:
+            continue
+        remaining = ids
+        upstream = []
+        for prior in reversed(reusable):
+            if len(remaining) < _MIN_SHARE:
+                break
+            if prior <= remaining:
+                upstream.append(jobs[prior])
+                remaining = remaining - prior
+        jobs[ids] = pool.submit(_merge_units, geometries, ids, remaining, upstream)
+        if len(ids) >= _MIN_SHARE:
+            reusable.append(ids)
+    return jobs
+
+
+def _goal_areas(
+    run: CompletedRun,
+    routing: ScenarioRouting,
+    goals: list[_Goal],
+    units: gpd.GeoDataFrame,
+    limits: _AreaLimits,
+) -> Iterator[tuple[_Goal, tuple[int, ...], BaseGeometry | None]]:
+    """Houd de invoervolgorde aan bij schrijven, ook als grote gebieden later klaar zijn."""
+    geometries = defaultdict(list)
+    for segment, geometry in units.geometry.items():
+        geometries[segment].append(geometry)
+    available = set(geometries)
+    todo = iter(goals)
+    with ThreadPoolExecutor(max_workers=limits.workers) as pool:
+        while True:
+            batch = []
+            count = 0
+            for goal in todo:
+                selected: tuple[int, ...] = ()
+                if goal.segments and not goal.finding:
+                    selected = tuple(routing.select(run.network, list(goal.segments)))
+                ids = frozenset(available.intersection(selected))
+                batch.append((goal, selected, ids))
+                count += len(selected)
+                if count >= limits.segments or len(batch) >= _MAX_GOALS:
+                    break
+            if not batch:
+                return
+            jobs = _plan_unions(pool, geometries, [ids for _, _, ids in batch])
+            for goal, selected, ids in batch:
+                yield goal, selected, jobs[ids].result() if ids else None
+            jobs.clear()
+
+
+def _edge_controls(
+    frame: gpd.GeoDataFrame, coverage: BaseGeometry
+) -> dict[int, list[Point]]:
+    """Bereken de dekkingscontrole per lijn of vlak maar één keer voor de hele set."""
+    boundary = coverage.boundary
+    edge = frame.loc[frame.intersects(boundary) | ~frame.covered_by(coverage)]
+    controls = defaultdict(list)
+    for row in edge.itertuples():
+        crossing = row.geometry.intersection(boundary)
+        location = row.geometry if crossing.is_empty else crossing
+        controls[row.segment_id].append(location.representative_point())
+    return controls
 
 
 def _write_areas(
@@ -224,15 +383,24 @@ def _write_areas(
     units = read_file(run.units_path, layer=UNITS_LAYER).set_index(
         "segment_id", drop=False
     )
-    cache = _WholeAreaCache()
-    boundary = run.coverage.boundary
+    edge_lines = _edge_controls(run.network.segments, run.coverage)
+    edge_parts = _edge_controls(units, run.coverage)
     goal_records = []
     areas = []
     controls = []
     areas_written = False
     lines_written = False
+    line_batches = []
+    line_count = 0
     parts_written = False
-    for i, goal in enumerate(goals, start=1):
+    limits = _area_limits()
+    logger.info(
+        "Bereken gebieden voor %d doelen met maximaal %d rekenthreads.",
+        len(goals),
+        limits.workers,
+    )
+    results = _goal_areas(run, routing, goals, units, limits)
+    for i, (goal, selected, merged) in enumerate(results, start=1):
         goal_id = {"doel_id": goal.identifier}
         goal_records.append(
             goal_id
@@ -256,53 +424,52 @@ def _write_areas(
                 goal_id | {"reden": goal.finding, "geometry": goal.original}
             )
             continue
-        # Water can reach the upstream side of a closed structure at the goal.
-        # Scenario rules apply to the passages followed farther upstream.
-        selected = (
-            routing.select(run.network, list(goal.segments)) if goal.segments else {}
+        part_ids = (
+            units.index.intersection(selected) if edge_parts or include_parts else ()
         )
-        parts = units.loc[units.index.intersection(selected)].copy()
-        lines = run.network.lines(selected, {})
+
         geometry = None
         status = "volledig"
-        if parts.empty:
+        if merged is None:
             status = "geen bijdragende eenheden"
             controls.append(goal_id | {"reden": status, "geometry": goal.node})
         else:
-            geometry = MultiPolygon(
-                get_parts(cache.union(parts, selected, frozenset(goal.segments)))
+            geometry = (
+                merged
+                if isinstance(merged, MultiPolygon)
+                else MultiPolygon(get_parts(merged))
             )
-        edge_lines = lines.loc[
-            lines.intersects(boundary) | ~lines.covered_by(run.coverage)
-        ]
-        edge_parts = parts.loc[
-            parts.intersects(boundary) | ~parts.covered_by(run.coverage)
-        ]
-        if not edge_lines.empty or not edge_parts.empty:
-            status = "mogelijk onvolledig"
-            for row in pd.concat([edge_lines, edge_parts]).itertuples():
-                crossing = row.geometry.intersection(boundary)
-                location = row.geometry if crossing.is_empty else crossing
-                controls.append(
-                    goal_id
-                    | {
-                        "segment_id": row.segment_id,
-                        "reden": "Beperkte modeldekking",
-                        "geometry": location.representative_point(),
-                    }
-                )
+        for ids, checks in ((selected, edge_lines), (part_ids, edge_parts)):
+            if not checks:
+                continue
+            for segment in ids:
+                for location in checks.get(segment, ()):
+                    status = "mogelijk onvolledig"
+                    controls.append(
+                        goal_id
+                        | {
+                            "segment_id": segment,
+                            "reden": "Beperkte modeldekking",
+                            "geometry": location,
+                        }
+                    )
         areas.append(goal_id | {"status": status, "geometry": geometry})
-        # Bound the number of large union geometries retained in memory.
-        if len(areas) == 32:
+        # Alleen deze thread schrijft naar het tijdelijke GeoPackage.
+        if len(areas) >= limits.areas:
             _write_area_batch(path, areas, crs, append=areas_written)
             areas.clear()
             areas_written = True
-        if include_waterways and not lines.empty:
-            pyogrio.write_dataframe(
-                lines.assign(**goal_id), path, layer="waterlopen", append=lines_written
-            )
-            lines_written = True
-        if include_parts and not parts.empty:
+        if include_waterways and selected:
+            lines = run.network.lines(dict.fromkeys(selected), {})
+            line_batches.append(lines.assign(**goal_id))
+            line_count += len(lines)
+            if line_count >= limits.waterways:
+                _write_lines(path, line_batches, append=lines_written)
+                line_batches.clear()
+                line_count = 0
+                lines_written = True
+        if include_parts and len(part_ids):
+            parts = units.loc[part_ids]
             pyogrio.write_dataframe(
                 parts.assign(**goal_id),
                 path,
@@ -314,6 +481,10 @@ def _write_areas(
             parts_written = True
         if i % 100 == 0:
             logger.info("%d/%d doelen verwerkt.", i, len(goals))
+    if line_batches:
+        _write_lines(path, line_batches, append=lines_written)
+        lines_written = True
+        line_batches.clear()
     if areas or not areas_written:
         _write_area_batch(path, areas, crs, append=areas_written)
     for layer, records, fields in (
@@ -349,6 +520,16 @@ def _write_areas(
         pyogrio.write_dataframe(
             parts, path, layer="bijdragen", geometry_type="MultiPolygon"
         )
+
+
+def _write_lines(path: Path, batches: list[gpd.GeoDataFrame], *, append: bool) -> None:
+    pyogrio.write_dataframe(
+        pd.concat(batches, ignore_index=True),
+        path,
+        layer="waterlopen",
+        use_arrow=pyogrio.__gdal_version__ >= (3, 8, 0),
+        append=append,
+    )
 
 
 def _write_area_batch(path: Path, areas: list[dict], crs: CRS, *, append: bool) -> None:

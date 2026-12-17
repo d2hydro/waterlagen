@@ -405,7 +405,7 @@ def comparison_result(source_path, selector, state):
     return layer
 
 
-def point_area_layers(path):
+def point_area_layers(path, compact_waterways=None):
     """Toon de opgeslagen resultaten voor het gekozen eigen doel."""
     selector = load(path, "doelen", "Selecteer een afwateringsdoel", read_only=True)
     area = load(path, "afvoergebied", "Afvoergebied bij gekozen doel", read_only=True)
@@ -448,7 +448,7 @@ def point_area_layers(path):
         ),
         (
             "waterlopen",
-            None,
+            compact_waterways,
             "Waterlopen bij gekozen doel",
             responsive_waterway("#176678", 0.95, 0.39),
         ),
@@ -470,10 +470,18 @@ def point_area_layers(path):
         )
         if result is None:
             continue
-        if "doel_id" not in result.fields().names():
+        expression = predicate
+        if result is area:
+            expression = f'"doel_id" = {key}'
+        elif result is compact_waterways:
+            token = f"attribute({_selected_feature(selector)}, 'fid')"
+            expression = _selection_filter(
+                selector, f"""strpos("doel_fids", ',' || {token} || ',') > 0"""
+            )
+        elif "doel_id" not in result.fields().names():
             raise ValueError(f"{path}/{table}: veld doel_id ontbreekt.")
         result.setReadOnly(True)
-        _renderer(result, symbol, predicate, label="Voor het gekozen doel")
+        _renderer(result, symbol, expression, label="Voor het gekozen doel")
         layers.append((f"afstroom-{table}", result))
     return selector, layers
 

@@ -1117,6 +1117,37 @@ def test_scenario_annuleren_en_herhalen_zonder_overschrijven(
     } <= {p.name for p in first.iterdir()}
 
 
+def test_bevestigingsvraag_is_zichtbaar_voordat_de_runmaker_wacht(
+    completed_run, tmp_path, monkeypatch, capsys
+):
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "afvoerkaart",
+            "--bestaande-run",
+            str(completed_run),
+            "--mm-per-dag",
+            "8.64",
+            "--scenariomap",
+            str(tmp_path / "resultaten"),
+        ],
+    )
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(isatty=lambda: True))
+
+    def decline():
+        output = capsys.readouterr()
+        assert "Waarschuwing:" in output.err
+        assert output.out.endswith("Typ j en druk op Enter [j/N].\n")
+        return "n"
+
+    monkeypatch.setattr("builtins.input", decline)
+    with pytest.raises(SystemExit) as stopped:
+        discharge_cli.main()
+    assert stopped.value.code == 1
+    assert not (tmp_path / "resultaten").exists()
+
+
 def test_onbemande_terminal_vraagt_explicitiete_bevestiging(
     completed_run, tmp_path, monkeypatch, capsys
 ):

@@ -2,8 +2,10 @@
 
 import json
 import os
+from contextlib import closing
 from hashlib import sha256
 from pathlib import Path
+from sqlite3 import connect
 from unittest.mock import Mock
 from xml.etree import ElementTree
 from zipfile import ZipFile
@@ -17,11 +19,14 @@ import test_afwateringseenheden_upstream
 from afwateringseenheden import qgis_project
 from afwateringseenheden.analysis_plan import execute_plan
 from afwateringseenheden.management_input import create_management_input
+from afwateringseenheden.runmaker_package import OpenPackageError, package_identity
+from afwateringseenheden.upstream_area_index import index_area_results
 from rasterio.transform import from_origin
-from shapely.geometry import Point
+from shapely.geometry import LineString, Point, box
 from test_afwateringseenheden_watersysteem import standalone_model as standalone_model
 from test_discharge import _raster
 from test_management_input import _write_points
+
 from tools.runscript_maken.drainage_design import _commands
 from tools.runscript_maken.drainage_runfile import encode_form, read_form
 from tools.runscript_maken.run_execution import _input_digest, execute, export_run
@@ -30,37 +35,70 @@ from tools.runscript_maken.script import read_commands
 completed_run = test_afwateringseenheden_upstream.completed_run
 
 
+def test_gebiedsindex_behoudt_identiteit_en_slaat_open_resultaat_over(
+    tmp_path, monkeypatch
+):
+    from afwateringseenheden import upstream_area_index
+
+    path = tmp_path / "gebied.gpkg"
+    for table in ("afvoergebied", "waterlopen"):
+        gpd.GeoDataFrame(
+            {"doel_id": ["stuw-A"]}, geometry=[Point(0, 0)], crs=28992
+        ).to_file(path, layer=table)
+    digest = package_identity(path)
+
+    def plan(table):
+        with closing(connect(path)) as db:
+            return db.execute(
+                f"EXPLAIN QUERY PLAN SELECT fid FROM {table} WHERE doel_id = ?",
+                ("stuw-A",),
+            ).fetchone()[-1]
+
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            upstream_area_index,
+            "check_writable_package",
+            Mock(side_effect=OpenPackageError("Bestand open in QGIS")),
+        )
+        index_area_results(path, existing=True)
+        assert "SCAN" in plan("afvoergebied")
+
+    index_area_results(path, existing=True)
+    for table in ("afvoergebied", "waterlopen"):
+        assert f"idx_{table}_doel_id" in plan(table)
+    assert package_identity(path) == digest
+    index_area_results(path, existing=True)
+
+
 @pytest.mark.parametrize(
     ("mode", "groups"),
     [
-        ("basis", ["01 Afwateringseenheden", "02 Watersysteem", "Achtergrondkaarten"]),
+        ("basis", ["01 Afwatering", "02 Watersysteem", "03 Achtergrondkaarten"]),
         (
             "sets",
             [
-                "01 Afwateringseenheden",
-                "Afwateringsgebieden",
+                "01 Afwatering",
                 "02 Watersysteem",
-                "Achtergrondkaarten",
+                "03 Achtergrondkaarten",
             ],
         ),
         (
             "afvoer",
             [
-                "01 Afwateringseenheden",
-                "Stationaire afvoer",
-                "02 Watersysteem",
-                "Achtergrondkaarten",
+                "01 Afvoerkaarten",
+                "02 Afwatering",
+                "03 Watersysteem",
+                "04 Achtergrondkaarten",
             ],
         ),
         (
             "gemengd",
             [
-                "01 Afwateringseenheden",
-                "Afwateringsgebieden",
-                "Stationaire afvoer",
-                "02 Watersysteem",
-                "Waterverdeling",
-                "Achtergrondkaarten",
+                "01 Afvoerkaarten",
+                "02 Afwatering",
+                "03 Watersysteem",
+                "04 Invoer waterverdeling",
+                "05 Achtergrondkaarten",
             ],
         ),
     ],
@@ -71,10 +109,34 @@ def test_runmaker_project_opent_met_exact_de_gekozen_resultaten(
     fixture_model = request.getfixturevalue("standalone_model")
     basis = fixture_model.with_name("Extern model & netwerk.gpkg")
     fixture_model.rename(basis)
+    if mode == "gemengd":
+        gpd.GeoDataFrame(
+            {
+                "bron": ["BGT", "HyDAMO/GKW"],
+                "reden": ["Vistrap", "Nevenfunctie"],
+                "ingangen": ["[[2,3]]", "[[4,5]]"],
+                "verbindingen": ["[[2,3]]", "[[4,5]]"],
+            },
+            geometry=[
+                LineString([(0, -3), (0, 0), (3, 0)]),
+                LineString([(-3, -3), (0, 0), (3, 3)]),
+            ],
+            crs=28992,
+        ).to_file(basis, layer="vispassages")
+        for name, geometry in (
+            ("duikers_afwateringsgrens", LineString([(0, 0), (1, 1)])),
+            ("duikervlakken_afwateringsgrens", box(0, 0, 1, 1)),
+        ):
+            gpd.GeoDataFrame(geometry=[geometry], crs=28992).to_file(
+                basis.parent / "signaalkaart.gpkg", layer=name
+            )
     original_model = basis.read_bytes()
     goals = tmp_path / "doelen.gpkg"
     gpd.GeoDataFrame(
-        geometry=[Point(-0.25, 0), Point(-0.25, -0.25), Point(20, 20)], crs=28992
+        # Punt 3 ligt in het gebied, maar verder dan 2 m van een waterloop.
+        # Punt 4 ligt buiten de gebiedsselectie en hoort ook niet in de controle.
+        geometry=[Point(-0.25, 0), Point(-0.25, -0.25), Point(-3, 3), Point(20, 20)],
+        crs=28992,
     ).to_file(goals, layer="punten")
     sets = [
         {
@@ -149,9 +211,16 @@ def test_runmaker_project_opent_met_exact_de_gekozen_resultaten(
     content = encode_form(form, snapshot=True)
     execute(content, sha256(content).hexdigest(), _input_digest(form), Path.cwd())
     directory = root / "afwateringseenheden/testgebied/proef"
-    project = directory / "proef.qgz"
+    project = directory / "proef - Scenarioresultaten.qgz"
     assert list(directory.rglob("*.qgz")) == [project]
-    assert list(basis.parent.iterdir()) == [basis]
+    if mode == "sets":
+        log = (directory / "analyse.log").read_text(encoding="utf-8")
+        assert "INFO [alles open] Bereken set set-a" in log
+        assert "INFO [voorbereiding] Bereken set" not in log
+    expected = (
+        {basis, basis.parent / "signaalkaart.gpkg"} if mode == "gemengd" else {basis}
+    )
+    assert set(basis.parent.iterdir()) == expected
     assert basis.read_bytes() == original_model
     assert {path.name for path in directory.glob("*.gpkg")} == (
         {"waterverdeling.gpkg"} if mode == "gemengd" else set()
@@ -162,10 +231,36 @@ def test_runmaker_project_opent_met_exact_de_gekozen_resultaten(
         qgis_project._qgis_command(env), env, directory, _CHECK_RUN.encode("utf-8")
     )
     assert basis.read_bytes() == original_model
-    package = directory / "proef.zip"
+    package = directory / "proef - Scenarioresultaten.zip"
     assert package.is_file() == (mode == "gemengd")
     if mode != "gemengd":
         return
+    with ZipFile(project) as archive:
+        (definition,) = [name for name in archive.namelist() if name.endswith(".qgs")]
+        xml = ElementTree.fromstring(archive.read(definition))
+    routes = [
+        layer
+        for layer in xml.findall("./projectlayers/maplayer")
+        if "|layername=vispassages" in layer.findtext("datasource", "")
+    ]
+    assert len(routes) == 1
+    assert routes[0].findtext("layername") == "Vispassages"
+    assert "bgt" in routes[0].findtext("datasource")
+    assert (
+        routes[0]
+        .find("./renderer-v2/symbols/symbol/layer/Option/Option[@name='line_style']")
+        .get("value")
+        == "dot"
+    )
+    node = xml.find(
+        "./layer-tree-group/layer-tree-group[@name='03 Watersysteem']/layer-tree-layer[@name='Vispassages']"
+    )
+    assert node.get("checked") == "Qt::Checked"
+    for folder in ("stationaire_afvoer", "afwateringsgebieden"):
+        assert any(
+            "vispassages" in dict(pyogrio.list_layers(path))
+            for path in (directory / folder).glob("*.gpkg")
+        )
     destination = tmp_path / "ontvanger"
     with ZipFile(package) as archive:
         archive.extractall(destination)
@@ -218,6 +313,7 @@ def test_basisproductie_levert_herkenbare_kaart_met_beschikbare_basislagen(
         )
         for file, layer in [
             ("controle.gpkg", "ongekoppelde_kunstwerken"),
+            ("controle.gpkg", "vispassages"),
             ("brandlagen.gpkg", "hydamo_duikers"),
             ("signaalkaart.gpkg", "duiker_op_grens"),
             ("watersysteem.gpkg", "hydroobject_primair"),
@@ -233,12 +329,11 @@ def test_basisproductie_levert_herkenbare_kaart_met_beschikbare_basislagen(
         snapshot=True,
     )
     execute(content, sha256(content).hexdigest(), None, Path.cwd())
-    (project,) = folder.glob("Aa en Maas ????-??-?? ??-??-??.qgz")
+    (project,) = folder.glob("Aa en Maas ????-??-?? ??-??-?? - Afwateringseenheden.qgz")
     assert _project_groups(project) == [
-        "01 Afwateringseenheden",
+        "01 Afwatering",
         "02 Watersysteem",
-        "03 Signaalkaart",
-        "Achtergrondkaarten",
+        "03 Achtergrondkaarten",
     ]
     assert not list(folder.glob("*.zip"))
     with ZipFile(project) as archive:
@@ -249,6 +344,10 @@ def test_basisproductie_levert_herkenbare_kaart_met_beschikbare_basislagen(
         for layer in xml.findall("./projectlayers/maplayer")
         if layer.findtext("provider") != "wms"
     }
+    check = xml.find(
+        "./layer-tree-group/layer-tree-group[@name='02 Watersysteem']/layer-tree-group[@name='Overige controles']/layer-tree-layer[@name='Vispassages ter controle']"
+    )
+    assert check.get("checked") == "Qt::Unchecked"
     assert sources == {
         "./afwateringseenheden.gpkg",
         "./brandlagen.gpkg",
@@ -329,6 +428,24 @@ for layer in layers:
 structures, = project.mapLayersByName("Gekoppelde kunstwerken")
 assert {row["kunstwerk_code"] for row in structures.getFeatures()} == {"S1"}
 assert structures.featureCount() == 2  # Twee verbindingen van dezelfde stuw.
+assert structures.isInScaleRange(60000) and not structures.isInScaleRange(60001)
+long_names = {
+    "Stuw kiezen (met Select Features)",
+    "Punt kiezen (met Objecten selecteren)",
+    "Afwateringsgebied van de gekozen stuw",
+    "Afwateringsgebied van het gekozen punt",
+}
+assert all(len(node.name()) <= 32 or node.name() in long_names for node in root.findLayers())
+for node in root.findLayers():
+    parent = node.parent()
+    depth = 0
+    while parent != root:
+        depth += 1
+        parent = parent.parent()
+    assert depth <= 3 or (depth == 4 and node.parent().name() == "Controle"), node.name()
+    if node.name() == "hydroobject_segment" and node.layer().labelsEnabled():
+        settings = node.layer().labeling().settings()
+        assert settings.scaleVisibility and settings.minimumScale == 10000
 
 def visible_ids(layer):
     context = QgsExpressionContext()
@@ -346,11 +463,19 @@ def visible_ids(layer):
 mode = os.environ["RUNMAKER_MODE"]
 if mode in {"sets", "gemengd"}:
     group = root.findGroup("Afwateringsgebieden")
-    selectors, targets = [], []
-    for name in ("set-a", "set-b"):
-        branch = group.findGroup(name)
-        selector, *results = [node.layer() for node in branch.findGroup("Resultaat").findLayers()]
-        selectors.append(selector)
+    assert not group.itemVisibilityChecked() and not group.isExpanded()
+    branches, targets = [], []
+    selector, = project.mapLayersByName("Punt kiezen (met Objecten selecteren)")
+    assert root.findLayer(selector.id()).parent() == group.parent()
+    assert selector.isInScaleRange(100000) and selector.isInScaleRange(400000)
+    for name, scenario in (("set-a", "Alles open"), ("set-b", "Winter")):
+        title = scenario if mode == "gemengd" else f"Alles open · {name}"
+        branch = group.findGroup(title)
+        assert branch is not None, [item.name() for item in group.children()]
+        results = [node.layer() for node in branch.children() if hasattr(node, "layer")]
+        assert any(layer.name() == "Afwateringsgebied van het gekozen punt" for layer in results)
+        assert any(layer.name() == "Waterlopen van het gekozen punt" for layer in results)
+        branches.append(branch)
         targets.append(results)
         assert len(results) == 3
         assert all(not visible_ids(layer) for layer in results)
@@ -358,6 +483,8 @@ if mode in {"sets", "gemengd"}:
         control, = [layer for layer in checks if layer.name() == "controle"]
         missing, = [row for row in control.getFeatures() if row["reden"] == "Geen waterloop binnen 2 m."]
         assert missing["doel_id"] == "punt-3"
+        assert all(row["doel_id"] != "punt-4" for row in control.getFeatures())
+        assert all(row["doel_id"] != "punt-4" for row in selector.getFeatures())
         features = {row["doel_id"]: row for row in selector.getFeatures()}
         assert features["punt-1"].geometry().asPoint().x() == 0
         assert features["punt-1"]["afstand_m"] == 0.25
@@ -367,30 +494,219 @@ if mode in {"sets", "gemengd"}:
             decision, = decisions.getFeatures()
             assert decision["code"] == "S1"
             passages, = [layer for layer in checks if layer.name() == "passages"]
-            closed, = passages.getFeatures()
-            assert [closed[key] for key in ("van_segment", "naar_segment", "toestand", "waarde")] == [1, 3, "dicht", 0.0]
-    for index, key in enumerate(("punt-1", "punt-2")):
-        row, = [row for row in selectors[index].getFeatures() if row["doel_id"] == key]
-        selectors[index].selectByIds([row.id()])
-        assert all(visible_ids(layer) == {key} for layer in targets[index])
-        other = {"punt-1"} if index else set()
-        assert all(visible_ids(layer) == other for layer in targets[1-index])
+            closed = {(row["van_segment"], row["naar_segment"]): row for row in passages.getFeatures()}
+            assert set(closed) == {(1, 3), (2, 3)}, closed
+            assert closed[1, 3]["toestand"] == "dicht" and closed[1, 3]["waarde"] == 0.0
+            assert closed[2, 3]["toestand"] == "dicht"
+            routes, = project.mapLayersByName("Vispassages")
+            assert root.findLayer(routes.id()).isVisible()
+            assert routes.customProperty("rendering/renderAboveLabels")
+            signals = root.findGroup("02 Afwatering").findGroup("Signaalkaart")
+            assert signals and not signals.isExpanded() and not signals.isVisible()
+            for title in ("BGT-duikerlijnen", "BGT-duikervlakken"):
+                signal, = project.mapLayersByName(title)
+                assert signal.featureCount() == 1
+                assert signals.findLayer(signal.id()).itemVisibilityChecked()
+            assert routes.featureCount() == 1
+            assert [row["bron"] for row in routes.getFeatures()] == ["BGT"]
+    for key in ("punt-1", "punt-2"):
+        row, = [row for row in selector.getFeatures() if row["doel_id"] == key]
+        selector.selectByIds([row.id()])
+        assert all(visible_ids(layer) == {key} for layers in targets for layer in layers)
 if mode in {"afvoer", "gemengd"}:
-    group = root.findGroup("Stationaire afvoer")
+    group = root.findGroup("01 Afvoerkaarten")
     assert {node.name() for node in group.children()} == {"alles_open", "winter"}
+    assert group.isExpanded()
+    assert not root.findGroup("03 Watersysteem").isExpanded()
+    if mode == "gemengd":
+        assert not root.findGroup("04 Invoer waterverdeling").itemVisibilityChecked()
+    start = "winter" if mode == "gemengd" else "alles_open"
     for branch in group.children():
+        assert branch.isExpanded() == (branch.name() == start)
+        assert branch.itemVisibilityChecked() == (branch.name() == start)
+        for node in branch.findLayers():
+            if node.name().startswith("Specifieke afvoer"):
+                assert not node.itemVisibilityChecked() and branch.children()[-1] == node
+                order = root.layerOrder()
+                flow_nodes = branch.findGroup("Afvoerkaart").findLayers()
+                assert all(order.index(item.layer()) < order.index(node.layer()) for item in flow_nodes)
+                drainage_nodes = root.findGroup("02 Afwatering").findLayers()
+                for item in drainage_nodes:
+                    layer = item.layer()
+                    if not layer.isSpatial():
+                        continue
+                    above_raster = order.index(layer) < order.index(node.layer())
+                    assert above_raster == (layer.customProperty("waterlagen/rol") == "afwateringsdoelen")
         flow, = [node.layer() for node in branch.findLayers() if node.name() == "Totale afvoer (m³/s)"]
         assert any("q_m3s" in rule.filterExpression() for rule in flow.renderer().rootRule().children())
-        balance, = [node.layer() for node in branch.findLayers() if node.name() == "waterbalans"]
-        assert balance.featureCount() == 1
+        flow_group = branch.findGroup("Afvoerkaart")
+        assert flow_group.itemVisibilityChecked() and not flow_group.isExpanded()
+        assert branch.findGroup("Controletabellen") is None
+        assert branch.findGroup("Controles en onzekerheden") is None
+        assert not any(node.name() == "waterbalans" for node in branch.findLayers())
+        attention = [node for node in branch.findLayers() if node.name() == "Aandachtspunten"]
+        assert len(attention) <= 1
+        for node in attention:
+            assert node.parent() == branch and not node.itemVisibilityChecked()
+            assert not node.isExpanded() and not node.layer().hasScaleBasedVisibility()
 if mode == "gemengd":
-    raster, = project.mapLayersByName("Specifieke afvoer (mm/dag) · 25%")
+    from qgis.core import QgsLayerTreeModel
+    model = QgsLayerTreeModel(root)
+    for code, index in (("winter", 1), ("alles_open", 0), ("winter", 1)):
+        project.mapThemeCollection().applyTheme(code, root, model)
+        assert root.findLayer(selector.id()).isVisible()
+        assert branches[index].isVisible() and not branches[1-index].isVisible()
+        assert selector.selectedFeatureCount() == 1
+        assert all(root.findLayer(layer.id()).isVisible() for layer in targets[index])
+    raster, = project.mapLayersByName("Specifieke afvoer (mm/dag) 25%")
+    from qgis.PyQt.QtGui import QPainter
+    assert raster.blendMode() == QPainter.CompositionMode_Multiply
     assert raster.customProperty("waterlagen/rasterpercentage") == 25
     assert raster.dataProvider().sample(QgsPointXY(-3.5, 4.5), 1) == (1.0, True)
     assert not raster.dataProvider().sample(QgsPointXY(-4.5, 4.5), 1)[1]
 print(Qgis.QGIS_VERSION, mode, "uitgepakt" if portable else "QGZ", len(layers), flush=True)
 os._exit(0)
 """
+
+
+def test_openingsbeeld_met_verdeelregels_en_debietlabels(tmp_path, request, pyqgis):
+    basis = request.getfixturevalue("standalone_model")
+    distribution = create_management_input(
+        tmp_path / "invoer.gpkg", scenarios=("winter", "zomer")
+    )
+    _write_points(
+        distribution,
+        [
+            {
+                "code": "S1",
+                "classificatie": "inlaat",
+                "functie": "verdelen",
+                "eenheid": "%",
+                "zomer": 50.0,
+                "winter": 0.0,
+                "van_waterloop": "a",
+                "naar_waterloop": "c",
+                "geometry": Point(0, 0),
+            },
+            {
+                "code": "L1",
+                "classificatie": "lozing",
+                "functie": "externe aanvoer",
+                "eenheid": "m³/s",
+                "zomer": 0.8,
+                "naar_waterloop": "c",
+                "geometry": Point(1, 0),
+            },
+        ],
+    )
+    run = {
+        "name": "openingsbeeld",
+        "basis": str(basis),
+        "scenarios": [
+            {"code": code, "calc": True, "load": {"type": "vast", "mmd": 2}}
+            for code in ("winter", "zomer")
+        ],
+        "analyses": {
+            "sets": [{"name": "stuwen", "scenario": "zomer", "source": "alle-stuwen"}],
+            "subareas": {"source": "alle-stuwen"},
+        },
+        "source": str(distribution),
+        "wvSaved": True,
+        "points": [{"klass": "inlaat"}],
+        "groups": [],
+        "discharge": {"accept": True},
+    }
+    form = {"run": run, "production": {"output_root": str(tmp_path)}, "when": "analyse"}
+    content = encode_form(form, snapshot=True)
+    execute(content, sha256(content).hexdigest(), _input_digest(form), Path.cwd())
+    folder = tmp_path / "afwateringseenheden/testgebied/openingsbeeld"
+    project = folder / "openingsbeeld - Scenarioresultaten.qgz"
+
+    def read_tree(path):
+        with ZipFile(path) as archive:
+            definition = next(
+                name for name in archive.namelist() if name.endswith(".qgs")
+            )
+            return ElementTree.fromstring(archive.read(definition))
+
+    def assert_node(parent, name, checked, expanded):
+        (node,) = [item for item in parent if item.get("name") == name]
+        assert node.get("checked") == f"Qt::{'Checked' if checked else 'Unchecked'}", (
+            name
+        )
+        assert node.get("expanded") == str(int(expanded)), name
+        return node
+
+    xml = read_tree(project)
+    tree = xml.find("layer-tree-group")
+    cards = assert_node(tree, "01 Afvoerkaarten", True, True)
+    assert_node(cards, "winter", False, False)
+    summer = assert_node(cards, "zomer", True, True)
+    assert cards.find("layer-tree-group") is summer
+    assert_node(summer, "Afvoerkaart", True, False)
+    supply = assert_node(summer, "Aanvoer en waterverdeling", True, True)
+    assert summer.find("layer-tree-group") is supply
+    rules = assert_node(supply, "Verdeelregels", True, True)
+    assert tree.find(".//layer-tree-layer") is rules
+    external = assert_node(supply, "Aanvoer van buiten (m³/s)", True, False)
+    calculated = assert_node(supply, "Berekend debiet (m³/s)", True, False)
+    drainage = assert_node(tree, "02 Afwatering", True, True)
+    points = assert_node(drainage, "Stuw kiezen (met Select Features)", True, True)
+    areas = assert_node(drainage, "Afwateringsgebieden", False, False)
+    assert_node(areas, "Zomer", True, False)
+    parts = assert_node(drainage, "Afwateringsdeelgebieden", True, False)
+    units = assert_node(drainage, "Afwateringseenheden", True, False)
+    drainage_nodes = [item for item in drainage if item.get("name")]
+    assert drainage_nodes == [points, parts, areas, units]
+    assert_node(parts, "Deelgebieden", True, False)
+    assert_node(parts, "Waterlopen in het deelgebied", True, False)
+    assert_node(parts, "Controle", False, False)
+    system = assert_node(tree, "03 Watersysteem", True, False)
+    waterways = assert_node(system, "Waterlopen", True, False)
+    assert_node(waterways, "hydroobject_segment", True, False)
+    assert_node(tree, "04 Invoer waterverdeling", False, False)
+    backgrounds = assert_node(tree, "05 Achtergrondkaarten", False, False)
+    assert_node(backgrounds, "OpenStreetMap", True, True)
+    assert_node(backgrounds, "PDOK-luchtfoto", False, True)
+    for node, field, condition in (
+        (external, "q_uitwisseling_m3s", "IS NOT NULL"),
+        (calculated, "q_berekend_m3s", "IS NULL"),
+    ):
+        (layer,) = [
+            item
+            for item in xml.findall("projectlayers/maplayer")
+            if item.findtext("id") == node.get("id")
+        ]
+        (symbol,) = layer.findall("renderer-v2/symbols/symbol/layer")
+        assert symbol.get("class") == "SimpleMarker"
+        assert f'|subset="q_uitwisseling_m3s" {condition}' in layer.findtext(
+            "datasource"
+        )
+        label = layer.find("labeling/settings/text-style").get("fieldName")
+        assert field in label and '"code"' not in label
+        assert ("→" in label) == (node is external)
+        assert (
+            layer.find("labeling/settings/text-style/background").get("shapeDraw")
+            == "1"
+        )
+        rendering = layer.find("labeling/settings/rendering")
+        assert rendering.get("scaleVisibility") == "1"
+        assert float(rendering.get("scaleMax")) == 100000
+        assert layer.findtext("previewExpression") == '"code"'
+
+    single = qgis_project.create_run_project(
+        folder / "alleen-winter.qgz",
+        basis,
+        owner="proef",
+        title="Alleen winter",
+        areas=[],
+        discharge=[folder / "stationaire_afvoer/winter.gpkg"],
+        distribution=folder / "waterverdeling.gpkg",
+    )
+    cards = assert_node(
+        read_tree(single).find("layer-tree-group"), "01 Afvoerkaarten", True, True
+    )
+    assert_node(cards, "winter", True, True)
 
 
 def test_export_maakt_alleen_gekozen_scenarios_en_set(tmp_path, request):
@@ -405,7 +721,7 @@ def test_export_maakt_alleen_gekozen_scenarios_en_set(tmp_path, request):
         "wvSaved": False,
         "discharge": {
             "root": str(tmp_path / "historische-resultatenmap"),
-            "accept": True,
+            "accept": False,  # Ook een oude run wacht niet meer op invoer.
             "shortestLoopRoute": False,
             "references": True,
             "qgis": True,

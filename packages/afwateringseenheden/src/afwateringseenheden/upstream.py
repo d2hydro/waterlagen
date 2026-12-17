@@ -24,6 +24,7 @@ from waterlagen.logger import get_logger
 
 from .classificatiebron import CLASS_LAYER, MANAGEMENT_POINTS_LAYER, lees_classificaties
 from .scenario_routing import ScenarioRouting, area_scenario, write_scenario_decisions
+from .upstream_area_index import index_area_results
 from .upstream_classes import (
     assess,
     basisclassificaties,
@@ -677,6 +678,7 @@ def calculate_areas(
                 )
                 created.add(name)
             pending.clear()
+        index_area_results(target)
         # A concurrent run must never overwrite an existing analysis.
         if os.name == "nt":
             target.rename(output)

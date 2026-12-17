@@ -1,8 +1,11 @@
 """Bereken de lokale afvoer per afwateringseenheid uit mm/dag."""
 
+import json
 from collections.abc import Iterator
-from contextlib import contextmanager
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, replace
+from hashlib import sha256
 from math import fsum, isfinite
 from pathlib import Path
 
@@ -19,6 +22,7 @@ from shapely.geometry.base import BaseGeometry
 from waterlagen._geopandas import read_file
 from waterlagen.logger import get_logger
 
+from .analysis_resources import raster_workers
 from .pcraster import SUBCATCHMENTS_LAYER
 from .specific_discharge import Flow
 from .upstream_network import CompletedRun
@@ -56,12 +60,67 @@ class LocalSupply:
     missing_area: dict[int, float]
 
 
+# Verhoog de versie bij een andere integratiemethode of indeling van de gegevens.
+_SUPPLY_VERSION = 1
+
+
+def supply_cache_path(
+    directory: Path, model_sha256: str, raster: dict[str, str]
+) -> Path:
+    """Deel de ongeschaalde uitkomst alleen binnen dezelfde analyse."""
+    key = json.dumps([_SUPPLY_VERSION, model_sha256, raster], sort_keys=True).encode()
+    return directory / f"bijdrage-{sha256(key).hexdigest()}.json"
+
+
+def _write_supply(path: Path, supply: LocalSupply) -> None:
+    rows = [
+        (
+            segment,
+            flow.known,
+            flow.unknown,
+            flow.assumed,
+            supply.area[segment],
+            supply.missing_area[segment],
+        )
+        for segment, flow in supply.flows.items()
+    ]
+    content = json.dumps(rows, allow_nan=False, separators=(",", ":")).encode()
+    digest = sha256(path.name.encode() + content).hexdigest()
+    temporary = path.with_suffix(".tmp")
+    temporary.write_bytes(digest.encode() + b"\n" + content)
+    temporary.replace(path)
+
+
+def _read_supply(path: Path) -> LocalSupply | None:
+    try:
+        digest, _, content = path.read_bytes().partition(b"\n")
+    except FileNotFoundError:
+        return None
+    if digest != sha256(path.name.encode() + content).hexdigest().encode():
+        print(
+            "De tijdelijke lokale bijdrage is beschadigd of hoort bij andere invoer. "
+            "De bijdrage wordt opnieuw berekend.",
+            flush=True,
+        )
+        return None
+    rows = json.loads(content)
+    return LocalSupply(
+        {
+            key: Flow(value, unknown, assumed)
+            for key, value, unknown, assumed, _, _ in rows
+        },
+        {row[0]: row[4] for row in rows},
+        {row[0]: row[5] for row in rows},
+    )
+
+
 def local_supply(
     run: CompletedRun,
     constant: float | None,
     raster: Path | None,
     *,
     raster_percentage: float = 100.0,
+    cache: Path | None = None,
 ) -> LocalSupply:
     """Lees de lokale polygonen en integreer de bijdrage over hun oppervlak."""
     units = read_file(run.units_path, layer=SUBCATCHMENTS_LAYER, columns=["segment_id"])
@@ -73,7 +132,9 @@ def local_supply(
         )
     if not units.segment_id.isin(run.network.segments.index).all():
         raise ValueError("Een afwateringseenheid verwijst naar een onbekend segment.")
-    return measure_supply(units, constant, raster, raster_percentage=raster_percentage)
+    return measure_supply(
+        units, constant, raster, raster_percentage=raster_percentage, cache=cache
+    )
 
 
 def measure_supply(
@@ -82,6 +143,7 @@ def measure_supply(
     raster: Path | None,
     *,
     raster_percentage: float = 100.0,
+    cache: Path | None = None,
 ) -> LocalSupply:
     """Integreer mm/dag per segment en bepaal het oppervlak met ontbrekende bronterm."""
     if not isfinite(raster_percentage) or raster_percentage < 0:
@@ -95,6 +157,30 @@ def measure_supply(
             "De specifieke afvoer moet een eindig getal vanaf 0 mm/dag zijn."
         )
 
+    supply = _read_supply(cache) if cache is not None and raster is not None else None
+    if supply is None:
+        if cache is not None and raster is not None:
+            print("Bereken de lokale bijdrage van het afvoerraster.", flush=True)
+        supply = _unscaled_supply(units, constant, raster)
+        if cache is not None and raster is not None:
+            _write_supply(cache, supply)
+    else:
+        print("Hergebruik de lokale bijdrage van het afvoerraster.", flush=True)
+    if raster_percentage == 100:
+        return supply
+    factor = raster_percentage / 100
+    return replace(
+        supply,
+        flows={
+            segment: replace(flow, known=flow.known * factor)
+            for segment, flow in supply.flows.items()
+        },
+    )
+
+
+def _unscaled_supply(
+    units: gpd.GeoDataFrame, constant: float | None, raster: Path | None
+) -> LocalSupply:
     # De productie levert lokale polygonen, geen overlappende bovenstroomse totalen.
     # Meervoudige polygonen van hetzelfde segment worden voor de som verenigd.
     if units.segment_id.duplicated().any():
@@ -117,30 +203,62 @@ def measure_supply(
 
     assert raster is not None
     logger.info("Integreer het afvoerraster per lokale afwateringseenheid: %s", raster)
-    flows, gaps = {}, {}
+    count = len(units)
+    workers = min(raster_workers(), max(1, count // 250))
+    records = [
+        (segment, geometry, areas[segment])
+        for segment, geometry in zip(areas, units.geometry, strict=True)
+    ]
+    if workers == 1:
+        results = _integrate_part(raster, units.crs, records, progress=True)
+    else:
+        results = _parallel_integrate(raster, units.crs, records, workers)
+    # Houd dezelfde optelvolgorde als bij serieel rekenen, ook na een snelle laatste portie.
+    return LocalSupply(
+        {key: results[key][0] for key in areas},
+        areas,
+        {key: results[key][1] for key in areas},
+    )
+
+
+def _parallel_integrate(raster, crs, records, workers):
+    count = len(records)
+    parts = workers * 4
+    ordered = sorted(records, key=lambda row: row[2], reverse=True)
+    results = {}
+    print(f"Bereken {count} eenheden met {workers} processen.", flush=True)
+    with ProcessPoolExecutor(max_workers=workers) as pool:
+        futures = [
+            pool.submit(_integrate_part, raster, crs, ordered[i::parts])
+            for i in range(parts)
+        ]
+        try:
+            for future in as_completed(futures):
+                results.update(future.result())
+                print(f"{len(results)}/{count} eenheden verwerkt.", flush=True)
+        except BaseException:
+            for future in futures:
+                future.cancel()
+            raise
+    return results
+
+
+def _integrate_part(raster, crs, records, *, progress=False):
+    """Een proces leest uitsluitend de eigen polygonen en opent het raster zelf."""
+    results = {}
     with _open_discharge_raster(raster) as source:
-        if source.crs == units.crs and not (source.transform.b or source.transform.d):
-            for segment, geometry in zip(units.segment_id, units.geometry, strict=True):
-                flows[segment], gaps[segment] = _integrate(
-                    source, geometry, areas[segment]
-                )
-        else:
-            # Laat GDAL een noordgerichte metergrid maken. Een ontbrekende
-            # bronpixel blijft via het alfakanaal ook buiten de bronextent zichtbaar.
-            with WarpedVRT(source, crs=units.crs, add_alpha=True) as grid:
-                for segment, geometry in zip(
-                    units.segment_id, units.geometry, strict=True
-                ):
-                    flows[segment], gaps[segment] = _integrate(
-                        grid, geometry, areas[segment], alpha=True
-                    )
-    if raster_percentage != 100:
-        factor = raster_percentage / 100
-        flows = {
-            segment: replace(flow, known=flow.known * factor)
-            for segment, flow in flows.items()
-        }
-    return LocalSupply(flows, areas, gaps)
+        warped = source.crs != crs or bool(source.transform.b or source.transform.d)
+        # Behoud ook bij een gedraaide bron de oorspronkelijke behandeling van ontbrekende cellen.
+        with (
+            WarpedVRT(source, crs=crs, add_alpha=True)
+            if warped
+            else nullcontext(source) as grid
+        ):
+            for index, (segment, geometry, area) in enumerate(records, 1):
+                results[segment] = _integrate(grid, geometry, area, alpha=warped)
+                if progress and (index % 1000 == 0 or index == len(records)):
+                    print(f"{index}/{len(records)} eenheden verwerkt.", flush=True)
+    return results
 
 
 def _windows(window: Window):
@@ -212,7 +330,13 @@ def _integrate(
         cells = shapely.box(
             left, top + block_transform.e, left + block_transform.a, top
         )
-        areas = shapely.area(shapely.intersection(cells, clipped))
+        # Meet volledige cellen rechtstreeks aan hun hoeken, ook bij decimale
+        # pixelmaten. Snijd alleen de overige cellen met de exacte polygoon.
+        shapely.prepare(clipped)
+        edge = ~shapely.contains_properly(clipped, cells)
+        areas = shapely.area(cells)
+        if edge.any():
+            areas[edge] = shapely.area(shapely.intersection(cells[edge], clipped))
         data = values.data[rows, columns]
         used = areas > 0
         if np.any(used & (~np.isfinite(data) | (data < 0))):

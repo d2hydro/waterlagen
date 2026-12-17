@@ -6,7 +6,7 @@ import os
 import shutil
 import sqlite3
 from collections import defaultdict
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -92,6 +92,7 @@ def package_project(
     destination: Path,
     *,
     source_checksums: Mapping[Path, str] | None = None,
+    copy_bound_source: Callable[[Path, Path, str], None] | None = None,
 ) -> Path:
     """Verpak een kaart met de gebruikte bronnen en kopieer gebonden bronnen exact."""
     from osgeo import gdal
@@ -116,6 +117,8 @@ def package_project(
         replacements = {}
         for layer in ElementTree.fromstring(xml).findall("./projectlayers/maplayer"):
             uri = layer.findtext("datasource") or ""
+            if layer.get("type") == "group" and not uri:
+                continue
             provider = layer.findtext("provider")
             if provider == "wms" and "type=xyz" in uri.split("&"):
                 continue
@@ -165,6 +168,8 @@ def package_project(
             expected = (source_checksums or {}).get(source)
             if expected is None:
                 _copy_layers(source, target, sources[source])
+            elif copy_bound_source is not None:
+                copy_bound_source(source, target, expected)
             elif copy_with_checksum(source, target) != expected:
                 raise ValueError(f"De kaartbron is gewijzigd: {source}")
         write_project_sources(
@@ -174,7 +179,7 @@ def package_project(
         # exclusief vanaf het doelvolume, ook als de run op een andere schijf staat.
         with TemporaryDirectory(dir=destination.parent) as staging:
             candidate = Path(staging) / "kaart.zip"
-            with ZipFile(candidate, "w", ZIP_DEFLATED, compresslevel=5) as zipfile:
+            with ZipFile(candidate, "w", ZIP_DEFLATED, compresslevel=1) as zipfile:
                 for item in sorted(pack.rglob("*")):
                     if item.is_file():
                         zipfile.write(item, item.relative_to(pack))

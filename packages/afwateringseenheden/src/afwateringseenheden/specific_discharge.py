@@ -73,6 +73,7 @@ class DischargeResult:
 
     resolved_multi_loops: set[int] = field(default_factory=set)
     unused_loop_passages: set[Passage] = field(default_factory=set)
+    topups: dict[Passage, float] = field(default_factory=dict)
 
     def account(self, category: str, segment: int, flow: Flow) -> None:
         self.balance_rows.append(
@@ -409,6 +410,7 @@ def route_discharge(
     virtual_passages: set[Passage] | None = None,
     group_intakes: dict[int, int] | None = None,
     loop_lengths: dict[int, float] | None = None,
+    minimum_flows: dict[Passage, tuple[str, float]] | None = None,
 ) -> DischargeResult:
     """Bereken de segmentdebieten en boek alleen bestemmingen in de gebiedsbalans.
 
@@ -430,6 +432,7 @@ def route_discharge(
         virtual_passages or set(),
         group_intakes or {},
         loop_lengths,
+        minimum_flows or {},
     )
     intake_segments = (intake_remainders or set()).difference(
         (group[0] for group in result.loops), group_intakes or {}
@@ -672,6 +675,7 @@ def _route(
     virtual_passages: set[Passage],
     group_intakes: dict[int, int],
     loop_lengths: dict[int, float] | None,
+    minimum_flows: dict[Passage, tuple[str, float]],
 ) -> DischargeResult:
     outlets = outlets | boundaries.keys()
     open_graph = {
@@ -696,7 +700,31 @@ def _route(
         | set(group_intakes)
         | {node for pair in virtual_passages for node in pair}
     )
+    # Verwerk de aanvulling pas na de verdeling op de voedende tak, maar vóór
+    # de ontvangende tak. Zo telt ook de aanvulling van een eerder punt mee.
+    additions = defaultdict(list)
+    for edge, (code, minimum) in minimum_flows.items():
+        source, target = edge
+        if target not in internal_graph.get(source, ()):
+            raise ValueError(
+                f"{code}: m³/s altijd vereist een open passage {source} → {target}."
+            )
+        additions[target].append((edge, code, minimum))
     for group in _groups(internal_graph):
+        for target in group:
+            for edge, code, minimum in additions.get(target, ()):
+                if edge[0] in group:
+                    raise ValueError(
+                        f"{code}: m³/s altijd ligt in een lus bij {edge[0]} → {target}. De aanvoer is niet eenduidig."
+                    )
+                passage = result.passages.get(edge)
+                if passage is None or passage.unknown:
+                    raise ValueError(
+                        f"{code}: de aanvoer bij {edge[0]} → {target} is onbekend. m³/s altijd kan niet worden berekend."
+                    )
+                extra = max(0.0, minimum - passage.known)
+                result.topups[edge] = extra
+                incoming[target] += Flow(extra)
         if len(group) > 1 or group[0] in internal_graph[group[0]]:
             members = set(group)
             if any(

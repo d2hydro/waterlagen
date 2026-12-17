@@ -17,7 +17,11 @@ from afwateringseenheden.management_input import (
     default_scenario_load,
     managed_input,
 )
-from afwateringseenheden.specific_discharge import DischargeResult, Flow
+from afwateringseenheden.specific_discharge import (
+    DischargeResult,
+    Flow,
+    route_discharge,
+)
 from shapely.geometry import LineString, Point, box
 from test_discharge import _raster
 from test_water_distribution import CRS, DischargeOptions, analyse_discharge
@@ -312,6 +316,129 @@ def test_externe_aanvoer_met_onbekende_regionale_doorvoer_is_een_ondergrens():
     _record_point_discharge(link, result, set())
     assert link["q_totaal_m3s"] == pytest.approx(0.5)
     assert link["q_totaal_onzeker"]
+
+
+@pytest.mark.parametrize(
+    "function, classification, target",
+    [
+        ("aanvullen", "doorlaat", 1.2),
+        ("aanvullen", "inlaat", 1e-10),
+        ("externe aanvoer", "lozing", 0.4),
+    ],
+)
+def test_debiet_bij_kunstwerk_of_lozing(
+    tmp_path, completed_run, function, classification, target
+):
+    path = create_management_input(tmp_path / "regel.gpkg")
+    _write_points(
+        path,
+        [
+            {
+                "code": "S1",
+                "functie": function,
+                "classificatie": classification,
+                "eenheid": "m³/s",
+                "zomer": target,
+                "van_waterloop": "bron-50",
+                "naar_waterloop": "bron-60",
+                "geometry": Point(9.5, 2.5),
+            }
+        ],
+    )
+    analysis = analyse_discharge(
+        DischargeOptions(
+            completed_run, distribution=path, selected="zomer", constant=8.64
+        )
+    )
+    (link,) = analysis.managed.links
+    upstream = analysis.result.passages[50, 60].value
+    assert upstream > 0
+    extra = target if classification == "lozing" else max(0, target - upstream)
+    assert link["q_bovenstrooms_m3s"] == pytest.approx(upstream)
+    assert link["q_aanvoer_extern_m3s"] == pytest.approx(extra)
+    assert link["q_totaal_m3s"] == pytest.approx(upstream + extra)
+    assert analysis.result.flows[60].known == pytest.approx(
+        upstream + extra + analysis.local.flows[60].known
+    )
+    assert analysis.managed.external_supply[50, 60] == pytest.approx(extra)
+    assert 50 in analysis.scenario_routing.area_parents[60]
+    if function == "aanvullen":
+        from afwateringseenheden.discharge_cli import _write_managed_controls
+        from tools.runscript_maken.drainage_results import _topup_results
+
+        output = tmp_path / "stationaire_afvoer" / "zomer.gpkg"
+        output.parent.mkdir()
+        _write_managed_controls(output, analysis)
+        result = _topup_results(tmp_path, [str(output.relative_to(tmp_path))])["zomer"][
+            "S1"
+        ]
+        assert result == pytest.approx(
+            dict(upstream=upstream, target=target, extra=extra)
+        )
+    if target < upstream:
+        assert "niets opgeplust" in link["reden"]
+
+
+@pytest.mark.parametrize("function", ["aanvullen", "externe aanvoer"])
+def test_beginpunt_krijgt_hele_debiet(tmp_path, completed_run, function):
+    path = create_management_input(tmp_path / "begin.gpkg")
+    _write_points(
+        path,
+        [
+            {
+                "code": "B1",
+                "functie": function,
+                "classificatie": "inlaat",
+                "aansluiting": "begin",
+                "eenheid": "m³/s",
+                "zomer": 0.5,
+                "naar_waterloop": "bron-10",
+                "geometry": Point(0, 2.5),
+            }
+        ],
+    )
+    analysis = analyse_discharge(
+        DischargeOptions(
+            completed_run, distribution=path, selected="zomer", constant=8.64
+        )
+    )
+    (link,) = analysis.managed.links
+    assert link["q_bovenstrooms_m3s"] == 0
+    assert link["q_aanvoer_extern_m3s"] == link["q_totaal_m3s"] == 0.5
+
+
+def test_aanvullen_in_stroomvolgorde_en_geen_gok_bij_lus():
+    result = route_discharge(
+        {1: {2}, 2: {3}, 3: set()},
+        {1: Flow(0.4)},
+        set(),
+        {},
+        set(),
+        set(),
+        minimum_flows={(2, 3): ("B", 1.3), (1, 2): ("A", 1.2)},
+    )
+    assert result.topups == pytest.approx({(1, 2): 0.8, (2, 3): 0.1})
+    assert result.flows[3].known == pytest.approx(1.3)
+    with pytest.raises(ValueError, match="A: .*lus"):
+        route_discharge(
+            {1: {2}, 2: {1}},
+            {1: Flow(0.4)},
+            set(),
+            {},
+            set(),
+            set(),
+            minimum_flows={(1, 2): ("A", 1.2)},
+        )
+    with pytest.raises(ValueError, match="A: .*onbekend"):
+        route_discharge(
+            {1: {2}, 2: set()},
+            {1: Flow(unknown=True)},
+            set(),
+            {},
+            set(),
+            set(),
+            minimum_flows={(1, 2): ("A", 1.2)},
+        )
 
 
 def test_externe_bron_telt_regionale_doorvoer_en_eigen_aanvoer_op(
@@ -1255,3 +1382,30 @@ def test_leeg_scenario_neemt_geen_sluiting_uit_ander_scenario_over(
     winter = scenario("winter")
     assert (50, 60) not in winter.blocked
     assert winter.result.passages[50, 60].known > 0
+
+
+def test_aanvulling_dicht_zonder_getal_laat_water_door(tmp_path, completed_run):
+    path = create_management_input(tmp_path / "gesloten.gpkg")
+    _write_points(
+        path,
+        [
+            {
+                "code": "S1",
+                "functie": "aanvullen",
+                "classificatie": "inlaat",
+                "eenheid": "m³/s",
+                "zomer_status": "dicht",
+                "van_waterloop": "bron-50",
+                "naar_waterloop": "bron-60",
+                "geometry": Point(9.5, 2.5),
+            }
+        ],
+    )
+    analysis = analyse_discharge(
+        DischargeOptions(
+            completed_run, distribution=path, selected="zomer", constant=8.64
+        )
+    )
+    (link,) = analysis.managed.links
+    assert link["q_aanvoer_extern_m3s"] == 0
+    assert link["q_totaal_m3s"] == link["q_bovenstrooms_m3s"] > 0

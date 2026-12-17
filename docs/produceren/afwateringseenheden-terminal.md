@@ -23,6 +23,24 @@ het bestand meerdere lagen bevat. Kies brandlagen bij **Extra waterlopen en
 duikers** in de Runmaker. Voer die configuratie uit via de [Runmaker of het
 runscript](afwateringseenheden.md#uitvoeren-buiten-de-runmaker).
 
+## Afwateringsdeelgebieden in de terminal berekenen
+
+Gebruik het zelfstandige model of de runmap. Kies de eerste opdracht voor
+alle stuwen of de tweede voor alleen de punten uit je eigen bestand.
+
+```powershell
+pixi run --locked --environment afwateringseenheden afwateringsdeelgebieden --bestaande-run afwateringseenheden.gpkg
+pixi run --locked --environment afwateringseenheden afwateringsdeelgebieden --bestaande-run afwateringseenheden.gpkg --waterdoelen punten.gpkg --puntenlaag gemalen
+```
+
+Laat `--puntenlaag` weg bij één laag. De opdracht gebruikt geen scenario of
+tegelrasters. Open `afwateringsdeelgebieden/afwateringsdeelgebieden.gpkg`
+en `controle.gpkg` in dezelfde map. Kies bij herhaling een vrije bestemming
+met bijvoorbeeld `--uitvoer ".\proef2\afwateringsdeelgebieden.gpkg"`.
+Bestaande uitvoer blijft behouden.
+
+Voer voor een volledige gebiedenset ook de volgende analyse uit.
+
 ## Afwateringsgebieden in de terminal berekenen
 
 Geef bij `--bestaande-run` het zelfstandige modelbestand of de map met
@@ -46,7 +64,8 @@ pixi run --locked --environment afwateringseenheden bovenstrooms --bestaande-run
 Open het resultaat onder `afwateringsgebieden/<setnaam>.gpkg` naast het model.
 Zonder `--setnaam` wordt de naam afgeleid van de doelbron en het scenario, bijvoorbeeld
 `alle_stuwen-alles_open`. Met `--uitvoer` kies je een ander nieuw GeoPackage.
-De twee extra kaartlagen staan standaard uit. Bekijk de controlelaag voor
+In de terminal staan beide extra lagen standaard uit. De Runmaker voegt bij
+nieuwe sets de waterlopen toe. Bekijk de controlelaag voor
 punten zonder koppeling en meldingen over beperkte modeldekking.
 
 ## Afvoerkaarten in de terminal berekenen
@@ -68,9 +87,9 @@ voor het zelfstandige model de scenarioregels voor inlaten en verdeelpunten.
 pixi run --locked --environment afwateringseenheden afvoerkaart --bestaande-run .\basisrun --kies-scenario zomer_droog --waterverdeling waterverdeling.gpkg --afvoerraster afvoer.tif --rasterpercentage 50
 ```
 
-Kies één belasting met `--mm-per-dag` of `--afvoerraster`. Deze keuze gaat
-voor de belasting uit het beheerbestand. Zonder opgegeven belasting wordt bij
-een gekozen scenario de belasting uit het beheerbestand of de beschikbare
+Kies de specifieke afvoer met `--mm-per-dag` of `--afvoerraster`. Deze keuze gaat
+voor de specifieke afvoer uit het beheerbestand. Zonder opgegeven specifieke afvoer wordt bij
+een gekozen scenario de specifieke afvoer uit het beheerbestand of de beschikbare
 [scenariostandaard](afvoerkaarten.md) gebruikt. Gebruik `--rasterpercentage`
 alleen samen met `--afvoerraster`. Het opgegeven percentage gaat voor de
 beheerwaarde `afvoerfactor_pct` en de standaardfactor van het scenario.
@@ -107,7 +126,7 @@ te zetten. Bevestig waarschuwingen in de terminal of vooraf met
 
     `--scenario` en `--scenariomap` kiezen de naam en locatie van een historische levering. `--qgis-project` vereist een volledige basisrun. Gebruik deze opties afzonderlijk van `--uitvoer`.
 
-    Historische beheerbestanden met vijf tabellen blijven leesbaar met hun eigen scenarionamen en belasting. Maak voor verder beheer een nieuw bestand en kies welke scenario’s je wilt meenemen. Dit voorbeeld zet de oude hoogwaternamen om naar de oorspronkelijke seizoensnamen.
+    Historische beheerbestanden met vijf tabellen blijven leesbaar met hun eigen scenarionamen en specifieke afvoer. Maak voor verder beheer een nieuw bestand en kies welke scenario’s je wilt meenemen. Dit voorbeeld zet de oude hoogwaternamen om naar de oorspronkelijke seizoensnamen.
 
     ```powershell
     pixi run --locked --environment afwateringseenheden waterverdeling migreer waterverdeling.gpkg --bron historisch.gpkg --scenario zomer_droog --scenario zomer_hoogwater=zomer --scenario winter_hoogwater=winter
@@ -115,4 +134,4 @@ te zetten. Bevestig waarschuwingen in de terminal of vooraf met
 
     Voeg bij een bevestigde vervanging `--vervang-puntregel 'CODE=REDEN'` toe. De migratie bewaart de oude waarde en de reden. Het puntveld blijft leeg zodat de groepsregeling geldt.
 
-    Bekijk `waterverdeling.migratie.json` voor de oude scenario-instellingen en de belasting die je bij herberekening per scenario moet kiezen. Als dezelfde historische belasting voor alle gekozen scenario’s geldt, geeft de migratie ook het gedeelde afvoerraster of de gedeelde constante op.
+    Bekijk `waterverdeling.migratie.json` voor de oude scenario-instellingen en de specifieke afvoer die je bij herberekening per scenario moet kiezen. Als dezelfde historische specifieke afvoer voor alle gekozen scenario’s geldt, geeft de migratie ook het gedeelde afvoerraster of de gedeelde constante op.

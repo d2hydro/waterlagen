@@ -34,6 +34,7 @@ Documentation = "https://d2hydro.github.io/waterlagen/produceren/afwateringseenh
 [project.scripts]
 afwateringseenheden = "afwateringseenheden_entry:main"
 bovenstrooms = "afwateringseenheden.upstream_cli:cli"
+afwateringsdeelgebieden = "afwateringseenheden.subareas_cli:main"
 afvoerkaart = "afwateringseenheden.discharge_cli:main"
 waterverdeling = "afwateringseenheden.distribution_cli:main"
 afvoerkaart-leveren = "afwateringseenheden.discharge_delivery:main"

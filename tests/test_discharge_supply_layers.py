@@ -101,16 +101,17 @@ def test_aanvoerkaart_toont_invoer_en_resultaten_apart_en_rws_alleen_in_legenda(
     root = _project_tree(project)
     root_groups = root.findall("./layer-tree-group/layer-tree-group")
     input_group, background_group = root_groups[-2:]
-    assert input_group.get("name") == "05 Invoer voor waterverdeling"
-    assert background_group.get("name") == "06 Achtergrondkaarten"
-    units_group, scenarios_group, system_group, signal_group = root_groups[:4]
-    assert units_group.get("name") == "01 Afwateringseenheden"
-    assert scenarios_group.get("name") == "02 Scenario’s"
+    assert input_group.get("name") == "04 Invoer waterverdeling"
+    assert background_group.get("name") == "05 Achtergrondkaarten"
+    scenarios_group, units_group, system_group = root_groups[:3]
+    signal_group = units_group.find("./layer-tree-group[@name='Signaalkaart']")
+    assert units_group.get("name") == "02 Afwatering"
+    assert scenarios_group.get("name") == "01 Afvoerkaarten"
     assert system_group.get("name") == "03 Watersysteem"
     (units,) = units_group.findall("layer-tree-layer")
     assert units.get("name") == "Afwateringseenheden"
     assert units.get("checked") == "Qt::Checked"
-    assert signal_group.get("name") == "04 Signaalkaart"
+    assert signal_group.get("name") == "Signaalkaart"
     assert signal_group.get("expanded") == "1"
     assert signal_group.get("checked") == "Qt::Unchecked"
     signal_layers = signal_group.findall("layer-tree-layer")
@@ -126,7 +127,7 @@ def test_aanvoerkaart_toont_invoer_en_resultaten_apart_en_rws_alleen_in_legenda(
         is not None
     )
     scenario = root.find(
-        "./layer-tree-group/layer-tree-group[@name='02 Scenario’s']/layer-tree-group"
+        "./layer-tree-group/layer-tree-group[@name='01 Afvoerkaarten']/layer-tree-group"
     )
     supply = scenario.find("./layer-tree-group[@name='Aanvoer en waterverdeling']")
     assert [item.get("name") for item in supply if item.tag != "customproperties"] == [
@@ -319,7 +320,7 @@ assert point["kunstwerktype"] == "Gemaal beheerregister"
 assert point["q_uitwisseling_m3s"] == 0
 ring = results.renderer().symbol()
 for scale, expected_size in (
-    (10000, 6.1), (138000, 4.75), (400000, 3.4)
+    (10000, 6.1), (138000, 4.775), (400000, 3.45)
 ):
     scope = QgsExpressionContextScope()
     scope.setVariable("map_scale", scale)
@@ -328,7 +329,7 @@ for scale, expected_size in (
     size = ring.dataDefinedSize().valueAsDouble(context)
     assert size[1] and abs(size[0] - expected_size) < 1e-8, size
     external_size, ok = external.renderer().symbol().symbolLayer(0).dataDefinedProperties().property(QgsSymbolLayer.PropertySize).valueAsDouble(context)
-    assert ok and abs(external_size - {10000: 4.8, 138000: 3.9, 400000: 3.0}[scale]) < 1e-8
+    assert ok and abs(external_size - {10000: 4.8, 138000: 4.125, 400000: 3.45}[scale]) < 1e-8
     arrow_layer = external.renderer().symbol().symbolLayer(2)
     arrow_size, ok = arrow_layer.dataDefinedProperties().property(QgsSymbolLayer.PropertySize).valueAsDouble(context)
     assert ok and abs(arrow_size - external_size * 3.5 / 4.6) < 0.0001
@@ -459,7 +460,7 @@ context = QgsExpressionContext()
 scope = QgsExpressionContextScope()
 scope.setVariable("map_scale", 300000)
 context.appendScope(scope)
-assert abs(center.renderer().symbol().dataDefinedSize().valueAsDouble(context)[0] - 2.48) < 1e-8
+assert abs(center.renderer().symbol().dataDefinedSize().valueAsDouble(context)[0] - 3.65) < 1e-8
 from qgis.core import QgsPalLayerSettings
 lab = center.labeling().settings()
 assert lab.zIndex == 100 and lab.quadOffset == QgsPalLayerSettings.QuadrantRight
@@ -476,7 +477,7 @@ os._exit(0)
     without_supply = _edition(completed_run, tmp_path)
     simple = qgis_project.create_discharge_project(without_supply / "afvoerkaart.gpkg")
     root_groups = _project_tree(simple).findall("./layer-tree-group/layer-tree-group")
-    assert root_groups[-1].get("name") == "05 Achtergrondkaarten"
+    assert root_groups[-1].get("name") == "04 Achtergrondkaarten"
     assert (
         _project_tree(simple).find(
             ".//layer-tree-group[@name='Aanvoer en waterverdeling']"

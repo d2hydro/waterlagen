@@ -4,6 +4,7 @@ from concurrent.futures import ProcessPoolExecutor
 from io import StringIO
 from multiprocessing import get_context
 from pathlib import Path
+from threading import Event
 from unittest.mock import Mock
 
 import geopandas as gpd
@@ -14,6 +15,7 @@ from waterlagen._run_logging import (
     console_progress,
     executor_logging,
     production_logging,
+    refresh_console_progress,
     run_log,
 )
 from waterlagen._sources import SourcePreparation, prepare_cached, source_options
@@ -46,6 +48,39 @@ def test_voortgangsbalk_toont_tijd_en_afgeronde_stappen(monkeypatch, estimate):
     assert "━" in display and "─" in display
     assert "verstreken" in display
     assert ("nog ca." in display) is estimate
+
+
+def test_timer_loopt_voor_eerste_afgeronde_tegel(monkeypatch):
+    terminal = _Terminal()
+    monkeypatch.setattr("sys.stderr", terminal)
+    with console_progress("Tegels berekenen", 2, "tegels") as progress:
+        refreshed = Event()
+        refresh = progress.refresh
+
+        def observe_refresh():
+            refresh()
+            line = terminal.getvalue().rpartition("\r")[2]
+            if "verstreken" in line and "00:00 verstreken" not in line:
+                refreshed.set()
+
+        monkeypatch.setattr(progress, "refresh", observe_refresh)
+        with refresh_console_progress(progress):
+            assert refreshed.wait(4)
+        assert progress.n == 0
+    assert "0/2 tegels" in terminal.getvalue()
+
+
+def test_korte_terminal_bewaart_technische_informatie_in_log(tmp_path, capsys):
+    log = get_logger("waterlagen.test")
+    with production_logging(terminal_steps=True), run_log(tmp_path):
+        log.info("Technische bestandsdetails")
+        log.info("AHN-hoogtegegevens voorbereiden", extra={"terminal_step": True})
+        log.warning("Waarschuwing blijft zichtbaar")
+    terminal = capsys.readouterr().err
+    assert "AHN-hoogtegegevens voorbereiden" in terminal
+    assert "Waarschuwing blijft zichtbaar" in terminal
+    assert "Technische bestandsdetails" not in terminal
+    assert "Technische bestandsdetails" in (tmp_path / "productie.log").read_text()
 
 
 PRODUCTS = [

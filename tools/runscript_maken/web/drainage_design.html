@@ -4,31 +4,45 @@
 <meta charset="utf-8">
 <title>Waterlagen · Runmaker</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="stylesheet" href="drainage_design.css"><link rel="stylesheet" href="drainage_points.css">
+<link rel="stylesheet" href="drainage_points.css"><link rel="stylesheet" href="drainage_design.css">
 <link rel="icon" href="favicon.png">
 </head>
-<body>
+<body class="c2 lk11 clx starting">
+<div id="startup">
+  <span class="startup-spinner" aria-hidden="true"></span>
+  <div role="status" aria-live="polite">
+    <strong id="startup-title">De Runmaker wordt gestart…</strong>
+    <div id="startup-detail">Instellingen laden…</div>
+  </div>
+  <button type="button" id="startup-retry" hidden>Opnieuw proberen</button>
+</div>
 <!-- Kunstwerksymbolen uit de laag Kunstwerken in het Waterlagen-QGIS-project. -->
 <svg width="0" height="0" aria-hidden="true" style="position:absolute"><defs>
   <symbol id="work-G" viewBox="0 0 24 24"><g stroke="#c0287c" stroke-width="1.4" stroke-linecap="round"><circle cx="12" cy="12" r="6.3" fill="white"/><path d="M12 12Q11 10 12 8"/><path d="M12 12Q11 10 12 8" transform="rotate(120 12 12)"/><path d="M12 12Q11 10 12 8" transform="rotate(240 12 12)"/></g></symbol>
-  <symbol id="work-S" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2" fill="#f6f7f0"/><path d="M8 8v8m8-8v8m-8-4h8" stroke="#237447" stroke-width="1.7" stroke-linecap="round"/></symbol>
+  <symbol id="work-S" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="1" fill="#ffffff" stroke="#18573e" stroke-width="1.6"/><path d="M8 8v8m8-8v8m-8-4h8" stroke="#237447" stroke-width="1.7" stroke-linecap="round"/></symbol>
   <symbol id="work-K" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5.6" fill="white" stroke="#4b5a65" stroke-width="1.6"/></symbol>
   <symbol id="work-D" viewBox="0 0 24 24"><path d="M6 9h12m-12 6h12" fill="none" stroke="white" stroke-width="4" stroke-linecap="round"/><path d="M6 9h12m-12 6h12" fill="none" stroke="#4b5a65" stroke-width="1.8" stroke-linecap="round"/></symbol>
   <symbol id="work-A-in" viewBox="0 0 32 32"><rect x="4" y="4" width="24" height="24" rx="3" stroke="#774400" fill="#FFD253" stroke-width="2.5"/><path d="M8 16H24M18 10L24 16L18 22" fill="none" stroke="#593500" stroke-width="3"/><circle cx="26" cy="6" r="4.3" stroke="white" stroke-width="1.4" fill="#9E4A00"/></symbol>
   <symbol id="work-G-in" viewBox="0 0 32 32"><path d="M16 2L30 16L16 30L2 16Z" fill="#FFD253" stroke="#872661" stroke-width="2.5"/><path d="M12 9L23 16L12 23Z" fill="#872661"/><circle cx="26" cy="6" r="4.3" stroke="white" stroke-width="1.4" fill="#9E4A00"/></symbol>
-  <symbol id="work-S-in" viewBox="0 0 32 32"><circle cx="16" cy="16" r="13" fill="#FFD253" stroke="#774400" stroke-width="2.4"/><path d="M10 9V23M22 9V23M10 16H22" stroke="#10383C" stroke-width="3.2" stroke-linecap="round"/><circle cx="26" cy="6" r="4.3" stroke="white" stroke-width="1.4" fill="#9E4A00"/></symbol>
+  <symbol id="work-S-in" viewBox="0 0 32 32"><rect x="3" y="3" width="26" height="26" rx="2" fill="#FFD253" stroke="#774400" stroke-width="2.4"/><path d="M10 9V23M22 9V23M10 16H22" stroke="#10383C" stroke-width="3.2" stroke-linecap="round"/><circle cx="26" cy="6" r="4.3" stroke="white" stroke-width="1.4" fill="#9E4A00"/></symbol>
+  <symbol id="rule-open" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10.6" fill="#707e8a" stroke="white" stroke-width="1.5"/><circle cx="12" cy="12" r="7.5" fill="white"/></symbol>
+  <symbol id="rule-pct" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10.6" fill="#1257a7" stroke="white" stroke-width="1.5"/><path d="M8 16L16 8 M8 8h.2 M16 16h.2" fill="none" stroke="white" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="rule-max" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10.6" fill="#1257a7" stroke="white" stroke-width="1.5"/><path d="M16 6L7 10L16 14 M7 18H16" fill="none" stroke="white" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="rule-debiet" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10.6" fill="#1f6fb2" stroke="white" stroke-width="1.5"/><path d="M6 6L7.5 19H16.5L18 6" fill="none" stroke="white" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="rule-altijd" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10.6" fill="#ffea00" stroke="#20232a" stroke-width="1.5"/><path d="M8 6L17 10L8 14 M8 18H17" fill="none" stroke="#20232a" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/><path d="M1 1L11 1L6 8Z" fill="#ed3735" stroke="white" stroke-width="1.2"/></symbol>
+  <symbol id="rule-extern" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10.6" fill="#ffea00" stroke="#20232a" stroke-width="1.5"/><path d="M6 12H18 M12 6V18" fill="none" stroke="#20232a" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/><path d="M1 1L11 1L6 8Z" fill="#ed3735" stroke="white" stroke-width="1.2"/></symbol>
+  <symbol id="rule-dicht" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10.6" fill="#bc302d" stroke="white" stroke-width="1.5"/><path d="M8 8L16 16 M8 16L16 8" fill="none" stroke="white" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/></symbol>
 </defs></svg>
-<header>
+<header inert>
   <h1>Afwateringseenheden</h1>
   <div class="spacer"></div>
   <span class="ds" id="dsbtn" title="Datastore wijzigen">Datastore · <b id="dsname">Datastore</b></span>
 
 </header>
-<main>
+<main inert>
   <section id="mapwrap">
     <div class="maptools">
       <b id="maptitle">Gebied</b>
-      <div class="vp-map-tools"><label hidden>Toon op kaart: <select id="map-scenario"><option value="">Geen scenario</option></select></label></div>
     </div>
     <div id="map">
       <div id="tiles"></div><div id="overlay"></div>
@@ -54,39 +68,60 @@
       <button type="button" class="background-toggle" id="map-background" title="Luchtfoto tonen" aria-label="Luchtfoto tonen">
         <span data-map-icon="satellite">◩</span><span data-map-icon="map" hidden>▧</span>
       </button>
-      <details class="map-layers" open><summary>Kaartlagen</summary>
+      <aside class="map-scenario-panel" id="map-scenario-panel" aria-label="Scenario en kaartlagen" hidden>
+        <div id="map-scenarios" role="group" aria-label="Scenario op de kaart" hidden></div>
+        <div id="map-rule-legend" hidden></div>
+        <details class="map-layers"><summary>Kaartlagen</summary>
         <label><input type="checkbox" id="lyLines" checked><span class="legend-line" aria-hidden="true"></span>Waterlopen</label>
         <label><input type="checkbox" id="lyDirection" checked><span class="legend-arrow" aria-hidden="true">→</span>Stroomrichting</label>
         <label><input type="checkbox" id="lyWorks" checked><span class="legend-work" aria-hidden="true">≋</span>Kunstwerken</label>
         <label><input type="checkbox" id="lyPts" checked><span class="legend-point" aria-hidden="true"></span>Invoerpunten</label>
-      </details>
+        </details>
+      </aside>
       <div class="drawbar" id="drawbar" hidden></div><div class="mappop" id="mappop" hidden></div><div class="maptip" id="maptip" hidden></div><div class="attr" id="attr"></div>
     </div>
     <div class="maphint" id="maphint"></div>
+    <div id="own-area" class="mpop" hidden></div>
   </section>
-  <section id="panel" aria-label="Run instellen">
-    <div id="run-toolbar" hidden>
+  <section class="pane" id="panel" aria-label="Run instellen">
+    <section id="stored-runs" aria-labelledby="runs-title" hidden>
       <div class="run-chooser">
-        <button class="btn small" type="button" data-act="new">Nieuwe run</button>
-        <button class="btn small" type="button" id="existing-runs" aria-controls="stored-runs" aria-expanded="false">Bestaande run</button>
+        <h2 id="runs-title">Runs</h2>
         <span id="runs-help"></span>
       </div>
-      <div class="chosen-run">
-        <label for="run-label">Naam</label>
-        <input id="run-label" type="text" autocomplete="off" placeholder="Optioneel">
-        <button class="btn small" type="button" data-act="saverun" aria-describedby="run-note">Opslaan</button>
-        <button class="btn small" type="button" data-act="saverunas" aria-describedby="run-note">Opslaan als…</button>
-        <button class="btn small primary" type="button" data-act="script" aria-describedby="run-note">Runnen</button>
+      <p class="sub" id="runs-intro">Kies een run om verder te werken, of begin een nieuwe.</p>
+      <div id="run-list" aria-live="polite"></div>
+      <div class="run-files">
+        <button class="btn primary" type="button" data-act="new" aria-labelledby="new-run-label">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg>
+          <span id="new-run-label">Nieuwe run</span>
+          <small>Kies een gebied en bereken de afwateringseenheden.</small>
+        </button>
+        <button class="btn" type="button" data-act="openrun" aria-labelledby="open-run-label">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="M3 5h6l2 2h10v12H3z"/></svg>
+          <span id="open-run-label">Run uit andere map…</span>
+          <small>Kies het bestand run.toml uit een andere runmap.</small>
+        </button>
       </div>
-      <p class="run-description" id="run-note" aria-live="polite"></p>
-      <section id="stored-runs" aria-label="Bestaande runs" hidden>
-        <div id="run-list" aria-live="polite"></div>
-        <div class="run-files">
-          <button class="btn small" type="button" data-act="openrun">Runbestand openen…</button>
-        </div>
-      </section>
+    </section>
+    <div id="run-toolbar" class="hd hd2" hidden>
+      <h2><input class="rnin" id="run-label" type="text" aria-describedby="run-name-error" aria-label="Naam van de run" autocomplete="off" placeholder="Naamloze run" readonly>
+        <button type="button" class="pen" id="rename-run" title="Naam wijzigen" aria-label="Naam van de run wijzigen"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button>
+      </h2>
+      <div class="acts">
+        <button class="swap2" type="button" id="switch-run" data-act="runs" aria-controls="stored-runs" aria-expanded="false">Wissel van run <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m3 6 5 5 5-5"/></svg></button>
+        <button class="sbtn" type="button" data-act="saverun">Opslaan</button>
+        <button class="run" type="button" data-act="script">Runnen</button>
+      </div>
+      <div class="rinfo">
+        <span class="rpath" id="run-name-error" role="status" hidden></span>
+        <span class="rpath" id="run-path"></span>
+        <button class="rcopy" type="button" title="Pad kopiëren" id="copy-path" aria-label="Pad van de runmap kopiëren"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg></button>
+        <span id="run-origin" hidden>· nog niet opgeslagen in deze datastore</span>
+        <span id="run-help"></span>
+        <span id="run-status" role="status"></span>
+      </div>
     </div>
-    <div id="top-actions"></div>
     <div id="body"></div>
     <div id="foot"></div>
   </section>

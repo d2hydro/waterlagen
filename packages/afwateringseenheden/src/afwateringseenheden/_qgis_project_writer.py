@@ -824,9 +824,9 @@ def size_by_scale(detail: float, overview: float) -> QgsProperty:
 
 
 def weir_face(fill: str, outline: str) -> str:
-    """Teken het bestaande stuwteken in een cirkel van 32 SVG-eenheden."""
+    """Teken het bestaande stuwteken in een vierkant op een raster van 32 SVG-eenheden."""
     return (
-        f'<circle cx="16" cy="16" r="13" fill="{fill}" stroke="{outline}" stroke-width="2.4"/>'
+        f'<rect x="3" y="3" width="26" height="26" rx="2" fill="{fill}" stroke="{outline}" stroke-width="2.4"/>'
         '<path d="M10 9V23M22 9V23M10 16H22" stroke="#10383C" stroke-width="3.2" stroke-linecap="round"/>'
     )
 
@@ -870,9 +870,10 @@ def _structure_marker(kind: str, *, inlet: bool, goal: bool) -> QgsMarkerSymbol:
     # Every occurrence of a structure type uses the same centre symbol.
     centre_fill = "none" if goal else "white"
     if kind == "stuw":
-        weir_fill = "none" if goal else "#f6f7f0"
+        weir_fill = "#e8b87b" if goal else "#ffffff"
         icon = (
-            f'<rect x="5" y="5" width="14" height="14" rx="2" fill="{weir_fill}"/>'
+            f'<rect x="4" y="4" width="16" height="16" rx="1" fill="{weir_fill}" '
+            'stroke="#18573e" stroke-width="1.6"/>'
             '<path d="M8 8v8m8-8v8m-8-4h8" stroke="#237447" stroke-width="1.7" '
             'stroke-linecap="round"/>'
         )
@@ -898,7 +899,7 @@ def _structure_marker(kind: str, *, inlet: bool, goal: bool) -> QgsMarkerSymbol:
         )
 
     background = ""
-    if goal:
+    if goal and kind != "stuw":
         background = '<circle cx="12" cy="12" r="10.8" fill="#e8b87b" stroke="white" stroke-width="1"/>'
     svg = (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
@@ -909,7 +910,7 @@ def _structure_marker(kind: str, *, inlet: bool, goal: bool) -> QgsMarkerSymbol:
     if goal:
         size, overview_size = 5.4, 1.5
     elif culvert:
-        size, overview_size = 4.5, 0.8
+        size, overview_size = 4.5, 2.3
     elif kind in {"gemaal", "gemaal beheerregister"}:
         size, overview_size = 6.0, 2.9
     elif kind == "stuw":

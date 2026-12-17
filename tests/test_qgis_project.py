@@ -274,7 +274,7 @@ def test_qgis_project_contains_only_linked_structures_and_quiet_basemaps(
         assert goals.find("categories/category[@value='stuw|inlaat']") is not None
         assert "12.stuw.108tde" not in model_renderer.attrib["attr"]
         for kind, minimum, shape in (
-            ("stuw", "5.0", "circle"),
+            ("stuw", "5.0", "rect"),
             ("gemaal", "5.5", "path"),
         ):
             category = model_renderer.find(

@@ -4,20 +4,34 @@ editorial_status: ai
 
 # Afwateringseenheden controleren in QGIS
 
-Kies **Runmap openen** in de Runmaker en open het QGZ-project. Onder
-**01 Afwateringseenheden** staan de vlakken. Onder **02 Watersysteem** staan de
-modelwaterlopen, gekoppelde kunstwerken en overige basiscontroles. De berekende sets en scenario’s staan in hun
-eigen groepen. Bekijk de controle van een set in het eigen resultaatbestand
-onder `afwateringsgebieden/`. Debieten en de waterbalans staan per scenario
-onder `stationaire_afvoer/`. [Afwateringsgebieden](afstroomgebieden.md) · [Stationaire afvoer](afvoerkaarten-qgis.md)
+Open in de runmap de kaart die je nodig hebt.
+
+- **… - Afwateringseenheden.qgz** toont de basisrun met het watersysteem en de aansluitcontroles.
+- **… - Scenarioresultaten.qgz** toont de gekozen analyses. De kaart opent met **zomer** als dat scenario is berekend.
+
+## Scenarioresultaten bekijken
+
+- Open **Afwatering → Afwateringsdeelgebieden** om [deelgebieden en ontvangende punten](afstroomgebieden.md#afwateringsdeelgebieden-berekenen) te bekijken. Deze groep staat standaard aan als de deelgebieden zijn berekend.
+- Zet **Afwateringseenheden** aan voor de losse vlakken of **Afwateringsgebieden** voor het volledige gebied bij een gekozen doel.
+- Open **Watersysteem** voor waterlopen, kunstwerken en controles.
 
 Kies **Starten** nadat je een selectie wijzigt of resultaten uitvinkt. Na de
 uitvoering toont de kaart alleen de actuele resultaten. Als de QGZ ontbreekt,
 bekijk dan `productie.log` of `analyse.log` in de runmap. De GeoPackages van de
 berekening blijven beschikbaar.
 
-Kies bij **Runnen** voor **Overdrachts-ZIP maken** om de kaart met de benodigde
-gegevens te delen. Pak de ZIP uit en open de QGZ in de uitgepakte map.
+Laat `QGIS_hulplagen` naast het QGZ-bestand staan. De map met datum en tijd bevat
+de kaartlagen van die versie. In `rasters` deelt de Runmaker de kaarten voor
+specifieke afvoer tussen versies.
+
+## QGIS-kaart overdragen
+
+Verpak het bestaande QGZ-project met `afvoerkaart-leveren --zip` voor een
+klantlevering. Pak de ZIP uit en open de QGZ in de uitgepakte map.
+
+```powershell
+pixi run --locked --environment afwateringseenheden afvoerkaart-leveren "Aa en Maas - Scenarioresultaten.qgz" --zip "Aa en Maas - Scenarioresultaten.zip"
+```
 
 ## Losse basislagen bekijken
 

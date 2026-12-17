@@ -163,6 +163,13 @@ FISH_STUW = "stuw:38.stuw.V1"
 FISH_EVIDENCE = {FISH_STUW: "HyDAMO-stuw V1: vispasseerbaarheid ondersteunen."}
 
 
+def bgt_fish():
+    bgt = gpd.GeoDataFrame(
+        {"id": ["BGT.123"]}, geometry=[Point(6.5, -2).buffer(0.1)], crs=CRS
+    )
+    return OmwegBronnen(bgt, FISH_EVIDENCE, True)
+
+
 def parallel_network(extra=None, *, visstuw_at="internal", ordinary_structure=True):
     """Make two directed routes with a structure inside each branch."""
     split, left, right, join = (2, 0), (5, 4), (5, -4), (8, 0)
@@ -244,21 +251,21 @@ def parallel_network(extra=None, *, visstuw_at="internal", ordinary_structure=Tr
         (None, None),
         ("zijtak", "zelfstandige tak"),
         ("gedeelde_ingang", "geen eenduidig bewijs"),
-        ("teruglus", "geen eenduidige parallelle route"),
+        ("teruglus", "Geen eenduidige parallelle route"),
     ],
 )
 def test_basisherkenning_zonder_inlaat(extra, expected_reason):
     network = DrainageNetwork(*parallel_network(extra))
-    selection = recognize_vispassages(network, OmwegBronnen(None, FISH_EVIDENCE, True))
+    selection = recognize_vispassages(network, bgt_fish())
     if expected_reason:
         assert selection.routes.empty
         assert selection.controls.reden.str.contains(expected_reason, case=False).any()
         return
     (route,) = selection.routes.itertuples()
-    assert route.bron == "HyDAMO/GKW"
+    assert route.bron == "BGT"
     assert json.loads(route.ingangen) == [[1, 4]]
     assert json.loads(route.verbindingen) == [[1, 4], [4, 5], [5, 6]]
-    assert selection.controls.empty
+    assert "HyDAMO/GKW" in selection.controls.bron.values
 
     entrances = {tuple(edge) for edge in json.loads(route.ingangen)}
     assert set(network.select([5], entrances)) == {4, 5}
@@ -268,7 +275,7 @@ def test_basisherkenning_zonder_inlaat(extra, expected_reason):
 
 def test_onzekere_vispassage_houdt_zelfstandige_tak_open_in_beide_analyses():
     network = DrainageNetwork(*parallel_network(extra="zijtak"))
-    recognized = recognize_vispassages(network, OmwegBronnen(None, FISH_EVIDENCE, True))
+    recognized = recognize_vispassages(network, bgt_fish())
     routing = prepare_scenario(
         network,
         recognized.routes,
@@ -285,23 +292,45 @@ def test_onzekere_vispassage_houdt_zelfstandige_tak_open_in_beide_analyses():
 
 
 @pytest.mark.parametrize(
-    ("visstuw_at", "ordinary_structure", "proven"),
+    ("visstuw_at", "ordinary_structure"),
     [
-        ("na_splitsing", True, True),
-        ("shared_boundary", True, False),
-        ("internal", False, False),
+        ("internal", True),
+        ("na_splitsing", True),
+        ("shared_boundary", True),
+        ("internal", False),
     ],
 )
-def test_visstuw_vereist_een_eigen_tak_naast_een_ander_kunstwerk(
-    visstuw_at, ordinary_structure, proven
+def test_nevenfunctie_zonder_bgt_is_alleen_een_controlepunt(
+    visstuw_at, ordinary_structure
 ):
     network = DrainageNetwork(
         *parallel_network(visstuw_at=visstuw_at, ordinary_structure=ordinary_structure)
     )
     result = recognize_vispassages(network, OmwegBronnen(None, FISH_EVIDENCE, True))
-    assert bool(len(result.routes)) is proven
-    if not proven:
-        assert result.controls.reden.str.contains("geen eenduidige", case=False).any()
+    assert result.routes.empty
+    assert result.controls.reden.str.contains("nevenfunctie").any()
+
+
+def test_oude_vispassage_bij_stuw_blijft_open_zonder_bgt():
+    network = DrainageNetwork(*parallel_network())
+    legacy = recognize_vispassages(network, bgt_fish()).routes.assign(
+        bron="HyDAMO/GKW", reden=FISH_EVIDENCE[FISH_STUW]
+    )
+    routing = prepare_scenario(
+        network,
+        legacy,
+        Scenario("alles_open", "alles_open", "Alles open", 6, None, 100),
+        None,
+        1,
+    )
+    assert routing.fish.status.tolist() == ["open"]
+    assert routing.fish.reden.str.contains("Geen BGT").all()
+    assert not routing.blocked
+    assert 1 in routing.area_parents[2] and 1 in routing.area_parents[4]
+    flows = route_discharge(
+        routing.graph, {1: Flow(4)}, routing.blocked, routing.rules, set(), set()
+    )
+    assert flows.passages[1, 2].known == flows.passages[1, 4].known == 2
 
 
 def test_twee_referentiekunstwerken_leveren_een_vispassageroute():
@@ -324,7 +353,7 @@ def test_twee_referentiekunstwerken_leveren_een_vispassageroute():
     ]
     result = recognize_vispassages(
         DrainageNetwork(segments.set_crs(CRS), connections.set_crs(CRS)),
-        OmwegBronnen(None, FISH_EVIDENCE, True),
+        bgt_fish(),
     )
     assert result.routes.ingangen.tolist() == ["[[1, 4]]"]
 
@@ -335,9 +364,7 @@ def test_herkenning_gebruikt_ook_segmenten_die_geen_afwateringsdoel_zijn(
 ):
     segments, connections = parallel_network()
     segments["afwateringsdoel"] = afwateringsdoel
-    result = recognize_vispassages(
-        DrainageNetwork(segments, connections), OmwegBronnen(None, FISH_EVIDENCE, True)
-    )
+    result = recognize_vispassages(DrainageNetwork(segments, connections), bgt_fish())
     assert result.routes.ingangen.tolist() == ["[[1, 4]]"]
 
 
@@ -397,9 +424,7 @@ def test_basisuitvoer_bewaart_bgt_bewijs_in_gekopieerd_model(tmp_path):
     assert read_model(original).vispassages.empty
     (record,) = gpd.read_file(control, layer=VISPASSAGES_LAYER).itertuples()
     assert list(record.geometry.coords) == [(2, 0)]
-    assert (
-        "Bron niet beschikbaar: BGT-vispassages, HyDAMO-nevenfuncties." in record.reden
-    )
+    assert "Bron niet beschikbaar: BGT-vispassages." in record.reden
 
     damaged = read_model(copied).vispassages.assign(ingangen="[[4, 1]]")
     damaged.to_file(copied, layer=VISPASSAGES_LAYER)
@@ -431,7 +456,7 @@ def test_gebied_en_afvoer_volgen_hetzelfde_scenario_uit_gekopieerd_model(tmp_pat
     }
     original = tmp_path / "afwateringseenheden.gpkg"
     recognized = recognize_vispassages(
-        DrainageNetwork(segments, connections), OmwegBronnen(None, FISH_EVIDENCE, True)
+        DrainageNetwork(segments, connections), bgt_fish()
     )
     tiles._write_merged_subcatchments(
         original,

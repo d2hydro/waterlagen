@@ -64,6 +64,18 @@ Gebruik `write_duiker_signaalkaart(run_dir)` om de signaalkaart van een bestaand
     brandlagen = BrandlagenConfig((Brandlaag(bron="bgt_duikers", brandwaarde=-2),))
     ```
 
+## Afwateringsdeelgebieden
+
+```python
+from pathlib import Path
+
+from afwateringseenheden.subareas import calculate_subareas
+
+deelgebieden = calculate_subareas(Path("afwateringseenheden.gpkg"))
+```
+
+::: afwateringseenheden.subareas.calculate_subareas
+
 ## Bovenstrooms afvoergebied
 
 Gebruik `calculate_area_set` met het zelfstandige model, de doelbron en het

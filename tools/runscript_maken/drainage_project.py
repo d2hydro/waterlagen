@@ -14,7 +14,9 @@ from afwateringseenheden.area_sets import AREA_DIRECTORY
 from afwateringseenheden.discharge_cli import STATIONARY_DISCHARGE_DIR
 from afwateringseenheden.discharge_delivery import package_project
 from afwateringseenheden.qgis_project import create_run_project
+from afwateringseenheden.subareas import CONTROL_FILE, SUBAREA_FILE, SUBAREAS
 
+from .drainage_model_identity import copy_verified_model
 from .drainage_results import check_local_path, model_checksum, read_selection
 
 
@@ -36,12 +38,21 @@ def _read_owner(archive: ZipFile, name: str) -> str | None:
     return None
 
 
-def discard_run_project(folder: Path, form: dict) -> None:
-    """Verwijder alleen de QGZ en overdrachts-ZIP van deze Runmaker-run."""
-    _, stem = _project_name(folder, form)
+def discard_run_project(
+    folder: Path, form: dict, *, analyses: bool = True, transfer: bool = False
+) -> None:
+    """Ruim de eigen kaart op. Vervang een overdrachts-ZIP alleen op verzoek."""
     owner = form["metadata"]["run_owner"]
-    for extension in (".qgz", ".zip"):
-        path = folder / (stem + extension)
+    kinds = (True, None) if analyses else (False, True, None)
+    paths = [
+        folder / f"{_project_name(folder, form, analyses=kind)[1]}.qgz"
+        for kind in kinds
+    ]
+    if transfer:
+        paths.append(
+            folder / f"{_project_name(folder, form, analyses=analyses)[1]}.zip"
+        )
+    for path in paths:
         if not path.is_file() or path.is_symlink():
             continue
         try:
@@ -62,12 +73,13 @@ def discard_run_project(folder: Path, form: dict) -> None:
 
 def discard_changed_run_project(folder: Path, previous: dict, current: dict) -> None:
     """Maak de vorige kaart ongeldig voordat gewijzigde invoer wordt opgeslagen."""
-    _, stem = _project_name(folder, previous)
+    name = _project_name(folder, previous, analyses=True)
+    _, stem = name
     if not (folder / f"{stem}.qgz").exists() and not (folder / f"{stem}.zip").exists():
         return
     before, after = previous["run"], current["run"]
     if (
-        _project_name(folder, previous) != _project_name(folder, current)
+        name != _project_name(folder, current, analyses=True)
         or previous["production"] != current["production"]
         or any(
             before.get(key) != after.get(key)
@@ -86,7 +98,9 @@ def discard_changed_run_project(folder: Path, previous: dict, current: dict) -> 
         discard_run_project(folder, previous)
 
 
-def _project_name(folder: Path, form: dict) -> tuple[str, str]:
+def _project_name(
+    folder: Path, form: dict, *, analyses: bool | None
+) -> tuple[str, str]:
     run = form["run"]
     title = str(run.get("label") or "").strip()
     if not title:
@@ -104,13 +118,17 @@ def _project_name(folder: Path, form: dict) -> tuple[str, str]:
             title = f"{area} {date}".strip()
     stem = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "-", title).strip(" .")
     # Houd ruimte voor de extensie en QGIS-hulpbestanden op Windows.
-    stem = stem[: min(100, max(12, 244 - len(str(folder))))].rstrip(" .")
+    kind = "Scenarioresultaten" if analyses else "Afwateringseenheden"
+    suffix = f" - {kind}" if analyses is not None else ""
+    max_length = min(100, max(len(suffix) + 12, 244 - len(str(folder))))
+    stem = stem[: max_length - len(suffix)].rstrip(" .")
     if re.fullmatch(
         r"CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²³]",
         stem.partition(".")[0].rstrip().upper(),
     ):
         stem = f"Run {stem}"
-    return title, stem or "Afwateringseenheden"
+    fallback = "Afwateringseenheden" if analyses is None else "Run"
+    return title + suffix, (stem or fallback) + suffix
 
 
 def publish_run_project(
@@ -127,14 +145,14 @@ def publish_run_project(
     """Schrijf de gezamenlijke kaart onder het runslot en log kaartfouten."""
     project = None
     try:
-        title, stem = _project_name(folder, form)
+        title, stem = _project_name(folder, form, analyses=analyses)
         owner = form["metadata"]["run_owner"]
         paths = (
             [folder / name for name in read_selection(folder).get("resultaten", ())]
             if analyses
             else []
         )
-        if model_checksum(model) != expected_model:
+        if model_checksum(model, expected=expected_model) != expected_model:
             raise ValueError(f"Het afwateringsmodel is gewijzigd: {model}")
         candidate = folder / f"{stem}.qgz"
         check_local_path(candidate)
@@ -145,12 +163,20 @@ def publish_run_project(
             owner=owner,
             title=title,
             areas=[path for path in paths if path.parent.name == AREA_DIRECTORY],
+            subareas=(
+                folder / SUBAREAS / SUBAREA_FILE
+                if all(
+                    folder / SUBAREAS / name in paths
+                    for name in (SUBAREA_FILE, CONTROL_FILE)
+                )
+                else None
+            ),
             discharge=[
                 path for path in paths if path.parent.name == STATIONARY_DISCHARGE_DIR
             ],
             distribution=distribution,
         )
-        if model_checksum(model) != expected_model:
+        if model_checksum(model, expected=expected_model) != expected_model:
             project.unlink()
             raise ValueError(f"Het afwateringsmodel is gewijzigd: {model}")
         log.write(f"QGIS-project opgeslagen: {project.name}\n")
@@ -158,7 +184,10 @@ def publish_run_project(
             destination = project.with_suffix(".zip")
             check_local_path(destination)
             package_project(
-                project, destination, source_checksums={model: expected_model}
+                project,
+                destination,
+                source_checksums={model: expected_model},
+                copy_bound_source=copy_verified_model,
             )
             log.write(f"Overdrachts-ZIP opgeslagen: {destination.name}\n")
     except (

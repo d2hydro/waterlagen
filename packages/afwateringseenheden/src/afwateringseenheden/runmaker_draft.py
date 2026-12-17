@@ -1,9 +1,12 @@
 """Herken een Runmaker-concept in de productiemap."""
 
 import re
-import tomllib
 from hashlib import file_digest, sha256
 from pathlib import Path
+
+import tomllib
+
+from .runmaker_package import package_identity
 
 RUN_DISTRIBUTION = "waterverdeling.gpkg"
 
@@ -47,11 +50,9 @@ def _export_files(files: dict[str, Path], owner: str | None, folder: Path) -> se
             distribution = binding.get("waterverdeling", {})
             package = files.get(f"{script.stem}-waterverdeling.gpkg")
             if package and distribution.get("bestand") == package.name:
-                with package.open("rb") as stream:
-                    if file_digest(stream, "sha256").hexdigest() == distribution.get(
-                        "sha256"
-                    ):
-                        allowed.add(package.name)
+                expected = distribution.get("sha256")
+                if package_identity(package, expected) == expected:
+                    allowed.add(package.name)
         except (OSError, ValueError, AttributeError):
             continue
     return allowed
@@ -79,6 +80,15 @@ def is_runmaker_draft(path: Path) -> bool:
             not in {"run.toml", ".run.guard", ".run.lock", RUN_DISTRIBUTION}
             and not re.fullmatch(r"gebied-[a-f0-9]{16}\.gpkg", child.name)
         }
+        # Alleen hulpbestanden van een daadwerkelijk aanwezige, toegestane bron.
+        unexpected = {
+            name
+            for name in unexpected
+            if not (
+                re.fullmatch(r".+\.gpkg-(wal|shm|journal)", name)
+                and (path / name.rsplit("-", 1)[0]).is_file()
+            )
+        }
         if unexpected - _export_files(
             {child.name: child for child in children}, metadata.get("run_owner"), path
         ):
@@ -93,11 +103,9 @@ def is_runmaker_draft(path: Path) -> bool:
                 or distribution.get("bestand") != package.name
             ):
                 return False
-            with package.open("rb") as stream:
-                if file_digest(stream, "sha256").hexdigest() != distribution.get(
-                    "sha256"
-                ):
-                    return False
+            expected = distribution.get("sha256")
+            if package_identity(package, expected) != expected:
+                return False
         return (
             form.get("version") == 1
             and form.get("kind") == "run"

@@ -389,7 +389,8 @@ def cli(
         parser.error(
             "Gebruik --classificatielaag of --classificatieveld samen met --inlaten."
         )
-    with production_logging(namespaces=("afwateringseenheden",)):
+    context = (args.kies_scenario or args.setnaam or "alles open").replace("_", " ")
+    with production_logging(namespaces=("afwateringseenheden",)), log_context(context):
         try:
             path = _run(args, project=project, command=command)
         except (OSError, ValueError, KeyError, RuntimeError) as error:
