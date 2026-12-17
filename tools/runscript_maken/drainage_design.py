@@ -6,7 +6,7 @@ import json
 import os
 import sqlite3
 from collections.abc import Iterator
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from math import isfinite
@@ -59,7 +59,7 @@ from shapely.geometry import mapping
 from shapely.geometry.base import BaseGeometry
 from shapely.ops import transform
 from waterlagen._production import validate_run_options
-from waterlagen._run_lock import production_lock, run_is_locked
+from waterlagen._run_lock import cache_lock, production_lock, run_is_locked
 from waterlagen.datastore import DataStore
 
 from . import drainage_import, drainage_input, drainage_runfile
@@ -1552,6 +1552,10 @@ def _save_run(
 ) -> dict:
     form = _run_values(values)
     target = _run_path(form)
+    from .drainage_remove_run import PENDING
+
+    if (target.parent / PENDING).is_file():
+        raise ValueError("De vorige verwijdering van deze run is nog niet hersteld.")
     previous_run = values.get("draft_run", values["run"])
     previous = previous_run.get("run_file")
     same_run = previous and Path(previous) == target
@@ -1945,6 +1949,7 @@ def _recent_run() -> Path | None:
         if (
             path.is_file()
             and not path.is_symlink()
+            and not (directory / ".runmaker-verwijdering").is_file()
             and (
                 path.resolve().is_relative_to(_product_run_root())
                 or path.resolve().is_relative_to(_managed_run_root())
@@ -1978,13 +1983,37 @@ def _calculation_time(path: str | Path | None) -> str:
     return datetime.fromtimestamp(modified, UTC).isoformat()
 
 
+def _run_roots() -> tuple[Path, Path]:
+    return _product_run_root(), _managed_run_root()
+
+
+def _run_mutation_lock():
+    """Laat een verwijdering en het bewaren van een verwijzing niet tegelijk lopen."""
+    root = _product_run_root().parent
+    root.mkdir(parents=True, exist_ok=True)
+    return cache_lock(root / "runmaker-runs")
+
+
+def _run_starting(app, path: Path) -> bool:
+    process = getattr(app, "drainage_starts", {}).get(path)
+    if process is None:
+        return False
+    pending = getattr(process, "runmaker_input", None)
+    if process.poll() is not None or (
+        isinstance(pending, Path) and not pending.exists()
+    ):
+        app.drainage_starts.pop(path, None)
+        return False
+    return True
+
+
 def _list_saved_runs(*, summary: bool = False) -> list[dict]:
+    from .drainage_remove_run import PENDING, saved_forms
+
     rows = []
-    candidates = [
-        *drainage_runfile.iter_runs(_product_run_root(), "*/*/run.toml"),
-        *drainage_runfile.iter_runs(_managed_run_root()),
-    ]
-    for path, form in candidates:
+    for path, form in saved_forms(_run_roots()).items():
+        if (path.parent / PENDING).is_file():
+            continue
         run = form["run"]
         # De lijst toont de opgeslagen status. Toets de inhoud alleen bij openen.
         analysis = (
@@ -2025,6 +2054,7 @@ def _list_saved_runs(*, summary: bool = False) -> list[dict]:
                 )
                 else "draft",
                 "analysis_status": analysis.get("status"),
+                "running": run_is_locked(path.parent),
             }
         )
     return sorted(rows, key=lambda row: row["saved_at"], reverse=True)
@@ -2082,6 +2112,10 @@ def _open_run(app, values: dict) -> dict:
         return {"cancelled": True}
     if path.suffix.casefold() == ".gpkg":
         raise ValueError("Kies run.toml om een run te openen.")
+    from .drainage_remove_run import PENDING
+
+    if (path.parent / PENDING).is_file():
+        raise ValueError("De vorige verwijdering van deze run is nog niet hersteld.")
     form = drainage_runfile.read_form(path)
     run = form["run"]
     # Oudere runbestanden hebben dezelfde laagkeuzes plus een verwijzing naar het
@@ -2144,6 +2178,10 @@ def _open_run(app, values: dict) -> dict:
             basis_scope=path.parent.parent.name,
         )
     if run.get("basis"):
+        from .drainage_remove_run import MARKER
+
+        directory = model_file(Path(run["basis"])).parent
+        form["basis_source_removed"] = (directory / MARKER).is_file()
         try:
             run["basis_sha256"] = _opened_model_identity(run, Path(run["basis"]))
         except ValueError as error:
@@ -2535,7 +2573,12 @@ def dispatch(app, action: str, values: dict) -> dict:
         return {"confirmed": True}
     if action == "save-run":
         _require_confirmed_area(values)
-        with app.waterverdeling_lock, _stage_drawing(values) as staged:
+        lock = (
+            _run_mutation_lock()
+            if values["run"].get("basis") or values.get("save_as")
+            else nullcontext()
+        )
+        with app.waterverdeling_lock, lock, _stage_drawing(values) as staged:
             saved = _save_run(staged)
         app.drainage_run_directory = Path(saved["run_directory"])
         remember_directory(_recent_run_key(), app.drainage_run_directory)
@@ -2568,10 +2611,54 @@ def dispatch(app, action: str, values: dict) -> dict:
                 return progress
         return read_selection(directory)
     if action == "listed-runs":
+        from .drainage_remove_run import recover
+
+        roots = _run_roots()
+        stage = roots[0].parent / ".runmaker-verwijderen"
+        check_local_path(stage)
+        if stage.is_dir() and any(stage.iterdir()):
+            with _run_mutation_lock():
+                recover(stage, roots)
         result = {"runs": _list_saved_runs(summary=bool(values.get("summary")))}
+        for row in result["runs"]:
+            row["running"] = row["running"] or _run_starting(app, Path(row["path"]))
         if recent := _recent_run():
             return {**result, "recent": str(recent)}
-        return result
+        return result | {
+            "show_list": last_directory(_recent_run_key()) == _product_run_root()
+        }
+    if action in {"remove-run-preview", "remove-run"}:
+        from .drainage_remove_run import preview, recover, removal_plan, remove
+
+        path = Path(values["path"])
+        roots = _run_roots()
+        if action == "remove-run-preview":
+            plan = removal_plan(path, roots)
+            return preview(plan, with_size=bool(values.get("size")))
+        with app.waterverdeling_lock, _run_mutation_lock():
+            stage = roots[0].parent / ".runmaker-verwijderen"
+            check_local_path(stage)
+            if stage.is_dir():
+                recover(stage, roots)
+            if _run_starting(app, path):
+                raise ValueError(
+                    "Deze run rekent nog. Verwijder de run als de berekening klaar is."
+                )
+            plan = removal_plan(path, roots)
+            if values.get("revision") != plan.revision:
+                raise ValueError("De run is gewijzigd. Open Verwijderen opnieuw.")
+            if sorted(values.get("users", [])) != sorted(plan.users):
+                raise ValueError(
+                    "De runs die deze afwateringseenheden gebruiken zijn gewijzigd. Open Verwijderen opnieuw."
+                )
+            stage.mkdir(exist_ok=True)
+            was_recent = _recent_run() == path
+            result = remove(plan, stage)
+            if was_recent:
+                remember_directory(_recent_run_key(), roots[0])
+            if getattr(app, "drainage_run_directory", None) == plan.directory:
+                app.drainage_run_directory = None
+            return result
     if action == "export-run":
         _require_confirmed_area(values)
         name = values["run"]["name"]
@@ -2590,7 +2677,11 @@ def dispatch(app, action: str, values: dict) -> dict:
         from .run_execution import start_run
 
         _require_confirmed_area(values)
-        with app.waterverdeling_lock, _stage_drawing(values) as staged:
+        with (
+            app.waterverdeling_lock,
+            _run_mutation_lock(),
+            _stage_drawing(values) as staged,
+        ):
             execution = _execution_values(staged)
             run = execution["run"]
             outputs = AnalysisOutputs()
@@ -2636,8 +2727,7 @@ def dispatch(app, action: str, values: dict) -> dict:
                 metadata["waterverdeling"] = binding
             content = drainage_runfile.encode_form(form, metadata=metadata)
             proc = start_run(app.project, content)
-            if not run.get("basis"):
-                app.drainage_starts[config] = proc
+            app.drainage_starts[config] = proc
         app.drainage_run_directory = Path(saved["run_directory"])
         remember_directory(_recent_run_key(), app.drainage_run_directory)
         app._production_windows.append(proc)

@@ -1260,9 +1260,10 @@ function modelDetails(run){
 function reusedBasis(run){
   const path=/\.gpkg$/i.test(run.basis)?parentDirectory(run.basis):run.basis;
   const title=runPathTitle(path,S.calculatedAt);
+  const source=run.basis_source_name+(S.basisSourceRemoved?" (run verwijderd)":"");
   return `<div class="bfrom">
     <div class="bft">
-      <b title="Afwateringseenheden van ${esc(run.basis_source_name)}">Afwateringseenheden van ${esc(run.basis_source_name)}</b>
+      <b title="Afwateringseenheden van ${esc(source)}">Afwateringseenheden van ${esc(source)}</b>
       <span class="rpath" title="${esc(title)}"><bdi>${esc(shortRunPath(path))}</bdi></span>
       <button class="rcopy" type="button" aria-label="Pad van de afwateringseenheden kopiëren" title="Pad kopiëren" data-act="copybasis">${$("copy-path").querySelector("svg").outerHTML}</button>
       <button class="btn" type="button" data-act="recalculate">Zelf opnieuw berekenen</button>

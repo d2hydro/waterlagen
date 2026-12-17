@@ -411,6 +411,10 @@ def _claim_run_folder(values: dict, folder: Path, owner: str) -> bool:
     if folder.exists():
         _verify_run_folder(values, folder, owner)
         return False
+    if values.get("metadata", {}).get("config_sha256"):
+        raise ValueError(
+            "De opgeslagen run bestaat niet meer. Open de Runmaker opnieuw."
+        )
     return True
 
 

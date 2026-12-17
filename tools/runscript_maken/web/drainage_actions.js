@@ -200,6 +200,7 @@ async function openRun(item){
   }
   S.createdAt=null;S.run=r;S.ifExists=r.basis?"analyse":d.when||"hervatten";
   S.analysisProgress=d.analysis_progress;
+  S.basisSourceRemoved=Boolean(d.basis_source_removed);
   if(removedPointHistory.length)removedPoints.set(r,removedPointHistory);
   if(network)applyNetwork(network);
   else if(!r.basis)areaLabel();
@@ -233,6 +234,7 @@ function clearRun() {
   S.importedFrom=null;
   S.copyOf=null;
   S.missingBasisPath=null;
+  S.basisSourceRemoved=false;
   S.step=undefined;S.modelChecks=null;S.areaBefore=null;
   S.analysisProgress=null;S.analysisWatch=null;
   M.fitted=false;AREA="";areaPreview=null;regionKey="";
@@ -266,7 +268,7 @@ ACT.runs=()=>{
   showStoredRuns($("run-list"));
 };
 document.addEventListener("keydown",event=>{
-  if($("switch-run").getAttribute("aria-expanded")!=="true")return;
+  if($("dlg").open||$("switch-run").getAttribute("aria-expanded")!=="true")return;
   if(event.key==="Escape"){
     event.preventDefault();
     closeRunMenu();
@@ -277,7 +279,7 @@ document.addEventListener("keydown",event=>{
   }
 });
 function closeOutside(event){
-  if(!event.target.closest("#stored-runs,#switch-run"))closeRunMenu();
+  if(!event.target.closest("#stored-runs,#switch-run,#dlg:has(.run-delete-confirm)"))closeRunMenu();
 }
 document.addEventListener("pointerdown",closeOutside);
 document.addEventListener("focusin",closeOutside);
@@ -1543,7 +1545,81 @@ async function runReviewed(start){
   }
 }
 ACT.export=attempt(()=>runReviewed(false));ACT.start=attempt(()=>runReviewed(true));
-async function showStoredRuns(list,start=false){
+const runSize = bytes => {
+  const scale = bytes >= 1e9 ? [1e9, "GB"] : bytes >= 1e6 ? [1e6, "MB"] : bytes >= 1e3 ? [1e3, "kB"] : [1, "B"];
+  return new Intl.NumberFormat("nl-NL", {maximumFractionDigits: 1}).format(bytes / scale[0]) + " " + scale[1];
+};
+
+const removeStoredRun = attempt(async (run, title, trigger) => {
+  const path = run.path;
+  const plan = await command("remove-run-preview", {path});
+  if (!trigger.isConnected) return;
+  const users = plan.users;
+  title = plan.name;
+  const retained = users.length ? `
+    <p>De gedeelde bestanden<span id="retained-run-size"></span> blijven bewaard.
+    ${users.length <= 2 ? "Deze worden gebruikt door " + users.map(esc).join(" en ") + "." :
+      "Deze worden gebruikt door " + users.length + " andere runs."}</p>
+    ${users.length > 2 ? `<details><summary>Runs die ze gebruiken</summary><ul>${users.map(user => `<li>${esc(user)}</li>`).join("")}</ul></details>` : ""}` : "";
+  const discard = attempt(async () => {
+    if (S.switching || S.saving) return;
+    S.switching = true;
+    const workspace = document.querySelector("main");
+    const wasInert = workspace.inert;
+    workspace.inert = true;
+    toast(`Run ${title} verwijderen…`);
+    let data;
+    try {
+      data = await command("remove-run", {path, users, revision: plan.revision});
+    } catch (error) {
+      dialog("<h2>Run blijft bewaard</h2><p>"+esc(error.message)+"</p>", [["Sluiten", ""]]);
+      return;
+    } finally {
+      workspace.inert = wasInert;
+      S.switching = false;
+    }
+    const chooser = $("stored-runs");
+    if (S.run?.run_file === path) {
+      clearRun();
+      S.run = null;
+      chooser.classList.remove("switcher");
+      chooser.hidden = false;
+      go("home");
+      fitCountry();
+      await showStoredRuns($("run-list"), true, false);
+      chooser.querySelector("[data-act='new']").focus();
+    } else {
+      const storagePath = value => String(value || "").replaceAll("\\", "/").replace(/\/$/, "").toLowerCase();
+      const model = storagePath(S.run?.basis).replace(/\/[^/]+\.gpkg$/, "");
+      if (users.length && model === storagePath(run.run_directory)) {
+        S.basisSourceRemoved = true;
+        render();
+      }
+      if (!chooser.hidden) await showStoredRuns($("run-list"), !S.run, false);
+    }
+    toast(data.cleanup_pending ?
+      `Run ${title} verwijderd. De bestanden worden later opgeruimd.` :
+      `Run ${title} verwijderd · ${runSize(data.bytes_removed)} vrijgemaakt`);
+  });
+  const description = users.length ? "wordt verwijderd." : "De runmap met alle resultaten wordt verwijderd.";
+  dialog(
+    `<h2>Run ‘${esc(title)}’ verwijderen?</h2>
+    <p id="removed-run-size" role="status">Grootte berekenen…</p>
+    <p>Dit kun je niet ongedaan maken.</p>
+    ${S.run?.run_file === path && hasUnsavedRunChanges() ? "<p>Je hebt niet-opgeslagen wijzigingen in deze run.</p>" : ""}
+    ${retained}`,
+    [["Annuleren", "", () => trigger.focus()], ["Verwijderen", "run-delete-confirm", discard]],
+  );
+  $("dlgfoot").firstElementChild.focus();
+  const status = $("removed-run-size"), retainedSize = $("retained-run-size");
+  command("remove-run-preview", {path, size: true}).then(sizes => {
+    status.textContent = users.length ? `${runSize(sizes.bytes_removed)} ${description}` :
+      description.replace(".", ` (${runSize(sizes.bytes_removed)}).`);
+    if (retainedSize) retainedSize.textContent = ` (${runSize(sizes.bytes_retained)})`;
+  }).catch(() => {status.textContent = "Kan de grootte van de runmap niet bepalen.";});
+});
+
+async function showStoredRuns(list,start=false,autoOpen=start){
   const loading=document.createElement("span");
   const chooser=$("stored-runs");
   chooser.classList.remove("empty");
@@ -1558,7 +1634,7 @@ async function showStoredRuns(list,start=false){
     const runs=data.runs||[];
     S.runChoices=runs;
     runs.sort((a,b)=>(Date.parse(b.saved_at)||0)-(Date.parse(a.saved_at)||0));
-    if(start&&(data.recent||runs.length)){
+    if(autoOpen&&!data.show_list&&(data.recent||runs.length)){
       const path=data.recent||runs[0].path;
       const last=runs.find(run=>run.path===path);
       $("startup-detail").textContent=last?"Run openen · "+(last.label||last.name):"Laatste run openen…";
@@ -1588,7 +1664,27 @@ async function showStoredRuns(list,start=false){
       button.innerHTML=`<span class="rmn">${esc(title)}</span>
         <span class="rms">${esc(area)} · ${esc(status)}</span>`;
       button.onclick=run.unsaved?closeRunMenu:()=>changeRun(()=>openRun(run));
-      list.append(button);
+      const row = document.createElement("div");
+      row.className = "stored-run-row";
+      row.append(button);
+      if (!start && !run.unsaved) {
+        if (run.running) {
+          const busy = document.createElement("span");
+          busy.className = "stored-run-busy";
+          busy.textContent = "rekent nog";
+          row.append(busy);
+        } else {
+          const remove = document.createElement("button");
+          remove.type = "button";
+          remove.className = "stored-run-remove";
+          remove.setAttribute("aria-label", `Run ${title} verwijderen`);
+          remove.title = "Run verwijderen";
+          remove.innerHTML = ICON("M3 6h18M8 6V3h8v3M5 6l1 15h12l1-15M10 10v7m4-7v7");
+          remove.onclick = () => removeStoredRun(run, title, remove);
+          row.append(remove);
+        }
+      }
+      list.append(row);
     }
     if(!start&&!entries.length){
       const empty=document.createElement("p");

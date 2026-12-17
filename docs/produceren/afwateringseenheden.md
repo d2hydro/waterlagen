@@ -67,6 +67,13 @@ Klik op het kopieericoon onder de runnaam om het volledige pad te kopiëren. Wij
 
 Kies **Wissel van run** en klik op een run om verder te werken. De Runmaker opent bij het starten de laatst gebruikte opgeslagen run.
 
+
+### Een run verwijderen
+
+Klik in **Wissel van run** op het prullenbakje naast de run. Controleer hoeveel ruimte vrijkomt en kies **Verwijderen**. Gebruikt een andere run de afwateringseenheden, dan blijven de bestanden daarvoor bewaard tot je de laatste afhankelijke run verwijdert.
+
+Wacht tot de berekening klaar is of sluit het QGIS-project als de Runmaker meldt dat een bestand open is.
+
 ### Na een onderbreking verdergaan
 
 Open **Gebied en afwateringseenheden**. Pas de instellingen aan en kies **Runnen → Starten**. De runnaam blijft gelijk. Bij gewijzigde instellingen zet de Runmaker eerdere tussenresultaten apart en begint stap 1 opnieuw. Met dezelfde instellingen kun je een onderbroken berekening hervatten.

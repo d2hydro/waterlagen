@@ -428,6 +428,59 @@ def test_run_uit_andere_map_in_edge(application, tmp_path, monkeypatch, request)
     assert not (target / model.name).exists()
 
 
+def test_run_verwijderen_in_edge(application, tmp_path, monkeypatch):
+    from waterlagen._run_lock import production_lock
+
+    drainage = importlib.import_module("runscript_tool_tests.drainage_design")
+    folder = tmp_path / "KOPIE-VOOR-TEST"
+    folder.mkdir()
+    (folder / "KOPIE-VOOR-TEST").touch()
+    store = SimpleNamespace(
+        processed_data_dir=folder, source_data_dir=folder / "bronnen"
+    )
+    for module in (app, drainage):
+        monkeypatch.setattr(module, "DataStore", lambda: store)
+    root = store.processed_data_dir / "afwateringseenheden" / "waterschap_38"
+    for name in ("proef", "andere"):
+        directory = root / name
+        directory.mkdir(parents=True)
+        (directory / "KOPIE-VOOR-TEST").touch()
+        form = {
+            "run": {
+                "name": name,
+                "label": name,
+                "area": {"mode": "waterschap", "codes": ["38"]},
+            },
+            "when": "hervatten",
+            "production": {},
+        }
+        (directory / "run.toml").write_bytes(
+            drainage.drainage_runfile.encode_run(directory, form, {})
+        )
+    source = root / "proef"
+    drainage.remember_directory(drainage._recent_run_key(), source)
+    server = server_module.create_server(
+        application.dispatch, tmp_path / "tiles", entry="drainage_design.html"
+    )
+    thread = threading.Thread(target=server.serve_forever)
+    thread.start()
+    try:
+        with production_lock(root / "andere"):
+            _run_edge_probe(
+                application,
+                tmp_path,
+                monkeypatch,
+                "run_maken_verwijderen.cjs",
+                server.url,
+            )
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+    assert not source.exists()
+    assert (root / "andere" / "run.toml").is_file()
+
+
 def test_extra_goals_in_edge(application, tmp_path, monkeypatch):
     _run_edge_probe(application, tmp_path, monkeypatch, "run_maken_extra_goals.cjs")
 
