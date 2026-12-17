@@ -354,6 +354,7 @@ main:has(#stored-runs:not(.switcher):not([hidden])) #mapwrap{grid-area:1/1;visib
 .stored-run-remove{display:grid;place-items:center;flex:none;width:36px;height:36px;border:0;border-radius:8px;background:transparent;color:var(--muted);cursor:pointer}
 .stored-run-remove:hover{background:#fff0ee;color:#a41d24}
 .stored-run-busy{flex:none;padding-inline:8px;color:var(--muted);font-size:.8em}
+.run-recovery-note{margin:0;padding:8px;color:var(--warn);font-size:.9em}
 .btn.run-delete-confirm{background:#a41d24;border-color:#a41d24;color:#fff}
 .btn.run-delete-confirm:hover{background:#851b20}
 .stored-run:hover{background:#f5f8fd}

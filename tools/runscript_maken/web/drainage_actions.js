@@ -1646,7 +1646,14 @@ async function showStoredRuns(list,start=false,autoOpen=start){
       }
     }
     list.replaceChildren();
-    if(start&&!runs.length){
+    if (data.recovery_conflicts?.length) {
+      const note = document.createElement("p");
+      note.className = "run-recovery-note";
+      note.setAttribute("role", "status");
+      note.textContent = "Deze runs konden nog niet worden hersteld: " + data.recovery_conflicts.join(", ") + ".";
+      list.append(note);
+    }
+    if(start&&!runs.length&&!data.recovery_conflicts?.length){
       chooser.classList.add("empty");
       $("runs-intro").textContent="Geen opgeslagen runs gevonden.";
       return;

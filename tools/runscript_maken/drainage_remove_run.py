@@ -3,6 +3,7 @@
 import json
 import shutil
 import stat
+import tomllib
 from collections.abc import Iterator
 from contextlib import ExitStack
 from dataclasses import dataclass
@@ -36,6 +37,37 @@ def saved_forms(roots: tuple[Path, Path]) -> dict[Path, dict]:
             *drainage_runfile.iter_runs(managed),
         ]
     )
+
+
+def _additional_dependencies(roots: tuple[Path, Path], known: set[Path]):
+    """Lees herkenbare verwijzingen ook uit een TOML van een nieuwere Runmaker."""
+    product, managed = roots
+    for path in [*product.glob("*/*/run.toml"), *managed.glob("*/run.toml")]:
+        if path in known or not _allowed(path.parent, roots) or path.resolve() != path:
+            continue
+        try:
+            form = tomllib.loads(path.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            continue
+        run, metadata = form.get("run"), form.get("metadata", {})
+        if not isinstance(run, dict) or not isinstance(metadata, dict):
+            continue
+        model, basis_result = run.get("basis"), metadata.get("basis_result")
+        if not isinstance(model, str) and not isinstance(basis_result, str):
+            continue
+        yield {
+            "run": {
+                "name": path.parent.name,
+                "basis": str(path.parent / model)
+                if isinstance(model, str) and model
+                else None,
+            },
+            "metadata": {
+                "basis_result": str(path.parent / basis_result)
+                if isinstance(basis_result, str) and basis_result
+                else None
+            },
+        }
 
 
 def _sources(form: dict) -> list[Path]:
@@ -113,7 +145,8 @@ def removal_plan(path: Path, roots: tuple[Path, Path]) -> Removal:
     name = form["run"].get("label") or form["run"]["name"]
     retained: set[str] = set()
     users = []
-    for other in forms.values():
+    others = [*forms.values(), *_additional_dependencies(roots, set(forms) | {path})]
+    for other in others:
         sources = [
             source.resolve()
             for source in _sources(other)
@@ -122,6 +155,8 @@ def removal_plan(path: Path, roots: tuple[Path, Path]) -> Removal:
         if not sources:
             continue
         users.append(other["run"].get("label") or other["run"]["name"])
+        # Ook het QGIS-project van een afhankelijke run gebruikt de signaalkaart.
+        retained.add("signaalkaart.gpkg")
         if not other["run"].get("basis"):
             # Een oud concept vindt zijn basis via de voltooiingsstatus.
             retained.add("run.json")
@@ -129,12 +164,7 @@ def removal_plan(path: Path, roots: tuple[Path, Path]) -> Removal:
             model = model_file(source).resolve()
             if model.is_relative_to(directory):
                 member = model.relative_to(directory).parts[0]
-                retained.update(
-                    {
-                        member,
-                        *(member + suffix for suffix in ("-wal", "-shm", "-journal")),
-                    }
-                )
+                retained.add(member)
             if not uses_standalone_model(source, other["run"].get("basis_sha256")):
                 retained.update(
                     {
@@ -144,6 +174,7 @@ def removal_plan(path: Path, roots: tuple[Path, Path]) -> Removal:
                         "inlaten-en-doorlaten.gpkg",
                         # RunGrid hergebruikt de registraties van buurtegels.
                         "controle.gpkg",
+                        "brandlagen.gpkg",
                         # Oudere uitvoeropdrachten schrijven in de gedeelde basisrun.
                         "bovenstrooms",
                         "afwateringsgebieden",
@@ -151,6 +182,13 @@ def removal_plan(path: Path, roots: tuple[Path, Path]) -> Removal:
                         "afvoerkaart",
                     }
                 )
+    # Een GeoPackage kan vastgelegde wijzigingen in een SQLite-hulpbestand hebben.
+    retained.update(
+        name + suffix
+        for name in retained.copy()
+        if name.endswith(".gpkg")
+        for suffix in ("-wal", "-shm", "-journal")
+    )
     unused_source = None
     basis = form["run"].get("basis")
     if basis:
@@ -159,10 +197,11 @@ def removal_plan(path: Path, roots: tuple[Path, Path]) -> Removal:
             source_dir != directory
             and _allowed(source_dir, roots)
             and not (source_dir / "run.toml").exists()
+            and not (source_dir / PENDING).exists()
             and (source_dir / MARKER).is_file()
             and not any(
                 ref.resolve().is_relative_to(source_dir)
-                for other in forms.values()
+                for other in others
                 for ref in _sources(other)
             )
         ):
@@ -261,23 +300,31 @@ def _finish(stage: Path, moves: dict[Path, list[str]]) -> None:
         data = stage / str(index)
         if data.exists():
             shutil.rmtree(data)
-    shutil.rmtree(stage)
     for folder in moves:
-        if not folder.is_dir() or any(p.name != ".run.guard" for p in folder.iterdir()):
+        if not folder.is_dir() or any(
+            p.name not in {".run.guard", ".run.lock"} for p in folder.iterdir()
+        ):
             continue
+        if run_is_locked(folder):
+            continue
+        # Een schrijffout bij het sluiten kan een eigen oud runslot achterlaten.
+        if (folder / ".run.lock").is_file():
+            with production_lock(folder):
+                pass
         try:
-            if run_is_locked(folder):
-                continue
             (folder / ".run.guard").unlink(missing_ok=True)
             folder.rmdir()
         except OSError:
             # Een andere berekening kan inmiddels dezelfde naam hebben gekozen.
             continue
+    shutil.rmtree(stage)
 
 
-def recover(staging: Path, roots: tuple[Path, Path]) -> None:
-    """Herstel elke verwijdering afzonderlijk en bewaar conflicten ter controle."""
+def recover(staging: Path, roots: tuple[Path, Path]) -> list[str]:
+    """Herstel elke verwijdering afzonderlijk en geef herstelconflicten door."""
+    conflicts = []
     for stage in staging.glob("run-*"):
+        name = None
         try:
             if not (stage / "herstel.json").is_file():
                 if _same_tree(stage) and all(
@@ -286,6 +333,7 @@ def recover(staging: Path, roots: tuple[Path, Path]) -> None:
                     shutil.rmtree(stage)
                 continue
             moves = _read_moves(stage, roots)
+            name = next(iter(moves)).name
             if (stage / "verwijderd").is_file():
                 _finish(stage, moves)
                 continue
@@ -299,59 +347,73 @@ def recover(staging: Path, roots: tuple[Path, Path]) -> None:
                 shutil.rmtree(stage)
         except (OSError, ValueError) as error:
             logger.warning("Run nog niet opgeruimd of hersteld in %s: %s", stage, error)
+            if not (stage / "verwijderd").is_file():
+                conflicts.append(name or "Onbekende run")
+    return sorted(set(conflicts))
 
 
 def remove(plan: Removal, staging: Path) -> dict:
     """Verplaats eerst alle onderdelen en maak verwijderen pas daarna definitief."""
     initial = plan.moves()
     _preflight(initial)
-    with ExitStack() as locks:
-        for folder in sorted(initial):
-            locks.enter_context(production_lock(folder))
-        path = plan.directory / "run.toml"
-        if not path.is_file() or drainage_input.checksum(path) != plan.revision:
-            raise ValueError("De run is gewijzigd. Open Verwijderen opnieuw.")
-        moves = plan.moves()
-        response = preview(plan, with_size=True)
-        stage = Path(mkdtemp(prefix="run-", dir=staging))
-        temporary = stage / "herstel.tmp"
-        temporary.write_text(
-            json.dumps([(str(folder), names) for folder, names in moves.items()]),
-            encoding="utf-8",
-        )
-        temporary.rename(stage / "herstel.json")
-        try:
-            for folder in moves:
-                with (folder / PENDING).open("x", encoding="utf-8") as marker:
-                    marker.write(stage.name)
-            for index, (folder, names) in enumerate(moves.items()):
-                (stage / str(index)).mkdir()
-                for name in names:
-                    try:
-                        (folder / name).rename(stage / str(index) / name)
-                    except PermissionError as error:
-                        raise OpenPackageError(
-                            f"{name} is open in QGIS. Sluit het project in QGIS en kies opnieuw Verwijderen."
-                        ) from error
-            # Een bestand kan tussen de eerste controle en de verplaatsing zijn geopend.
-            for index in range(len(moves)):
-                for file in _entries(stage / str(index)):
-                    _check_file_available(file)
-            if plan.retained:
-                (stage / "bewaar").touch()
-                (plan.directory / MARKER).write_text(
-                    f"Run {plan.name} is verwijderd op {datetime.now().astimezone():%d-%m-%Y}.\n"
-                    "De afwateringseenheden blijven bewaard omdat andere runs ze gebruiken.\n",
-                    encoding="utf-8",
-                )
-            (stage / "verwijderd").touch()
-        except BaseException:
-            _restore(stage, moves)
-            if (stage / "bewaar").is_file():
-                (plan.directory / MARKER).unlink(missing_ok=True)
-            _clear_pending(stage, moves)
-            shutil.rmtree(stage)
+    committed = False
+    try:
+        with ExitStack() as locks:
+            for folder in sorted(initial):
+                locks.enter_context(production_lock(folder))
+            path = plan.directory / "run.toml"
+            if not path.is_file() or drainage_input.checksum(path) != plan.revision:
+                raise ValueError("De run is gewijzigd. Open Verwijderen opnieuw.")
+            moves = plan.moves()
+            response = preview(plan, with_size=True)
+            stage = Path(mkdtemp(prefix="run-", dir=staging))
+            temporary = stage / "herstel.tmp"
+            temporary.write_text(
+                json.dumps([(str(folder), names) for folder, names in moves.items()]),
+                encoding="utf-8",
+            )
+            temporary.rename(stage / "herstel.json")
+            try:
+                for folder in moves:
+                    with (folder / PENDING).open("x", encoding="utf-8") as marker:
+                        marker.write(stage.name)
+                for index, (folder, names) in enumerate(moves.items()):
+                    (stage / str(index)).mkdir()
+                    for name in names:
+                        try:
+                            (folder / name).rename(stage / str(index) / name)
+                        except PermissionError as error:
+                            raise OpenPackageError(
+                                f"{name} is open in QGIS. Sluit het project in QGIS en kies opnieuw Verwijderen."
+                            ) from error
+                # Een bestand kan tussen de eerste controle en de verplaatsing zijn geopend.
+                for index in range(len(moves)):
+                    for file in _entries(stage / str(index)):
+                        _check_file_available(file)
+                if plan.retained:
+                    (stage / "bewaar").touch()
+                    (plan.directory / MARKER).write_text(
+                        f"Run {plan.name} is verwijderd op {datetime.now().astimezone():%d-%m-%Y}.\n"
+                        "De gedeelde bestanden blijven bewaard omdat andere runs ze gebruiken.\n",
+                        encoding="utf-8",
+                    )
+                (stage / "verwijderd").touch()
+                committed = True
+            except BaseException:
+                _restore(stage, moves)
+                if (stage / "bewaar").is_file():
+                    (plan.directory / MARKER).unlink(missing_ok=True)
+                _clear_pending(stage, moves)
+                shutil.rmtree(stage)
+                raise
+    except OSError as error:
+        if not committed:
             raise
+        logger.warning(
+            "Het slot van de verwijderde run wordt later opgeruimd: %s", error
+        )
+        response["cleanup_pending"] = True
+        return response
     try:
         _finish(stage, moves)
     except OSError as error:

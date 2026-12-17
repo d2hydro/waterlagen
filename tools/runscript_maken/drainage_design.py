@@ -2616,17 +2616,20 @@ def dispatch(app, action: str, values: dict) -> dict:
         roots = _run_roots()
         stage = roots[0].parent / ".runmaker-verwijderen"
         check_local_path(stage)
+        conflicts = []
         if stage.is_dir() and any(stage.iterdir()):
             with _run_mutation_lock():
-                recover(stage, roots)
+                conflicts = recover(stage, roots)
         result = {"runs": _list_saved_runs(summary=bool(values.get("summary")))}
+        if conflicts:
+            result["recovery_conflicts"] = conflicts
         for row in result["runs"]:
             row["running"] = row["running"] or _run_starting(app, Path(row["path"]))
         if recent := _recent_run():
             return {**result, "recent": str(recent)}
-        return result | {
-            "show_list": last_directory(_recent_run_key()) == _product_run_root()
-        }
+        if last_directory(_recent_run_key()) == _product_run_root():
+            return result | {"show_list": True}
+        return result
     if action in {"remove-run-preview", "remove-run"}:
         from .drainage_remove_run import preview, recover, removal_plan, remove
 

@@ -91,15 +91,18 @@ def test_rekent_met_behouden_model_en_ruimt_daarna_bron_op(store, request, monke
     shutil.copyfile(initial, model)
     form["run"].update(basis=str(model), basis_source_name="bron")
     (source.parent / "te-verwijderen.qgz").write_bytes(b"kaart")
+    signals = source.parent / "signaalkaart.gpkg"
+    signals.write_bytes(b"signalen")
     expected = design.model_checksum(model)
     args = _prepare(app, form, launcher)
     path = Path(form["run"]["run_file"])
     (path.parent / "KOPIE-VOOR-TEST").touch()
     result = _dispose(app, source, ["proef"])
-    assert result["bytes_retained"] == model.stat().st_size
+    assert result["bytes_retained"] == model.stat().st_size + signals.stat().st_size
     assert design.model_checksum(model) == expected
     assert {file.name for file in source.parent.iterdir()} - {".run.guard"} == {
         model.name,
+        signals.name,
         removal.MARKER,
     }
     assert design.dispatch(app, "open-run", {"path": str(path), "defer_results": True})[
@@ -119,6 +122,8 @@ def test_oude_run_bewaart_catalogus_voor_hergebruik(store):
     (source.parent / "berekening" / "tegels" / "tiles.gpkg").touch()
     (source.parent / "run.json").write_text("{}", encoding="utf-8")
     (source.parent / "controle.gpkg").touch()
+    (source.parent / "brandlagen.gpkg").touch()
+    (source.parent / "signaalkaart.gpkg").touch()
     (source.parent / "stationaire_afvoer").mkdir()
     (source.parent / "stationaire_afvoer" / "zomer.gpkg").touch()
     (source.parent / "analyse.log").touch()
@@ -127,6 +132,8 @@ def test_oude_run_bewaart_catalogus_voor_hergebruik(store):
     assert (source.parent / "watersysteem.gpkg").is_file()
     assert (source.parent / "run.json").is_file()
     assert (source.parent / "controle.gpkg").is_file()
+    assert (source.parent / "brandlagen.gpkg").is_file()
+    assert (source.parent / "signaalkaart.gpkg").is_file()
     assert (source.parent / "stationaire_afvoer" / "zomer.gpkg").is_file()
     assert not (source.parent / "analyse.log").exists()
 
@@ -260,10 +267,9 @@ def test_herstelconflict_blokkeert_een_andere_run_niet(store):
     (path.parent / removal.PENDING).write_text(stage.name, encoding="utf-8")
     shutil.copyfile(path, stage / "0" / path.name)
     app = _app()
-    assert [
-        row["name"]
-        for row in design.dispatch(app, "listed-runs", {"summary": True})["runs"]
-    ] == ["opruimen"]
+    listing = design.dispatch(app, "listed-runs", {"summary": True})
+    assert listing["recovery_conflicts"] == ["proef"]
+    assert [row["name"] for row in listing["runs"]] == ["opruimen"]
     _dispose(app, other)
     assert not other.parent.exists()
     assert (stage / "0" / path.name).is_file()
@@ -299,3 +305,36 @@ def test_bewaart_manifest_voor_run_die_basis_uit_metadata_haalt(store, request):
     _dispose(_app(), source, ["afhankelijk"])
     assert model.is_file()
     assert manifest.is_file()
+
+
+def test_behoudt_model_voor_beheerbestand_van_een_nieuwere_versie(store, request):
+    source = _create(store, "bron")
+    model = source.parent / "afwateringseenheden.gpkg"
+    shutil.copyfile(request.getfixturevalue("standalone_model"), model)
+    dependant = _create(store, "afhankelijk", model)
+    raw = dependant.read_text(encoding="utf-8").replace("version = 1", "version = 2")
+    dependant.write_text(raw, encoding="utf-8")
+    _dispose(_app(), source, ["afhankelijk"])
+    assert model.is_file()
+    assert not source.exists()
+
+
+def test_vrijgeven_runslot_na_definitief_verwijderen_mag_later(store, monkeypatch):
+    path = _create(store, "proef")
+    app = _app()
+    app.drainage_run_directory = path.parent
+    real = Path.unlink
+
+    def blocked(self, *args, **kwargs):
+        if self.name == ".run.lock":
+            raise PermissionError("open")
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", blocked)
+    response = _dispose(app, path)
+    assert response["cleanup_pending"]
+    assert app.drainage_run_directory is None
+    assert not path.is_file()
+    monkeypatch.setattr(Path, "unlink", real)
+    design.dispatch(app, "listed-runs", {"summary": True})
+    assert not path.parent.exists()
