@@ -1220,14 +1220,33 @@ def test_model_open_in_qgis_blijft_bruikbaar_en_wal_wijziging_telt(analysis_run)
     form["run"]["discharge"]["zip"] = True
     args = _prepare(app, form, launcher)
     digest = form["run"]["basis_sha256"]
-    with closing(sqlite3.connect(model)) as db:
-        assert db.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
-        db.execute("PRAGMA wal_autocheckpoint=0")
-        db.execute(
-            "CREATE TABLE IF NOT EXISTS layer_styles (fid INTEGER PRIMARY KEY, stijl TEXT)"
-        )
-        db.execute("PRAGMA user_version=10400")
+    # QGIS houdt de schrijfverbinding in een eigen proces. Op POSIX kan
+    # sluiten van een andere descriptor in hetzelfde proces de locks vrijgeven.
+    editor = """
+import sqlite3, sys
+db = sqlite3.connect(sys.argv[1])
+assert db.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+db.execute("PRAGMA wal_autocheckpoint=0")
+db.execute("CREATE TABLE IF NOT EXISTS layer_styles (fid INTEGER PRIMARY KEY, stijl TEXT)")
+db.execute("PRAGMA user_version=10400")
+db.commit()
+print("open", flush=True)
+if sys.stdin.readline():
+    assert db.execute("DELETE FROM hydroobject_segment WHERE fid=1").rowcount == 1
+    print("bewerkt", flush=True)
+    if sys.stdin.readline():
         db.commit()
+        print("opgeslagen", flush=True)
+        sys.stdin.readline()
+db.close()
+"""
+    with subprocess.Popen(
+        [sys.executable, "-c", editor, str(model)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    ) as process:
+        assert process.stdout.readline().strip() == "open"
         assert Path(f"{model}-wal").stat().st_size > 0
         assert drainage_design._check_bound_model(form["run"], model) == digest
         run_execution.execute(*args)
@@ -1242,10 +1261,13 @@ def test_model_open_in_qgis_blijft_bruikbaar_en_wal_wijziging_telt(analysis_run)
             )
             copy = archive.extract(member, folder / "testkopie")
             assert drainage_results.model_checksum(Path(copy)) == digest
-        db.execute("DELETE FROM hydroobject_segment WHERE fid=1")
+        print("bewerk", file=process.stdin, flush=True)
+        assert process.stdout.readline().strip() == "bewerkt"
         # Nog niet opgeslagen bewerkingen blijven buiten de berekening.
         assert drainage_results.model_checksum(model) == digest
-        db.commit()
+        print("bewaar", file=process.stdin, flush=True)
+        assert process.stdout.readline().strip() == "opgeslagen"
+        assert Path(f"{model}-wal").stat().st_size > 0
         assert drainage_results.model_checksum(model) != digest
         with pytest.raises(ValueError, match="inhoud.*gewijzigd"):
             drainage_design._check_bound_model(form["run"], model)
