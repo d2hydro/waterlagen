@@ -8,7 +8,7 @@ async function checkWorkspace() {
   const browser = await launchOfflineEdge();
   try {
     const height = 460;
-    const page = await browser.newPage({viewport: {width: 1280, height}});
+    const page = await browser.newPage({viewport: {width: 1280, height},deviceScaleFactor:1.5});
     page.setDefaultTimeout(7500);
     const tile = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNgYAAAAAMAASsJTYQAAAAASUVORK5CYII=", "base64");
     await page.route("**/tiles/**", route => route.fulfill({contentType: "image/png", body: tile}));
@@ -325,6 +325,11 @@ async function checkWorkspace() {
     assert.match(await page.locator("#scriptText").textContent(), /--ahn-version 4/);
     assert.match(await page.locator("#scriptText").textContent(), /--run-id Getekende_proef\b/);
     await screenshot("A2-runcontrole-460px");
+    const runHeading=page.locator(".run-check .screen-heading");
+    assert.equal(await runHeading.locator(".hlp").count(),0);
+    await runHeading.getByRole("button",{name:"Runnen sluiten"}).press("Enter");
+    await page.waitForFunction(()=>S.view==="home");
+    await run.click();
     await exportRun.click();
     await modal.getByRole("heading", {name: "Runscript geëxporteerd"}).waitFor();
     await modalButton("Sluiten").click();
@@ -334,8 +339,56 @@ async function checkWorkspace() {
     assert.ok((await modal.innerText()).includes(await page.evaluate(() => S.run.run_directory)));
     await modalButton("Sluiten").click();
     await overview();
-    await section("Gebied en afwateringseenheden").getByText(/Controleer de afwateringseenheden/).waitFor();
-    assert.ok(await page.getByText(/Synthetische rekenfout/).isVisible());
+    const stop=page.locator("#basis-stop");
+    const stoppedStep=section("Gebied en afwateringseenheden");
+    await stop.getByRole("heading",{name:/onderbroken$/}).waitFor();
+    assert.ok(await stop.getByText("Gestopt om 10:05, tijdens het downloaden van HyDAMO.").isVisible());
+    assert.match(await stoppedStep.innerText(),/Onderbroken · Hervatten/);
+    await switchRun.click();
+    await page.getByText(/berekening onderbroken/).waitFor();
+    await switchRun.click();
+    await stop.getByRole("button",{name:"Log openen",exact:true}).click();
+    for(const height of [800,720]){
+      await page.setViewportSize({width:1280,height});
+      const layout=await stop.evaluate(el=>{
+        const bounds=selector=>el.querySelector(selector).getBoundingClientRect();
+        const card=el.getBoundingClientRect(), step=el.nextElementSibling.getBoundingClientRect();
+        const title=bounds("h2"), text=bounds("p"), actions=bounds(".basis-stop-actions");
+        const number=el.nextElementSibling.querySelector(".no").getBoundingClientRect();
+        const icon=bounds(".basis-stop-icon");
+        const lines=Array.from(el.querySelectorAll("h2,p"),part=>{
+          const range=document.createRange();
+          range.selectNodeContents(part);
+          return range.getClientRects().length;
+        }).reduce((sum,n)=>sum+n,0);
+        return {card:card.x, step:step.x,right:card.right,stepRight:step.right,
+          title:title.x,text:text.x,actions:actions.x,icon:icon.x,number:number.x,lines};
+      });
+      const aligned=(a,b)=>Math.abs(a-b)<1.1;
+      assert.ok(aligned(layout.card,layout.step)&&aligned(layout.right,layout.stepRight),JSON.stringify(layout));
+      assert.ok(aligned(layout.title,layout.text)&&aligned(layout.title,layout.actions),JSON.stringify(layout));
+      assert.ok(aligned(layout.icon,layout.number),JSON.stringify(layout));
+      assert.ok(layout.lines<=4,JSON.stringify(layout));
+      await screenshot("basis-onderbroken-1280x"+height);
+    }
+    await page.context().grantPermissions(["clipboard-read","clipboard-write"]);
+    await stop.getByRole("button",{name:"Pad van het productielog kopiëren"}).click();
+    await page.waitForFunction(async()=> (await navigator.clipboard.readText()).endsWith("productie.log"));
+    await page.setViewportSize({width:1280,height:640});
+    const resume=async action=>{
+      const started=page.waitForResponse(response=>response.url().endsWith("/drainage-design-start-run"));
+      await action();
+      const response=await started;
+      assert.equal(response.request().postDataJSON().resume_basis,true);
+      assert.ok(response.ok(),JSON.stringify(await response.json()));
+    };
+    await resume(()=>stop.getByRole("button",{name:"Hervatten",exact:true}).click());
+    await stop.getByRole("heading",{name:/onderbroken$/}).waitFor();
+    await resume(()=>stoppedStep.click());
+    await stoppedStep.getByText("Mislukt · Bekijk de fout").waitFor();
+    assert.ok(await stop.getByText("Synthetische rekenfout",{exact:true}).isVisible());
+    await stoppedStep.click();
+    assert.ok(await stop.evaluate(el=>document.activeElement===el));
     assert.ok(await page.locator("#rename-run").isVisible());
     await name.click();
     assert.ok(await name.evaluate(el=>!el.readOnly));
@@ -427,7 +480,14 @@ async function checkWorkspace() {
     const preview="**/api/drainage-design-preview";
     const water=["inlaten_dicht · 104FCW · Inlaat niet eenduidig gekoppeld aan een gerichte passage.",
       ...Array.from({length:25},(_,i)=>"Waarschuwing "+(i+2))];
-    await page.route(preview,route=>route.fulfill({json:{model_checks:{water},steps:"proef"}}));
+    const review="**/api/drainage-design-review-model";
+    let finishWarnings;
+    const pendingWarnings=new Promise(resolve=>{finishWarnings=resolve;});
+    await page.route(preview,route=>route.fulfill({json:{steps:"proef"}}));
+    await page.route(review,async route=>{
+      await pendingWarnings;
+      await route.fulfill({json:{model_checks:{water}}});
+    });
     await page.route(preview,route=>route.fulfill({status:400,json:{
       error:"winter.gpkg is in gebruik. Sluit het bestand in QGIS of een ander programma en kies opnieuw Controle herhalen."
     }}),{times:1});
@@ -437,6 +497,12 @@ async function checkWorkspace() {
     assert.ok(await start.isDisabled() && await exportRun.isDisabled());
     await retry.click();
     const warning=page.locator("#run-checks .warn summary");
+    await page.getByText("Koppelingen controleren…",{exact:true}).waitFor();
+    assert.ok(await start.isDisabled());
+    assert.equal(await warning.count(),0);
+    assert.ok(await page.getByText("Koppelingen controleren…",{exact:true}).isVisible());
+    assert.equal(await page.getByText("Geen fouten gevonden.",{exact:true}).count(),0);
+    finishWarnings();
     await warning.waitFor();
     assert.equal(await warning.innerText(),"26 waarschuwingen");
     assert.ok(!(await page.locator("#run-checks").innerText()).includes("104FCW"));
@@ -446,6 +512,7 @@ async function checkWorkspace() {
     assert.ok((await page.locator("#run-checks").innerText()).includes("104FCW"));
     await fitActions();
     await page.unroute(preview);
+    await page.unroute(review);
     await page.evaluate(()=>{S.modelChecks=null;});
     // Ook bij een lange lijst ongeldige percentages blijft de herstelknop in beeld.
     await page.evaluate(()=>{

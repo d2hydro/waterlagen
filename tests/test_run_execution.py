@@ -354,6 +354,7 @@ def test_start_gebruikt_eigen_kopie(tmp_path, monkeypatch):
     path = Path(command.split("run_execution '")[1].split("'")[0])
     try:
         assert path.read_bytes() == content
+        assert "Sluiten onderbreekt de berekening." in command
         assert "finally" in command
     finally:
         path.unlink()

@@ -234,20 +234,40 @@ def test_complete_workspace_in_edge(application, tmp_path, monkeypatch, request)
             return next(own_files)
         return area
 
-    def fail_production(project, content):
+    basis_starts = []
+    opened_logs = []
+    monkeypatch.setattr(drainage.os, "startfile", opened_logs.append, raising=False)
+
+    def simulate_production(project, content):
         launch = drainage.drainage_runfile.read_form_bytes(content)
         commands = drainage._commands(application, launch)
         basis_argv = execution._planned_steps(project, commands)[0]
         version_index = basis_argv.index("--ahn-version")
         assert basis_argv[version_index + 1] == "4"
         path = drainage._run_path(launch)
+        basis_starts.append("--resume" in basis_argv)
+        failed = len(basis_starts) == 3
         (path.parent / "run.json").write_text(
-            json.dumps({"status": "failed", "error": "Synthetische rekenfout"}),
+            json.dumps(
+                {
+                    "status": "failed" if failed else "running",
+                    "error": "Synthetische rekenfout" if failed else "",
+                }
+            ),
+            encoding="utf-8",
+        )
+        (path.parent / "productie.log").write_text(
+            "2026-12-17 10:05:21,000 INFO [proef] waterlagen.hydamo.download: Downloading GKW HYDAMO GeoPackage\n"
+            + (
+                "2026-12-17 10:05:22,000 ERROR [proef] afwateringseenheden: Synthetische rekenfout\n"
+                if failed
+                else ""
+            ),
             encoding="utf-8",
         )
         return Mock()
 
-    monkeypatch.setattr(execution, "start_run", fail_production)
+    monkeypatch.setattr(execution, "start_run", simulate_production)
     application.boundaries = bounds
     application.dialogs = Mock(
         open=Mock(side_effect=open_file), save=Mock(return_value=export)
@@ -265,6 +285,11 @@ def test_complete_workspace_in_edge(application, tmp_path, monkeypatch, request)
         server.shutdown()
         server.server_close()
         thread.join()
+    assert basis_starts == [False, True, True]
+    assert len(opened_logs) == 1
+    assert opened_logs[0].name == "productie.log" and opened_logs[0].is_relative_to(
+        tmp_path
+    )
     configs = list(processed.glob("afwateringseenheden/*/*/run.toml"))
     # Zowel de nieuwe run als de analyse met een onvolledige puntenkeuze is opgeslagen.
     assert len(configs) == 2
@@ -342,6 +367,23 @@ def test_berekende_run_aanpassen_in_nieuwe_run_in_edge(
         ),
         encoding="utf-8",
     )
+    other = source.with_name("proef_tweede")
+    other.mkdir()
+    other_model = other / model.name
+    shutil.copyfile(model, other_model)
+    (other / "run.toml").write_bytes(
+        drainage.drainage_runfile.encode_form(
+            {
+                "run": run | {"name": other.name, "basis": str(other_model)},
+                "when": "analyse",
+                "production": {},
+            },
+            metadata={"name_locked": True, "run_owner": "test-tweede"},
+        )
+    )
+    from tools.runscript_maken.native_dialogs import remember_directory
+
+    remember_directory(drainage._recent_run_key(), source)
     before = {p: p.read_bytes() for p in source.iterdir()}
     server = server_module.create_server(
         application.dispatch, tmp_path / "tiles", entry="drainage_design.html"

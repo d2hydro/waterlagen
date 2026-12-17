@@ -8,7 +8,7 @@ editorial_status: ai
 
 1. Open **01 Afvoerkaarten** en kies een scenario.
 2. Bekijk **Afvoerkaart → Totale afvoer (m³/s)**. Een stippelpatroon op een blauwe lijn markeert een ondergrens.
-3. Zet **Afwatering → Afwateringsgebieden** aan en selecteer een stuw of eigen afwateringsdoel op de kaart. [Afwateringsgebieden berekenen](afstroomgebieden.md)
+3. Klik op **Stuw kiezen**, gebruik ![Select Features](img/qgis-select-features.png) **Select Features** op de werkbalk en klik op een stuw. Zet **Afwatering → Afwateringsgebieden** aan om het gebied te zien. [Een stuw kiezen in QGIS](afstroomgebieden.md#een-stuw-kiezen-in-qgis)
 
 ## Aandachtspunten bekijken
 
@@ -22,7 +22,7 @@ Open voor de waterbalans de tabel `waterbalans` in `stationaire_afvoer/<scenario
 
 - Bekijk **Specifieke afvoer (mm/dag)** onderaan het scenario. De naam toont het toegepaste percentage. Vink de laag uit om de achtergrondkaart beter te zien.
 - Open **Aanvoer en waterverdeling → Verdeelregels**. Een gele cirkel met ≥ betekent *altijd* en met + *erbij*.
-- Zet **Verdeelregels** uit en kies **Externe aanvoer (m³/s)** of **Aanvoer en doorvoer (m³/s)** om de berekende debieten te bekijken.
+- Zoom in tot **1:100.000** om het berekende debiet naast de verdeelregel te zien. Een **→** vóór het getal geeft aanvoer van buiten aan. Klik met **Objecten identificeren** op het punt voor de code.
 - Klap het verdeelpunt en **Waterverdeling (m³/s)** open. Volg de blauwe aanvoerpijlen naar de ruit en de oranje afvoerpijlen vanaf de ruit. Lees het debiet per aansluiting in de legenda.
 - Zet een laag onder **Watersysteem → Waterlopen** aan. In `bronbestand` staat uit welk bestand de waterloop komt.
 - Zet **Afwatering → Signaalkaart** aan om mogelijke ontbrekende aansluitingen bij BGT-duikers te bekijken.

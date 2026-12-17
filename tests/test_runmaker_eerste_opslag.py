@@ -549,6 +549,34 @@ def test_gewijzigd_concept_blijft_na_opslaan_en_heropenen_in_dezelfde_map(tmp_pa
     assert planned["production"]["run_mode"] == "new"
 
 
+def test_productielog_negeert_fout_uit_vorige_poging(tmp_path):
+    from tools.runscript_maken.drainage_basis_stop import production_stop
+
+    log = tmp_path / "productie.log"
+    log.write_text(
+        "2026-12-17 10:04:00,000 ERROR [run] waterlagen: Oude fout\n"
+        "2026-12-17 10:05:21,000 INFO [run] waterlagen: Productie-uitvoermap: proef\n"
+        "2026-12-17 10:05:22,000 INFO [run] waterlagen.hydamo.download: Downloading GKW HYDAMO GeoPackage\n",
+        encoding="utf-8",
+    )
+    assert production_stop(tmp_path) == {
+        "status": "onderbroken",
+        "stop_detail": "Gestopt om 10:05, tijdens het downloaden van HyDAMO.",
+        "log_path": str(log),
+    }
+    with log.open("a", encoding="utf-8") as stream:
+        stream.write(
+            "2026-12-17 10:06:00,000 ERROR [run] waterlagen: Tegel ontbreekt.\n"
+            "Traceback (most recent call last):\n"
+            '  File "proef.py", line 10\n'
+            "ValueError: Tegel ontbreekt.\n"
+        )
+    failed = production_stop(tmp_path)
+    assert failed["status"] == "mislukt"
+    assert failed["error"] == "ValueError: Tegel ontbreekt."
+    assert "Traceback" not in failed["error"]
+
+
 @pytest.mark.parametrize("status", [None, "failed", "running"])
 def test_gewijzigde_stap_een_na_stop_herstart_in_dezelfde_map(
     tmp_path, monkeypatch, status

@@ -114,7 +114,8 @@ a.hlp.s{width:26px;height:26px}
 a.hlp.s svg{width:18px;height:18px}
 .screen-heading{display:flex;align-items:center;gap:8px;min-height:40px;margin-bottom:8px;flex-wrap:wrap}
 .screen-heading h2{margin:0;min-width:0;overflow-wrap:anywhere;line-height:1.2}
-.screen-heading .hlp{margin-left:auto}
+.screen-heading .hlp,.screen-heading .mx{margin-left:auto}
+.screen-heading .mx{margin-right:0;flex:none}
 .screen-heading .chip{flex:none;margin-left:0}
 .maphint{position:absolute;left:64px;bottom:24px;background:#fff;border:1px solid var(--line);border-radius:8px;padding:6px 10px;font-size:12px;color:var(--muted);max-width:calc(100% - 78px)}
 .maphint.act{border-color:var(--accent);color:var(--accent);font-weight:600}
@@ -1408,3 +1409,28 @@ body.starting > :is(header,main,.toast) {visibility:hidden}
 #startup-retry {padding:8px 14px;border:0;border-radius:8px;background:var(--accent);color:white;cursor:pointer}
 @keyframes startup-turn {to{transform:rotate(1turn)}}
 @media (prefers-reduced-motion:reduce){#startup .startup-spinner{animation:none}}
+
+#panel .steps:has(> .basis-stop) > .run-step,
+.basis-stop{margin-inline:calc(24px*var(--s) - 15px);padding-inline:15px}
+.basis-stop{
+  display:grid;grid-template-columns:28px minmax(0,1fr) auto;column-gap:13px;
+}
+.steps:has(> .basis-stop) > section.basis-stop + .run-step .sh{
+  display:grid;grid-template-columns:28px minmax(0,1fr) auto auto;column-gap:13px;
+}
+.basis-stop{
+  padding-block:13px;border-radius:12px;background:#fff3dc;color:#332d22;
+  margin-block:0 calc(11px*var(--s));align-items:start;
+}
+.basis-stop-icon{display:grid;place-items:center;width:22px;height:22px}
+.basis-stop h2,.steps:has(> .basis-stop) > .basis-stop + .run-step .ti{
+  font-size:16px;font-weight:600;line-height:1.4;margin:0;
+}
+.basis-stop p{margin:4px 0;line-height:1.4;overflow-wrap:anywhere}
+.basis-stop-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px}
+.basis-stop-actions button{white-space:nowrap}
+#body .basis-stop-actions .primary{color:#fff;font-weight:600}
+.basis-stop-link{display:inline-flex;gap:6px;align-items:center;padding:8px;
+  background:transparent;border:0;border-radius:6px;color:var(--accent);font:inherit;cursor:pointer}
+.basis-stop-link:hover{text-decoration:underline}
+.basis-stop-actions [data-act="copybasislog"].done{color:var(--ok)}

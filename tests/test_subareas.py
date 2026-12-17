@@ -384,7 +384,8 @@ def test_distribution_does_not_split_shared_area(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("own_points", [False, True])
-def test_one_source_all_available_scenarios(tmp_path, monkeypatch, own_points):
+@pytest.mark.parametrize("selection", ["*", ["winter", "zomer"]])
+def test_one_source_selected_scenarios(tmp_path, monkeypatch, own_points, selection):
     from runscript_tool_tests import drainage_project
     from runscript_tool_tests.drainage_design import area_sets
 
@@ -394,7 +395,7 @@ def test_one_source_all_available_scenarios(tmp_path, monkeypatch, own_points):
         "name": "doelen",
         "id": "keuze",
         "source": "alle-stuwen",
-        "scenario": "*",
+        "scenario": selection,
         "withLines": True,
     }
     if own_points:
@@ -409,14 +410,18 @@ def test_one_source_all_available_scenarios(tmp_path, monkeypatch, own_points):
         "points": [],
         "groups": [],
         "scenarios": [
-            {"code": code, "calc": False, "available": code != "alles_open"}
+            {
+                "code": code,
+                "calc": False,
+                "available": code != "alles_open" or selection != "*",
+            }
             for code in ("zomer", "winter", "alles_open", "inlaten_dicht")
         ],
         "analyses": {"sets": [settings], "subareas": {"source": "alle-stuwen"}},
         "discharge": {},
     }
     form = {"run": run, "production": {"output_root": str(tmp_path)}, "when": "analyse"}
-    with pytest.raises(ValueError, match="Maak eerst"):
+    with pytest.raises(ValueError, match="Maak eerst|Kies minstens één"):
         area_sets(run | {"scenarios": []})
     selected = area_sets(run)
     assert [s["scenario"] for s in selected] == ["zomer", "winter"]
@@ -434,7 +439,8 @@ def test_one_source_all_available_scenarios(tmp_path, monkeypatch, own_points):
     folder = tmp_path / "afwateringseenheden/testgebied/meerdere"
     assert (folder / SUBAREAS / SUBAREA_FILE).is_file()
     assert (
-        read_form(folder / "run.toml")["run"]["analyses"]["sets"][0]["scenario"] == "*"
+        read_form(folder / "run.toml")["run"]["analyses"]["sets"][0]["scenario"]
+        == selection
     )
     files = sorted((folder / "afwateringsgebieden").glob("*.gpkg"))
     assert [p.stem for p in files] == ["doelen-winter", "doelen-zomer"]
@@ -566,84 +572,103 @@ def test_runmaker_subareas(tmp_path, complete, pyqgis):
 
 _QGIS = r"""
 import os
-from qgis.core import QgsApplication,QgsProject,QgsExpression,QgsExpressionContext,QgsExpressionContextUtils
-app=QgsApplication([],False)
+
+from qgis.core import (
+    QgsApplication, QgsExpression, QgsExpressionContext, QgsExpressionContextUtils,
+    QgsMapSettings, QgsProject,
+)
+
+app = QgsApplication([], False)
 app.initQgis()
-project=QgsProject.instance()
+project = QgsProject.instance()
 assert project.read(os.environ["RUNMAKER_PROJECT"])
-root=project.layerTreeRoot()
-group=root.findGroup("Afwateringsdeelgebieden")
-assert group.groupLayer()
-assert group.isExpanded() and group.isVisible()
-assert group.children()[0].isExpanded() and group.children()[0].isVisible()
-assert group.children()[1].isVisible() and not group.children()[1].isExpanded()
-units, = project.mapLayersByName("Afwateringseenheden")
-assert not root.findLayer(units.id()).itemVisibilityChecked()
-assert [item.name() for item in group.children()]==["Afwateringspunten","Afwateringsdeelgebieden","Controle"]
-controls=group.findGroup("Controle")
-assert not controls.isVisible() and len(controls.findLayers())==6
+root = project.layerTreeRoot()
+drainage = next(group for group in root.children() if group.name().endswith(" Afwatering"))
+points, = project.mapLayersByName("Stuw kiezen (met Select Features)")
+group = drainage.findGroup("Afwateringsdeelgebieden")
+assert not group.isExpanded() and not group.isVisible()
+assert [item.name() for item in group.children()] == ["Deelgebieden", "Controle"]
+areas = group.children()[0].layer()
+assert not group.children()[0].isExpanded()
+controls = group.findGroup("Controle")
+assert not controls.itemVisibilityChecked() and len(controls.findLayers()) == 6
 assert all(node.layer().isValid() for node in group.findLayers())
-points,=project.mapLayersByName("Afwateringspunten")
-areas=group.children()[1].layer()
-fills = [rule.symbol() for rule in areas.renderer().rootRule().children()]
-assert [s.color().name() for s in fills[:4]] == ["#d4d4d4", "#c2c2c2", "#e2e2e2", "#b5b5b5"]
-assert all(abs(s.opacity()-0.30)<0.001 for s in fills[:4])
-assert fills[-1].color().getRgb() == (15, 74, 132, 165)
+assert root.findLayer(points.id()) == drainage.children()[0]
+assert drainage.children()[0].isVisible() and drainage.children()[0].isExpanded()
+units, = project.mapLayersByName("Afwateringseenheden")
+assert root.findLayer(units.id()) == drainage.children()[-1]
+assert root.findLayer(units.id()).isVisible()
+rules = areas.renderer().rootRule().children()
+assert [rule.label() for rule in rules] == ["Deelgebied", "Deelgebied van de gekozen stuw"]
+base, highlight = [rule.symbol() for rule in rules]
+assert base.color().name() == "#d4d4d4" and abs(base.opacity() - 0.30) < 0.001
+assert highlight.color().getRgb() == (15, 74, 132, 165)
 rules = points.renderer().rootRule().children()
 assert points.hasScaleBasedVisibility() and not points.isInScaleRange(400000)
 assert points.isInScaleRange(100000)
-block, = [rule for rule in rules if rule.label()=="Stuw (overzicht)"]
-assert abs(block.symbol().size()-1.4)<0.001
-assert block.symbol().color().name()=="#237447"
-for scale in (25001, 60000, 100000):
-    assert [rule.label() for rule in rules if rule.isScaleOK(scale)]==["Stuw (overzicht)"]
-assert not block.isScaleOK(100001)
-assert [rule.label() for rule in rules if rule.isScaleOK(25000)][:2]==["Stuw","Ontvangend punt · stuw"]
+assert [rule.label() for rule in rules] == ["Stuw", "Stuw waar het gekozen deelgebied op afwatert"]
+for rule in rules:
+    assert all(rule.isScaleOK(scale) for scale in (25000, 60000, 100000))
+    assert not rule.isScaleOK(100001)
+    assert rule.symbol().dataDefinedSize().expressionString() == "scale_linear(@map_scale, 25000, 100000, 5.4, 3.0)"
 assert areas.selectionProperties().selectionColor() != points.selectionProperties().selectionColor()
-complete=os.environ["FULL"]=="1"
-full_group=root.findGroup("Afwateringsgebieden")
-assert bool(full_group)==complete
+complete = os.environ["FULL"] == "1"
+full_group = drainage.findGroup("Afwateringsgebieden")
+assert bool(full_group) == complete
 if complete:
+    assert drainage.children()[1] == full_group
     assert not full_group.isExpanded() and not full_group.itemVisibilityChecked()
-    assert {item.name() for item in full_group.children()}=={"Winter","Zomer"}
+    assert {item.name() for item in full_group.children()} == {"Winter", "Zomer"}
+    assert [item.name() for item in full_group.children() if item.itemVisibilityChecked()] == ["Zomer"]
+    assert full_group.isMutuallyExclusive()
     assert all(node.layer().isValid() for node in full_group.findLayers())
-def matches(layer,field):
-    context=QgsExpressionContext()
+    assert not any(node.name() == "Selecteer een afwateringsdoel" for node in root.findLayers())
+
+def matches(layer, field, rule):
+    context = QgsExpressionContext()
     context.appendScopes(QgsExpressionContextUtils.globalProjectLayerScopes(layer))
-    rules=layer.renderer().rootRule().children()
-    highlight=next(r for r in rules if r.label().startswith(("Ontvangend punt","Bij geselecteerde punten","Voor het gekozen doel")))
-    expression=QgsExpression(highlight.filterExpression())
-    assert not expression.hasParserError(),expression.parserErrorString()
-    result=set()
+    context.appendScope(QgsExpressionContextUtils.mapSettingsScope(QgsMapSettings()))
+    expression = QgsExpression(rule.filterExpression())
+    assert not expression.hasParserError(), expression.parserErrorString()
+    result = set()
     for feature in layer.getFeatures():
         context.setFeature(feature)
         if expression.evaluate(context):
             result.add(feature[field])
-        assert not expression.hasEvalError(),expression.evalErrorString()
+        assert not expression.hasEvalError(), expression.evalErrorString()
     return result
+
+def picked(layer, field):
+    return matches(layer, field, layer.renderer().rootRule().children()[-1])
+
 def check_full(n):
-    if complete:
-        layers=project.mapLayersByName("Afvoergebied bij gekozen doel")
-        assert len(layers)==2
-        for layer in layers:
-            assert len(matches(layer,"doel_id"))==n
-            assert layer.opacity()<1
-assert not matches(points,"code")
-assert not matches(areas,"deelgebied_id")
+    if not complete:
+        return
+    layers = project.mapLayersByName("Afwateringsgebied van de gekozen stuw")
+    waterways = project.mapLayersByName("Waterlopen van de gekozen stuw")
+    assert len(layers) == len(waterways) == 2
+    for layer in layers:
+        assert len(picked(layer, "doel_id")) == n
+        assert layer.opacity() < 1
+    for layer in waterways:
+        assert bool(picked(layer, "segment_id")) == bool(n)
+
+assert not picked(points, "code")
+assert not picked(areas, "deelgebied_id")
 check_full(0)
-points.selectByIds([f.id() for f in points.getFeatures() if f["code"]=="A"])
-assert matches(areas,"deelgebied_id")=={1,2}
+points.selectByIds([feature.id() for feature in points.getFeatures() if feature["code"] == "A"])
+assert picked(areas, "deelgebied_id") == {1, 2}
 check_full(1)
-points.selectByIds([f.id() for f in points.getFeatures() if f["code"] in ("A","B")])
-assert {1,2} <= matches(areas,"deelgebied_id")
+points.selectByIds([feature.id() for feature in points.getFeatures() if feature["code"] in ("A", "B")])
+assert {1, 2} <= picked(areas, "deelgebied_id")
 check_full(2)
 points.removeSelection()
-areas.selectByIds([f.id() for f in areas.getFeatures() if f["deelgebied_id"]==2])
-assert matches(points,"code")=={"A","B"}
+areas.selectByIds([feature.id() for feature in areas.getFeatures() if feature["deelgebied_id"] == 2])
+assert picked(points, "code") == {"A", "B"}
 check_full(2)
 areas.removeSelection()
-assert not matches(points,"code")
-assert not matches(areas,"deelgebied_id")
+assert not picked(points, "code")
+assert not picked(areas, "deelgebied_id")
 check_full(0)
 os._exit(0)
 """

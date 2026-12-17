@@ -511,6 +511,12 @@ def main(
             else None,
         )
         boundary = ensure_land_boundary(store, preparation)
+        if eigen_hydamo is not None:
+            logger.info(
+                "GKW-HyDAMO levert waterlopen en kunstwerken van omliggende "
+                "waterschappen in de rekenbuffer. Voor %s wordt eigen HyDAMO gebruikt.",
+                code,
+            )
         hydamo, rijkswateren = _prepare_water_sources(
             store, preparation, rijkswateren_url
         )

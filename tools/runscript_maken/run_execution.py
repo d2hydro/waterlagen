@@ -6,7 +6,7 @@ import json
 import os
 import subprocess
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -249,7 +249,8 @@ def start_run(project: Path, content: bytes) -> subprocess.Popen:
     command = f"{launcher} {quote(str(path))} {hashlib.sha256(content).hexdigest()}"
     try:
         process = start_commands(
-            f"try {{ {command} }} finally {{ Remove-Item -LiteralPath {quote(str(path))} }}",
+            "Write-Host 'Laat dit rekenvenster open. Sluiten onderbreekt de berekening.' "
+            f"-ForegroundColor Yellow\ntry {{ {command} }} finally {{ Remove-Item -LiteralPath {quote(str(path))} }}",
             project,
             env=os.environ | {"WATERLAGEN_INTERACTIVE_DOWNLOAD": "1"},
         )
@@ -695,7 +696,9 @@ def _capture_sources(
     return AnalysisCopies(directory, target, distribution)
 
 
-def saved_analysis_inputs(folder: Path) -> "SavedAnalysisInputs":
+def saved_analysis_inputs(
+    folder: Path, *, read_model_digest: Callable[[Path, str | None], str] | None = None
+) -> "SavedAnalysisInputs":
     """Geef de geselecteerde analyses van de bewerkbare run op schijf."""
     from .browser_app import RunApplication
     from .drainage_design import _completed_basis, _owned_run_form
@@ -724,7 +727,12 @@ def saved_analysis_inputs(folder: Path) -> "SavedAnalysisInputs":
         if not isinstance(binding, dict) or run.get("source") != binding.get("bestand"):
             raise ValueError("De opgeslagen waterverdeling wijkt af van de run.")
         run["source"] = str(folder / run["source"])
-    model = model_checksum(basis, expected=run.get("basis_sha256"))
+    if read_model_digest is None:
+
+        def read_model_digest(path: Path, expected: str | None) -> str:
+            return model_checksum(path, expected=expected)
+
+    model = read_model_digest(basis, run.get("basis_sha256"))
     if run.get("basis_sha256") not in (None, model):
         raise ValueError("De inhoud van het afwateringsmodel is gewijzigd.")
     distribution = _distribution_checksum(values, for_status=True)
@@ -734,7 +742,7 @@ def saved_analysis_inputs(folder: Path) -> "SavedAnalysisInputs":
     steps, skipped = _analysis_steps(app, values, folder, model, for_status=True)
     if (
         status_checksum(config) != revision
-        or model_checksum(basis, expected=model) != model
+        or read_model_digest(basis, model) != model
         or _distribution_checksum(values, for_status=True) != distribution
     ):
         raise ValueError("De opgeslagen run is intussen gewijzigd.")

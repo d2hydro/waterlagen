@@ -51,6 +51,9 @@ async function checkSets() {
     await page.evaluate(() => {
       S.run.basis = "D:/data/afwateringseenheden/test";
       S.run.status = "voltooid";
+      for(const row of S.run.scenarios){
+        if(["winter","zomer"].includes(row.code))row.available=true;
+      }
       go("upstream");
     });
     const sets = page.locator("[data-area-set]");
@@ -110,8 +113,12 @@ async function checkSets() {
     assert.equal(await sources.inputValue(), "puntenbestand");
     await page.locator("#subareas").getByText(/gemalen.gpkg/).waitFor();
     await parts.uncheck();
-    assert.equal(await sets.first().locator("[data-set-scenario]:checked").inputValue(), "*");
-    assert.equal(await sets.first().locator("[data-set-scenario]:checked").evaluate(el=>el.parentElement.innerText.trim()),"Alle scenario’s");
+    const allScenarios=sets.first().getByRole("checkbox",{name:"Alle scenario’s",exact:true});
+    const areaScenario=code=>sets.first().locator(`[data-set-scenario][value="${code}"]`);
+    const selectedScenarios=()=>sets.first().locator("[data-set-scenario]:checked").evaluateAll(items=>items.map(el=>el.value));
+    assert.ok(await allScenarios.isChecked());
+    assert.ok(await areaScenario("winter").isChecked());
+    assert.ok(await areaScenario("zomer").isChecked());
     assert.equal(await autoName(), "alle_stuwen");
     const id=await page.evaluate(()=>inputData().analyses.sets[0].id);
     assert.ok(id);
@@ -124,7 +131,27 @@ async function checkSets() {
     assert.ok(!await full.isChecked());
     await full.check();
     assert.equal(await page.evaluate(()=>inputData().analyses.sets[0].id),id);
-    await sets.first().locator("[data-set-scenario][value=alles_open]").check();
+    await allScenarios.uncheck();
+    assert.deepEqual(await selectedScenarios(),[]);
+    assert.match(await page.evaluate(()=>JSON.stringify(runReviewErrors(S.run))),/minstens één scenario/);
+    await areaScenario("winter").check();
+    await areaScenario("zomer").press("Space");
+    assert.deepEqual(new Set(await selectedScenarios()),new Set(["winter","zomer"]));
+    assert.ok(await areaScenario("zomer").evaluate(el=>el===document.activeElement));
+    await page.evaluate(async () => {
+      await saveDraft();
+      await openRun({ path: "D:/data/afwateringseenheden/test/run.toml" });
+      go("upstream");
+    });
+    assert.deepEqual(saved.run.analyses.sets[0].scenario,["winter","zomer"]);
+    assert.deepEqual(new Set(await selectedScenarios()),new Set(["winter","zomer"]));
+    const selectedSummary=await page.evaluate(()=>upstreamSummary(S.run,true));
+    assert.match(selectedSummary,/Winter/);
+    assert.match(selectedSummary,/Zomer/);
+    assert.doesNotMatch(selectedSummary,/Alles open|Inlaten dicht/);
+    await areaScenario("winter").uncheck();
+    await areaScenario("zomer").uncheck();
+    await areaScenario("alles_open").check();
     assert.equal(await autoName(), "alle_stuwen-alles_open");
     assert.ok(await fullBlock.getByText("Volgt het netwerk zonder inlaten te blokkeren.").isVisible());
     assert.ok(await fullBlock.getByText("Toon de waterlopen die naar de gekozen stuw of het gekozen punt afwateren.").isVisible());
@@ -147,13 +174,13 @@ async function checkSets() {
       await openRun({ path: "D:/data/afwateringseenheden/test/run.toml" });
       go("upstream");
     });
-    assert.equal(await own.locator("[data-set-scenario]:checked").inputValue(),"*");
+    assert.deepEqual(new Set(await selectedScenarios()),new Set(["*","winter","zomer"]));
     const summary=await page.evaluate(()=>upstreamSummary(S.run,true));
     assert.match(summary,/Winter/);
     assert.match(summary,/Zomer/);
     assert.doesNotMatch(summary,/Alles open/);
     assert.deepEqual(await page.evaluate(()=>runReviewErrors(S.run)),[]);
-    await own.locator("[data-set-scenario][value=winter]").check();
+    await areaScenario("zomer").uncheck();
     await own.locator("[data-set-source][value=puntenbestand]").check();
     await own.getByRole("button", { name: "Kies bestand…" }).click();
     await page.getByRole("dialog").getByRole("button", { name: "uitlaten" }).click();
@@ -213,6 +240,7 @@ async function checkSets() {
     });
     assert.equal(await sets.count(),2);
     assert.equal(await sets.nth(1).locator("[data-set-scenario]:checked").inputValue(),"zomer");
+    await sets.nth(1).locator("[data-set-scenario][value=zomer]").uncheck();
     await sets.nth(1).locator("[data-set-scenario][value=winter]").check();
     await page.evaluate(()=>saveDraft());
     assert.equal(saved.run.analyses.sets[1].scenario,"winter");

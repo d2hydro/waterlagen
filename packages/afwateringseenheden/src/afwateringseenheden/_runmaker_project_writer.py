@@ -11,6 +11,8 @@ from pathlib import Path
 from qgis.core import (
     Qgis,
     QgsApplication,
+    QgsExpression,
+    QgsGroupLayer,
     QgsLineSymbol,
     QgsMarkerSymbol,
     QgsProject,
@@ -24,7 +26,7 @@ from qgis.PyQt.QtGui import QPainter
 
 sys.path.insert(0, os.environ["WATERLAGEN_QGIS_WRITER_DIR"])
 
-from _discharge_project_layers import disabled_codes, load  # noqa: E402
+from _discharge_project_layers import disabled_codes, load, records  # noqa: E402
 from _discharge_project_selection import bind_result, point_area_layers  # noqa: E402
 from _discharge_project_writer import (  # noqa: E402
     _add_drainage_units,
@@ -42,7 +44,12 @@ from _qgis_project_writer import (  # noqa: E402
     style_base_structures,
     style_model_waterways,
 )
-from _subareas_project import add_subareas, link_full_areas  # noqa: E402
+from _subareas_project import (  # noqa: E402
+    _style_points,
+    add_subareas,
+    link_full_areas,
+    selected_name,
+)
 
 
 def _add(project, group, layer, *, checked=True):
@@ -135,7 +142,9 @@ def _base_layers(project, parent, folder, model, number):
         if run_record.is_file()
         else {}
     )
-    _group_waterways(project, group, lines, _secondary_waterways(folder, parameters))
+    _group_waterways(
+        project, group, lines, _secondary_waterways(folder, parameters), checked=True
+    )
     _add(project, group, connections, checked=False)
     for table in ("modeldekking", "metadata"):
         if (layer := load(model, table, read_only=True)) is not None:
@@ -168,61 +177,85 @@ def _base_layers(project, parent, folder, model, number):
     group.setExpanded(False)
 
 
-def _area_code(path):
+def _area_source(path):
     with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
-        if not db.execute(
-            "SELECT 1 FROM sqlite_master WHERE name='scenario'"
-        ).fetchone():
-            return None
-        row = db.execute("SELECT scenario FROM scenario LIMIT 1").fetchone()
-    return row[0] if row else None
+        fields = {item[1] for item in db.execute("PRAGMA table_info(scenario)")}
+        if "scenario" not in fields:
+            return None, False
+        goal_source = "doelbron" if "doelbron" in fields else "NULL"
+        row = db.execute(
+            f"SELECT scenario, {goal_source} FROM scenario LIMIT 1"
+        ).fetchone()
+        return (row[0], row[1] not in {"alle-stuwen", None}) if row else (None, False)
+
+
+def _goal_signature(layer):
+    keys = ("fid", "doel_id", "aanvoersegmenten", "bron_id", "kunstwerkcode")
+    return {
+        (tuple(row.get(key) for key in keys), bytes(geometry.asWkb()))
+        for row, geometry in records(layer)
+    }
 
 
 def _area_sets(project, parent, paths, subareas, labels, attached, waterway_layers):
     branches = []
     if not paths:
         return branches
-    group = parent.insertGroup(1, "Afwateringsgebieden")
-    codes = [_area_code(path) for path in paths]
+    order = 1 if subareas is not None else len(parent.children())
+    group = parent.insertGroup(order, "Afwateringsgebieden")
+    sources = [_area_source(path) for path in paths]
     titles = [
         labels.get(code, code or path.stem)
-        for path, code in zip(paths, codes, strict=True)
+        for path, (code, _) in zip(paths, sources, strict=True)
     ]
     counts = Counter(titles)
-    for path, code, title in zip(paths, codes, titles, strict=True):
+    results = []
+    for path, (code, own_points), title in zip(paths, sources, titles, strict=True):
         branch = group.addGroup(
             title if counts[title] == 1 else f"{title} · {path.stem}"
         )
         branches.append((code, branch))
-        result = branch
         table = waterway_layers.get(str(path))
-        compact = (
-            load(attached, table, "Waterlopen bij gekozen doel") if table else None
-        )
+        compact = load(attached, table) if table else None
         selector, layers = point_area_layers(path, compact)
-        selector.setScaleBasedVisibility(True)
-        # De bovengrens is exclusief in QGIS, neem 1:25.000 zelf mee.
-        selector.setMinimumScale(25001)
-        selector.setRenderer(
-            QgsSingleSymbolRenderer(
-                QgsMarkerSymbol.createSimple(
-                    {
-                        "name": "circle",
-                        "size": "2.5",
-                        "color": "255,255,255,0",
-                        "outline_color": "#98b6cc",
-                        "outline_width": "0.22",
-                    }
-                )
-            )
-        )
-        _add(project, result, selector)
+        project.addMapLayer(selector, False)
+        results.append((path, branch, own_points, selector, layers, compact))
+
+    shared = None
+    if subareas is None:
+        first = results[0][3]
+        signatures = [_goal_signature(result[3]) for result in results]
+        if all(signature == signatures[0] for signature in signatures):
+            shared = first
+            _style_points(shared, own_points=results[0][2])
+            parent.insertLayer(0, shared).setExpanded(True)
+
+    for path, branch, own_points, selector, layers, compact in results:
+        if subareas is None and shared is None:
+            _style_points(selector, own_points=own_points)
+            branch.addLayer(selector).setExpanded(True)
+        captions = {
+            "afstroom-afvoergebied": f"Afwateringsgebied van {selected_name(own_points)}",
+            "afstroom-waterlopen": f"Waterlopen van {selected_name(own_points)}",
+        }
         for role, layer in layers:
-            _add(project, result, layer)
-            if subareas and role == "afstroom-afvoergebied":
-                link_full_areas(layer, selector, subareas)
+            if role in captions:
+                layer.setName(captions[role])
+            rule = layer.renderer().rootRule().children()[0]
+            rule.setLabel("")
+            _add(project, branch, layer)
+            if subareas:
+                link_full_areas(layer, selector, subareas, compact=layer is compact)
             else:
-                bind_result(layer, selector)
+                selection = shared if shared is not None else selector
+                if selection is not selector:
+                    expression = rule.filterExpression()
+                    old_id = QgsExpression.quotedString(selector.id())
+                    new_id = QgsExpression.quotedString(selection.id())
+                    rule.setFilterExpression(expression.replace(old_id, new_id))
+                bind_result(layer, selection)
+        if shared is not None and selector is not shared:
+            project.removeMapLayer(selector)
         _optional_group(
             project,
             branch,
@@ -237,8 +270,7 @@ def _area_sets(project, parent, paths, subareas, labels, attached, waterway_laye
             ),
         )
         branch.setExpanded(False)
-    if subareas:
-        group.setIsMutuallyExclusive(True, 0)
+    group.setIsMutuallyExclusive(True, 0)
     return branches
 
 
@@ -264,12 +296,24 @@ def _discharge(project, parent, attached, scenarios, units):
             compact=True,
         )
         nodes.append(node)
-    return group, nodes
+
+    # QGIS selecteert de eerste laag bij openen en klapt de bovenliggende
+    # groepen daarbij open. Begin in de al geopende groep met verdeelregels.
+    initial = _initial_scenario(nodes)
+    supply = initial.findGroup("Aanvoer en waterverdeling")
+    if supply is not None and supply.findLayers():
+        initial.insertChildNode(0, supply.clone())
+        initial.removeChildNode(supply)
+    if initial != nodes[0]:
+        group.insertChildNode(0, initial.clone())
+        group.removeChildNode(initial)
+    return group, group.children()
 
 
 _SHORT_NAMES = {
     "Afwateringseenheden bij gekozen doel": "Afwateringseenheden per doel",
-    "Aanvoer en doorvoer bij opgegeven punten (m³/s)": "Aanvoer en doorvoer (m³/s)",
+    "Externe aanvoer (m³/s)": "Aanvoer van buiten (m³/s)",
+    "Aanvoer en doorvoer bij opgegeven punten (m³/s)": "Berekend debiet (m³/s)",
     "Opgegeven debieten en percentages": "Opgaven (m³/s of %)",
     "Overlappende afwateringsdeelgebieden": "Overlappende deelgebieden",
 }
@@ -298,7 +342,7 @@ def _initial_scenario(nodes):
     return fallback if fallback is not None else nodes[0]
 
 
-def _opening_view(root, drainage, units, subareas, scenarios):
+def _opening_view(root, drainage, area_branches, scenarios):
     """Stel het openingsbeeld in nadat de afzonderlijke thema’s zijn opgeslagen."""
     for group in root.children():
         if group.name().endswith(" Invoer waterverdeling"):
@@ -306,18 +350,21 @@ def _opening_view(root, drainage, units, subareas, scenarios):
     signals = drainage.findGroup("Signaalkaart")
     if signals is not None:
         signals.setExpanded(False)
-    if subareas:
-        drainage.findLayer(units.id()).setItemVisibilityChecked(False)
-        points, _ = subareas
-        point_node = drainage.findLayer(points.id())
-        point_node.parent().setExpanded(True)
-        point_node.setExpanded(True)
-        areas = drainage.findGroup("Afwateringsgebieden")
-        if areas is not None:
-            areas.setItemVisibilityChecked(False)
-            areas.setExpanded(False)
+    for title in ("Afwateringsgebieden", "Afwateringsdeelgebieden"):
+        branch = drainage.findGroup(title)
+        if branch is not None:
+            branch.setItemVisibilityChecked(False)
+            branch.setExpanded(False)
+    if area_branches:
+        start = (
+            scenarios[0].customProperty("waterlagen/scenario") if scenarios else "zomer"
+        )
+        target = next(
+            (branch for code, branch in area_branches if code == start),
+            area_branches[0][1],
+        )
+        target.setItemVisibilityChecked(True)
     for branch in scenarios:
-        branch.setExpanded(False)
         for node in branch.findLayers():
             role = node.layer().customProperty("waterlagen/rol", "")
             if role == "specifieke-afvoer-scenario":
@@ -430,6 +477,7 @@ def main() -> None:
     background = root.findGroup("Achtergrondkaarten")
     background.setName(f"{next_group + int(bool(distribution)):02d} Achtergrondkaarten")
     background.setExpanded(False)
+    background.setItemVisibilityChecked(False)
     if background.children():
         background.children()[0].setItemVisibilityChecked(True)
     _overview_style(project)
@@ -448,7 +496,16 @@ def main() -> None:
         project.viewSettings().setDefaultViewExtent(
             QgsReferencedRectangle(extent, units.crs())
         )
-    _opening_view(root, drainage, units, subareas, scenario_nodes)
+    units_node = drainage.findLayer(units.id())
+    if drainage.children()[-1] != units_node:
+        drainage.addChildNode(units_node.clone())
+        drainage.removeChildNode(units_node)
+    _opening_view(root, drainage, area_branches, scenario_nodes)
+    if subareas:
+        # Eén rendercache voor de heen- en terugselectie, ook nu de punten boven
+        # de resultaatgroepen staan. Zo zijn er geen cyclische laagafhankelijkheden.
+        options = QgsGroupLayer.LayerOptions(project.transformContext())
+        project.addMapLayer(drainage.convertToGroupLayer(options), False)
     if not project.write():
         raise OSError("QGIS kon het gezamenlijke project niet schrijven.")
     del units

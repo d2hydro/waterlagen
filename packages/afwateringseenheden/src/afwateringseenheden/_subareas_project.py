@@ -7,10 +7,10 @@ from qgis.core import (
     Qgis,
     QgsExpression,
     QgsFillSymbol,
-    QgsGroupLayer,
     QgsMapLayerDependency,
-    QgsMarkerSymbol,
+    QgsProperty,
     QgsRuleBasedRenderer,
+    QgsSymbolLayer,
     QgsVectorLayerJoinInfo,
 )
 from qgis.PyQt.QtGui import QColor
@@ -46,71 +46,92 @@ def _highlight(layer, color):
     props.setSelectionColor(QColor(color))
 
 
-def _style_points(points, areas):
+def _style_points(points, areas=None, *, own_points=False):
     renderer = QgsRuleBasedRenderer(QgsRuleBasedRenderer.Rule(None))
     root = renderer.rootRule()
-    types = _structure_types(points, "type") or ["punt"]
-    # De schaalgrens aan de uitgezoomde kant is exclusief in QGIS.
+    fields = points.fields().names()
+    types = _structure_types(points, "type") or ["punt" if own_points else "stuw"]
+    size = QgsProperty.fromExpression(
+        "scale_linear(@map_scale, 25000, 100000, 5.4, 3.0)"
+    )
+    receiver = _receiver(areas) if areas is not None else None
+    target = "Punt" if own_points else "Stuw"
     for kind in types:
-        label = "duiker/sifon/hevel" if kind == "duiker" else kind
-        symbol = _structure_marker(label, inlet=False, goal=False)
-        predicate = f'lower(trim("type")) = {QgsExpression.quotedString(kind)}'
-        root.appendChild(
-            QgsRuleBasedRenderer.Rule(
-                symbol, 0, 25001, filterExp=predicate, label=kind.capitalize()
-            )
+        symbol_kind = "duiker/sifon/hevel" if kind == "duiker" else kind
+        symbol = _structure_marker(symbol_kind, inlet=False, goal=False)
+        symbol.setSize(5.4)
+        symbol.setDataDefinedSize(size)
+        predicate = (
+            f"coalesce(nullif(lower(trim(\"type\")), ''), 'punt') = {QgsExpression.quotedString(kind)}"
+            if "type" in fields
+            else "true"
         )
-        marker = _structure_marker(label, inlet=False, goal=True)
-        root.appendChild(
-            QgsRuleBasedRenderer.Rule(
-                marker,
-                0,
-                25001,
-                filterExp=f"({predicate}) AND ({_receiver(areas)})",
-                label=f"Ontvangend punt · {kind}",
-            )
-        )
-    if "stuw" in types:
-        block = QgsMarkerSymbol.createSimple(
-            {
-                "name": "square",
-                "color": "#237447",
-                "outline_style": "no",
-                "size": "1.4",
-            }
-        )
-        root.appendChild(
-            QgsRuleBasedRenderer.Rule(
-                block,
-                25001,
-                100001,
-                filterExp="lower(trim(\"type\")) = 'stuw'",
-                label="Stuw (overzicht)",
-            )
-        )
-    points.setScaleBasedVisibility(True)
-    points.setMinimumScale(100001 if "stuw" in types else 25001)
-    points.setRenderer(renderer)
-    points.setDisplayExpression('"code"')
-    _highlight(points, "#ed8b2f")
-
-
-def _style_areas(areas, points):
-    renderer = QgsRuleBasedRenderer(QgsRuleBasedRenderer.Rule(None))
-    colors = ("#d4d4d4", "#c2c2c2", "#e2e2e2", "#b5b5b5")
-    root = renderer.rootRule()
-    for index, color in enumerate(colors):
-        symbol = QgsFillSymbol.createSimple(
-            {"color": color, "outline_color": "#787878", "outline_width": "0.2"}
-        )
-        symbol.setOpacity(0.30)
         root.appendChild(
             QgsRuleBasedRenderer.Rule(
                 symbol,
-                filterExp=f'"deelgebied_id" % {len(colors)} = {index}',
-                label=f"Deelgebieden {index + 1}",
+                0,
+                100001,
+                filterExp=f"({predicate}) AND NOT ({receiver})"
+                if receiver
+                else predicate,
+                label=kind.capitalize(),
             )
         )
+        if receiver:
+            marker = _structure_marker(symbol_kind, inlet=False, goal=True)
+            marker.setDataDefinedSize(size)
+            root.appendChild(
+                QgsRuleBasedRenderer.Rule(
+                    marker,
+                    0,
+                    100001,
+                    filterExp=f"({predicate}) AND ({receiver})",
+                    label=f"{target} waar het gekozen deelgebied op afwatert",
+                )
+            )
+    points.setScaleBasedVisibility(True)
+    points.setMinimumScale(100001)
+    points.setRenderer(renderer)
+    display_fields = [
+        QgsExpression.quotedColumnRef(field)
+        for field in ("code", "kunstwerkcode", "naam", "doel_id")
+        if field in fields
+    ]
+    if display_fields:
+        display = (
+            f"coalesce({', '.join(display_fields)})"
+            if len(display_fields) > 1
+            else display_fields[0]
+        )
+        points.setDisplayExpression(display)
+    points.setName(
+        "Punt kiezen (met Objecten selecteren)"
+        if own_points
+        else "Stuw kiezen (met Select Features)"
+    )
+    _highlight(points, "#ed8b2f")
+
+
+def selected_name(own_points):
+    """Geef de verwijzing voor geselecteerde resultaten."""
+    return "het gekozen punt" if own_points else "de gekozen stuw"
+
+
+def _style_areas(areas, points, *, own_points):
+    base = QgsFillSymbol.createSimple(
+        {"color": "#d4d4d4", "outline_color": "#787878", "outline_width": "0.2"}
+    )
+    base.setOpacity(0.30)
+    base.symbolLayer(0).setDataDefinedProperty(
+        QgsSymbolLayer.Property.FillColor,
+        QgsProperty.fromExpression(
+            "array_get(array('#d4d4d4', '#c2c2c2', '#e2e2e2', '#b5b5b5'), "
+            '"deelgebied_id" % 4)'
+        ),
+    )
+    renderer = QgsRuleBasedRenderer(base)
+    root = renderer.rootRule()
+    root.children()[0].setLabel("Deelgebied")
     selected = _selected(points, "deelgebied_ids")
     ids = f"string_to_array(array_to_string({selected}, ', '), ', ')"
     chosen = QgsFillSymbol.createSimple(
@@ -120,7 +141,7 @@ def _style_areas(areas, points):
         QgsRuleBasedRenderer.Rule(
             chosen,
             filterExp=f'array_contains({ids}, to_string("deelgebied_id"))',
-            label="Bij geselecteerde punten",
+            label=f"Deelgebied van {selected_name(own_points)}",
         )
     )
     areas.setRenderer(renderer)
@@ -130,14 +151,19 @@ def _style_areas(areas, points):
 
 def add_subareas(project, parent, path):
     group = parent.addGroup("Afwateringsdeelgebieden")
-    points = load(path, "afwateringspunten", "Afwateringspunten")
-    areas = load(path, "afwateringsdeelgebieden", "Afwateringsdeelgebieden")
+    points = load(path, "afwateringspunten")
+    areas = load(path, "afwateringsdeelgebieden", "Deelgebieden")
+    # Het bronveld blijft ook bij eigen punten met type 'stuw' onderscheiden.
+    own_points = "puntenbestand" in points.uniqueValues(
+        points.fields().indexFromName("bron")
+    )
     for layer in (points, areas):
         _add_selection_field(layer)
         project.addMapLayer(layer, False)
-        group.addLayer(layer).setExpanded(False)
-    _style_points(points, areas)
-    _style_areas(areas, points)
+    parent.insertLayer(0, points).setExpanded(True)
+    group.addLayer(areas).setExpanded(False)
+    _style_points(points, areas, own_points=own_points)
+    _style_areas(areas, points, own_points=own_points)
     checks = group.addGroup("Controle")
     for table, title in _CONTROLS.items():
         layer = load(path.with_name("controle.gpkg"), table, title)
@@ -146,42 +172,54 @@ def add_subareas(project, parent, path):
         checks.addLayer(layer).setExpanded(False)
     checks.setExpanded(False)
     checks.setItemVisibilityChecked(False)
-    # Eén rendercache voor beide richtingen, zonder cyclische laagafhankelijkheden.
-    options = QgsGroupLayer.LayerOptions(project.transformContext())
-    project.addMapLayer(group.convertToGroupLayer(options), False)
     return points, areas
 
 
-def link_full_areas(layer, selector, subareas):
-    """Toon per set de vereniging van de gebieden bij de geselecteerde knopen."""
+def link_full_areas(layer, selector, subareas, *, compact=False):
+    """Toon de afwateringsgebieden en waterlopen bij dezelfde geselecteerde punten."""
     points, areas = subareas
-    # Twee losliggende knopen kunnen dezelfde coördinaten of code hebben.
-    # Koppel op hun aanvoersegmenten in hetzelfde model, niet op het volgnummer.
-    join = QgsVectorLayerJoinInfo()
-    join.setJoinLayer(selector)
-    join.setJoinFieldName("doel_id")
-    join.setTargetFieldName("doel_id")
-    join.setJoinFieldNamesSubset(["aanvoersegmenten"])
-    join.setPrefix("doel_")
-    join.setUsingMemoryCache(True)
-    if not layer.addJoin(join):
-        raise ValueError(f"Kan {layer.name()} niet aan de gekozen punten koppelen.")
     source = QgsExpression.quotedString(points.id())
     polygons = QgsExpression.quotedString(areas.id())
     selected = _selected(points, "aanvoersegmenten")
     receivers = f"""aggregate({source}, 'array_agg', "aanvoersegmenten",
         filter:={_receiver(areas)})"""
+    keys = f"""array_filter(array_cat({selected},
+        if(num_selected({polygons}) > 0, {receivers}, array())),
+        @element IS NOT NULL AND @element <> '[]')"""
+    if compact:
+        goals = QgsExpression.quotedString(selector.id())
+        # Het gecompacteerde netwerk bewaart de fid's van de doelen in deze set.
+        # Alleen geselecteerde sleutels worden opgezocht in die doelenlaag.
+        ids = f"""array_foreach({keys},
+            to_string(attribute(get_feature({goals}, 'aanvoersegmenten', @element), 'fid')))"""
+        condition = (
+            f"""array_intersect(string_to_array(trim("doel_fids"), ','), {ids})"""
+        )
+    else:
+        # Koppel op aanvoersegmenten, ook bij identieke kaartcoördinaten.
+        join = QgsVectorLayerJoinInfo()
+        join.setJoinLayer(selector)
+        join.setJoinFieldName("doel_id")
+        join.setTargetFieldName("doel_id")
+        join.setJoinFieldNamesSubset(["aanvoersegmenten"])
+        join.setPrefix("doel_")
+        join.setUsingMemoryCache(True)
+        if not layer.addJoin(join):
+            raise ValueError(f"Kan {layer.name()} niet aan de gekozen punten koppelen.")
+        condition = f"""array_contains({keys}, "doel_aanvoersegmenten")"""
+
     rule = layer.renderer().rootRule().children()[0]
-    rule.setFilterExpression(
-        f"""({rule.filterExpression()}) OR ("doel_aanvoersegmenten" <> '[]' AND (
-            (num_selected({source}) > 0 AND array_contains({selected}, "doel_aanvoersegmenten"))
-            OR (num_selected({polygons}) > 0 AND array_contains({receivers}, "doel_aanvoersegmenten"))))"""
-    )
-    # Eén dekking voor de laag als geheel voorkomt donkerdere overlap.
-    rule.setSymbol(
-        QgsFillSymbol.createSimple({"color": "#58b4f7", "outline_style": "no"})
-    )
-    layer.setOpacity(0.45)
+    rule.setFilterExpression(f"""CASE
+        WHEN num_selected({source}) > 0 OR num_selected({polygons}) > 0
+        THEN {condition} ELSE false END""")
+    if layer.geometryType() == Qgis.GeometryType.Polygon and layer.name().startswith(
+        "Afwateringsgebied van "
+    ):
+        # Eén dekking voor de laag als geheel voorkomt donkerdere overlap.
+        rule.setSymbol(
+            QgsFillSymbol.createSimple({"color": "#58b4f7", "outline_style": "no"})
+        )
+        layer.setOpacity(0.45)
     if not layer.setDependencies(
         {QgsMapLayerDependency(other.id()) for other in (selector, points, areas)}
     ):

@@ -147,14 +147,15 @@ function sourceNote(point){
 const nRev=()=>W().pts.filter(pointNeedsReview).length;
 
 function refreshPointReview(run){
-  if(!run?.basis||!canUseBasis(run)||!run.basis_sha256||!run.points.length){
+  if(!run?.basis||!canUseBasis(run)||loadingBasis.has(run)||!run.basis_sha256||!run.points.length){
     if(run){pointReviews.delete(run);}
     return;
   }
+  if(S.view==="script"||(S.view==="home"&&S.analysisProgress?.status==="controleren"))return;
   const scenarios=ruleScenarios(run).map(s=>s.code);
   if(!needsInlet(run,"inlaten_dicht"))scenarios.push("inlaten_dicht");
   const {points,groups}=inputData();
-  const payload={path:run.basis,scenarios,points,groups};
+  const payload={path:run.basis,sha256:run.basis_sha256,scenarios,points,groups};
   const key=JSON.stringify(payload);
   const last=pointReviews.get(run);
   if(last?.key===key){

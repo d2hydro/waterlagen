@@ -262,6 +262,8 @@ def _scenario_tree(
     group.setExpanded(index == 0)
     discharge = group.addGroup("Afvoerkaart" if compact else "Debiet en stroomrichting")
     discharge.setCustomProperty("waterlagen/rol", "afvoerkaart")
+    if compact:
+        discharge.setExpanded(False)
     flow = load(area, "debieten", "Totale afvoer (m³/s)")
     if flow is None:
         raise ValueError(f"Geen berekende afvoer in {area}.")
@@ -297,7 +299,7 @@ def _scenario_tree(
         upstream.setExpanded(False)
 
     supply, source_issues = supply_layers(
-        project, attached, prefix, scenario, crs, excluded, report
+        project, attached, prefix, scenario, crs, excluded, report, compact=compact
     )
     calculated_groups = group_layers(project, attached, prefix, scenario, crs)
     if supply or calculated_groups:
@@ -312,7 +314,7 @@ def _scenario_tree(
                 supply_group,
                 layer,
                 role,
-                checked=(role == "opgaven") if show_rules else role != "opgaven",
+                checked=role != "opgaven" or show_rules,
                 scenario=code,
             )
             if show_rules and role == "opgaven":
@@ -367,7 +369,7 @@ def _scenario_tree(
     if compact:
         attention = attention_layer(project, attached, prefix, scenario, crs)
         if attention is not None:
-            node = add_layer(
+            add_layer(
                 project,
                 group,
                 attention,
@@ -375,7 +377,6 @@ def _scenario_tree(
                 checked=False,
                 scenario=code,
             )
-            node.setExpanded(True)
         if scenario.get("effective_raster"):
             # Teken het raster achter de lijnen en de verdeelregels.
             _add_effective_raster(project, group, scenario)
@@ -762,7 +763,7 @@ def _secondary_waterways(base, params):
     return layers
 
 
-def _group_waterways(project, system, primary, secondary):
+def _group_waterways(project, system, primary, secondary, *, checked=False):
     group = system.addGroup("Waterlopen")
     request = QgsFeatureRequest()
     request.setFlags(Qgis.FeatureRequestFlag.NoGeometry).setNoAttributes().setLimit(1)
@@ -773,7 +774,9 @@ def _group_waterways(project, system, primary, secondary):
         role = "waterlopen" if is_primary else "secundaire-waterlopen"
         add_layer(project, group, layer, role, checked=is_primary)
     if group.children():
-        group.setItemVisibilityChecked(False)
+        group.setItemVisibilityChecked(checked)
+        if checked:
+            group.setExpanded(False)
     else:
         system.removeChildNode(group)
 

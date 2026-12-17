@@ -25,16 +25,6 @@ open hebt, kun je de instellingen terughalen door de kaart weer aan te vinken.
    [deelgebieden en controles](../bewerkte-lagen/afwateringsdeelgebieden.md)
    staan onder **Afwatering → Afwateringsdeelgebieden**.
 
-Zoom in tot **1:100.000** om stuwen als groene blokjes te zien. Vanaf **1:25.000** zie je het stuwsymbool.
-Activeer **Afwateringspunten** en selecteer met de gewone selectiepijl een
-punt om de bijbehorende deelgebieden te zien. Activeer **Afwateringsdeelgebieden**
-en selecteer een vlak om de ontvangende punten te herkennen. Wis de selectie
-op de vorige laag als je wisselt. Er zijn geen projectmacro’s nodig.
-
-Heb je ook volledige gebieden berekend? Schakel onder **Afwatering → Afwateringsgebieden**
-het gewenste scenario in. Bij overeenkomstige knopen zie je het volledige gebied
-lichtblauw en je deelgebied donkerblauw. Gedeelde oppervlakken kleuren één keer.
-
 ## Volledige afwateringsgebieden berekenen
 
 1. Kies via **Wissel van run** een [run met berekende afwateringseenheden](afwateringseenheden.md#verder-rekenen).
@@ -42,16 +32,20 @@ lichtblauw en je deelgebied donkerblauw. Gedeelde oppervlakken kleuren één kee
 2. Klap **Afwateringsgebieden** open en vink **Volledige afwateringsgebieden** aan.
    Kies bij **Afwateringsdoelen** voor **Alle stuwen** of **Eigen punten**.
    Klik op **Kies bestand…** en kies zo nodig de puntenlaag. Met **Ander bestand…** kies je een ander bestand.
-3. Laat **Alle scenario’s** staan voor een kaart per beschikbaar scenario.
-   Kies **Alles open** om het netwerk te volgen zonder inlaten te blokkeren.
+3. Vink de gewenste scenario’s aan, bijvoorbeeld **Winter** en **Zomer**, of kies **Alle scenario’s**.
    Zet **Bijbehorende waterlopen** uit als je alleen de vlakken wilt zien.
-4. Kies **Opslaan → Runnen → Starten**. Bij alle stuwen met alleen Zomer en Winter
-   beschikbaar krijg je `alle_stuwen-zomer.gpkg` en `alle_stuwen-winter.gpkg`.
-5. Open de QGZ in de runmap. Klap onder **Afwateringsgebieden** het
-   gewenste scenario en **Resultaat** open. Activeer **Selecteer een afwateringsdoel**
-   en selecteer één punt met het QGIS-selectiegereedschap. De kaart toont het
-   vlak en de beschikbare waterlopen en bijdragen van dat doel. Open **Controle**
-   voor de toegepaste scenarioregels en eventuele meldingen.
+4. Kies **Opslaan → Runnen → Starten**. Met **Alle stuwen**, **Winter** en **Zomer**
+   krijg je `alle_stuwen-winter.gpkg` en `alle_stuwen-zomer.gpkg`.
+5. Open de QGZ in de runmap. Kies een stuw zoals hieronder. Open **Controle** voor de toegepaste scenarioregels en eventuele meldingen.
+
+## Een stuw kiezen in QGIS
+
+1. Zoom in tot **1:100.000** of verder.
+2. Klik in het lagenpaneel op **Stuw kiezen**. Gebruik **Punt kiezen** bij eigen punten.
+3. Klik op ![Select Features](img/qgis-select-features.png) **Select Features** (**Objecten selecteren**) op de werkbalk en klik op een stuw.
+4. Vink **Afwateringsdeelgebieden** aan voor de deelgebieden, of **Afwateringsgebieden** voor het volledige gebied en de bijbehorende waterlopen. Wissel van scenario om dezelfde stuw te vergelijken.
+
+Om te zien op welke stuw een deelgebied afwatert, wis je de stuwselectie en selecteer je een vlak in **Deelgebieden**.
 
 Open de bestanden in `afwateringsgebieden`. Koppel de lagen `doelen`,
 `afvoergebied`, `controle` en eventueel `waterlopen` via `doel_id`.

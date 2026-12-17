@@ -18,6 +18,7 @@ from tempfile import TemporaryDirectory, gettempdir
 from typing import TextIO
 
 from afwateringseenheden import area_sets, discharge_cli, subareas
+from afwateringseenheden.model import DrainageModel
 from afwateringseenheden.analysis_plan import _TASKS
 from afwateringseenheden.analysis_resources import area_workers
 from afwateringseenheden.discharge_supply import supply_cache_path
@@ -46,7 +47,7 @@ from afwateringseenheden.runmaker_package import (
 from afwateringseenheden.scenario_routing import area_scenario
 from afwateringseenheden.source_version import capture_source_version
 from afwateringseenheden.upstream_files import _publish_analysis_files
-from afwateringseenheden.upstream_network import CompletedRun
+from afwateringseenheden.upstream_network import CompletedRun, DrainageNetwork
 from waterlagen._run_lock import cache_lock, run_is_locked
 
 from .drainage_result_stamp import result_stamp
@@ -265,7 +266,9 @@ def _replace_results(
         target.hardlink_to(staged)
 
 
-def read_selection(folder: Path) -> dict:
+def read_selection(
+    folder: Path, *, read_model_digest: Callable[[Path, str | None], str] | None = None
+) -> dict:
     """Geef de status en bewezen actuele GeoPackages voor de opgeslagen run."""
     from .run_execution import saved_analysis_inputs
 
@@ -281,7 +284,7 @@ def read_selection(folder: Path) -> dict:
                 status="mislukt", fout="De analyse is onderbroken. Start opnieuw."
             )
     try:
-        planned_run = saved_analysis_inputs(folder)
+        planned_run = saved_analysis_inputs(folder, read_model_digest=read_model_digest)
     except (OSError, ValueError, KeyError, TypeError, RuntimeError):
         planned_run = None
     planned = data.get("invoer")
@@ -867,6 +870,7 @@ def describe_steps(
 ) -> list[AnalysisStep]:
     """Leg de effectieve selectie, gekoppelde bronnen en rekenopties vast."""
     distributions: dict[tuple[Path, str], str] = {}
+    rasters: dict[Path, dict[str, str]] = {}
     plan = []
     for step in steps:
         target, options, required = _target_options(step, folder)
@@ -895,7 +899,9 @@ def describe_steps(
             if captured is not None:
                 copies["--afvoerraster"], raster = captured.raster_file(source)
             else:
-                raster = raster_identity(source, for_status=for_status)
+                if source not in rasters:
+                    rasters[source] = raster_identity(source, for_status=for_status)
+                raster = rasters[source]
         management = None
         if "--waterverdeling" in options:
             if captured is not None and captured.distribution is not None:
@@ -1052,6 +1058,38 @@ def _verify_step_inputs(
         )
 
 
+def _scenario_input_digest(
+    step: AnalysisStep,
+    distribution: Path | None,
+    scenario: str,
+    model: Path,
+    networks: dict[bool, tuple[DrainageModel, DrainageNetwork, float]],
+    load_network: Callable[[bool], tuple[DrainageModel, DrainageNetwork, float]] | None,
+) -> str | None:
+    kind = step.command[0]
+    if kind == subareas.SUBAREAS:
+        return None
+    if kind != "bovenstrooms" and distribution is None:
+        return manifest_hash({})
+    points = kind == "bovenstrooms" and step.options["--waterdoelen"] != "alle-stuwen"
+    if points not in networks:
+        if load_network is not None:
+            networks[points] = load_network(points)
+        else:
+            loaded = CompletedRun(model, vector_only=True, keep_endpoint_nodes=points)
+            assert loaded.model is not None
+            networks[points] = loaded.model, loaded.network, loaded.tolerance
+    opened, network, tolerance = networks[points]
+    if kind == "bovenstrooms":
+        routing = area_scenario(
+            network, opened.vispassages, scenario, distribution, tolerance
+        )
+        return manifest_hash(area_sets.area_routing_identity(routing))
+    assert distribution is not None
+    fish = opened.vispassages is not None and not opened.vispassages.empty
+    return manifest_hash(_distribution_identity(distribution, scenario, fish=fish))
+
+
 def _result_plan(
     folder: Path,
     model: Path,
@@ -1059,14 +1097,18 @@ def _result_plan(
     selection: dict,
     *,
     write_action: str | None,
+    preview: bool = False,
+    route_cache: dict | None = None,
+    load_network: Callable[[bool], tuple[DrainageModel, DrainageNetwork, float]]
+    | None = None,
 ) -> list[tuple[AnalysisStep, dict, dict, bool]]:
     """Gebruik voor de aankondiging en de uitvoering dezelfde hergebruiktoets."""
     expected_model = selection["model_sha256"]
     version = capture_source_version(Path(discharge_cli.__file__)).metadata[
         "broncode_sha256"
     ]
-    networks: dict[bool, CompletedRun] = {}
-    area_inputs: dict[tuple[str, bool, Path | None], str] = {}
+    networks: dict[bool, tuple[DrainageModel, DrainageNetwork, float]] = {}
+    route_cache = route_cache if route_cache is not None else {}
     pending = []
     # Eerst alle benodigde schrijfacties toetsen, vóór de eerste vervanging.
     for item in steps:
@@ -1077,40 +1119,6 @@ def _result_plan(
         distribution = item.copies.get("--waterverdeling")
         if distribution is None and "--waterverdeling" in options:
             distribution = Path(options["--waterverdeling"])
-        area = step[0] == "bovenstrooms"
-        points = (area or step[0] == subareas.SUBAREAS) and options[
-            "--waterdoelen"
-        ] != "alle-stuwen"
-        if step[0] != subareas.SUBAREAS:
-            if points not in networks:
-                networks[points] = CompletedRun(
-                    model, vector_only=True, keep_endpoint_nodes=points
-                )
-            run = networks[points]
-            assert run.model is not None
-        if step[0] == subareas.SUBAREAS:
-            management = None
-        elif area:
-            key = scenario, points, distribution
-            if key not in area_inputs:
-                routing = area_scenario(
-                    run.network,
-                    run.model.vispassages,
-                    scenario,
-                    distribution,
-                    run.tolerance,
-                )
-                area_inputs[key] = manifest_hash(
-                    area_sets.area_routing_identity(routing)
-                )
-            management = area_inputs[key]
-        else:
-            fish = run.model.vispassages is not None and not run.model.vispassages.empty
-            management = (
-                manifest_hash(_distribution_identity(distribution, scenario, fish=fish))
-                if distribution
-                else manifest_hash({})
-            )
         identity = {
             "format": _FORMAT,
             "run": selection["run"],
@@ -1119,7 +1127,6 @@ def _result_plan(
             "invoerbinding": item.inputs["invoerbinding"],
             "model_sha256": expected_model,
             "rekenversie": version,
-            "scenarioregels_sha256": management,
             "doelen": item.inputs["doelen"],
             "raster": item.inputs["raster"],
             "rekenopties": item.inputs["rekenopties"],
@@ -1142,6 +1149,50 @@ def _result_plan(
                     f"De naam hoort bij een ander resultaat: {path.name}. Kies een andere naam."
                 )
             previous = binding
+        name = item.target.relative_to(folder).as_posix()
+        if preview and (
+            not all(path.exists() for path in item.outputs)
+            or identity
+            != {
+                key: value
+                for key, value in previous.items()
+                if key != "scenarioregels_sha256"
+            }
+        ):
+            # De uitkomst wordt al vervangen door een ander verschil in de invoer.
+            # Alleen de daadwerkelijke uitvoering heeft de nieuwe route-identiteit nodig.
+            management = None
+        elif (
+            previous
+            and "scenarioregels_sha256" in previous
+            and previous.get("model_sha256") == expected_model
+            and previous.get("rekenversie") == version
+            and selection.get("invoer", {}).get(name) == manifest_hash(item.inputs)
+            and selection.get("bestanden", {}).get(name) == manifest_hash(previous)
+        ):
+            # De gepubliceerde koppeling bindt de routering aan juist deze invoer.
+            # Controleer hieronder nog altijd de actuele bestanden en eventuele schrijfacties.
+            management = previous["scenarioregels_sha256"]
+        else:
+            route_key = (
+                version,
+                expected_model,
+                item.inputs["invoerbinding"],
+                step[0],
+                options.get("--waterdoelen") not in (None, "alle-stuwen"),
+                scenario,
+                item.inputs["waterverdeling"],
+            )
+            if route_key in route_cache:
+                management = route_cache[route_key]
+            else:
+                management = _scenario_input_digest(
+                    item, distribution, scenario, model, networks, load_network
+                )
+                route_cache[route_key] = management
+                if len(route_cache) > 64:
+                    route_cache.pop(next(iter(route_cache)), None)
+        identity["scenarioregels_sha256"] = management
         reuse = previous == identity and all(path.exists() for path in item.outputs)
         for path in item.outputs:
             name = path.relative_to(folder).as_posix()
@@ -1167,8 +1218,20 @@ def replacements(
     selection: dict,
     *,
     write_action: str | None,
+    route_cache: dict | None = None,
+    load_network: Callable[[bool], tuple[DrainageModel, DrainageNetwork, float]]
+    | None = None,
 ) -> dict:
-    plan = _result_plan(folder, model, steps, selection, write_action=write_action)
+    plan = _result_plan(
+        folder,
+        model,
+        steps,
+        selection,
+        write_action=write_action,
+        preview=True,
+        route_cache=route_cache,
+        load_network=load_network,
+    )
     outputs = {
         path.relative_to(folder).as_posix(): {
             "analyse": item.command[0],

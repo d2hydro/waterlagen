@@ -43,11 +43,13 @@ from qgis.core import (
     QgsSingleSymbolRenderer,
     QgsSymbolLayer,
     QgsSvgMarkerSymbolLayer,
+    QgsTextBackgroundSettings,
     QgsVariantUtils,
     QgsVectorFileWriter,
     QgsVectorLayer,
+    QgsVectorLayerSimpleLabeling,
 )
-from qgis.PyQt.QtCore import QMetaType
+from qgis.PyQt.QtCore import QMetaType, QSizeF
 from qgis.PyQt.QtGui import QColor
 
 
@@ -468,7 +470,9 @@ _SUPPLY_TIP = f"""
 """
 
 
-def supply_layers(project, attached, prefix, scenario, crs, excluded, report=None):
+def supply_layers(
+    project, attached, prefix, scenario, crs, excluded, report=None, *, compact=False
+):
     """Prepare a shared point layer for the scenario input and results."""
     control = _scenario_controls(scenario)
     linked, by_code = _row_links(control)
@@ -688,7 +692,7 @@ def supply_layers(project, attached, prefix, scenario, crs, excluded, report=Non
         if not external_layer.setSubsetString('"q_uitwisseling_m3s" IS NOT NULL'):
             raise ValueError("De laag Externe aanvoer kan niet worden gefilterd.")
         layers.append(("externe-aanvoer", external_layer))
-    _style_supply_points(discharge_layer, source_layer, external_layer)
+    _style_supply_points(discharge_layer, source_layer, external_layer, compact=compact)
     if run_rules:
         # Koppel de kaart aan het werkelijke puntenbestand. Gebruik de regels
         # van deze uitvoering, inclusief uitzonderingen en groepslidmaatschap.
@@ -913,7 +917,43 @@ def _supply_glyph(external=False):
     return glyph, "(" + " OR ".join(cases.values()) + ")"
 
 
-def _style_supply_points(discharge, source, external):
+def _style_run_debit(layer, *, external=False):
+    """Toon het berekende debiet rechts naast de verdeelregel."""
+    marker = QgsMarkerSymbol.createSimple(
+        {"name": "circle", "color": "#102f54", "outline_style": "no", "size": "1.2"}
+    )
+    layer.setRenderer(QgsSingleSymbolRenderer(marker))
+    label = f"'→ ' || ({_POINT_EXTERNAL}) || ' m³/s'" if external else _POINT_TOTAL
+    style_feature_details(layer, label, _SUPPLY_TIP, through_scale=100000)
+    settings = layer.labeling().settings()
+    settings.placement = Qgis.LabelPlacement.OrderedPositionsAroundPoint
+    settings.dist = 4.2
+    settings.priority = 8 if external else 5
+    position = Qgis.LabelPredefinedPointPosition
+    point = settings.pointSettings()
+    point.setPredefinedPositionOrder(
+        [position.MiddleRight, position.TopRight, position.BottomRight]
+    )
+    settings.setPointSettings(point)
+    text = settings.format()
+    text.setSize(8)
+    text.setColor(QColor("#102f54"))
+    buffer = text.buffer()
+    buffer.setEnabled(False)
+    text.setBuffer(buffer)
+    background = QgsTextBackgroundSettings()
+    background.setEnabled(True)
+    background.setFillColor(QColor("white"))
+    background.setStrokeColor(QColor("#2d81b1"))
+    background.setStrokeWidth(0.18)
+    background.setSize(QSizeF(0.8, 0.45))
+    background.setRadii(QSizeF(0.75, 0.75))
+    text.setBackground(background)
+    settings.setFormat(text)
+    layer.setLabeling(QgsVectorLayerSimpleLabeling(settings))
+
+
+def _style_supply_symbols(discharge, external):
     glyph, known_type = _supply_glyph()
     draw = '("q_berekend_m3s" IS NOT NULL OR "q_uitwisseling_m3s" IS NOT NULL)'
     if external is not None:
@@ -980,6 +1020,17 @@ def _style_supply_points(discharge, source, external):
             through_scale=85000,
             symbol_clearance=True,
         )
+
+
+def _style_supply_points(discharge, source, external, *, compact):
+    if compact:
+        if not discharge.setSubsetString('"q_uitwisseling_m3s" IS NULL'):
+            raise ValueError("De laag Berekend debiet kan niet worden gefilterd.")
+        _style_run_debit(discharge)
+        if external is not None:
+            _style_run_debit(external, external=True)
+    else:
+        _style_supply_symbols(discharge, external)
     diamond = QgsMarkerSymbol.createSimple(
         {
             "name": "diamond",

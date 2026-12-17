@@ -187,7 +187,9 @@ def test_openen_en_volgen_tijdens_analyse_leest_geen_resultaatlagen(
         app, "analysis-progress", config | {"poll": True}
     )
     assert progress["status"] == "mislukt"
-    checked.assert_called_once_with(folder)
+    checked.assert_called_once()
+    assert checked.call_args.args == (folder,)
+    assert callable(checked.call_args.kwargs["read_model_digest"])
 
 
 def test_openen_controleert_opgeslagen_resultaten_apart(analysis_run, monkeypatch):
@@ -1473,16 +1475,89 @@ def test_afwateringskeuzes_in_dezelfde_run(analysis_run):
     assert _versions([parts]) != original[2:]
 
 
+def test_open_model_hergebruikt_alleen_dezelfde_inhoud(tmp_path, monkeypatch):
+    model = tmp_path / "model.gpkg"
+    with closing(sqlite3.connect(model)) as db, db:
+        db.execute("CREATE TABLE metadata (q REAL)")
+        db.execute("INSERT INTO metadata VALUES (1)")
+    app = Mock()
+    identity = drainage_design.model_checksum
+    reader = Mock(wraps=identity)
+    monkeypatch.setattr(drainage_design, "model_checksum", reader)
+    first = drainage_design._preview_model_digest(app, model, None)
+    assert drainage_design._preview_model_digest(app, model, first) == first
+    assert reader.call_count == 1
+
+    with closing(sqlite3.connect(model)) as db, db:
+        db.execute("UPDATE metadata SET q = 2")
+    second = drainage_design._preview_model_digest(app, model, first)
+    assert second != first
+    assert reader.call_count == 2
+
+
+def test_snelle_waarschuwingen_herhalen_de_volledige_controle(
+    analysis_run, monkeypatch
+):
+    app, form, _, _ = analysis_run
+    run = form["run"]
+    path = Path(run["basis"])
+    digest = drainage_design.model_checksum(path)
+    original = drainage_design._review_input
+    checked = []
+
+    def trace(values, scenarios, **kwargs):
+        checked.extend(scenarios)
+        return original(values, scenarios, **kwargs)
+
+    reference = drainage_design._review_model_inputs(path, run)
+    assert (
+        drainage_design._review_model_inputs(path, run, app=app, digest=digest)
+        == reference
+    )
+    monkeypatch.setattr(drainage_design, "_review_input", trace)
+    assert (
+        drainage_design._review_model_inputs(path, run, app=app, digest=digest)
+        == reference
+    )
+    assert checked == []
+
+    run["points"][0]["vals"]["winter"]["v"] = 60.0
+    fast = drainage_design._review_model_inputs(path, run, app=app, digest=digest)
+    assert checked == ["winter"]
+    assert fast == drainage_design._review_model_inputs(path, run)
+
+
 def test_preview_en_starten_controleren_alleen_vervangingen(analysis_run, monkeypatch):
     app, form, launcher, folder = analysis_run
     run_execution.execute(*_prepare(app, form, launcher))
     run = form["run"]
+    preview = form | {"managed": True, "review_links": True}
+    inputs = []
+    scenario_input = drainage_results._scenario_input_digest
+
+    def trace(*args, **kwargs):
+        inputs.append(args[2])
+        return scenario_input(*args, **kwargs)
+
+    monkeypatch.setattr(drainage_results, "_scenario_input_digest", trace)
+    assert (
+        drainage_design.dispatch(app, "preview", preview)["replacements"]["bijwerken"]
+        == []
+    )
+    assert inputs == []
+
     run["points"][0]["vals"]["winter"]["v"] = 60.0
     run["wvSaved"] = False
     expected = ["stationaire_afvoer/winter.gpkg"]
-    preview = form | {"managed": True, "review_links": True}
     checked = drainage_design.dispatch(app, "preview", preview)
     assert checked["replacements"]["bijwerken"] == expected
+    assert inputs and set(inputs) == {"winter"}
+    inputs.clear()
+    assert (
+        drainage_design.dispatch(app, "preview", preview)["replacements"]
+        == checked["replacements"]
+    )
+    assert inputs == []
     saved = drainage_design.dispatch(app, "save-run", form)
     run.update(saved_at=saved["saved_at"])
     assert saved["analysis_progress"]["bijwerken"] == expected

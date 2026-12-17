@@ -11,9 +11,10 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from math import isfinite
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, gettempdir
 from uuid import uuid4
 
+import numpy as np
 import pyogrio
 from afwateringseenheden import subareas
 from afwateringseenheden.area_sets import AREA_DIRECTORY, _point_goal
@@ -35,6 +36,7 @@ from afwateringseenheden.model import (
     CONNECTIONS_LAYER,
     MODEL_FILENAME,
     SEGMENTS_LAYER,
+    DrainageModel,
     model_coverage,
     read_model,
     run_network_path,
@@ -134,15 +136,27 @@ class AnalysisOutputs:
 
 
 def _area_selections(run: dict, available: set[str]) -> Iterator[dict]:
-    """Maak voor Alle scenario’s één uitvoer per ingeschakeld scenario."""
+    """Maak één uitvoer per gekozen en beschikbaar scenario."""
     for settings in run.get("analyses", {}).get("sets", ()):
-        if settings.get("scenario") != "*":
+        selection = settings.get("scenario")
+        if selection == "*":
+            if not available:
+                raise ValueError(
+                    "Maak eerst een scenario beschikbaar voor de afwateringsgebieden."
+                )
+            requested = available
+        elif isinstance(selection, list):
+            defined = {row["code"] for row in run["scenarios"]}
+            if not selection or any(
+                not isinstance(code, str) or code not in defined for code in selection
+            ):
+                raise ValueError(
+                    "Kies minstens één geldig scenario voor de afwateringsgebieden."
+                )
+            requested = set(selection) & available
+        else:
             yield settings
             continue
-        if not available:
-            raise ValueError(
-                "Maak eerst een scenario beschikbaar voor de afwateringsgebieden."
-            )
         prefix = settings.get("name")
         if not isinstance(prefix, str) or not prefix:
             raise ValueError(
@@ -152,7 +166,7 @@ def _area_selections(run: dict, available: set[str]) -> Iterator[dict]:
         identity = settings.get("id") or prefix.casefold()
         for row in run["scenarios"]:
             code = row["code"]
-            if code not in available:
+            if code not in requested:
                 continue
             name = f"{prefix}-{code}"
             if len(name) > 100:
@@ -308,7 +322,9 @@ def _commands(
         basis = Path(r["basis"]).resolve()
         candidate = model_file(basis)
         if uses_standalone_model(basis, r.get("basis_sha256")):
-            model_sha256 = verified_model or _check_bound_model(r, basis)
+            model_sha256 = verified_model or _check_bound_model(
+                r, basis, app=app if preview else None
+            )
             model = candidate
             destination = analysis_folder or _run_path(values).parent
             if destination == model.parent and not r.get("basis_local"):
@@ -590,15 +606,45 @@ def _scenario_load_error(scenario: dict) -> str | None:
     return None
 
 
+def _compact_map_lines(lines) -> list:
+    fields = (
+        "bron_id",
+        "segment_id",
+        "code",
+        "naam",
+        "categorieoppervlaktewater",
+        "categorieoppwaterlichaam",
+        "ambigu_begin",
+        "ambigu_einde",
+    )
+    attributes = lines.reindex(columns=list(fields)).astype(object)
+    attributes = attributes.where(attributes.notna(), None)
+    xyz, indices = get_coordinates(lines.geometry.to_numpy(), return_index=True)
+    offsets = np.searchsorted(indices, np.arange(len(lines) + 1)).tolist()
+    coordinates = xyz.round(8).tolist()
+    return [
+        [*values, coordinates[start:end]]
+        for values, start, end in zip(
+            attributes.itertuples(index=False, name=None),
+            offsets[:-1],
+            offsets[1:],
+            strict=True,
+        )
+    ]
+
+
 def _network(
-    path: Path, *, standalone: bool = False, app=None, digest: str | None = None
+    path: Path,
+    *,
+    standalone: bool = False,
+    app=None,
+    digest: str | None = None,
+    compact: bool = False,
 ) -> dict:
     basis = path
     if standalone:
         # De kaart en de puntcontrole gebruiken hetzelfde, al gecontroleerde model.
-        loaded, _ = _review_network(app, path, digest=digest)
-        model = loaded.model
-        assert model is not None
+        model, _ = _opened_network_model(app, path, digest=digest)
         gpkg = model.path
         path = gpkg.parent
         meta = {}
@@ -673,16 +719,42 @@ def _network(
     if model is not None:
         to_map = Transformer.from_crs(lines.crs, 4326, always_xy=True)
         coverage = mapping(transform(to_map.transform, model.coverage))
-        for structure in model.linked_structures():
-            x, y = to_map.transform(structure.point.x, structure.point.y)
-            works.append(
-                [
-                    symbols.get(structure.object_type, "K"),
-                    structure.code or structure.source_id or "",
-                    x,
-                    y,
+        if compact:
+            # Eén kaartsymbool per kunstwerk en locatie. Het rekennetwerk blijft intact.
+            connections = model.connections.loc[
+                model.connections.objecttype.fillna("").ne("")
+            ].drop_duplicates(
+                subset=[
+                    "objecttype",
+                    "kunstwerk_code",
+                    "kunstwerk_bron_id",
+                    "geometry",
                 ]
             )
+            coordinates = get_coordinates(connections.geometry.to_numpy())
+            xs, ys = to_map.transform(coordinates[:, 0], coordinates[:, 1])
+            works = [
+                [symbols.get(kind, "K"), code or source or "", x, y]
+                for kind, code, source, x, y in zip(
+                    connections.objecttype,
+                    connections.kunstwerk_code,
+                    connections.kunstwerk_bron_id,
+                    xs,
+                    ys,
+                    strict=True,
+                )
+            ]
+        else:
+            for structure in model.linked_structures():
+                x, y = to_map.transform(structure.point.x, structure.point.y)
+                works.append(
+                    [
+                        symbols.get(structure.object_type, "K"),
+                        structure.code or structure.source_id or "",
+                        x,
+                        y,
+                    ]
+                )
     layers = dict(pyogrio.list_layers(gpkg)) if model is None else {}
     for layer, kind in (
         ("stuw", "S"),
@@ -784,13 +856,43 @@ def _network(
             )
             if name in parameters
         },
-        "lines": lines.to_crs(4326).to_geo_dict(na="null", drop_id=True),
+        "lines": _compact_map_lines(lines.to_crs(4326))
+        if compact
+        else lines.to_crs(4326).to_geo_dict(na="null", drop_id=True),
         "works": [row + [classes_by_code.get(row[1].casefold(), "")] for row in works],
     }
 
 
+def _prepare_preview_distribution(signature: str) -> TemporaryDirectory:
+    copy = TemporaryDirectory(prefix="waterlagen-controle-")
+    try:
+        _write_distribution(Path(copy.name) / RUN_DISTRIBUTION, json.loads(signature))
+    except BaseException:
+        copy.cleanup()
+        raise
+    return copy
+
+
+def _preview_distribution(app, run: dict) -> TemporaryDirectory:
+    signature = json.dumps(
+        {key: run[key] for key in ("points", "groups", "scenarios")},
+        ensure_ascii=False,
+        sort_keys=True,
+    )
+    folder = Path(gettempdir()) / "waterlagen-resultaatcontrole"
+    folder.mkdir(exist_ok=True)
+    key = hashlib.sha256(signature.encode()).hexdigest()
+    with cache_lock(folder / f"concept-{os.getpid()}-{key}"):
+        saved = getattr(app, "_preview_draft", None)
+        if isinstance(saved, tuple) and saved[0] == signature:
+            return saved[1]
+        snapshot = _prepare_preview_distribution(signature)
+        app._preview_draft = signature, snapshot
+        return snapshot
+
+
 def _preview_replacements(
-    app, run: dict, commands: list[str], outputs: AnalysisOutputs
+    app, run: dict, commands: list[str], outputs: AnalysisOutputs, *, warm: bool = False
 ) -> dict | None:
     """Controleer de actuele keuze, ook voordat wijzigingen zijn opgeslagen."""
     from .run_execution import _planned_steps
@@ -800,23 +902,38 @@ def _preview_replacements(
         return None
     steps = _planned_steps(app.project, commands)
     ids = {item["name"]: item["id"] for item in area_sets(run)}
-    with TemporaryDirectory() as temp:
-        if not run.get("wvSaved", True) and any(
-            "--waterverdeling" in step for step in steps
-        ):
-            source = Path(temp) / RUN_DISTRIBUTION
-            _write_distribution(source, run)
-            for step in steps:
-                if "--waterverdeling" in step:
-                    step[step.index("--waterverdeling") + 1] = str(source)
-        plan = describe_steps(folder, steps, ids, for_status=True)
-        return replacements(
-            folder,
-            outputs.model,
-            plan,
-            previous | {"model_sha256": outputs.model_sha256},
-            write_action="Controle herhalen",
-        )
+    if not run.get("wvSaved", True) and any(
+        "--waterverdeling" in step for step in steps
+    ):
+        # Houd de kopie vast totdat de planning klaar is, ook bij een nieuwe wijziging.
+        snapshot = _preview_distribution(app, run)
+        source = Path(snapshot.name) / RUN_DISTRIBUTION
+        for step in steps:
+            if "--waterverdeling" in step:
+                step[step.index("--waterverdeling") + 1] = str(source)
+    plan = describe_steps(folder, steps, ids, for_status=True)
+    if not isinstance(getattr(app, "_preview_routes", None), dict):
+        app._preview_routes = {}
+    model = outputs.model
+    digest = outputs.model_sha256
+
+    def load_network(points: bool) -> tuple[DrainageModel, DrainageNetwork, float]:
+        if points:
+            run = CompletedRun(model, vector_only=True, keep_endpoint_nodes=True)
+            assert run.model is not None
+            return run.model, run.network, run.tolerance
+        opened, review = _review_network(app, model, digest=digest)
+        return opened, review.network, review.lookup.tolerance
+
+    return replacements(
+        folder,
+        model,
+        plan,
+        previous | {"model_sha256": digest},
+        write_action=None if warm else "Controle herhalen",
+        route_cache=app._preview_routes,
+        load_network=load_network,
+    )
 
 
 def _preview_commands(app, values: dict, outputs: AnalysisOutputs) -> list[str]:
@@ -846,23 +963,41 @@ def _preview_commands(app, values: dict, outputs: AnalysisOutputs) -> list[str]:
         ]
 
 
+def _opened_network_model(
+    app, path: Path, *, digest: str | None = None
+) -> tuple[DrainageModel, str]:
+    path = model_file(path).resolve()
+    checksum = digest or _preview_model_digest(app, path, None)
+    key = path, checksum
+    opened = getattr(app, "_open_network_model", None)
+    if isinstance(opened, tuple) and opened[0] == key:
+        return opened[1], checksum
+    model = read_model(path)
+    if app is not None:
+        app._open_network_model = key, model
+        app._water_network = None
+    return model, checksum
+
+
 def _review_network(
     app, path: Path, *, digest: str | None = None
-) -> tuple[CompletedRun, PointReview]:
-    """Deel één fysieke netwerkindex met de puntcontrole en alle scenario's."""
-    path = path.resolve()
-    if path.is_dir():
-        path = path / MODEL_FILENAME
-    checksum = digest or model_checksum(path)
-    key = path, checksum
-    cache = getattr(app, "_water_network", None)
-    if isinstance(cache, tuple) and cache[0] == key:
-        return cache[2], cache[3]
-    model = CompletedRun(path, vector_only=True, keep_endpoint_nodes=False)
-    assert model.model is not None
-    review = PointReview(model.network, model.tolerance, model.model.vispassages)
-    if app is not None:
-        app._water_network = (key, checksum, model, review)
+) -> tuple[DrainageModel, PointReview]:
+    """Bouw de rekenindex pas op bij de eerste controle van het geopende model."""
+    model, checksum = _opened_network_model(app, path, digest=digest)
+    key = model.path, checksum
+    cached = getattr(app, "_water_network", None)
+    if isinstance(cached, tuple) and cached[0] == key:
+        return model, cached[1]
+    network = DrainageNetwork(
+        model.segments,
+        model.connections,
+        recover_legacy_gaps="waterloop_snapafstand" not in model.parameters,
+        keep_endpoint_nodes=False,
+    )
+    tolerance = float(model.parameters["resolution_m"]) * 2**0.5
+    review = PointReview(network, tolerance, model.vispassages)
+    if app is not None and getattr(app, "_open_network_model", (None,))[0] == key:
+        app._water_network = key, review
     return model, review
 
 
@@ -870,7 +1005,9 @@ def _review_points(app, values: dict) -> dict:
     """Controleer de actuele puntregels op het netwerk van de geopende run."""
     if not values["points"]:
         return {}
-    _, review = _review_network(app, Path(values["path"]))
+    path = Path(values["path"])
+    digest = _check_bound_model({"basis_sha256": values.get("sha256")}, path, app=app)
+    _, review = _review_network(app, path, digest=digest)
     scenarios = values["scenarios"]
     return review.check(_review_input(values, scenarios), scenarios)
 
@@ -990,8 +1127,7 @@ def _review_model_inputs(
         return warnings
     model_path = path / MODEL_FILENAME if path.is_dir() else path
     if has_distribution:
-        model_run, review = _review_network(app, model_path, digest=digest)
-        assert model_run.model is not None
+        model, review = _review_network(app, model_path, digest=digest)
         try:
             drainage_input.validate_names(
                 run["points"],
@@ -1005,7 +1141,38 @@ def _review_model_inputs(
         except ValueError as error:
             warnings["water"].append(str(error))
             scenarios = set()
+        saved = getattr(app, "_scenario_reviews", None)
+        if not isinstance(saved, tuple) or saved[0] != (model.path, digest):
+            saved = (model.path, digest), {}
+            if app is not None and digest:
+                app._scenario_reviews = saved
+        prepared = saved[1] if digest else {}
+        points = [drainage_input.normalise_point(point) for point in run["points"]]
         for code in sorted(scenarios):
+            signature = hashlib.sha256(
+                json.dumps(
+                    [
+                        [
+                            point | {"vals": {code: point["vals"].get(code, {})}}
+                            for point in points
+                        ],
+                        [
+                            group
+                            | {
+                                "rules": {code: group.get("rules", {}).get(code, {})},
+                                "skip": {code: group.get("skip", {}).get(code, [])},
+                            }
+                            for group in run.get("groups", [])
+                        ],
+                    ],
+                    sort_keys=True,
+                ).encode()
+            ).hexdigest()
+            cached = prepared.get(code)
+            if cached and cached[0] == signature:
+                warnings["water"].extend(cached[1])
+                continue
+            messages = []
             try:
                 routing = review.route(_review_input(run, [code], strict=True), code)
             except ValueError as error:
@@ -1024,13 +1191,15 @@ def _review_model_inputs(
                     point = item.get("code")
                     label = f"{code} · {point}" if point else code
                     reason = f"{label} · {reason}"
-                warnings["water"].append(reason)
+                messages.append(reason)
+            prepared[code] = signature, messages
+            warnings["water"].extend(messages)
         warnings["water"] = list(dict.fromkeys(warnings["water"]))
         if not sets:
             return warnings
         goal_network = DrainageNetwork(
-            model_run.model.segments,
-            model_run.model.connections,
+            model.segments,
+            model.connections,
             keep_endpoint_nodes=True,
         )
     else:
@@ -1115,12 +1284,37 @@ def _product_run_root(output_root: str | Path | None = None) -> Path:
     return root.resolve() / "afwateringseenheden"
 
 
-def _opened_model_identity(run: dict, basis: Path) -> str:
+def _preview_model_digest(app, basis: Path, expected: str | None) -> str:
+    """Houd uitsluitend de identiteit van het geopende model in deze sessie."""
+    from .drainage_result_stamp import result_stamp
+
+    model = model_file(basis).resolve()
+    stamp = result_stamp(model)
+    saved = getattr(app, "_preview_model", None)
+    if stamp is not None and isinstance(saved, tuple):
+        cached_path, cached_stamp, previous_expected, digest = saved
+        if (
+            model == cached_path
+            and stamp == cached_stamp
+            and expected in (previous_expected, digest)
+        ):
+            return digest
+    digest = model_checksum(basis, expected=expected)
+    if app is not None:
+        app._preview_model = (
+            (model, stamp, expected, digest)
+            if stamp is not None and result_stamp(model) == stamp
+            else None
+        )
+    return digest
+
+
+def _opened_model_identity(run: dict, basis: Path, *, app=None) -> str:
     expected = run.get("basis_sha256")
-    actual = model_checksum(basis, expected=expected)
+    actual = _preview_model_digest(app, basis, expected)
     if expected and actual != expected:
         try:
-            read_model(model_file(basis))
+            _opened_network_model(app, basis, digest=actual)
         except (ValueError, OSError, sqlite3.Error) as error:
             raise ValueError(
                 f"De inhoud van het afwateringsmodel is gewijzigd of beschadigd: {basis}"
@@ -1128,9 +1322,14 @@ def _opened_model_identity(run: dict, basis: Path) -> str:
     return actual
 
 
-def _check_bound_model(run: dict, basis: Path) -> str:
-    digest = model_checksum(basis, expected=run.get("basis_sha256"))
-    if run.get("basis_sha256") not in (None, digest):
+def _check_bound_model(run: dict, basis: Path, *, app=None) -> str:
+    expected = run.get("basis_sha256")
+    digest = (
+        _preview_model_digest(app, basis, expected)
+        if app is not None
+        else model_checksum(basis, expected=expected)
+    )
+    if expected not in (None, digest):
         raise ValueError(
             "De inhoud van het afwateringsmodel is gewijzigd. Kies run.toml van de oorspronkelijke run of begin een nieuwe run."
         )
@@ -1901,13 +2100,13 @@ def _completed_basis(form: dict) -> Path | None:
     return None
 
 
-def _basis_progress(form: dict) -> dict[str, str]:
+def _basis_progress(form: dict, *, summary: bool = False) -> dict[str, str]:
     """Lees de uitkomst van de laatst gestarte basisberekening."""
     metadata = form.get("metadata", {})
     basis = metadata.get("basis_result")
     if not basis or form["run"].get("basis"):
         return {}
-    if not _same_saved_basis_settings(form, metadata):
+    if not summary and not _same_saved_basis_settings(form, metadata):
         return {"status": "gewijzigd"}
     try:
         manifest = json.loads(
@@ -1917,9 +2116,19 @@ def _basis_progress(form: dict) -> dict[str, str]:
         return {}
     if not isinstance(manifest, dict):
         return {}
-    if manifest.get("status") == "failed":
-        return {"status": "mislukt", "error": str(manifest.get("error") or "")}
+    if manifest.get("status") in {"failed", "running"}:
+        if manifest["status"] == "running" and run_is_locked(Path(basis)):
+            return {"status": "bezig"}
+        from .drainage_basis_stop import production_stop
+
+        return production_stop(
+            Path(basis),
+            failed=manifest["status"] == "failed",
+            error=str(manifest.get("error") or ""),
+        )
     if manifest.get("status") == "complete":
+        if summary:
+            return {}
         if not is_completed_basis(Path(basis)):
             return {
                 "status": "mislukt",
@@ -1928,13 +2137,6 @@ def _basis_progress(form: dict) -> dict[str, str]:
         if not _matches_started_basis(form, metadata):
             return {"status": "gewijzigd"}
         return {"status": "voltooid", "path": basis}
-    if manifest.get("status") == "running":
-        if run_is_locked(Path(basis)):
-            return {"status": "bezig"}
-        return {
-            "status": "mislukt",
-            "error": f"De productie is onderbroken. Bekijk {Path(basis) / 'productie.log'} en hervat de run.",
-        }
     return {}
 
 
@@ -2022,6 +2224,7 @@ def _list_saved_runs(*, summary: bool = False) -> list[dict]:
         basis = (
             _completed_basis(form) if not run.get("basis") and not analysis else None
         )
+        status = _basis_progress(form, summary=True).get("status")
         analyses = run.get("analyses") or {}
         products = []
         if analyses.get("sets") or analyses.get("upstream"):
@@ -2045,14 +2248,17 @@ def _list_saved_runs(*, summary: bool = False) -> list[dict]:
                 or run.get("basis_scope", ""),
                 "area_key": path.parent.parent.name,
                 "saved_at": form.get("metadata", {}).get("saved_at", ""),
-                "status": "complete"
-                if analysis.get("status") == "voltooid"
+                "status": status
                 or (
-                    not analysis
-                    and (basis or run.get("basis"))
-                    and not run.get("basis_source_name")
-                )
-                else "draft",
+                    "complete"
+                    if analysis.get("status") == "voltooid"
+                    or (
+                        not analysis
+                        and (basis or run.get("basis"))
+                        and not run.get("basis_source_name")
+                    )
+                    else "draft"
+                ),
                 "analysis_status": analysis.get("status"),
                 "running": run_is_locked(path.parent),
             }
@@ -2165,25 +2371,38 @@ def _open_run(app, values: dict) -> dict:
         and form.get("metadata", {}).get("basis_result") == str(path.parent)
         and is_completed_basis(path.parent)
     )
-    # Een gekoppeld model wordt hieronder al door _opened_model_identity getoetst.
     if run.get("basis"):
         basis = Path(run["basis"])
     else:
         basis = path.parent if local_model else _completed_basis(form)
+    defer_network = bool(
+        values.get("path")
+        and values.get("defer_network")
+        and basis
+        and model_file(basis).is_file()
+    )
+    known = getattr(app, "_preview_model", None)
+    verify_now = not defer_network or (
+        isinstance(known, tuple) and basis and known[0] == model_file(basis).resolve()
+    )
+    if defer_network:
+        form["deferred_network"] = True
+        form["deferred_model_validation"] = not verify_now
     if basis and not run.get("basis"):
         form["completed_basis"] = str(basis)
-        run.update(
-            basis_local=True,
-            basis_sha256=_opened_model_identity(run, basis),
-            basis_scope=path.parent.parent.name,
-        )
+        run.update(basis_local=True, basis_scope=path.parent.parent.name)
+        if verify_now:
+            run["basis_sha256"] = _opened_model_identity(run, basis, app=app)
     if run.get("basis"):
         from .drainage_remove_run import MARKER
 
         directory = model_file(Path(run["basis"])).parent
         form["basis_source_removed"] = (directory / MARKER).is_file()
         try:
-            run["basis_sha256"] = _opened_model_identity(run, Path(run["basis"]))
+            if verify_now:
+                run["basis_sha256"] = _opened_model_identity(
+                    run, Path(run["basis"]), app=app
+                )
         except ValueError as error:
             run["basisError"] = str(error)
             directory = model_file(Path(run["basis"])).parent
@@ -2552,6 +2771,14 @@ def _hydamo_preview(
 
 
 def dispatch(app, action: str, values: dict) -> dict:
+    if action == "review-model":
+        run = values["run"]
+        path = Path(run["basis"])
+        return {
+            "model_checks": _review_model_inputs(
+                path, run, app=app, digest=_check_bound_model(run, path, app=app)
+            )
+        }
     if action == "review-points":
         return _review_points(app, values)
     if action == "confirm-area":
@@ -2598,7 +2825,7 @@ def dispatch(app, action: str, values: dict) -> dict:
                 ended = process.poll() is not None or (
                     isinstance(pending, Path) and not pending.exists()
                 )
-                if not ended and progress.get("status") == "mislukt":
+                if not ended and progress.get("status") in {"mislukt", "onderbroken"}:
                     return {"status": "bezig"}
                 if ended:
                     app.drainage_starts.pop(path, None)
@@ -2609,7 +2836,12 @@ def dispatch(app, action: str, values: dict) -> dict:
             progress = _running_analysis(directory, _read_selection(directory))
             if progress:
                 return progress
-        return read_selection(directory)
+        return read_selection(
+            directory,
+            read_model_digest=lambda model, expected: _preview_model_digest(
+                app, model, expected
+            ),
+        )
     if action == "listed-runs":
         from .drainage_remove_run import recover
 
@@ -2687,6 +2919,14 @@ def dispatch(app, action: str, values: dict) -> dict:
         ):
             execution = _execution_values(staged)
             run = execution["run"]
+            if values.get("resume_basis") and (
+                run.get("basis")
+                or execution.get("restart_manifest")
+                or execution["production"].get("run_mode") != "resume"
+            ):
+                raise ValueError(
+                    "De invoer is gewijzigd. Kies Runnen om opnieuw te berekenen."
+                )
             outputs = AnalysisOutputs()
             _commands(
                 app,
@@ -2790,7 +3030,9 @@ def dispatch(app, action: str, values: dict) -> dict:
                 "steps": details,
                 "existing": outputs.existing,
                 "restart": outputs.restart,
-                "replacements": _preview_replacements(app, run, commands, outputs)
+                "replacements": _preview_replacements(
+                    app, run, commands, outputs, warm=bool(values.get("warm"))
+                )
                 if powershell and values.get("review_links")
                 else None,
                 "extra_goal_count": next(iter(goal_counts.values()), None),
@@ -2802,7 +3044,9 @@ def dispatch(app, action: str, values: dict) -> dict:
                 "model_checks": _review_model_inputs(
                     Path(run["basis"]), run, app=app, digest=outputs.model_sha256
                 )
-                if values.get("review_links") and run.get("basis")
+                if values.get("review_links")
+                and run.get("basis")
+                and not values.get("defer_model_checks")
                 else {},
             }
         encoded = base64.b64encode(json.dumps(state, allow_nan=False).encode()).decode()
@@ -2912,14 +3156,20 @@ def dispatch(app, action: str, values: dict) -> dict:
                 return {"cancelled": True}
             path, source_name = selection
         if standalone:
-            digest = model_checksum(path, expected=values.get("sha256"))
-            if values.get("sha256") not in (None, digest):
-                raise ValueError(
-                    "De inhoud van het afwateringsmodel is gewijzigd. Kies run.toml van de oorspronkelijke run of begin een nieuwe run."
-                )
+            rule = {"basis_sha256": values.get("sha256")}
+            if action == "network" and values.get("reopen"):
+                digest = _opened_model_identity(rule, path, app=app)
+            else:
+                digest = _check_bound_model(rule, path, app=app)
         try:
             result = (
-                _network(path, standalone=True, app=app, digest=digest)
+                _network(
+                    path,
+                    standalone=True,
+                    app=app,
+                    digest=digest,
+                    compact=bool(values.get("compact")),
+                )
                 if standalone
                 else _network(path)
             )
@@ -2944,6 +3194,15 @@ def dispatch(app, action: str, values: dict) -> dict:
         )
         remember_basis(root, path.parent if path.is_file() else path)
         return result
+    if action == "open-production-log":
+        directory = getattr(app, "drainage_run_directory", None)
+        if not isinstance(directory, Path):
+            raise ValueError("Open eerst een opgeslagen run.")
+        log = directory / "productie.log"
+        if not log.is_file() or log.resolve() != log or log.is_symlink():
+            raise ValueError("Het productielog van deze run ontbreekt.")
+        os.startfile(log)
+        return {}
     if action == "open-run-folder":
         path = Path(values["path"]).resolve()
         if not path.is_dir() or not (

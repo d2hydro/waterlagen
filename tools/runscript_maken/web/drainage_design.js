@@ -51,8 +51,13 @@ function selectedDischarge(run){
   return availableScenarios(run).filter(s=>!needsInlet(run,s.code)&&s.calc&&!scenErrors(s).length);
 }
 const ALL_AREA_SCENARIOS="*";
+function areaScenarioCodes(selection,scenarios){
+  if(selection===ALL_AREA_SCENARIOS)return scenarios.map(s=>s.code);
+  return Array.isArray(selection)?selection:selection?[selection]:[];
+}
 function areaScenarios(set,scenarios){
-  return scenarios.filter(s=>!needsInlet(S.run,s.code)&&(set.scenario===ALL_AREA_SCENARIOS||s.code===set.scenario));
+  const codes=areaScenarioCodes(set.scenario,scenarios);
+  return scenarios.filter(s=>!needsInlet(S.run,s.code)&&codes.includes(s.code));
 }
 function selectedUpstream(run){
   const scenarios=availableScenarios(run);
@@ -418,13 +423,22 @@ function drawMap(){
       }
     }
     const showDirection=$("lyDirection").checked;
+    const world=TS*2**M.z;
+    const [centerX,centerY]=ll2w(M.c[0],M.c[1],M.z);
+    const originX=(SCH.lon0+180)*world/360-centerX+M.w/2;
+    const originY=world/2-centerY+M.h/2;
+    const longitudeStep=SCH.dlon*world/360;
+    const screenPoint=([x,y])=>{
+      const sin=Math.sin((SCH.lat0-y*SCH.dlat)*Math.PI/180);
+      return [originX+x*longitudeStep,originY-world*Math.log((1+sin)/(1-sin))/(4*Math.PI)];
+    };
     for(const line of visible){
       const from = selP?.van && selP.van.toLowerCase()===line.source.toLowerCase();
       const to = selP?.naar && selP.naar.toLowerCase()===line.source.toLowerCase();
       const alternative=options.get(line.key);
       const highlighted = alternative || (!candidates.length&&(from || to));
       const d=line.parts.map(part=>{
-        const pixels=part.map(([x,y])=>sp(x,y));
+        const pixels=part.map(screenPoint);
         if(showDirection){
           const arrow=waterwayArrow(pixels,M.w,M.h);
           if(arrow)arrows.push(arrow);
@@ -694,7 +708,9 @@ function nearWork(sx,sy){
 function hoverWaterway(source){
   if(M.hoverSource===source)return;
   M.hoverSource=source;
-  const paths=source?visibleLines().filter(line=>line.source===source).map(line=>projPath(line.d)):[];
+  const paths=source?visibleLines().filter(line=>line.source===source).map(line=>
+    line.parts.map(part=>"M"+part.map(point=>sp(...point).map(value=>value.toFixed(1)).join(",")).join("L")).join(" ")
+  ):[];
   $("waterway-hover")?.setAttribute("d",paths.join(" "));
 }
 function pointWithCode(code){
@@ -963,10 +979,13 @@ function hlp(anchor,label="Open de handleiding",small=false){
 function screenHelp(view,title){
   return hlp(SCREEN_HELP[view],"Handleiding · "+title);
 }
-function screenHeader(view,title,{badge=""}={}){
+function screenHeader(view,title,{badge="",close=false}={}){
+  const action=close
+    ? `<button class="mx" type="button" data-go="home" aria-label="${esc(title)} sluiten" title="Terug naar de run (Esc)">${closeIcon(true)}</button>`
+    : screenHelp(view,title);
   return `<div class="screen-heading">
     <h2 tabindex="-1">${esc(title)}</h2>${badge}
-    ${screenHelp(view,title)}</div>`;
+    ${action}</div>`;
 }
 const $=id=>document.getElementById(id);
 function toast(t){const e=$("toast");e.textContent=t;e.classList.add("on");clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove("on"),3200);}
@@ -1028,9 +1047,9 @@ function upstreamSummary(run, activeOnly=false){
   const sets=(run.analyses.sets||[]).filter(set=>!activeOnly||areaScenarios(set,scenarios).length);
   return sets.map(set=>{
     const source=areaSourceSummary(set);
-    const selection=set.scenario===ALL_AREA_SCENARIOS
-      ?(activeOnly?areaScenarios(set,scenarios):scenarios).map(s=>scenarioLabel(s.code)).join(", ")||"Geen scenario beschikbaar"
-      :scenarioLabel(set.scenario)||"Kies een scenario";
+    const codes=activeOnly?areaScenarios(set,scenarios).map(s=>s.code):areaScenarioCodes(set.scenario,scenarios);
+    const selection=codes.map(scenarioLabel).join(", ")||
+      (set.scenario===ALL_AREA_SCENARIOS?"Geen scenario beschikbaar":"Kies een scenario");
     return [source,selection].filter(Boolean).join(" · ");
   }).join(" / ");
 }
@@ -1139,6 +1158,7 @@ async function copyRunPath(button,path){
 function calculationStatus(status,analysis,calculatedAt){
   if(status==="bezig")return "berekening bezig";
   if(status==="mislukt")return "berekening mislukt";
+  if(status==="onderbroken")return "berekening onderbroken";
   if(analysis==="bezig")return "analyses bezig";
   if(analysis==="mislukt")return "analyses mislukt";
   if(analysis==="gewijzigd")return "analyses gewijzigd";
@@ -1214,8 +1234,9 @@ function updateRunToolbar(run){
     "<bdi>Nog geen runmap · Opslaan maakt de map aan</bdi>";
   $("copy-path").setAttribute("aria-label",source?"Pad van de oorspronkelijke map kopiëren":"Pad van de runmap kopiëren");
   const running=run.status==="bezig"||S.analysisProgress?.status==="bezig";
-  $("run-status").textContent=S.analysisProgress?.status==="controleren"?"Resultaten controleren…":
-    complete||running||run.basisError||run.status==="mislukt"?"":"nog niet berekend";
+  $("run-status").textContent=loadingBasis.has(run)?"Waternetwerk laden…":
+    S.analysisProgress?.status==="controleren"?"Resultaten controleren…":
+    complete||running||run.basisError||basisStopped(run)?"":"nog niet berekend";
   $("run-help").innerHTML=screenHelp(S.view==="groups"?"points":S.view,"Runmaker");
   updateRunState(run);
 }
@@ -1237,7 +1258,7 @@ function updateRunState(run){
   $("run-origin").textContent=S.copyOf?"· nog niet opgeslagen":"· nog niet opgeslagen in deze datastore";
   $("run-status").hidden=showError;
   const save=$("run-toolbar").querySelector("[data-act=saverun]");
-  save.disabled=run.status==="bezig"||S.analysisProgress?.status==="bezig"||!!error||!areaConfirmed(run)||!dirty;
+  save.disabled=loadingBasis.has(run)||run.status==="bezig"||S.analysisProgress?.status==="bezig"||!!error||!areaConfirmed(run)||!dirty;
   save.classList.toggle("dirty",dirty);
   save.title=duplicate?"Kies eerst een andere naam":dirty?"Er zijn wijzigingen die nog niet zijn opgeslagen":"Alles is opgeslagen";
   $("run-toolbar").querySelector("[data-act=script]").disabled=!!error||!areaConfirmed(run)||S.view==="script";
@@ -1305,7 +1326,9 @@ function inletPending(run=S.run){
 function summaryFor(run,id){
   const done=canUseBasis(run), names=availableScenarios(run).map(s=>scenarioLabel(s.code));
   if(id==="1"){
-    if(run.basisError||run.status==="mislukt")return ["Controleer de afwateringseenheden","warn"];
+    if(run.status==="onderbroken")return ["Onderbroken · Hervatten","warn"];
+    if(run.status==="mislukt")return ["Mislukt · Bekijk de fout","warn"];
+    if(run.basisError)return [S.missingBasisPath?"Bronrun ontbreekt":"Model niet beschikbaar","warn"];
     if(run.status==="bezig")return ["Berekening bezig",""];
     if(done&&run.basis_source_name)return ["van "+run.basis_source_name,"done"];
     if(done)return [S.calculatedAt?"Berekend op "+runTime(S.calculatedAt).split(",")[0]:"Berekend","done"];
@@ -1364,12 +1387,14 @@ function summaryFor(run,id){
 function stepMarkup(run,id){
   const i=stepIds.indexOf(id), open=id===S.step, first=i===0, title=stepTitles[i];
   const showSummary=!open||!first||
-    run.status==="mislukt"||run.basisError;
+    basisStopped(run)||run.basisError;
   const [summary,state]=summaryFor(run,id), locked=state==="lock", card=open&&(!first||canUseBasis(run));
-  const heading=`<button type="button" class="sh" data-step="${id}" aria-expanded="${open}" ${locked?"disabled":""}>
+  const stopped=first&&basisStopped(run);
+  const indicator=stopped?ICON(run.status==="onderbroken"?"M9 5l7 7-7 7":"M6 14l6-6 6 6"):closeIcon(open);
+  const heading=`<button type="button" class="sh" data-step="${id}" ${stopped?"":`aria-expanded="${open}"`} ${locked?"disabled":""}>
     <span class="no ${state}">${i+1}</span><span class="ti">${title}</span>
     <span class="su ${state==="warn"?"wrn":first&&canUseBasis(run)?"ok":""}" title="${esc(summary)}">${showSummary?esc(summary):""}</span>
-    ${locked?"":`<span class="chev2" aria-hidden="true">${closeIcon(open)}</span>`}</button>`;
+    ${locked?"":`<span class="chev2" aria-hidden="true">${indicator}</span>`}</button>`;
   const body=open?`<div id="step-${id}" class="step-content ${card?"sbody":""} ${id==="water"?"w3":""}">${first?basisRows(run):""}</div>`:"";
   return `<section class="step run-step ${locked?"lock":card?"sopen":open?"cur":""}">${card?'<div class="scard">':""}${heading}${body}${card?"</div>":""}</section>`;
 }
@@ -1378,6 +1403,28 @@ function shortcuts(ids,title,disabled=false){
     const i=stepIds.indexOf(id), label=(i+1)+" "+stepTitles[i];
     return disabled?label:`<button class="lj" data-step="${id}">${label}</button>`;
   }).join(" · ")}</p>`;
+}
+function basisStopped(run){
+  return ["onderbroken","mislukt"].includes(run?.status);
+}
+function basisStopMarkup(run){
+  if(!basisStopped(run))return "";
+  const stop=S.basisStop||{}, interrupted=run.status==="onderbroken";
+  const detail=interrupted?(stop.log_path?"Het productielog bevat geen fout. Hervatten gebruikt de opgeslagen voortgang.":
+    "Hervatten gebruikt de opgeslagen voortgang.") :
+    stop.error||run.error||"De berekening is met een fout gestopt.";
+  return `<section class="basis-stop" id="basis-stop" tabindex="-1" aria-labelledby="basis-stop-title">
+    <span class="basis-stop-icon" aria-hidden="true">${ICON("M12 3 2 21h20L12 3Zm0 6v5m0 3h.01")}</span>
+    <div><h2 id="basis-stop-title">De berekening van de afwateringseenheden is ${interrupted?"onderbroken":"mislukt"}</h2>
+      ${stop.stop_detail?`<p>${esc(stop.stop_detail)}</p>`:""}
+      <p>${esc(detail)}</p>
+      <div class="basis-stop-actions">
+        <button type="button" class="btn primary" data-act="resumebasis">Hervatten</button>
+        ${stop.log_path?`<button type="button" class="basis-stop-link" data-act="openbasislog">Log openen</button>
+        <button type="button" class="basis-stop-link" data-act="copybasislog" aria-label="Pad van het productielog kopiëren">${$("copy-path").querySelector("svg").outerHTML} Pad kopiëren</button>`:""}
+      </div>
+    </div>
+  </section>`;
 }
 function showRunWarnings(run){
   const steps=$("body").querySelector(".steps");
@@ -1394,7 +1441,7 @@ function showRunWarnings(run){
   }else if(previous){
     changed='<div class="previous-analysis" role="status"><span>De invoer is gewijzigd na deze berekening. De resultaten horen bij de vorige invoer.</span><button type="button" id="recalculate-analysis">Opnieuw berekenen</button></div>';
   }
-  const issues=[!S.missingBasisPath&&run.basisError,run.reopenWarning,run.status==="mislukt"&&(run.error||"Run gestopt. Bekijk het productielog."),warning].filter(Boolean);
+  const issues=[!S.missingBasisPath&&run.basisError,run.reopenWarning,warning].filter(Boolean);
   steps.insertAdjacentHTML("afterbegin",changed+issues.map(note=>`<p class="smsg" role="status">${esc(note)}</p>`).join(""));
   $("recalculate-analysis")?.addEventListener("click",()=>ACT.script());
 }
@@ -1428,9 +1475,16 @@ V.home=()=>{
   const others=editing?shortcuts(stepIds.slice(1),"Daarna",!canUseBasis(run)):
     compact?stepMarkup(run,S.step)+shortcuts(stepIds.slice(index+1),"Daarna"):stepIds.slice(1).map(id=>stepMarkup(run,id)).join("");
   body.innerHTML=`<div class="steps ${editing?"editing":index>0?"sx":""}">
-    ${first}${others}</div>`;
+    ${basisStopMarkup(run)}${first}${others}</div>`;
   showRunWarnings(run);
-  body.querySelectorAll("[data-step]").forEach(b=>b.onclick=()=>expandStep(b.dataset.step));
+  body.querySelectorAll("[data-step]").forEach(b=>b.onclick=()=>{
+    if(b.dataset.step==="1"&&basisStopped(run)){
+      if(run.status==="onderbroken")ACT.resumebasis();
+      else $("basis-stop")?.focus();
+      return;
+    }
+    expandStep(b.dataset.step);
+  });
   const editor=$("step-"+S.step);
   if(!editor)return;
   if(S.step==="1")bindBasisForm(editor);
@@ -1824,7 +1878,9 @@ function renameScenario(scenario,name){
   }
   if(S.run.analyses.scenario===old)S.run.analyses.scenario=name;
   for(const set of S.run.analyses.sets||[]){
-    if(set.scenario===old)set.scenario=name;
+    if(Array.isArray(set.scenario)){
+      set.scenario=set.scenario.map(code=>code===old?name:code);
+    }else if(set.scenario===old)set.scenario=name;
   }
   if(S.scen===old)S.scen=name;
   if(S.mapScen===old)S.mapScen=name;
@@ -2696,7 +2752,9 @@ function removeScenario(scenario){
       for(const group of r.groups){delete group.rules[code];if(group.skip)delete group.skip[code];}
       if(r.analyses.scenario===code)r.analyses.scenario=null;
       for(const set of r.analyses.sets||[]){
-        if(set.scenario===code)set.scenario=null;
+        if(Array.isArray(set.scenario)){
+          set.scenario=set.scenario.filter(selected=>selected!==code);
+        }else if(set.scenario===code)set.scenario=null;
       }
       if(S.mapScen===code)S.mapScen=null;
       if(S.scen===code)S.scen=null;
@@ -2709,7 +2767,8 @@ function removeScenario(scenario){
 
 function suggestSetName(set, sets){
   const source=set.source==="alle-stuwen"?"alle_stuwen":set.path?rasterName(set.path).replace(/\.gpkg$/i,""):"punten";
-  const base=[source,set.scenario===ALL_AREA_SCENARIOS?null:set.scenario].filter(Boolean).join("-")
+  const scenario=typeof set.scenario==="string"&&set.scenario!==ALL_AREA_SCENARIOS?set.scenario:null;
+  const base=[source,scenario].filter(Boolean).join("-")
     .normalize("NFD").replace(/[\u0300-\u036f]/g,"")
     .toLowerCase().replace(/[^a-z0-9_-]+/g,"_").replace(/^[^a-z0-9]+/,"")
     .slice(0,90)||"set";
@@ -2726,13 +2785,22 @@ function changeAreaSet(set, changes, sets){
   render();
 }
 function renderAreaSet(set,index,scenarios){
-  const options=[["*","Alle scenario’s"],...scenarios.map(s=>[s.code,scenarioLabel(s.code)])];
-  const hint=set.scenario==="*"?"Eén kaart per scenario.":set.scenario==="alles_open"?"Volgt het netwerk zonder inlaten te blokkeren.":set.scenario==="inlaten_dicht"?"Blokkeert de inlaten.":"Gebruikt de waterverdeling van dit scenario uit stap 3.";
-  const unavailable=set.scenario&&set.scenario!=="*"&&!scenarios.some(s=>s.code===set.scenario);
-  const choice=scenarios.length?radios("scenario"+index,set.scenario,options,"data-set-scenario")+`<span class="hint">${unavailable?esc(set.scenario)+" is niet beschikbaar.":hint}</span>`:
-    '<span class="hint">Kies eerst een scenario bij stap 2.</span>';
+  const codes=areaScenarioCodes(set.scenario,scenarios);
+  const options=[[ALL_AREA_SCENARIOS,"Alle scenario’s"],...scenarios.map(s=>[s.code,scenarioLabel(s.code)])];
+  const checks=options.map(([code,label])=>{
+    const checked=code===ALL_AREA_SCENARIOS?set.scenario===code:codes.includes(code);
+    return `<label><input type="checkbox" data-set-scenario value="${esc(code)}" ${checked?"checked":""}> ${esc(label)}</label>`;
+  }).join("");
+  const unavailable=codes.filter(code=>!scenarios.some(s=>s.code===code)).map(scenarioLabel);
+  const hint=unavailable.length
+    ?unavailable.join(", ")+(unavailable.length===1?" is niet beschikbaar.":" zijn niet beschikbaar.")
+    :set.scenario==="alles_open"?"Volgt het netwerk zonder inlaten te blokkeren."
+    :set.scenario==="inlaten_dicht"?"Blokkeert de inlaten.":"Eén kaart per gekozen scenario.";
+  const choice=scenarios.length
+    ?`<div class="seg" role="group" aria-label="Scenario’s">${checks}</div><span class="hint">${esc(hint)}</span>`
+    :'<span class="hint">Kies eerst een scenario bij stap 2.</span>';
   return `<div class="form f4" data-area-set="${index}">${areaGoals(set,"goals"+index)}
-    ${fr("Scenario",choice)}
+    ${fr("Scenario’s",choice)}
     ${fr("Ook meenemen",`<label class="chk"><input type="checkbox" data-set-lines aria-describedby="area-lines-${index}" ${set.withLines?"checked":""}> Bijbehorende waterlopen</label><span class="hint" id="area-lines-${index}">Toon de waterlopen die naar de gekozen stuw of het gekozen punt afwateren.</span>`)}</div>`;
 }
 const pointSources={
@@ -2809,8 +2877,25 @@ V.upstream=(editor)=>{
   };
   function bindGoals(section,set){
     section.addEventListener("focusin",()=>{if(S.areaSet!==set)showAreaSetOnMap(set);});
-    section.querySelectorAll("[data-set-scenario]").forEach(el=>el.onchange=()=>
-      changeAreaSet(set,{scenario:el.value},sets));
+    section.querySelectorAll("[data-set-scenario]").forEach(el=>el.onchange=()=>{
+      let selection;
+      if(el.value===ALL_AREA_SCENARIOS){
+        selection=el.checked?ALL_AREA_SCENARIOS:[];
+      }else{
+        const chosen=new Set(areaScenarioCodes(set.scenario,scenarios));
+        if(el.checked){
+          chosen.add(el.value);
+        }else{
+          chosen.delete(el.value);
+        }
+        const codes=[...chosen];
+        selection=codes.length===1?codes[0]:codes;
+      }
+      const index=sets.indexOf(set);
+      changeAreaSet(set,{scenario:selection},sets);
+      const inputs=$("body").querySelectorAll(`[data-area-set="${index}"] [data-set-scenario]`);
+      [...inputs].find(input=>input.value===el.value)?.focus({preventScroll:true});
+    });
     section.querySelectorAll("[data-set-source]").forEach(el=>el.onchange=()=>{
       if(set!==parts)return changeAreaSet(set,{source:el.value},sets);
       parts.source=el.value;
@@ -3009,7 +3094,7 @@ function render(){
   layout.classList.toggle("distribution-layout",S.view==="points");
   updateMapScenario();
   if(S.run)ensureRules(S.run);
-  refreshPointReview(S.run);
+  if(S.view!=="home")refreshPointReview(S.run);
   foot("");
   if(inlineSteps[S.view])V.home();
   else (V[S.view]||V.home)();
@@ -3027,6 +3112,13 @@ function render(){
   fitPointTable();
   if(listScroll!=null&&$("distribution-list"))$("distribution-list").scrollTop=listScroll;
   drawMap();
+  if(S.view==="home"){
+    const drawnRun=S.run;
+    requestAnimationFrame(()=>requestAnimationFrame(()=>{
+      if(S.run===drawnRun&&S.view==="home")refreshPointReview(drawnRun);
+    }));
+  }
+  queueAnalysisPreparation();
 }
 
 window.addEventListener("resize",()=>{if(document.body.classList.contains("big")!==big())render();else fitPointTable();});

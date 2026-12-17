@@ -233,6 +233,15 @@ def test_product_archives_share_runmaker_but_have_independent_profiles(bundles):
         assert wswo.read("pixi.lock") != drainage.read("pixi.lock")
         assert wswo.read("pixi.toml") != drainage.read("pixi.toml")
         common = set(wswo.namelist()) & set(drainage.namelist())
+        assert {
+            "tools/runscript_maken/drainage_basis_stop.py",
+            "tools/runscript_maken/drainage_model_identity.py",
+            "tools/runscript_maken/drainage_project.py",
+            "tools/runscript_maken/drainage_remove_run.py",
+            "tools/runscript_maken/drainage_restart.py",
+            "tools/runscript_maken/drainage_result_stamp.py",
+            "tools/runscript_maken/drainage_results.py",
+        } <= common
         assert all(
             wswo.read(name) == drainage.read(name)
             for name in common
