@@ -844,7 +844,9 @@ def test_fout_bij_vervanging_en_gelijktijdige_schrijver(analysis_run, monkeypatc
     if sys.platform == "win32":
         with (
             paths[1].open("rb"),
-            pytest.raises(ValueError, match="Sluit het project in QGIS"),
+            pytest.raises(
+                drainage_results.OpenPackageError, match="winter.gpkg is in gebruik"
+            ),
         ):
             run_execution.execute(*args)
         assert _versions(paths) == initial
