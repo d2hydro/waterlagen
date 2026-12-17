@@ -32,13 +32,13 @@ async function checkRemoval() {
     }
     await page.route("**/api/drainage-design-remove-run", route => route.fulfill({
       status: 400,
-      json: {error: "voorbeeld.qgz is open in QGIS. Sluit het project in QGIS en kies opnieuw Verwijderen."},
+      json: {error: "voorbeeld.qgz is in gebruik. Sluit het bestand in QGIS of een ander programma en kies opnieuw Verwijderen."},
     }), {times: 1});
     await button("Wissel van run").click();
     await button("Run proef verwijderen").click();
     await button("Verwijderen").click();
     await modal.getByText("Run blijft bewaard").waitFor();
-    assert.match(await modal.innerText(), /Sluit het project in QGIS/);
+    assert.match(await modal.innerText(), /Sluit het bestand in QGIS/);
     await modal.getByRole("button", {name: "Sluiten"}).click();
     if (await button("Run proef verwijderen").isHidden()) await button("Wissel van run").click();
     await button("Run proef verwijderen").click();

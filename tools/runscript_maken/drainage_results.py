@@ -40,6 +40,8 @@ from afwateringseenheden.runmaker_package import (
     OpenPackageError,
     check_writable_package,
     package_identity,
+    package_in_use,
+    sqlite_in_use,
 )
 from afwateringseenheden.scenario_routing import area_scenario
 from afwateringseenheden.source_version import capture_source_version
@@ -201,15 +203,15 @@ def _publish_result(
             with closing(_sqlite(target, writable=True)) as db:
                 db.execute("BEGIN EXCLUSIVE")
         except sqlite3.Error as error:
-            if error.sqlite_errorcode in (sqlite3.SQLITE_LOCKED, sqlite3.SQLITE_BUSY):
-                raise OpenPackageError(
-                    f"{target.name} is open in QGIS. Sluit het project in QGIS en klik opnieuw op Starten."
-                ) from error
+            if sqlite_in_use(error):
+                raise package_in_use(target, "Starten") from error
             raise ValueError(f"{target.name}: {error}") from error
         try:
             staged.replace(target)
-        except PermissionError:
+        except PermissionError as error:
             check_writable_package(target, "Starten")
+            if getattr(error, "winerror", None) in (32, 33):
+                raise package_in_use(target, "Starten") from error
             raise
     elif os.name == "nt":
         staged.rename(target)

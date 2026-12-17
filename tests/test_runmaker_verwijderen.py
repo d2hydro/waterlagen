@@ -7,6 +7,7 @@ from threading import Lock
 from unittest.mock import Mock
 
 import pytest
+from afwateringseenheden import runmaker_package
 from test_afwateringseenheden_watersysteem import standalone_model as standalone_model
 from test_runmaker_results import _files, _prepare
 from test_runmaker_results import analysis_run as analysis_run
@@ -145,7 +146,7 @@ def test_verwijdering_weigert_open_kaart_en_draaiende_run(store, monkeypatch):
     qgz.touch()
     before = sorted(path.parent.iterdir())
     monkeypatch.setattr(removal, "_in_use_on_windows", lambda file: file == qgz)
-    with pytest.raises(ValueError, match="b.qgz is open in QGIS"):
+    with pytest.raises(ValueError, match="b.qgz is in gebruik"):
         _dispose(app, path)
     assert sorted(path.parent.iterdir()) == before
     with production_lock(path.parent):
@@ -171,7 +172,7 @@ def test_mislukte_hernoeming_zet_al_verplaatste_bestanden_terug(store, monkeypat
         return real(self, target)
 
     monkeypatch.setattr(Path, "rename", deny)
-    with pytest.raises(ValueError, match="z.qgz is open in QGIS"):
+    with pytest.raises(ValueError, match="Kan z.qgz niet verplaatsen"):
         _dispose(_app(), path)
     assert {
         p.name: p.read_bytes() for p in path.parent.iterdir() if p.name != ".run.guard"
@@ -227,7 +228,9 @@ def test_open_gedeeld_model_blijft_op_zijn_plek(store, request, monkeypatch):
     shutil.copyfile(request.getfixturevalue("standalone_model"), model)
     _create(store, "afhankelijk", model)
     reference = design.model_checksum(model)
-    monkeypatch.setattr(removal, "_in_use_on_windows", lambda file: file == model)
+    monkeypatch.setattr(
+        runmaker_package, "_in_use_on_windows", lambda file: file == model
+    )
     _dispose(_app(), source, ["afhankelijk"])
     assert design.model_checksum(model) == reference
 

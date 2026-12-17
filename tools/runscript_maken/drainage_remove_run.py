@@ -12,9 +12,9 @@ from pathlib import Path
 from tempfile import mkdtemp
 
 from afwateringseenheden.runmaker_package import (
-    OpenPackageError,
     _in_use_on_windows,
     check_writable_package,
+    package_in_use,
 )
 from waterlagen._run_lock import production_lock, run_is_locked
 from waterlagen.logger import get_logger
@@ -235,15 +235,10 @@ def preview(plan: Removal, *, with_size: bool) -> dict:
 
 
 def _check_file_available(file: Path) -> None:
-    try:
-        if _in_use_on_windows(file):
-            raise OpenPackageError(file.name)
-        if file.suffix.casefold() == ".gpkg":
-            check_writable_package(file, "Verwijderen")
-    except OpenPackageError as error:
-        raise OpenPackageError(
-            f"{file.name} is open in QGIS. Sluit het project in QGIS en kies opnieuw Verwijderen."
-        ) from error
+    if file.suffix.casefold() == ".gpkg":
+        check_writable_package(file, "Verwijderen")
+    elif _in_use_on_windows(file):
+        raise package_in_use(file, "Verwijderen")
 
 
 def _preflight(moves: dict[Path, list[str]]) -> None:
@@ -383,8 +378,12 @@ def remove(plan: Removal, staging: Path) -> dict:
                         try:
                             (folder / name).rename(stage / str(index) / name)
                         except PermissionError as error:
-                            raise OpenPackageError(
-                                f"{name} is open in QGIS. Sluit het project in QGIS en kies opnieuw Verwijderen."
+                            if getattr(error, "winerror", None) in (32, 33):
+                                raise package_in_use(
+                                    folder / name, "Verwijderen"
+                                ) from error
+                            raise ValueError(
+                                f"Kan {name} niet verplaatsen: {error}"
                             ) from error
                 # Een bestand kan tussen de eerste controle en de verplaatsing zijn geopend.
                 for index in range(len(moves)):

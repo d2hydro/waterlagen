@@ -1491,7 +1491,7 @@ def test_preview_en_starten_controleren_alleen_vervangingen(analysis_run, monkey
         assert path != _files(folder)[0], "De bereikbaarheid verandert niet"
         if path == _files(folder)[1]:
             raise drainage_results.OpenPackageError(
-                f"winter.gpkg is open in QGIS. Klik op {action}."
+                f"winter.gpkg is in gebruik. Kies opnieuw {action}."
             )
         original(path, action)
 

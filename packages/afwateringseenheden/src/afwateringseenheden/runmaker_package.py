@@ -2,7 +2,6 @@
 
 import hashlib
 import marshal
-import os
 import sqlite3
 import sys
 import time
@@ -171,30 +170,63 @@ def _in_use_on_windows(path: Path) -> bool:
     return False
 
 
+def package_in_use(path: Path, action: str) -> OpenPackageError:
+    """Meld een bestandsvergrendeling zonder het programma te raden."""
+    return OpenPackageError(
+        f"{path.name} is in gebruik. Sluit het bestand in QGIS of een ander "
+        f"programma en kies opnieuw {action}."
+    )
+
+
+def sqlite_in_use(error: sqlite3.Error) -> bool:
+    """Herken ook uitgebreide SQLite-foutcodes voor een bezet bestand."""
+    code = getattr(error, "sqlite_errorcode", None)
+    return code is not None and (code & 0xFF) in (
+        sqlite3.SQLITE_BUSY,
+        sqlite3.SQLITE_LOCKED,
+    )
+
+
 def check_writable_package(path: Path, action: str) -> None:
-    """Toets uitsluitend bij vervangen. Een los hulpbestand bewijst geen blokkade."""
+    """Controleer voor het vervangen of SQLite het GeoPackage kan vrijgeven."""
     helpers = [Path(f"{path}{suffix}") for suffix in ("-wal", "-shm", "-journal")]
     if any(item.is_symlink() for item in helpers):
         raise ValueError(f"Ongeldige verwijzing bij {path.name}.")
-    if os.name == "nt" and path.is_file():
-        for attempt in range(4):
-            if not _in_use_on_windows(path):
-                break
-            if attempt == 3:
+
+    for delay in (0, 0.15, 0.35, 0.65):
+        if delay:
+            time.sleep(delay)
+        if path.is_file() and _in_use_on_windows(path):
+            error = package_in_use(path, action)
+            continue
+        remaining = [item.name for item in helpers if item.exists()]
+        if not remaining:
+            return
+
+        if path.is_file():
+            try:
+                # SQLite kan een achtergebleven WAL zelf afhandelen bij sluiten.
+                with closing(
+                    sqlite3.connect(
+                        path.resolve().as_uri() + "?mode=rw", uri=True, timeout=0.3
+                    )
+                ) as db:
+                    db.execute("SELECT count(*) FROM sqlite_master").fetchone()
+            except sqlite3.Error as cause:
+                if sqlite_in_use(cause):
+                    error = package_in_use(path, action)
+                    continue
                 raise OpenPackageError(
-                    f"{path.name} is open in QGIS. Sluit het project in QGIS en klik opnieuw op {action}."
-                )
-            time.sleep(0.1)
-    if not any(item.exists() for item in helpers):
-        return
-    if path.is_file():
-        # Laat SQLite zelf een achtergebleven journaal veilig afhandelen.
-        # Een actieve lezer houdt het WAL in gebruik. Verwijder nooit zelf een WAL.
-        with closing(
-            sqlite3.connect(path.resolve().as_uri() + "?mode=rw", uri=True, timeout=0.3)
-        ) as db:
-            db.execute("SELECT count(*) FROM sqlite_master").fetchone()
-    if any(item.exists() for item in helpers):
-        raise OpenPackageError(
-            f"{path.name} is open in QGIS. Sluit het project in QGIS en klik opnieuw op {action}."
+                    f"SQLite kan {path.name} met zijn hulpbestanden niet openen. {cause}"
+                ) from cause
+            remaining = [item.name for item in helpers if item.exists()]
+            if not remaining:
+                return
+
+        error = OpenPackageError(
+            f"Bij {path.name} blijven SQLite-hulpbestanden staan "
+            f"({', '.join(remaining)}). Rond een eventuele bewerking af "
+            f"en kies opnieuw {action}."
         )
+
+    raise error

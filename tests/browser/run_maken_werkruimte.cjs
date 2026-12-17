@@ -429,7 +429,7 @@ async function checkWorkspace() {
       ...Array.from({length:25},(_,i)=>"Waarschuwing "+(i+2))];
     await page.route(preview,route=>route.fulfill({json:{model_checks:{water},steps:"proef"}}));
     await page.route(preview,route=>route.fulfill({status:400,json:{
-      error:"winter.gpkg is open in QGIS. Sluit het project in QGIS en klik opnieuw op Controle herhalen."
+      error:"winter.gpkg is in gebruik. Sluit het bestand in QGIS of een ander programma en kies opnieuw Controle herhalen."
     }}),{times:1});
     await page.evaluate(()=>render());
     const retry=button("Controle herhalen");
