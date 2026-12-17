@@ -45,9 +45,9 @@ open hebt, kun je de instellingen terughalen door de kaart weer aan te vinken.
 3. Klik op ![Select Features](img/qgis-select-features.png) **Select Features** (**Objecten selecteren**) op de werkbalk en klik op een stuw.
 4. Bekijk de deelgebieden in **Afwateringsdeelgebieden**. Vink **Afwateringsgebieden** aan voor het volledige gebied bij één geselecteerde stuw en de bijbehorende waterlopen. Wissel van scenario om dezelfde stuw te vergelijken.
 
-**Waterlopen in het deelgebied** licht op bij de gekozen stuw of het gekozen deelgebied. Bereken de deelgebieden opnieuw als deze laag ontbreekt.
+Klap **Deelgebieden** open en vink **Deelgebied** aan om alle vlakken te zien. Selecteer een vlak om de ontvangende stuw en de waterlopen in dat deelgebied te zien. Wis de vlakselectie om weer een volledig gebied bij een stuw te bekijken.
 
-Om te zien op welke stuw een deelgebied afwatert, wis je de stuwselectie en selecteer je een vlak in **Deelgebieden**.
+Bereken de deelgebieden opnieuw als **Waterlopen in het deelgebied** ontbreekt.
 
 Open de bestanden in `afwateringsgebieden`. Koppel de lagen `doelen`,
 `afvoergebied`, `controle` en eventueel `waterlopen` via `doel_id`.

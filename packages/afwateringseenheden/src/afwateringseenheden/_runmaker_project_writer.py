@@ -369,34 +369,35 @@ def _opening_view(root, drainage, area_branches, scenarios):
         for node in branch.findLayers():
             role = node.layer().customProperty("waterlagen/rol", "")
             if role == "specifieke-afvoer-scenario":
-                # Houd stuwen en gebiedsgrenzen onder het blauwe raster leesbaar.
+                # Laat de gebiedsgrenzen zichtbaar als het afvoerraster aan staat.
                 node.layer().setBlendMode(QPainter.CompositionMode_Multiply)
                 node.setItemVisibilityChecked(False)
 
 
-def _draw_drainage_layers(root, drainage, subareas):
-    """Houd de afwateringslagen onder de afvoer en boven het scenario-raster."""
+def _draw_drainage_layers(root, drainage):
+    """Teken stuwen tussen de afvoer en het raster, boven de gebiedsvlakken."""
     original = root.layerOrder()
     rasters = [
         layer
         for layer in original
         if layer.customProperty("waterlagen/rol") == "specifieke-afvoer-scenario"
     ]
-    order = [layer for layer in original if layer not in rasters]
-    if subareas:
-        points, areas = subareas
-        # De oranje markering van het ontvangende punt wordt met het vlak getekend.
-        order.remove(points)
-        order.insert(order.index(areas) + 1, points)
-    if rasters:
-        drainage_layers = {node.layer() for node in drainage.findLayers()}
-        bottom = max(
-            index for index, layer in enumerate(order) if layer in drainage_layers
-        )
-        order[bottom + 1 : bottom + 1] = rasters
-    if order != original:
-        root.setCustomLayerOrder(order)
-        root.setHasCustomLayerOrder(True)
+    if not rasters:
+        return
+    drainage_layers = {node.layer() for node in drainage.findLayers()}
+    points = [
+        layer
+        for layer in original
+        if layer in drainage_layers
+        and layer.customProperty("waterlagen/rol") == "afwateringsdoelen"
+    ]
+    order = [
+        layer for layer in original if layer not in rasters and layer not in points
+    ]
+    first = next(index for index, layer in enumerate(order) if layer in drainage_layers)
+    order[first:first] = [*points, *rasters]
+    root.setCustomLayerOrder(order)
+    root.setHasCustomLayerOrder(True)
 
 
 def _overview_style(project):
@@ -532,7 +533,7 @@ def main() -> None:
         drainage.addChildNode(units_node.clone())
         drainage.removeChildNode(units_node)
     _opening_view(root, drainage, area_branches, scenario_nodes)
-    _draw_drainage_layers(root, drainage, subareas)
+    _draw_drainage_layers(root, drainage)
     if not project.write():
         raise OSError("QGIS kon het gezamenlijke project niet schrijven.")
     del units

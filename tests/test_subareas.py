@@ -616,8 +616,10 @@ assert root.findLayer(units.id()) == drainage.children()[-1]
 assert root.findLayer(units.id()).isVisible()
 rules = areas.renderer().rootRule().children()
 assert [rule.label() for rule in rules] == [
-    "Deelgebied", "Deelgebied van de gekozen stuw", "Stuw waar het gekozen deelgebied op afwatert",
+    "Deelgebied", "Gekozen deelgebied", "Stuw waar het gekozen deelgebied op afwatert",
 ]
+assert [rule.active() for rule in rules] == [False, True, True]
+assert root.layerOrder().index(points) < root.layerOrder().index(areas)
 base, highlight, receiving = [rule.symbol() for rule in rules]
 receiver_expression = QgsExpression(receiving.symbolLayer(0).geometryExpression())
 assert not receiver_expression.hasParserError(), receiver_expression.parserErrorString()
@@ -688,7 +690,6 @@ points.selectByIds([feature.id() for feature in points.getFeatures() if feature[
 assert {1, 2} <= picked(areas, "deelgebied_id")
 assert picked(local_lines, "segment_id") == {1, 2, 3}
 check_full(0, waterways_visible=True)
-points.removeSelection()
 area, = (feature for feature in areas.getFeatures() if feature["deelgebied_id"] == 2)
 areas.selectByIds([area.id()])
 receiver_rule = areas.renderer().rootRule().children()[-1]
@@ -704,8 +705,12 @@ expected = [
 assert {(point.x(), point.y()) for point in geometry.asMultiPoint()} == {
     (point.x(), point.y()) for point in expected
 }
+assert picked(areas, "deelgebied_id") == {2}
 assert picked(local_lines, "segment_id") == {1}
-check_full(0, waterways_visible=True)
+check_full(0)
+points.removeSelection()
+assert picked(local_lines, "segment_id") == {1}
+check_full(0)
 areas.removeSelection()
 assert not picked(areas, "deelgebied_id")
 assert not picked(local_lines, "segment_id")

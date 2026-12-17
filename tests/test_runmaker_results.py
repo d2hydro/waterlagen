@@ -198,6 +198,15 @@ def test_openen_controleert_opgeslagen_resultaten_apart(analysis_run, monkeypatc
     config = {"path": str(folder / "run.toml")}
     expected = drainage_results.read_selection(folder)
     assert expected["status"] == "voltooid"
+    area = _files(folder)[0]
+    with closing(sqlite3.connect(area)) as db:
+        assert ("idx_afvoergebied_doel_id",) in db.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'index'"
+        ).fetchall()
+    name = area.relative_to(folder).as_posix()
+    assert expected["vingerafdrukken"][name]["stamp"] == drainage_results.result_stamp(
+        area
+    )
     with monkeypatch.context() as patch:
 
         def te_vroeg(*args):

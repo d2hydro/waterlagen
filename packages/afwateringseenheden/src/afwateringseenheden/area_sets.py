@@ -31,6 +31,7 @@ from .scenario_routing import (
     scenario_decisions,
     write_scenario_decisions,
 )
+from .upstream_area_index import index_area_results
 from .upstream_network import CompletedRun, DrainageNetwork, DrainageNode
 from .upstream_scenario import ALL_WEIRS
 
@@ -151,6 +152,7 @@ def calculate_area_set(
             data = pd.DataFrame(passages).astype({"waarde": "float64"})
             pyogrio.write_dataframe(data, target, layer="passages")
         pyogrio.write_dataframe(pd.DataFrame([metadata]), target, layer="scenario")
+        index_area_results(target)
         # Publish only a closed GeoPackage and protect an existing result.
         if os.name == "nt":
             target.rename(output)

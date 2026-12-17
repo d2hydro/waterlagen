@@ -527,10 +527,12 @@ if mode in {"afvoer", "gemengd"}:
                 flow_nodes = branch.findGroup("Afvoerkaart").findLayers()
                 assert all(order.index(item.layer()) < order.index(node.layer()) for item in flow_nodes)
                 drainage_nodes = root.findGroup("02 Afwatering").findLayers()
-                assert all(
-                    order.index(item.layer()) < order.index(node.layer())
-                    for item in drainage_nodes if item.layer().isSpatial()
-                )
+                for item in drainage_nodes:
+                    layer = item.layer()
+                    if not layer.isSpatial():
+                        continue
+                    above_raster = order.index(layer) < order.index(node.layer())
+                    assert above_raster == (layer.customProperty("waterlagen/rol") == "afwateringsdoelen")
         flow, = [node.layer() for node in branch.findLayers() if node.name() == "Totale afvoer (m³/s)"]
         assert any("q_m3s" in rule.filterExpression() for rule in flow.renderer().rootRule().children())
         flow_group = branch.findGroup("Afvoerkaart")

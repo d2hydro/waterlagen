@@ -37,11 +37,6 @@ def _selected(layer, field):
             filter:=is_selected({source}, @feature)) END"""
 
 
-def _receiver(areas):
-    selected = _selected(areas, "deelgebied_id")
-    return f"""array_intersect(string_to_array("deelgebied_ids", ', '), {selected})"""
-
-
 def _highlight(layer, color):
     props = layer.selectionProperties()
     props.setSelectionRenderingMode(Qgis.SelectionRenderingMode.CustomColor)
@@ -120,18 +115,22 @@ def _style_areas(areas, points, *, own_points):
     renderer = QgsRuleBasedRenderer(base)
     root = renderer.rootRule()
     root.children()[0].setLabel("Deelgebied")
+    root.children()[0].setActive(False)
+    area_id = QgsExpression.quotedString(areas.id())
     chosen = QgsFillSymbol.createSimple(
         {"color": "15,74,132,165", "outline_color": "#103d71", "outline_width": "0.45"}
     )
     root.appendChild(
         QgsRuleBasedRenderer.Rule(
             chosen,
-            filterExp=f'array_contains({_point_area_ids(points)}, to_string("deelgebied_id"))',
-            label=f"Deelgebied van {selected_name(own_points)}",
+            filterExp=f"""is_selected({area_id}, @feature) OR (
+                num_selected({area_id}) = 0
+                AND array_contains({_point_area_ids(points)}, to_string("deelgebied_id"))
+            )""",
+            label="Gekozen deelgebied",
         )
     )
     source = QgsExpression.quotedString(points.id())
-    area_id = QgsExpression.quotedString(areas.id())
     kinds = _structure_types(points, "type") or ["punt" if own_points else "stuw"]
     label = "Punt" if own_points else "Stuw"
     for kind in kinds:
@@ -199,11 +198,12 @@ def _add_subarea_waterways(project, group, path, model, points, areas):
     outline.appendSymbolLayer(accent.symbolLayer(0).clone())
     renderer = QgsRuleBasedRenderer(outline)
     rule = renderer.rootRule().children()[0]
-    rule.setFilterExpression(f"""CASE
-        WHEN "koppeling_deelgebied_id" IS NOT NULL THEN
-            array_contains({_point_area_ids(points)}, to_string("koppeling_deelgebied_id"))
-            OR array_contains({_selected(areas, "deelgebied_id")}, to_string("koppeling_deelgebied_id"))
-        ELSE false END""")
+    source = QgsExpression.quotedString(areas.id())
+    selected = f"""if(num_selected({source}) > 0,
+        {_selected(areas, "deelgebied_id")}, {_point_area_ids(points)})"""
+    rule.setFilterExpression(
+        f'array_contains({selected}, to_string("koppeling_deelgebied_id"))'
+    )
     waterways.setRenderer(renderer)
     waterways.setLabelsEnabled(False)
     if not waterways.setDependencies(
@@ -242,7 +242,7 @@ def add_subareas(project, parent, path, model):
 
 
 def link_full_areas(layer, selector, subareas, *, compact=False):
-    """Toon de afwateringsgebieden en waterlopen bij dezelfde geselecteerde punten."""
+    """Toon volledige resultaten bij de stuwkeuze en lokale resultaten bij de vlakkeuze."""
     points, areas = subareas
     source = QgsExpression.quotedString(points.id())
     polygons = QgsExpression.quotedString(areas.id())
@@ -258,23 +258,20 @@ def link_full_areas(layer, selector, subareas, *, compact=False):
         # Alleen de rechterkant varieert met de selectie. OGR kan de gelijkheid
         # zo aan SQLite doorgeven en de index op doel_id benutten.
         rule.setFilterExpression(
-            f""""doel_id" = if(num_selected({source}) = 1 AND {key} <> '[]', {target}, NULL)"""
+            f""""doel_id" = if(num_selected({polygons}) = 0
+            AND num_selected({source}) = 1 AND {key} <> '[]', {target}, NULL)"""
         )
         rule.setSymbol(
             QgsFillSymbol.createSimple({"color": "#58b4f7", "outline_style": "no"})
         )
         layer.setOpacity(0.45)
         if not layer.setDependencies(
-            {QgsMapLayerDependency(other.id()) for other in (selector, points)}
+            {QgsMapLayerDependency(other.id()) for other in (selector, points, areas)}
         ):
             raise ValueError(f"Kan {layer.name()} niet aan de selecties koppelen.")
         return
     selected = _selected(points, "aanvoersegmenten")
-    receivers = f"""aggregate({source}, 'array_agg', "aanvoersegmenten",
-        filter:={_receiver(areas)})"""
-    keys = f"""array_filter(array_cat({selected},
-        if(num_selected({polygons}) > 0, {receivers}, array())),
-        @element IS NOT NULL AND @element <> '[]')"""
+    keys = f"""array_filter({selected}, @element IS NOT NULL AND @element <> '[]')"""
     if compact:
         goals = QgsExpression.quotedString(selector.id())
         # Het gecompacteerde netwerk bewaart de fid's van de doelen in deze set.
@@ -298,7 +295,7 @@ def link_full_areas(layer, selector, subareas, *, compact=False):
         condition = f"""array_contains({keys}, "doel_aanvoersegmenten")"""
 
     rule.setFilterExpression(f"""CASE
-        WHEN num_selected({source}) > 0 OR num_selected({polygons}) > 0
+        WHEN num_selected({polygons}) = 0 AND num_selected({source}) > 0
         THEN {condition} ELSE false END""")
     if not layer.setDependencies(
         {QgsMapLayerDependency(other.id()) for other in (selector, points, areas)}
