@@ -33,6 +33,7 @@ from tools.runscript_maken import (
     drainage_results,
     run_execution,
 )
+from tools.runscript_maken.analysis_console import analysis_timer, work_progress
 from tools.runscript_maken.browser_app import RunApplication
 from tools.runscript_maken.drainage_runfile import encode_form, encode_run, read_form
 
@@ -1226,6 +1227,86 @@ def test_afvoerwaarschuwingen_kort_in_terminal_volledig_in_log(
     assert "analyse.log" in screen
     assert len(screen.splitlines()) <= 4
     assert screen.endswith(prompt) == confirm
+    assert log.getvalue() == "".join(lines)
+
+
+def test_gewone_herberekening_behoudt_klant_zip(tmp_path, monkeypatch):
+    form = {"run": {"name": "proef"}, "metadata": {"run_owner": "run-eigenaar"}}
+    kaart = tmp_path / "proef.qgz"
+    levering = tmp_path / "proef.zip"
+    kaart.write_bytes(b"kaart")
+    levering.write_bytes(b"levering")
+    monkeypatch.setattr(drainage_project, "_project_owner", lambda _: "run-eigenaar")
+    drainage_project.discard_run_project(tmp_path, form)
+    assert not kaart.exists()
+    assert levering.read_bytes() == b"levering"
+    drainage_project.discard_run_project(tmp_path, form, transfer=True)
+    assert not levering.exists()
+
+
+def test_analyse_timer_verversing_zonder_subprocesuitvoer(monkeypatch):
+    class Terminal(StringIO):
+        def isatty(self) -> bool:
+            return True
+
+    terminal = Terminal()
+    monkeypatch.setattr(sys, "stdout", terminal)
+    with analysis_timer() as console:
+        console.phase("Stationaire afvoer · Zomer")
+        refresh = console.progress.refresh
+        refreshed = Event()
+
+        def observe_refresh():
+            refresh()
+            line = terminal.getvalue().rpartition("\r")[2]
+            if "verstreken" in line and "00:00 verstreken" not in line:
+                refreshed.set()
+
+        monkeypatch.setattr(console.progress, "refresh", observe_refresh)
+        assert refreshed.wait(4)
+    assert "Stationaire afvoer · Zomer" in terminal.getvalue()
+
+
+def test_analyse_schat_resterend_na_twee_werkmetingen():
+    label, first = work_progress("200/1000 doelen verwerkt.", 10.0, None)
+    assert label == "200/1000 doelen"
+    label, _ = work_progress("400/1000 doelen verwerkt.", 15.0, first)
+    assert label == "400/1000 doelen · nog ca. 0:00:15"
+    label, _ = work_progress("1000/1000 doelen verwerkt.", 30.0, first)
+    assert label == "1000/1000 doelen"
+
+
+def test_analyse_venster_toont_fasen_en_bewaart_technische_details(monkeypatch):
+    lines = [
+        "INFO [voorbereiding] Bereken gebieden voor 1000 doelen met maximaal 4 rekenthreads.\n",
+        "INFO [voorbereiding] 200/1000 doelen verwerkt.\n",
+        "INFO [voorbereiding] Technische uitvoerlocatie.\n",
+        "WARNING [voorbereiding] Controleer een aansluiting.\n",
+    ]
+
+    @contextmanager
+    def popen(*args, **kwargs):
+        yield Mock(stdout=iter(lines), wait=Mock(return_value=0))
+
+    monkeypatch.setattr(subprocess, "Popen", popen)
+    log = StringIO()
+    console = Mock(live=True)
+    drainage_results._run_step(
+        ["bovenstrooms"],
+        drainage_results._StepLog(
+            log,
+            {},
+            "digest",
+            None,
+            console=console,
+            label="Afwateringsgebieden · Zomer",
+        ),
+    )
+    console.phase.assert_any_call(
+        "Afwateringsgebieden · Zomer · Afwateringsdoelen verwerken"
+    )
+    console.phase.assert_any_call("Afwateringsgebieden · Zomer · 200/1000 doelen")
+    console.message.assert_called_once_with(lines[-1])
     assert log.getvalue() == "".join(lines)
 
 

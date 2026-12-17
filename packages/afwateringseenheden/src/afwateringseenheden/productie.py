@@ -427,6 +427,10 @@ def main(
     ahn_versions = (
         LATEST_AHN if ahn_version == "latest" else (cast(AHNVersion, ahn_version),)
     )
+    logger.info(
+        "Bronnen voor extra waterlopen en duikers voorbereiden",
+        extra={"terminal_step": True},
+    )
     public_sources = prepare_brand_sources(
         brandlagen,
         store,
@@ -517,6 +521,9 @@ def main(
                 "waterschappen in de rekenbuffer. Voor %s wordt eigen HyDAMO gebruikt.",
                 code,
             )
+        logger.info(
+            "HyDAMO en rijkswateren voorbereiden", extra={"terminal_step": True}
+        )
         hydamo, rijkswateren = _prepare_water_sources(
             store, preparation, rijkswateren_url
         )
@@ -556,7 +563,7 @@ def main(
             raise ValueError(
                 "De rekentegels met buffer raken geen Nederlands landgebied."
             )
-        logger.info("AHN-bladen voorbereiden voor rekentegels inclusief buffer")
+        logger.info("AHN-hoogtegegevens voorbereiden", extra={"terminal_step": True})
         ahn = prepare_ahn(
             store,
             ahn_search_area,
@@ -597,6 +604,9 @@ def main(
         if eigen_hydamo is not None:
             local_sources.add("eigen_hydamo")
         run.record_inputs(inputs, local_sources=local_sources)
+        logger.info(
+            "Waterlopen, duikers en kunstwerken koppelen", extra={"terminal_step": True}
+        )
         bgt_structures = bgt_kunstwerkdeel_source(bgt_duikers, context.bounds)
         bgt_evidence = (
             {
@@ -712,6 +722,9 @@ def main(
         )
         if result.merged_path is None:
             raise ValueError("Geen afwateringseenheden geproduceerd voor dit gebied")
+        logger.info(
+            "Controle- en signaalkaart schrijven", extra={"terminal_step": True}
+        )
         _write_unlinked_structures(sources.points, network, run.path / "controle.gpkg")
         write_duiker_signaalkaart(run.path)
         run.metadata["tegels_zonder_doelcellen"] = list(result.skipped_tile_ids)

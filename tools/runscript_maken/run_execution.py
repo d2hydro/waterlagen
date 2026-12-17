@@ -318,7 +318,9 @@ def execute(
 
                 archive_interrupted(folder, attempted)
                 values["production"]["run_mode"] = "new"
-            discard_run_project(folder, saved)
+            discard_run_project(
+                folder, saved, transfer=bool(run.get("discharge", {}).get("zip"))
+            )
         if values["kind"] == "snapshot" and (folder / "run.json").is_file():
             values["production"]["run_mode"] = "resume"
         outputs = AnalysisOutputs()
@@ -539,6 +541,7 @@ def _copy_bound_distribution(
 def _execute_analyses(
     app: "RunApplication", values: dict, basis: Path, revision: str, inputs: str | None
 ) -> None:
+    from .analysis_console import analysis_timer
     from .drainage_design import _check_bound_model, _local_distribution, _run_path
     from .drainage_project import discard_run_project, publish_run_project
     from .drainage_results import (
@@ -574,7 +577,10 @@ def _execute_analyses(
         )
         published_revision = _create_run_form(values, folder, owner, distribution)
     run = values["run"]
-    with _locked_run_form(values, folder, owner, published_revision) as saved:
+    with (
+        _locked_run_form(values, folder, owner, published_revision) as saved,
+        analysis_timer() as console,
+    ):
         digest = run.get("basis_sha256")
         if digest is None:
             digest = saved.get("run", {}).get("basis_sha256") or model_checksum(basis)
@@ -618,8 +624,11 @@ def _execute_analyses(
                 expected_model=digest,
                 revision=revision,
                 distribution_sha256=distribution,
+                console=console,
             )
-            discard_run_project(folder, saved)
+            console.phase("QGIS-project maken")
+            transfer = bool(run.get("discharge", {}).get("zip"))
+            discard_run_project(folder, saved, transfer=transfer)
             # De selectie op schijf toetst ook extern uitgevoerde scripts
             # aan de bewaarde run. Toon alleen het actuele snijvlak.
             with _open_log(folder, owner) as log:
@@ -630,9 +639,10 @@ def _execute_analyses(
                     digest,
                     _local_distribution(folder / "run.toml", saved),
                     log,
-                    transfer=bool(run.get("discharge", {}).get("zip")),
+                    transfer=transfer,
                     analyses=True,
                 )
+            console.message("Analyses afgerond.")
 
 
 def _analysis_steps(

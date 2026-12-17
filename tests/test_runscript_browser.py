@@ -105,6 +105,14 @@ def test_point_review_in_edge(application, tmp_path, monkeypatch, request):
     source = os.environ.get("WATERLAGEN_CONTROLE_RUN")
     if source:
         run = drainage.drainage_runfile.read_form(Path(source) / "run.toml")["run"]
+        if distribution := os.environ.get("WATERLAGEN_CONTROLE_INVOER"):
+            data = drainage.drainage_input.read_input(Path(distribution))
+            points = {point["code"]: point for point in data["points"]}
+            assert set(points) == {point["code"] for point in run["points"]}
+            run["points"] = [
+                point | {k: v for k, v in points[point["code"]].items() if k != "id"}
+                for point in run["points"]
+            ]
     else:
         run = {"basis": str(model), "basis_sha256": drainage.model_checksum(model)}
     fixture = tmp_path / "model.json"
@@ -180,6 +188,7 @@ def test_complete_workspace_in_edge(application, tmp_path, monkeypatch, request)
                     "name": "verplaatst",
                     "basis": str(tmp_path / "ontbrekende-run"),
                     "basis_sha256": drainage.model_checksum(model),
+                    "discharge": {"zip": True},
                 },
                 "when": "analyse",
             }

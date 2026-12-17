@@ -364,6 +364,8 @@ def analyse_discharge(options: DischargeOptions) -> DischargeAnalysis:
 
     # Gebruik de echte kunstwerkkoppeling voor seizoensregels. De volledige
     # effectieve set bepaalt waar water door het netwerk kan blijven stromen.
+    if options.prepared_model_sha256:
+        print("Lokale afvoer bepalen", flush=True)
     local = local_supply(
         run,
         options.constant,
@@ -371,6 +373,8 @@ def analyse_discharge(options: DischargeOptions) -> DischargeAnalysis:
         raster_percentage=options.raster_percentage,
         cache=options.supply_cache,
     )
+    if options.prepared_model_sha256:
+        print("Afvoer met de verdeelregels door het netwerk rekenen", flush=True)
     original_blocked: set[Passage] = set()
     bypasses = gpd.GeoDataFrame(geometry=[], crs=run.network.crs)
     classes = gpd.GeoDataFrame({"punt_id": []}, geometry=[], crs=run.network.crs)
@@ -2033,6 +2037,8 @@ def main(
             and options.name is None
             and not options.qgis_project
         ):
+            if options.prepared_model_sha256:
+                print("Debieten en aandachtspunten opslaan", flush=True)
             result = write_stationary_discharge(analysis, confirmed=confirmed)
         else:
             directory = write_discharge_scenario(

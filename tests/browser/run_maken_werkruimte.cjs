@@ -399,6 +399,7 @@ async function checkWorkspace() {
     await switchRun.click();
     await button("Run uit andere map…").click();
     await button("Ander model kiezen…").waitFor();
+    assert.ok(await page.evaluate(()=>!payload().run.discharge.zip && !draftRun().discharge.zip));
     const missing = page.locator('#step-1 [role="alert"]');
     assert.equal(await missing.innerText(),"De afwateringseenheden komen uit run ontbrekende-run. Die map is niet gevonden.");
     assert.ok((await missing.getAttribute("title")).endsWith("ontbrekende-run"));
@@ -470,10 +471,7 @@ async function checkWorkspace() {
       return label.getClientRects().length===1 &&
         label.getBoundingClientRect().right < row.querySelector("dd").getBoundingClientRect().left;
     }));
-    const zip = page.getByLabel("Overdrachts-ZIP maken");
-    await zip.scrollIntoViewIfNeeded();
-    const zipBounds = await zip.boundingBox();
-    assert.ok(zipBounds.y >= 0 && zipBounds.y + zipBounds.height <= height);
+    assert.equal(await page.getByLabel("Overdrachts-ZIP maken").count(),0);
     await fitActions();
     await screenshot("A1-A3-analysecontrole");
     // Ook de eerste waarschuwing telt mee en staat alleen in de details.

@@ -370,16 +370,17 @@ function pv(p,k){
     if (g >= 0) return col.endsWith('_r') ? vrLink(g) : '';
     if(col.endsWith('_r')){
       const problem=ruleProblem(p,k);
-      const html=ed?ruleSel(p,k):ruleText(p,k,x);
+      const rule=ed?null:mapRule(p,k);
+      const icon=rule?`<svg class="point-rule-icon" width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><use href="#rule-${rule}" width="24" height="24"/></svg>`:"";
+      const html=ed?ruleSel(p,k):`<span class="point-rule-text">${icon}${ruleText(p,k,x,rule)}</span>`;
       return problem&&!ed?`<span class="rule-problem" title="${esc(problem)}">${html} ⚠</span>`:html;
     }
     return ed ? valIn(p, k) : (x.r && x.r !== 'dicht' ? nl(x.v ?? '') : x.r === 'dicht' ? '0' : '');
   }
   const alwaysTip="Er gaat altijd dit debiet door. Wat van bovenstrooms tekortkomt, wordt opgeplust.";
-  function ruleText(point,scenario,cell){
-    if(!cell.r){
-      return point.klass==="lozing"?'<span class="mut">m³/s erbij</span>':'<span class="mut">open</span>';
-    }
+  function ruleText(point,scenario,cell,rule){
+    if(rule==="dicht")return "dicht";
+    if(!cell.r)return '<span class="mut">open</span>';
     if(cell.r!=="altijd"){
       return rl(cell.r);
     }
@@ -397,27 +398,35 @@ function pv(p,k){
   }
   function wTable() {
     const w = W(), cs = wColumns(), list = wRows();
+    w.visibleCodes=list.length===w.pts.length?null:new Set(list.map(point=>point.code));
+    const scenario=pointMapScenario();
+    const highlight=code=>scenario&&(code===scenario||code===scenario+"_r")?" map-scenario-column":"";
     w.topups=verifiedTopups();
     const hasAlways=w.pts.some(p=>wScen().some(([code])=>pointRule(p,code)==="altijd"));
-    const head = `<tr><th class="ck"><input type="checkbox" data-wa="selall" ${list.length && list.every(p => w.sel.includes(p.code)) ? 'checked' : ''} aria-label="Alles selecteren"></th>${cs.map(([c, t]) => `<th class="${w.sort[0] === c ? 'on' : ''}"><button type="button" data-wsort="${esc(c)}" title="Sorteren op ${t.replace(/<[^>]+>/g, '')}">${t}<span class="ar">${w.sort[0] === c ? (w.sort[1] > 0 ? '▲' : '▼') : '↕'}</span></button></th>`).join('')}</tr>`;
+    const head = `<tr><th class="ck"><input type="checkbox" data-wa="selall" ${list.length && list.every(p => w.sel.includes(p.code)) ? 'checked' : ''} aria-label="Alles selecteren"></th>${cs.map(([c, t]) => `<th class="${w.sort[0] === c ? 'on' : ''}${highlight(c)}"><button type="button" data-wsort="${esc(c)}" title="Sorteren op ${t.replace(/<[^>]+>/g, '')}">${t}<span class="ar">${w.sort[0] === c ? (w.sort[1] > 0 ? '▲' : '▼') : '↕'}</span></button></th>`).join('')}</tr>`;
     const body = list.map(p => {
       const sel = w.sel.includes(p.code);
-      return `<tr tabindex="0" data-sel="${esc(p.id)}" class="editable-row ${sel ? 'issel' : ''} ${w.flash === p.code ? 'flash' : ''}"><td class="ck"><input type="checkbox" data-wsel="${esc(p.code)}" ${sel ? 'checked' : ''} aria-label="${esc(p.code)} selecteren"></td>${cs.map(([c, , cls]) => `<td class="${cls || ''}"${c.endsWith("_r")?' data-check-rule="'+esc(c.slice(0,-2))+'"':""}>${wCell(p, c, w.edit)}</td>`).join('')}</tr>`;
+      return `<tr tabindex="0" data-sel="${esc(p.id)}" class="editable-row ${sel ? 'issel' : ''} ${w.flash === p.code ? 'flash' : ''}"><td class="ck"><input type="checkbox" data-wsel="${esc(p.code)}" ${sel ? 'checked' : ''} aria-label="${esc(p.code)} selecteren"></td>${cs.map(([c, , cls]) => `<td class="${cls || ''}${highlight(c)}"${c.endsWith("_r")?' data-check-rule="'+esc(c.slice(0,-2))+'"':""}>${wCell(p, c, w.edit)}</td>`).join('')}</tr>`;
     }).join('') || `<tr><td colspan="${cs.length + 1}" class="mut" style="padding:8px">Geen punten gevonden.</td></tr>`;
     const sortName = (cs.find(c => c[0] === w.sort[0]) || ['', 'code'])[1].replace(/<[^>]+>/g, '');
-    const mh = (big() ? 520 : 268) - (w.sel.length ? 38 : 0) - (w.edit ? 38 : 0) - (inletPending() ? 39 : 0);
+    const mh = (big() ? 508 : 252) - (w.sel.length ? 38 : 0) - (w.edit ? 38 : 0) - (inletPending() ? 39 : 0);
     return `<div id="distribution-list" class="tw" style="--mh:${mh}px"><table class="at ${w.edit ? 'wedit' : ''}"><thead>${head}</thead><tbody>${body}</tbody></table></div>
       <div class="tfoot"><span>${list.length} van ${w.pts.length} punten${w.sel.length ? ` · ${w.sel.length} geselecteerd` : ''} · gesorteerd op ${sortName}</span>${hasAlways?'<span>altijd = tekort van bovenstrooms wordt opgeplust</span>':""}</div>`;
   }
-  function wToolbar() {
+  function wAddMenu() {
+    return W().menu === 'add' ? `<div class="menu point-add-menu" role="menu"><div class="mh">Zet een punt op de kaart</div>${KINDS.map(t => `<button type="button" role="menuitem" data-place="${t}">${TYPE[t]}<small>${TDESC[t]}</small></button>`).join('')}<div class="sep"></div><button type="button" role="menuitem" data-wa="newvr">Verdeelregel (geavanceerd)<small>water dat op één plek binnenkomt verdelen over meerdere bestemmingen</small></button></div>` : '';
+  }
+  function wAddButtons() {
+    return `<button class="btn prim" type="button" data-wa="file" title="Haalt alle punten uit een GeoPackage, Shapefile of FileGDB en vervangt wat er nu staat">${IC.folder} Uit bestand…</button><div class="point-add"><button class="btn quiet" type="button" data-wa="add" aria-expanded="${W().menu === 'add'}" aria-haspopup="menu">${IC.plus} Toevoegen ${IC.down(12)}</button>${wAddMenu()}</div>`;
+  }
+  function wTableBar() {
     const w = W();
-    const add = w.menu === 'add' ? `<div class="menu" style="left:118px" role="menu"><div class="mh">Zet een punt op de kaart</div>${KINDS.map(t => `<button type="button" role="menuitem" data-place="${t}">${TYPE[t]}<small>${TDESC[t]}</small></button>`).join('')}<div class="sep"></div><button type="button" role="menuitem" data-wa="newvr">Verdeelregel (geavanceerd)<small>water dat op één plek binnenkomt verdelen over meerdere bestemmingen</small></button></div>` : '';
     const cols = w.menu === 'cols' ? `<div class="menu" style="right:0;width:220px"><div class="mh">Kolommen tonen</div>${[['status', 'Status'], ['van', 'Van waterloop'], ['naar', 'Naar waterloop']].map(([k, t]) => `<label><input type="checkbox" data-colt="${k}" ${w.cols[k] ? 'checked' : ''}> ${t}</label>`).join('')}</div>` : '';
-    return `<div class="bar"><button class="btn prim" type="button" data-wa="file" title="Haalt alle punten uit een GeoPackage, Shapefile of FileGDB en vervangt wat er nu staat">${IC.folder} Uit bestand…</button><button class="btn quiet" type="button" data-wa="add" aria-expanded="${w.menu === 'add'}" aria-haspopup="menu">${IC.plus} Toevoegen ${IC.down(12)}</button>${add}
-      <button class="btn edit" type="button" data-wa="edit" aria-pressed="${w.edit}" title="Bewerken aan of uit">${IC.pen} Bewerken</button>
-      <input class="search" placeholder="Zoek" value="${esc(w.q)}" data-wq aria-label="Zoek op code">
+    return `<div class="tbox"><div class="bar">
+      <input class="search" placeholder="Zoek op code" value="${esc(w.q)}" data-wq aria-label="Zoek op code">
       <select class="tsel" data-wfilter aria-label="Welke punten tonen"><option value="">Alle punten</option><option value="sel" ${w.filter === 'sel' ? 'selected' : ''}>Geselecteerde</option><option value="rev" ${w.filter === 'rev' ? 'selected' : ''}>Aandacht nodig (${nRev()})</option>${KINDS.map(t => `<option value="${t}" ${w.filter === t ? 'selected' : ''}>Alleen ${PLURAL[t]}</option>`).join('')}</select>
-      <button class="btn ico" type="button" data-wa="cols" aria-expanded="${w.menu === 'cols'}" title="Kolommen tonen of verbergen">${IC.cols}</button>${cols}</div>`;
+      <button class="btn edit" type="button" data-wa="edit" aria-pressed="${w.edit}" title="Bewerken aan of uit">${IC.pen} Bewerken</button>
+      <button class="btn ico" type="button" data-wa="cols" aria-expanded="${w.menu === 'cols'}" title="Kolommen tonen of verbergen">${IC.cols}</button>${cols}</div>${wSelbar()}${wCalcbar()}</div>`;
   }
   const wSelbar = () => { const w = W(); return w.sel.length ? `<div class="selbar"><b>${w.sel.length} geselecteerd</b><button class="btn" type="button" data-wa="zoom">Zoom naar selectie</button>${removeFileButton('data-wa="del"',w.sel.length===1?"Punt "+w.sel[0]:w.sel.length+" geselecteerde punten")}<span class="sp"></span><button class="btn" type="button" data-wa="clearsel" style="border:0;background:none">Selectie opheffen</button></div>` : ''; };
   function wCalcbar() {
@@ -427,7 +436,7 @@ function pv(p,k){
   }
   function wEmpty() {
     return `<div class="emptyc"><button class="big1 prim1" type="button" data-wa="file"><b>${IC.folder} Punten uit een bestand halen</b><small>Uit een GeoPackage, Shapefile of FileGDB, eventueel met de waarden per scenario. Meestal de snelste start.</small></button>
-      <button class="big1" type="button" data-wa="add"><b>${IC.pin} Punten op de kaart zetten</b><small>Kies inlaat, doorlaat, uitlaat of lozing en klik op een kunstwerk of waterloop.</small></button></div>${W().menu === 'add' ? wToolbar() : ''}
+      <div class="point-add"><button class="big1" type="button" data-wa="add" aria-expanded="${W().menu === 'add'}" aria-haspopup="menu"><b>${IC.pin} Punten op de kaart zetten</b><small>Kies inlaat, doorlaat, uitlaat of lozing en klik op een kunstwerk of waterloop.</small></button>${wAddMenu()}</div></div>
       <p class="emptyn">Leeg laten mag ook: zonder regels verdeelt het water zich gelijk over de open takken.</p>`;
   }
   // Inlaten dicht staat aan in stap 2, maar er is nog geen inlaat: hier meteen oplossen
@@ -446,7 +455,6 @@ function vrList(){
       <td class="${issues.length?"warn":"mut"}" title="${esc(issues.join(" "))}">${status}</td></tr>`;
   }).join("");
     return `<p class="vrintro">Een verdeelregel verdeelt het water dat op één plek binnenkomt over meerdere bestemmingen, zoals bij het Grote Pand. Alleen nodig waar het water zich niet vanzelf goed verdeelt.</p>
-      <div class="bar"><button class="btn quiet" type="button" data-wa="newvr">${IC.plus} Nieuwe verdeelregel</button></div>
       <div class="tw"><table class="at"><tr><th class="pl">Naam</th><th class="pl">Aanvoer</th><th class="pl">Bestemmingen</th>${sc.map(([, t]) => `<th class="pl">${esc(t)}</th>`).join('')}<th class="pl">Controle</th></tr><tbody>${body}</tbody></table></div>
       <div class="tfoot"><span>${n} verdeelregel${n === 1 ? '' : 's'} · klik op een regel om hem te openen</span></div>`;
   }
@@ -591,9 +599,9 @@ function bindWaterActions(editor){
 V.points=editor=>{
   const w=W(),nr=w.regels.length;
   if(!nr)w.tab="pt";
-    const tabs = `<div class="ttabs" role="tablist"><button type="button" role="tab" data-wtab="pt" aria-selected="${w.tab === 'pt'}">Punten <small>${w.pts.length}</small></button>${nr || w.tab === 'vr' ? `<button type="button" role="tab" data-wtab="vr" aria-selected="${w.tab === 'vr'}">Verdeelregels <small>${nr}</small></button>` : ''}</div>`;
+  const tabs = `<div class="ttabs"><div class="point-tabs" role="tablist"><button type="button" role="tab" data-wtab="pt" aria-selected="${w.tab === 'pt'}">Punten <small>${w.pts.length}</small></button>${nr ? `<button type="button" role="tab" data-wtab="vr" aria-selected="${w.tab === 'vr'}">Verdeelregels <small>${nr}</small></button>` : ''}</div><span class="sp"></span><div class="point-tab-actions">${w.tab==='vr'?`<button class="btn quiet" type="button" data-wa="newvr">${IC.plus} Nieuwe verdeelregel</button>`:wAddButtons()}</div></div>`;
   const note=migrationMessages.get(S.run);
-  editor.innerHTML=(note?`<p class="smsg" role="status">${esc(note)}</p>`:"")+inletNote()+(!w.pts.length&&!nr?wEmpty():w.tab==="vr"?tabs+vrList():tabs+wToolbar()+`<div data-point-notice>${pointNotice()}</div>`+wSelbar()+wCalcbar()+wTable());
+  editor.innerHTML=(note?`<p class="smsg" role="status">${esc(note)}</p>`:"")+inletNote()+(!w.pts.length&&!nr?wEmpty():w.tab==="vr"?tabs+vrList():tabs+`<div data-point-notice>${pointNotice()}</div>`+wTableBar()+wTable());
   bindWaterActions(editor);
 };
 document.addEventListener("pointerdown",e=>{

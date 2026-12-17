@@ -3,6 +3,169 @@ const fs=require("node:fs/promises");
 const path=require("node:path");
 const {launchOfflineEdge}=require("./offline_edge.cjs");
 
+async function checkPointLayout(page, screenshotDirectory){
+  const water=page.locator("#step-water");
+  const file=water.locator("[data-wa=file]");
+  const add=water.locator("[data-wa=add]");
+  const list=water.locator("#distribution-list");
+  const tabs=water.locator(".ttabs");
+  const tablebar=water.locator(".tbox");
+  const bounds=selector=>water.locator(selector).boundingBox();
+  const saved=await page.evaluate(()=>{
+    const state={groups:S.run.groups,points:S.run.points};
+    if(!S.run.groups.length){
+      const {x,y}=S.run.points[0];
+      S.run.groups=[{id:"layout",name:"Grote Pand",x,y,spot:true,ins:[],outs:[],rules:{},pos:{},skip:{}}];
+    }
+    render();
+    return state;
+  });
+  await page.waitForFunction(()=>pointReviews.get(S.run)?.pending===false);
+  assert.equal(await page.evaluate(()=>pointReviews.get(S.run).error),undefined);
+  assert.equal(await tabs.locator("[data-wa=file],[data-wa=add]").count(),2);
+  assert.equal(await water.locator("[data-wq]").getAttribute("placeholder"),"Zoek op code");
+  const pick=water.locator("[data-wsel]").first();
+  const timing=await page.evaluate(async()=>{
+    const click=async selector=>{
+      const start=performance.now();
+      document.querySelector(selector).click();
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      return performance.now()-start;
+    };
+    return {
+      select:await click("#step-water [data-wsel]"),
+      groups:await click("#step-water [data-wtab=vr]"),
+      points:await click("#step-water [data-wtab=pt]"),
+    };
+  });
+  assert.ok(Object.values(timing).every(ms=>ms<1000),JSON.stringify(timing));
+  assert.ok(await pick.isChecked());
+  const tabRow=await tabs.boundingBox(), notice=await bounds("[data-point-notice]");
+  const bar=await tablebar.boundingBox(), table=await list.boundingBox();
+  assert.ok(notice.height>0 && tabRow.y+tabRow.height<=notice.y+1);
+  assert.ok(notice.y+notice.height<=bar.y+1);
+  assert.ok(Math.abs((bar.y+bar.height)-table.y)<=1);
+  assert.ok(await tablebar.locator(".selbar").isVisible());
+  if(screenshotDirectory){
+    await fs.mkdir(screenshotDirectory,{recursive:true});
+    await page.screenshot({path:path.join(screenshotDirectory,"variant-b-puntenlijst.png"),animations:"disabled"});
+    await fs.writeFile(path.join(screenshotDirectory,"variant-b-tijden.json"),JSON.stringify(timing));
+  }
+  await water.locator("[data-wa=edit]").click();
+  assert.ok(await tablebar.locator(".wcalc").isVisible());
+  assert.ok((await list.boundingBox()).height>40);
+  await water.locator("[data-wa=edit]").click();
+  await tabs.locator("[data-wtab=vr]").click();
+  assert.ok(await tabs.locator("[data-wa=newvr]").isVisible());
+  assert.ok(await water.locator(".vrintro").isVisible());
+  await tabs.locator("[data-wtab=pt]").click();
+  await water.locator("[data-wa=clearsel]").click();
+
+  const checkMenu=async()=>{
+    await add.click();
+    const menu=water.locator(".point-add-menu");
+    const trigger=await add.boundingBox(), box=await menu.boundingBox();
+    assert.ok(box.y>=trigger.y+trigger.height-1);
+    assert.ok(Math.abs(box.x+box.width-trigger.x-trigger.width)<=1);
+    assert.ok(box.x>=0);
+    await add.click();
+  };
+  await page.setViewportSize({width:680,height:640});
+  const pane=await page.locator("#panel").boundingBox();
+  assert.ok(pane.width<520,JSON.stringify(pane));
+  assert.ok((await file.boundingBox()).x>=pane.x);
+  await checkMenu();
+  await page.evaluate(()=>{
+    S.run.points=[];
+    S.run.groups=[];
+    render();
+  });
+  assert.equal(await water.locator(".emptyc .big1").count(),2);
+  assert.equal(await tabs.count(),0);
+  await checkMenu();
+  await page.setViewportSize({width:1280,height:640});
+  await page.evaluate(({groups,points})=>{
+    S.run.points=points;
+    S.run.groups=groups;
+    render();
+  },saved);
+  console.log("Puntenlijst (ms)",JSON.stringify(timing));
+}
+
+async function checkIntakeIcons(page, screenshotDirectory, checkFixedInput){
+  const scenario=page.locator("#map-scenario");
+  const original=await scenario.inputValue();
+  const filter=page.locator("[data-wfilter]");
+  const timings=await page.evaluate(async()=>{
+    const choose=async(selector,value)=>{
+      const start=performance.now(),control=document.querySelector(selector);
+      control.value=value;
+      control.dispatchEvent(new Event("change",{bubbles:true}));
+      await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+      return performance.now()-start;
+    };
+    return {
+      filter:await choose("[data-wfilter]","inlaat"),
+      zomer:await choose("#map-scenario","zomer"),
+      winter:await choose("#map-scenario","winter"),
+    };
+  });
+  assert.ok(Object.values(timings).every(ms=>ms<1000),JSON.stringify(timings));
+  const codes=await page.evaluate(()=>{
+    const visible=new Set(Array.from(document.querySelectorAll("#distribution-list [data-sel]"),row=>row.dataset.sel));
+    return {
+      table:visible.size,
+      wrong:Array.from(document.querySelectorAll("#overlay [data-pt]")).filter(marker=>
+        marker.classList.contains("outside-rule")===visible.has(marker.dataset.pt)).map(marker=>marker.dataset.pt),
+    };
+  });
+  assert.ok(codes.table>0);
+  assert.deepEqual(codes.wrong,[]);
+  const row=page.locator('tr[data-sel]').filter({has:page.locator('[data-wsel="108JCD"]')});
+  const view=await page.evaluate(()=>({center:M.c,zoom:M.z}));
+  if(checkFixedInput){
+    await page.evaluate(()=>{
+      const point=pointWithCode("108JCD");
+      M.c=sch2ll(point.x,point.y);
+      M.z=13;
+      selectPoints([point.code]);
+    });
+  }
+  for(const code of ["zomer","winter"]){
+    await scenario.selectOption(code);
+    assert.deepEqual(await page.locator("th.map-scenario-column button").evaluateAll(
+      items=>items.map(element=>element.dataset.wsort)),[code,code+"_r"]);
+    if(checkFixedInput){
+      const pointId=await row.getAttribute("data-sel");
+      const rule=code==="zomer"?"#rule-altijd":"#rule-open";
+      assert.equal(await row.locator('[data-check-rule='+code+'] .point-rule-icon use').getAttribute("href"),rule);
+      assert.equal(await page.locator('#overlay [data-pt="'+pointId+'"] .rule-symbol').getAttribute("href"),rule);
+      assert.equal(await page.getByText("Alleen inlaten",{exact:true}).count(),1);
+      await row.scrollIntoViewIfNeeded();
+      if(screenshotDirectory){
+        await fs.mkdir(screenshotDirectory,{recursive:true});
+        await page.screenshot({path:path.join(screenshotDirectory,"alleen-inlaten-"+code+".png"),animations:"disabled"});
+      }
+    }
+  }
+  if(checkFixedInput){
+    assert.equal(await page.locator("#rule-altijd circle").getAttribute("fill"),"#ffea00");
+    if(screenshotDirectory){
+      await fs.writeFile(path.join(screenshotDirectory,"inlaten-tijden.json"),JSON.stringify(timings));
+    }
+  }
+  await filter.selectOption("");
+  assert.equal(await page.locator("#overlay [data-pt].outside-rule").count(),0);
+  await scenario.selectOption(original);
+  if(checkFixedInput){
+    await page.evaluate(({center,zoom})=>{
+      M.c=center;
+      M.z=zoom;
+      selectPoints([]);
+    },view);
+  }
+}
+
 async function main(){
   const browser=await launchOfflineEdge();
   const dir=process.env.RUNMAKER_SCREENSHOTS;
@@ -65,6 +228,9 @@ async function main(){
       go("points");
     },data);
     await settle();
+    await checkPointLayout(page,dir);
+    await settle();
+    await checkIntakeIcons(page,dir,Boolean(process.env.WATERLAGEN_CONTROLE_INVOER));
     for(const n of [1,26]){
       await page.evaluate(n=>{
         const messages=["inlaten_dicht · 104FCW · Inlaat niet eenduidig gekoppeld aan een gerichte passage.",
@@ -278,6 +444,9 @@ async function main(){
     assert.equal(await status("D").innerText(),"uit");
     assert.equal(await status("E").innerText(),"geen waterloop");
     assert.match(await status("E").locator("button").getAttribute("title"),/Geen waterloop binnen .* m voor deze lozing/);
+    const emptyLozing=row("E").locator('[data-check-rule=winter]');
+    assert.equal(await emptyLozing.innerText(),"open");
+    assert.equal(await emptyLozing.locator(".point-rule-icon use").getAttribute("href"),"#rule-open");
     assert.match(await row("C").locator(".source-note").getAttribute("title"),/Dit telt niet als fout/);
     assert.match(await row("C").innerText(),/open/);
     assert.equal(await row("E").locator(".rule-problem").count(),0);

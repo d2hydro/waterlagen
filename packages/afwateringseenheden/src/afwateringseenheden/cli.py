@@ -264,6 +264,7 @@ def cli(
         argv,
         transform=production_config,
         log_namespaces=("afwateringseenheden",),
+        terminal_steps=True,
     )
 
 

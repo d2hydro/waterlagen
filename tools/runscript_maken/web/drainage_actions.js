@@ -142,6 +142,7 @@ async function openRun(item,{deferNetwork=false}={}){
   for(const key of ["area","network","brand","settings","analyses","discharge"]){
     r[key]={...initial[key],...stored[key]};
   }
+  r.discharge.zip=false;
   const savedAhn=(d.production?.extra_options||r.importedOptions||[])
     .find(option=>option.layer==="afwateringseenheden"&&option.flag==="ahn-version");
   if(savedAhn)r.settings.ahn=String(savedAhn.value);
@@ -1431,12 +1432,10 @@ V.script=()=>{
     ${r.basis?"":`<div class="field" id="run-existing" ${basisStopped(r)?"":"hidden"}><label class="l" for="ie">Als de run al bestaat</label>
       <select id="ie"><option value="hervatten">Hervatten</option><option value="overschrijven">Overschrijven</option></select>
     </div>`}
-    <div class="field"><label><input id="run-zip" type="checkbox" ${r.discharge.zip?"checked":""}> Overdrachts-ZIP maken</label></div>
     <details><summary>Geplande opdrachten</summary>
       <pre id="scriptText"></pre></details></section>`;
   showReplacements(r);
   const checks=$("run-checks"), pre=$("scriptText");
-  $("run-zip").onchange=event=>{r.discharge.zip=event.currentTarget.checked;};
   foot("");
   updateReviewDescription(r);
   const mode=$("ie"), existing=$("run-existing");

@@ -531,9 +531,13 @@ function drawMap(){
   if(r&&S.newKind==="splitsing") NODES.filter(n=>!r.groups.some(g=>g.from===n.id)).forEach(n=>{const [x,y]=sp(n.x,n.y);p.push(`<g data-node="${n.id}" style="cursor:pointer"><circle cx="${x}" cy="${y}" r="16" fill="rgba(208,109,0,.15)" stroke="#d06d00" stroke-width="3" stroke-dasharray="5 3"/><text x="${x}" y="${y+5}" text-anchor="middle" font-size="15" font-weight="700" fill="#d06d00">+</text><text x="${x+20}" y="${y-12}" font-size="12" font-weight="700" fill="#7a3d00" paint-order="stroke" stroke="#fff" stroke-width="3">${esc(n.name)}</text></g>`);});
   if(r&&S.newKind==="pand") PANDEN.filter(n=>!r.groups.some(g=>g.from===n.id)).forEach(n=>{const [x,y]=sp(n.x,n.y);p.push(`<g data-pand="${n.id}" style="cursor:pointer"><path d="${projPath(n.d)}" fill="rgba(208,109,0,.18)" stroke="#d06d00" stroke-width="3" stroke-dasharray="7 4"/><text x="${x}" y="${y-30}" text-anchor="middle" font-size="12" font-weight="700" fill="#7a3d00" paint-order="stroke" stroke="#fff" stroke-width="3">${esc(n.name)}</text></g>`);});
   const gSel=editingGroup()&&r&&r.groups.find(x=>x.id===S.group);
-  const mapScenario=S.view==="points"?pointMapScenario():S.mapScen;
-  if(r&&showInput&&$("lyPts").checked) r.points.forEach(q=>{const sel=S.selected===q.id||S.view==='points'&&W().sel.includes(q.code),[x,y]=sp(q.x,q.y);
+  const pointsView=S.view==="points"&&r?W():null;
+  const mapScenario=pointsView?pointMapScenario():S.mapScen;
+  const shown=pointsView?.tab==="pt"?pointsView.visibleCodes:null;
+  const selection=pointsView?new Set(pointsView.sel):null;
+  if(r&&showInput&&$("lyPts").checked) r.points.forEach(q=>{const sel=S.selected===q.id||selection?.has(q.code),[x,y]=sp(q.x,q.y);
     const role=gSel&&(gSel.ins.includes(q.code)?"IN":gSel.outs.includes(q.code)?"UIT":"");
+    const faded=gSel&&!role||shown&&!shown.has(q.code)&&!sel;
     if(role&&S.destination===q.code)p.push(`<circle cx="${x}" cy="${y}" r="20" fill="none" stroke="#1469a5" stroke-width="3" pointer-events="none"/>`);
     if(role)p.push(`<g><circle cx="${x}" cy="${y}" r="15" fill="none" stroke="${role==="IN"?"#1d6b3a":"#b05a00"}" stroke-width="3"/><rect x="${x-17}" y="${y-31}" width="34" height="15" rx="7" fill="${role==="IN"?"#1d6b3a":"#b05a00"}"/><text x="${x}" y="${y-20}" text-anchor="middle" font-size="10" font-weight="700" fill="#fff">${role}</text></g>`);
     if(sel)p.push(`<circle cx="${x}" cy="${y}" r="20" fill="rgba(208,109,0,.16)" stroke="#d06d00" stroke-width="3"/>${M.justSel===q.id?`<circle cx="${x}" cy="${y}" r="14" fill="none" stroke="#d06d00" stroke-width="3"><animate attributeName="r" from="14" to="34" dur=".6s" fill="freeze"/><animate attributeName="opacity" from="1" to="0" dur=".6s" fill="freeze"/></circle>`:""}`);
@@ -550,10 +554,8 @@ function drawMap(){
     const marker=rule?(paired?icon+ruleIcon:ruleIcon):icon;
     const tx=x+(paired?36:16);
     const state=pointState(q).status;
-    if(pointNeedsReview(q)){
-      p.push(`<circle class="review-ring" cx="${x}" cy="${y}" r="17" stroke="#d06d00" stroke-width="3" stroke-dasharray="4 4" fill="none" pointer-events="none"/>`);
-    }
-    p.push(`<g opacity="${state==="uit" ? .38 : 1}" data-pt="${q.id}" data-tip="${esc(q.code)} · ${q.anker?"ankerpunt op "+esc(q.naam||"waterloop"):(KLASS[q.klass]||"Punt").toLowerCase()}${ruleName?" · "+ruleName:""}" class="hit${sel?" sel":""}${gSel&&!role?" outside-rule":""}"><circle class="halo" cx="${x}" cy="${y}" r="18"/>${q.anker?`<rect class="mk" x="${x-7}" y="${y-7}" width="14" height="14" transform="rotate(45 ${x} ${y})" fill="#fff" stroke="#142e38" stroke-width="2.5"/>`:marker||`<circle class="mk" cx="${x}" cy="${y}" r="${sel?12:9}" fill="${KCOL[q.klass]||"#647880"}" stroke="#fff" stroke-width="3"/>`}
+    const review=pointNeedsReview(q)?`<circle class="review-ring" cx="${x}" cy="${y}" r="17" stroke="#d06d00" stroke-width="3" stroke-dasharray="4 4" fill="none" pointer-events="none"/>`:"";
+    p.push(`<g opacity="${state==="uit"&&!sel ? .38 : 1}" data-pt="${q.id}" data-tip="${esc(q.code)} · ${q.anker?"ankerpunt op "+esc(q.naam||"waterloop"):(KLASS[q.klass]||"Punt").toLowerCase()}${ruleName?" · "+ruleName:""}" class="hit${sel?" sel":""}${faded?" outside-rule":""}">${review}<circle class="halo" cx="${x}" cy="${y}" r="18"/>${q.anker?`<rect class="mk" x="${x-7}" y="${y-7}" width="14" height="14" transform="rotate(45 ${x} ${y})" fill="#fff" stroke="#142e38" stroke-width="2.5"/>`:marker||`<circle class="mk" cx="${x}" cy="${y}" r="${sel?12:9}" fill="${KCOL[q.klass]||"#647880"}" stroke="#fff" stroke-width="3"/>`}
       ${sel?`<rect x="${tx}" y="${y-10}" width="${q.code.length*7.4+12}" height="20" rx="10" fill="#d06d00"/><text x="${tx+6}" y="${y+4}" font-size="12" fill="#fff" font-weight="700">${esc(q.code)}</text>`
            :`<text class="lb${scale>25000?" overview-label":""}" pointer-events="none" x="${tx}" y="${y+4}" font-size="12" fill="#142e38" font-weight="600" paint-order="stroke" stroke="#fff" stroke-width="3">${esc(q.code)}</text>`}</g>`);});
   M.justSel=null;
@@ -3046,8 +3048,13 @@ document.addEventListener("click",e=>{const k=e.target.closest("[data-newkind]")
 document.addEventListener("click",e=>{const b=e.target.closest("[data-linkstep]");if(b&&!b.disabled){S.linkStep=S.linkStep===b.dataset.linkstep?null:b.dataset.linkstep;S.pickWl=null;$("lyPts").checked=true;if(["in","out"].includes(S.linkStep))$("lyLines").checked=true;M.pop=null;render();}});
 document.addEventListener("click",e=>{const b=e.target.closest("[data-pickwl]");if(!b)return;S.pickWl=S.pickWl===b.dataset.pickwl?null:b.dataset.pickwl;render();});
 $("map-scenario").onchange=e=>{
-  S.mapScen=S.view==="points"?e.target.value:e.target.value||null;
-  drawMap();
+  if(S.view==="points"){
+    S.mapScen=e.target.value;
+    render();
+  }else{
+    S.mapScen=e.target.value||null;
+    drawMap();
+  }
 };
 function pointMapScenario(){
   const scenarios=ruleScenarios(S.run);

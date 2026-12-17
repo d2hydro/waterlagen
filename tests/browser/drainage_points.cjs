@@ -102,6 +102,30 @@ async function additionalPoints({win, $, run, settle, source, target}) {
 
 }
 
+function verifyRuleIcons({win,$}){
+  assert.equal(win.document.querySelectorAll(".point-rule-icon").length,0,"Bewerken gebruikt alleen keuzelijsten");
+  $("[data-wa=edit]").click();
+  const map=$("#map-scenario"), previous=map.value;
+  for(const scenario of Array.from(map.options,option=>option.value).filter(Boolean)){
+    change(win,map,scenario);
+    const headers=Array.from(win.document.querySelectorAll("th.map-scenario-column button"),button=>button.dataset.wsort);
+    assert.deepEqual(headers,[scenario,scenario+"_r"]);
+    for(const row of win.document.querySelectorAll("#distribution-list tr[data-sel]")){
+      const cell=row.querySelector('td[data-check-rule="'+scenario+'"]');
+      const tableIcon=cell.querySelector(".point-rule-icon use")?.getAttribute("href");
+      const mapIcon=$('#overlay [data-pt="'+row.dataset.sel+'"] .rule-symbol')?.getAttribute("href");
+      assert.equal(tableIcon,mapIcon,row.dataset.sel+" "+scenario);
+    }
+  }
+  change(win,map,"zomer");
+  assert.equal($('[data-sel=test0] [data-check-rule=zomer] use').getAttribute("href"),"#rule-dicht");
+  change(win,map,"");
+  assert.equal(win.document.querySelectorAll(".map-scenario-column").length,0);
+  assert.equal(win.document.querySelectorAll("#overlay .rule-symbol").length,0);
+  change(win,map,previous);
+  $("[data-wa=edit]").click();
+}
+
 function largePointList({win, $, run}) {
   run('for(let i=0;i<55;i++){const kind=["inlaat","doorlaat","uitlaat"][i%3];S.run.points.push(pt("test"+i,"EX-"+String(i).padStart(2,"0"),kind,"verdelen","%", "", "", "",...ll2sch(5.49+i/300000,51.57),{}));}S.listSelection=null;render()');
   assert.equal(run("S.run.points.length"), 59);
@@ -112,9 +136,12 @@ function largePointList({win, $, run}) {
   };
   filter("EX-0");
   assert.match($(".tfoot").textContent,/10 van 59/);
+  assert.ok($("[data-pt=test10]").classList.contains("outside-rule"));
   const filterType=value=>change(win,$("[data-wfilter]"),value);
   filterType("inlaat");
   assert.match($(".tfoot").textContent,/4 van 59/);
+  assert.ok($("[data-pt=test1]").classList.contains("outside-rule"));
+  assert.ok(!$("[data-pt=test0]").classList.contains("outside-rule"));
   filterType("");
   $("[data-wsort=type]").click();
   assert.equal(run("W().sort.join()"),"type,1");
@@ -131,11 +158,13 @@ function largePointList({win, $, run}) {
   scenarioRule({win, $, scenario:"zomer_droog", kind:"pct", value:"40"});
   scenarioRule({win, $, scenario:"zomer", kind:"debiet", value:"0"});
   scenarioRule({win, $, scenario:"winter", kind:"max", value:"0,5"});
+  verifyRuleIcons({win,$});
   const named = JSON.parse(run('JSON.stringify({points:[inputData().points.find(p=>p.id==="test0")], groups:[], scenarios:S.run.scenarios.slice(1)})'));
   change(win,$(".issel [data-wf=code]"),"Gewijzigd");
   assert.equal($(".issel [data-wf=code]").value,"Gewijzigd");
   filter("geen");
   assert.match($("#distribution-list").textContent,/Geen punten gevonden/);
+  assert.ok(!$("[data-pt=test0]").classList.contains("outside-rule"),"selectie blijft zichtbaar");
   $("[data-pt=test1]").dispatchEvent(new win.MouseEvent("pointerup",{bubbles:true}));
   assert.equal($("[data-wq]").value,"");
   assert.ok($("[data-sel=test1]").classList.contains("issel"));

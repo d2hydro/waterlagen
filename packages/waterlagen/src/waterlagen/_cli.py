@@ -111,6 +111,7 @@ def run_cli(
     *,
     transform: Callable[[dict], dict] | None = None,
     log_namespaces: tuple[str, ...] = (),
+    terminal_steps: bool = False,
 ) -> None:
     """Validate before I/O, configure logging explicitly, then invoke the Python API."""
     freeze_support()
@@ -161,7 +162,9 @@ def run_cli(
         )
     if output_root is not None:
         options["processed_data_dir"] = output_root
-    with production_logging(debug=debug, namespaces=log_namespaces):
+    with production_logging(
+        debug=debug, namespaces=log_namespaces, terminal_steps=terminal_steps
+    ):
         started = monotonic()
         try:
             result = workflow(data_store=DataStore(**options), **arguments)
@@ -170,5 +173,8 @@ def run_cli(
             raise SystemExit(1) from None
         elapsed = timedelta(seconds=int(monotonic() - started))
         get_logger(__name__).info(
-            "Productie voltooid: %s. Verstreken tijd %s.", result, elapsed
+            "Productie voltooid: %s. Verstreken tijd %s.",
+            result,
+            elapsed,
+            extra={"terminal_step": True},
         )

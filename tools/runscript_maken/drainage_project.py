@@ -38,11 +38,11 @@ def _read_owner(archive: ZipFile, name: str) -> str | None:
     return None
 
 
-def discard_run_project(folder: Path, form: dict) -> None:
-    """Verwijder alleen de QGZ en overdrachts-ZIP van deze Runmaker-run."""
+def discard_run_project(folder: Path, form: dict, *, transfer: bool = False) -> None:
+    """Ruim de eigen kaart op. Vervang een overdrachts-ZIP alleen op verzoek."""
     _, stem = _project_name(folder, form)
     owner = form["metadata"]["run_owner"]
-    for extension in (".qgz", ".zip"):
+    for extension in (".qgz", ".zip") if transfer else (".qgz",):
         path = folder / (stem + extension)
         if not path.is_file() or path.is_symlink():
             continue

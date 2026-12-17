@@ -19,8 +19,14 @@ Laat `QGIS_hulplagen` naast het QGZ-bestand staan. De map met datum en tijd beva
 de kaartlagen van die versie. In `rasters` deelt de Runmaker de kaarten voor
 specifieke afvoer tussen versies.
 
-Kies bij **Runnen** voor **Overdrachts-ZIP maken** om de kaart met de benodigde
-gegevens te delen. Pak de ZIP uit en open de QGZ in de uitgepakte map.
+## QGIS-kaart overdragen
+
+Verpak het bestaande QGZ-project met `afvoerkaart-leveren --zip` voor een
+klantlevering. Pak de ZIP uit en open de QGZ in de uitgepakte map.
+
+```powershell
+pixi run --locked --environment afwateringseenheden afvoerkaart-leveren "Aa en Maas.qgz" --zip "Aa en Maas.zip"
+```
 
 ## Losse basislagen bekijken
 

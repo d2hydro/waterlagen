@@ -50,6 +50,7 @@ from afwateringseenheden.upstream_files import _publish_analysis_files
 from afwateringseenheden.upstream_network import CompletedRun, DrainageNetwork
 from waterlagen._run_lock import cache_lock, run_is_locked
 
+from .analysis_console import AnalysisTimer, work_progress
 from .drainage_result_stamp import result_stamp
 
 SELECTION_FILE = "kaartselectie.json"
@@ -661,10 +662,12 @@ class _StepLog:
     supply_cache: Path | None = None
     batch: _AreaBatch | None = None
     prefix: str = ""
+    console: AnalysisTimer | None = None
+    label: str = ""
 
 
-def _print_warning_summary(warnings: list[str]) -> None:
-    """Houd de vraag om bevestiging zichtbaar, met alle details in het runlog."""
+def _print_warning_summary(warnings: list[str], write: Callable[[str], None]) -> None:
+    """Toon de hoofdzaken en bewaar alle waarschuwingen in het runlog."""
     categories = {
         "Gelijke verdeling aangenomen": "gelijke verdeling bij splitsingen",
         "Kortste routes bij meerdere lusuitgangen": "kortste routes bij lussen",
@@ -682,10 +685,10 @@ def _print_warning_summary(warnings: list[str]) -> None:
     summary = [f"{n} × {categories[key]}" for key, n in counts.items() if n]
     if other:
         summary.append(f"overige meldingen ({len(other)})")
-    print(" · ".join(summary))
+    write(" · ".join(summary))
     for line in other[:2]:
-        print(line.rstrip())
-    print(f"Bekijk alle meldingen in {ANALYSIS_LOG} in de runmap.", flush=True)
+        write(line.rstrip())
+    write(f"Bekijk alle meldingen in {ANALYSIS_LOG} in de runmap.")
 
 
 def _run_step(step: list[str], log: _StepLog) -> None:
@@ -713,6 +716,14 @@ def _run_step(step: list[str], log: _StepLog) -> None:
             *args,
         ]
     tail: deque[str] = deque(maxlen=5)
+
+    def write(line: str) -> None:
+        if log.console:
+            log.console.message(line)
+        else:
+            print(line.rstrip("\n"), flush=True)
+
+    first = None
     with subprocess.Popen(
         [sys.executable, *task, *args],
         stdout=subprocess.PIPE,
@@ -730,21 +741,42 @@ def _run_step(step: list[str], log: _StepLog) -> None:
             for staged, source in log.origins.items():
                 line = line.replace(staged, source)
             if log.batch:
-                line = log.prefix + line
                 with log.batch.lock:
-                    log.output.write(line)
+                    log.output.write(log.prefix + line)
             else:
                 log.output.write(line)
             if step[0] == "afvoerkaart" and line.startswith("Waarschuwing: "):
                 warnings.append(line)
                 continue
             if warnings:
-                _print_warning_summary(warnings)
+                _print_warning_summary(warnings, write)
                 warnings.clear()
-            print(line, end="", flush=True)
             tail.append(line.strip())
+            if log.console and log.console.live:
+                info = line.startswith("INFO [")
+                message = (line.partition("] ")[2] if info else line).strip()
+                work, first = work_progress(message, perf_counter(), first)
+                if work:
+                    log.console.phase(f"{log.label} · {work}")
+                    continue
+                if message.startswith("Stationaire afvoerkaart berekenen voor "):
+                    log.console.phase(f"{log.label} · Invoer voorbereiden")
+                    continue
+                if message.startswith("Bereken gebieden voor "):
+                    log.console.phase(f"{log.label} · Afwateringsdoelen verwerken")
+                    continue
+                if message in {
+                    "Lokale afvoer bepalen",
+                    "Afvoer met de verdeelregels door het netwerk rekenen",
+                    "Debieten en aandachtspunten opslaan",
+                }:
+                    log.console.phase(f"{log.label} · {message}")
+                    continue
+                if info:
+                    continue
+            write((log.prefix if log.batch else "") + line)
         if warnings:
-            _print_warning_summary(warnings)
+            _print_warning_summary(warnings, write)
         if process.wait():
             raise ValueError(
                 " ".join(filter(None, tail)) or "De berekening is gestopt."
@@ -955,6 +987,7 @@ def calculate_results(
     expected_model: str,
     revision: str,
     distribution_sha256: str | None,
+    console: AnalysisTimer | None = None,
 ) -> None:
     """Schrijf alleen gewijzigde resultaten en bewaar de selectie onder het runslot."""
     selection: dict = {
@@ -977,13 +1010,23 @@ def calculate_results(
     with _open_log(folder, owner) as log:
 
         def progress(message: str) -> None:
-            print(message, flush=True)
+            if console:
+                console.message(message)
+            else:
+                print(message, flush=True)
             log.write(message + "\n")
 
         try:
-            progress(f"Analyses in {folder}. Log: {logfile}")
+            progress(f"Analyses starten. Details staan in {ANALYSIS_LOG} in de runmap.")
             _calculate_selected(
-                folder, model, steps, selection, distribution_sha256, progress, log
+                folder,
+                model,
+                steps,
+                selection,
+                distribution_sha256,
+                progress,
+                log,
+                console,
             )
             selection["status"] = "voltooid"
             progress("Kaartselectie bijgewerkt.")
@@ -1253,6 +1296,7 @@ def _calculate_selected(
     distribution_sha256: str | None,
     progress: Callable[[str], None],
     log: TextIO,
+    console: AnalysisTimer | None = None,
 ) -> None:
     expected_model = selection["model_sha256"]
     if not steps:
@@ -1275,8 +1319,11 @@ def _calculate_selected(
         with ExitStack() as stack:
             for index, (item, _, _, reuse) in enumerate(group, start=position + 1):
                 target = item.target
-                action = "Hergebruik" if reuse else "Bereken"
-                progress(f"Stap {index} van {len(steps)}. {action} {target.name}.")
+                label = _analysis_label(item)
+                action = "Hergebruiken" if reuse else "Berekenen"
+                progress(f"Stap {index}/{len(steps)} · {label} · {action}")
+                if console:
+                    console.phase(f"{label} · {action}")
                 if reuse:
                     continue
                 target.parent.mkdir(exist_ok=True)
@@ -1292,13 +1339,15 @@ def _calculate_selected(
                         expected_model,
                         log,
                         batch,
+                        console,
+                        label,
                     )
                 )
 
             if batch:
-                progress(
-                    f"{size} sets tegelijk met maximaal {threads} threads per set."
-                )
+                progress(f"{size} afwateringsgebiedenkaarten tegelijk berekenen.")
+                if console:
+                    console.phase("Afwateringsgebieden per scenario berekenen")
                 _run_area_batch(jobs, batch)
             elif jobs:
                 _run_job(jobs[0])
@@ -1306,6 +1355,10 @@ def _calculate_selected(
             # Publiceer alleen complete sets, in de oorspronkelijke volgorde.
             for offset, (item, identity, previous, reuse) in enumerate(group):
                 started = perf_counter()
+                if console:
+                    console.phase(
+                        f"{_analysis_label(item)} · Resultaat controleren en opslaan"
+                    )
                 staged = item.target if reuse else jobs[offset].staged
                 for path, required in item.outputs.items():
                     if reuse:
@@ -1348,6 +1401,23 @@ class _Job:
     log: _StepLog
 
 
+def _analysis_label(item: AnalysisStep) -> str:
+    name = {
+        "bovenstrooms": "Afwateringsgebieden",
+        "afvoerkaart": "Stationaire afvoer",
+        subareas.SUBAREAS: "Afwateringsdeelgebieden",
+    }[item.command[0]]
+    code = item.options.get("--kies-scenario") or item.options.get("--scenario")
+    scenario = {
+        "alles_open": "Alles open",
+        "inlaten_dicht": "Inlaten dicht",
+        "winter": "Winter",
+        "zomer": "Zomer",
+        "zomer_droog": "Droge zomer",
+    }.get(code, code)
+    return f"{name} · {scenario}" if scenario else name
+
+
 def _prepare_job(
     item: AnalysisStep,
     temp: Path,
@@ -1356,6 +1426,8 @@ def _prepare_job(
     expected_model: str,
     log: TextIO,
     batch: _AreaBatch | None,
+    console: AnalysisTimer | None,
+    label: str,
 ) -> _Job:
     staged = temp / item.target.name
     command = item.command.copy()
@@ -1380,6 +1452,8 @@ def _prepare_job(
             cache,
             batch,
             f"[{staged.name}] ",
+            console,
+            label,
         ),
     )
 
