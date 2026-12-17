@@ -1,0 +1,1691 @@
+{
+  "@context": {
+    "adms": "http://www.w3.org/ns/adms#",
+    "dcat": "http://www.w3.org/ns/dcat#",
+    "dcatap": "http://data.europa.eu/r5r/",
+    "dct": "http://purl.org/dc/terms/",
+    "dqv": "http://www.w3.org/ns/dqv#",
+    "eli": "http://data.europa.eu/eli/ontology#",
+    "foaf": "http://xmlns.com/foaf/0.1/",
+    "owl": "http://www.w3.org/2002/07/owl#",
+    "prov": "http://www.w3.org/ns/prov#",
+    "rdfs": "http://www.w3.org/2000/01/rdf-schema#",
+    "sdmx-attribute": "http://purl.org/linked-data/sdmx/2009/attribute#",
+    "skos": "http://www.w3.org/2004/02/skos/core#",
+    "spdx": "http://spdx.org/rdf/terms#",
+    "vcard": "http://www.w3.org/2006/vcard/ns#",
+    "wswo": "https://d2hydro.github.io/waterlagen/produceren/publicatiemetadata/#",
+    "xsd": "http://www.w3.org/2001/XMLSchema#"
+  },
+  "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/",
+  "@type": "dcat:Dataset",
+  "dct:identifier": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/",
+  "dct:title": {
+    "@value": "HydroDEM Nederland",
+    "@language": "nl"
+  },
+  "dct:description": {
+    "@value": "Landsdekkend hoogteraster voor hydrologische toepassingen.",
+    "@language": "nl"
+  },
+  "dct:conformsTo": {
+    "@id": "https://docs.geostandaarden.nl/dcat/def-st-dcat-ap-nl30-20250526",
+    "@type": "dct:Standard"
+  },
+  "dct:accessRights": {
+    "@id": "http://publications.europa.eu/resource/authority/access-right/PUBLIC",
+    "@type": "dct:RightsStatement",
+    "skos:inScheme": {
+      "@id": "http://publications.europa.eu/resource/authority/access-right",
+      "@type": "skos:ConceptScheme",
+      "dct:title": {
+        "@value": "Toegangsrechten",
+        "@language": "nl"
+      }
+    }
+  },
+  "dct:creator": {
+    "@id": "https://www.rijkswaterstaat.nl/",
+    "@type": "foaf:Agent",
+    "foaf:name": {
+      "@value": "Landelijke Voorziening Overstromingsinformatie",
+      "@language": "nl"
+    }
+  },
+  "dct:publisher": {
+    "@id": "https://www.rijkswaterstaat.nl/",
+    "@type": "foaf:Agent",
+    "foaf:name": {
+      "@value": "Landelijke Voorziening Overstromingsinformatie",
+      "@language": "nl"
+    }
+  },
+  "dcat:contactPoint": {
+    "@id": "https://www.rijkswaterstaat.nl/contact",
+    "@type": "vcard:Kind",
+    "vcard:fn": {
+      "@value": "Landelijke Voorziening Overstromingsinformatie",
+      "@language": "nl"
+    },
+    "vcard:hasURL": {
+      "@id": "https://www.rijkswaterstaat.nl/contact"
+    }
+  },
+  "dcat:theme": [
+    {
+      "@id": "http://publications.europa.eu/resource/authority/data-theme/ENVI",
+      "@type": "skos:Concept",
+      "skos:inScheme": {
+        "@id": "http://publications.europa.eu/resource/authority/data-theme",
+        "@type": "skos:ConceptScheme",
+        "dct:title": {
+          "@value": "Gegevensthema’s",
+          "@language": "nl"
+        }
+      },
+      "skos:prefLabel": {
+        "@value": "Milieu",
+        "@language": "nl"
+      }
+    }
+  ],
+  "dcat:keyword": [
+    {
+      "@value": "WSWO",
+      "@language": "nl"
+    },
+    {
+      "@value": "WaterSchadeSchatter",
+      "@language": "nl"
+    },
+    {
+      "@value": "overstromingsschade",
+      "@language": "nl"
+    },
+    {
+      "@value": "waterveiligheid",
+      "@language": "nl"
+    },
+    {
+      "@value": "Nederland",
+      "@language": "nl"
+    },
+    {
+      "@value": "hoogte",
+      "@language": "nl"
+    },
+    {
+      "@value": "maaiveld",
+      "@language": "nl"
+    },
+    {
+      "@value": "vloerpeil",
+      "@language": "nl"
+    },
+    {
+      "@value": "AHN",
+      "@language": "nl"
+    }
+  ],
+  "dcat:version": "2026.12.0",
+  "adms:versionNotes": {
+    "@value": "Synthetisch voorbeeld voor validatie van het publicatiecontract.",
+    "@language": "nl"
+  },
+  "dct:issued": {
+    "@value": "2026-12-15",
+    "@type": "xsd:date"
+  },
+  "dct:language": {
+    "@id": "http://publications.europa.eu/resource/authority/language/NLD",
+    "@type": "dct:LinguisticSystem",
+    "skos:inScheme": {
+      "@id": "http://publications.europa.eu/resource/authority/language",
+      "@type": "skos:ConceptScheme",
+      "dct:title": {
+        "@value": "Talen",
+        "@language": "nl"
+      }
+    }
+  },
+  "dct:spatial": {
+    "@id": "http://publications.europa.eu/resource/authority/country/NLD",
+    "@type": "dct:Location",
+    "skos:inScheme": {
+      "@id": "http://publications.europa.eu/resource/authority/country",
+      "@type": "skos:ConceptScheme",
+      "dct:title": {
+        "@value": "Landen",
+        "@language": "nl"
+      }
+    }
+  },
+  "dcat:landingPage": {
+    "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/",
+    "@type": "foaf:Document"
+  },
+  "foaf:page": {
+    "@id": "https://d2hydro.github.io/waterlagen/bewerkte-lagen/dem/",
+    "@type": "foaf:Document"
+  },
+  "dct:bibliographicCitation": {
+    "@value": "Landelijke Voorziening Overstromingsinformatie (2026). HydroDEM Nederland (versie 2026.12.0) [Dataset]. https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/",
+    "@language": "nl"
+  },
+  "prov:qualifiedAttribution": [
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/#toeschrijving-1",
+      "@type": "prov:Attribution",
+      "prov:agent": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/#ontwikkelaar-1",
+        "@type": "foaf:Agent",
+        "foaf:name": {
+          "@value": "D2Hydro",
+          "@language": "nl"
+        }
+      },
+      "dcat:hadRole": [
+        {
+          "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/#rol-1-1",
+          "@type": "dcat:Role",
+          "rdfs:label": {
+            "@value": "methodiek",
+            "@language": "nl"
+          }
+        },
+        {
+          "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/#rol-1-2",
+          "@type": "dcat:Role",
+          "rdfs:label": {
+            "@value": "software",
+            "@language": "nl"
+          }
+        }
+      ]
+    },
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/#toeschrijving-2",
+      "@type": "prov:Attribution",
+      "prov:agent": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/#ontwikkelaar-2",
+        "@type": "foaf:Agent",
+        "foaf:name": {
+          "@value": "Hoes Wateradvies",
+          "@language": "nl"
+        }
+      },
+      "dcat:hadRole": [
+        {
+          "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/#rol-2-1",
+          "@type": "dcat:Role",
+          "rdfs:label": {
+            "@value": "methodiek",
+            "@language": "nl"
+          }
+        },
+        {
+          "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/#rol-2-2",
+          "@type": "dcat:Role",
+          "rdfs:label": {
+            "@value": "software",
+            "@language": "nl"
+          }
+        }
+      ]
+    }
+  ],
+  "prov:wasGeneratedBy": {
+    "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/#productie",
+    "@type": "prov:Activity",
+    "dct:identifier": "test_metadata",
+    "prov:startedAtTime": {
+      "@value": "2026-12-14T00:00:00+00:00",
+      "@type": "xsd:dateTime"
+    },
+    "wswo:recordedAt": {
+      "@value": "2026-12-14T00:00:00+00:00",
+      "@type": "xsd:dateTime"
+    },
+    "prov:wasAssociatedWith": [
+      {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/#software-waterlagen",
+        "@type": "prov:SoftwareAgent",
+        "foaf:name": "waterlagen",
+        "wswo:softwareVersion": "2026.12.0",
+        "rdfs:seeAlso": {
+          "@id": "https://github.com/d2hydro/waterlagen/releases/tag/waterlagen-v2026.12.0"
+        }
+      },
+      {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/#software-wswo-lagen",
+        "@type": "prov:SoftwareAgent",
+        "foaf:name": "wswo-lagen",
+        "wswo:softwareVersion": "2026.12.0",
+        "rdfs:seeAlso": {
+          "@id": "https://github.com/d2hydro/waterlagen/releases/tag/wswo-lagen-v2026.12.0"
+        }
+      }
+    ]
+  },
+  "prov:wasDerivedFrom": [
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/#bron-1",
+      "@type": "prov:Entity",
+      "dct:title": {
+        "@value": "Testbron",
+        "@language": "nl"
+      },
+      "wswo:supplier": "Fictieve bronhouder",
+      "wswo:sourceVersion": "testlevering-A",
+      "wswo:referenceDate": "2025-01-01"
+    }
+  ],
+  "dct:provenance": {
+    "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/PROVENANCE.json",
+    "@type": "dct:ProvenanceStatement"
+  },
+  "dcat:distribution": [
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/dem.tif#distributie",
+      "@type": "dcat:Distribution",
+      "dct:title": {
+        "@value": "HydroDEM met schaalfactor",
+        "@language": "nl"
+      },
+      "dct:description": {
+        "@value": "HydroDEM met schaalfactor",
+        "@language": "nl"
+      },
+      "dcat:accessURL": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/"
+      },
+      "dcat:downloadURL": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/dem.tif"
+      },
+      "dct:format": {
+        "@id": "http://publications.europa.eu/resource/authority/file-type/GEOTIFF",
+        "@type": "dct:MediaTypeOrExtent",
+        "skos:inScheme": {
+          "@id": "http://publications.europa.eu/resource/authority/file-type",
+          "@type": "skos:ConceptScheme",
+          "dct:title": {
+            "@value": "Bestandsformaten",
+            "@language": "nl"
+          }
+        }
+      },
+      "dcat:mediaType": {
+        "@id": "https://www.iana.org/assignments/media-types/image/tiff",
+        "@type": "dct:MediaType"
+      },
+      "dcat:byteSize": {
+        "@value": "68",
+        "@type": "xsd:decimal"
+      },
+      "spdx:checksum": {
+        "@type": "spdx:Checksum",
+        "spdx:algorithm": {
+          "@id": "https://spdx.org/rdf/terms#checksumAlgorithm_sha256",
+          "@type": "spdx:ChecksumAlgorithm",
+          "owl:sameAs": {
+            "@id": "http://spdx.org/rdf/terms#checksumAlgorithm_sha256"
+          }
+        },
+        "spdx:checksumValue": {
+          "@value": "16e78bbbd21e3245021567c50488122359758ed673e72f5226fc957ae585a55d",
+          "@type": "xsd:hexBinary"
+        }
+      },
+      "dct:license": {
+        "@id": "https://creativecommons.org/licenses/by/4.0/",
+        "@type": "dct:LicenseDocument"
+      },
+      "dct:rights": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/RIGHTS.txt",
+        "@type": "dct:RightsStatement"
+      },
+      "dcat:spatialResolutionInMeters": {
+        "@value": "0.5",
+        "@type": "xsd:decimal"
+      }
+    },
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/dem_float.tif#distributie",
+      "@type": "dcat:Distribution",
+      "dct:title": {
+        "@value": "HydroDEM in meters NAP (Float32)",
+        "@language": "nl"
+      },
+      "dct:description": {
+        "@value": "HydroDEM in meters NAP (Float32)",
+        "@language": "nl"
+      },
+      "dcat:accessURL": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/"
+      },
+      "dcat:downloadURL": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/dem_float.tif"
+      },
+      "dct:format": {
+        "@id": "http://publications.europa.eu/resource/authority/file-type/GEOTIFF",
+        "@type": "dct:MediaTypeOrExtent",
+        "skos:inScheme": {
+          "@id": "http://publications.europa.eu/resource/authority/file-type",
+          "@type": "skos:ConceptScheme",
+          "dct:title": {
+            "@value": "Bestandsformaten",
+            "@language": "nl"
+          }
+        }
+      },
+      "dcat:mediaType": {
+        "@id": "https://www.iana.org/assignments/media-types/image/tiff",
+        "@type": "dct:MediaType"
+      },
+      "dcat:byteSize": {
+        "@value": "74",
+        "@type": "xsd:decimal"
+      },
+      "spdx:checksum": {
+        "@type": "spdx:Checksum",
+        "spdx:algorithm": {
+          "@id": "https://spdx.org/rdf/terms#checksumAlgorithm_sha256",
+          "@type": "spdx:ChecksumAlgorithm",
+          "owl:sameAs": {
+            "@id": "http://spdx.org/rdf/terms#checksumAlgorithm_sha256"
+          }
+        },
+        "spdx:checksumValue": {
+          "@value": "d9d77a80579d79765b876cf5c1a7c80180d100d1e8e5f9a907813e5c15277f72",
+          "@type": "xsd:hexBinary"
+        }
+      },
+      "dct:license": {
+        "@id": "https://creativecommons.org/licenses/by/4.0/",
+        "@type": "dct:LicenseDocument"
+      },
+      "dct:rights": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/RIGHTS.txt",
+        "@type": "dct:RightsStatement"
+      },
+      "dcat:spatialResolutionInMeters": {
+        "@value": "0.5",
+        "@type": "xsd:decimal"
+      }
+    }
+  ],
+  "dct:relation": [
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/dem.tif.aux.xml",
+      "dct:title": {
+        "@value": "Rasterattribuuttabel bij HydroDEM met schaalfactor",
+        "@language": "nl"
+      }
+    },
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/dem.qml",
+      "dct:title": {
+        "@value": "QGIS-stijl bij HydroDEM met schaalfactor",
+        "@language": "nl"
+      }
+    },
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/dem_float.tif.aux.xml",
+      "dct:title": {
+        "@value": "Rasterattribuuttabel bij HydroDEM in meters NAP (Float32)",
+        "@language": "nl"
+      }
+    },
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/dem_float.qml",
+      "dct:title": {
+        "@value": "QGIS-stijl bij HydroDEM in meters NAP (Float32)",
+        "@language": "nl"
+      }
+    },
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/dem_bron.tif",
+      "dct:title": {
+        "@value": "Herkomst van de HydroDEM-hoogte per cel",
+        "@language": "nl"
+      }
+    },
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/dem_bron.tif.aux.xml",
+      "dct:title": {
+        "@value": "Rasterattribuuttabel bij Herkomst van de HydroDEM-hoogte per cel",
+        "@language": "nl"
+      }
+    },
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/dem_bron.qml",
+      "dct:title": {
+        "@value": "QGIS-stijl bij Herkomst van de HydroDEM-hoogte per cel",
+        "@language": "nl"
+      }
+    },
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/gebouwhoogten.gpkg",
+      "dct:title": {
+        "@value": "Gebouwen en geschatte vloerpeilen",
+        "@language": "nl"
+      }
+    },
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/controle.gpkg",
+      "dct:title": {
+        "@value": "Ruimtelijke onderbouwing van de kwaliteitscontrole",
+        "@language": "nl"
+      }
+    },
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/README.md",
+      "dct:title": {
+        "@value": "Toelichting op deze versie",
+        "@language": "nl"
+      }
+    },
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/RIGHTS.txt",
+      "dct:title": {
+        "@value": "Rechtenverklaring van deze versie",
+        "@language": "nl"
+      }
+    },
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/PROVENANCE.json",
+      "@type": "dct:ProvenanceStatement",
+      "dct:title": {
+        "@value": "Productieherkomst en bestandsidentiteiten",
+        "@language": "nl"
+      },
+      "spdx:checksum": {
+        "@type": "spdx:Checksum",
+        "spdx:algorithm": {
+          "@id": "https://spdx.org/rdf/terms#checksumAlgorithm_sha256",
+          "@type": "spdx:ChecksumAlgorithm",
+          "owl:sameAs": {
+            "@id": "http://spdx.org/rdf/terms#checksumAlgorithm_sha256"
+          }
+        },
+        "spdx:checksumValue": {
+          "@value": "9183c8dc69bf3e4fe31d9fd59db091e25f863fe956886d0eb46f73d1337fbb3c",
+          "@type": "xsd:hexBinary"
+        }
+      }
+    },
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/SHA256SUMS.txt",
+      "dct:title": {
+        "@value": "SHA-256-controlelijst van de uitgifte",
+        "@language": "nl"
+      }
+    }
+  ],
+  "dqv:hasQualityMeasurement": [
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/#meting-total-cells",
+      "@type": "dqv:QualityMeasurement",
+      "dqv:computedOn": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/"
+      },
+      "dqv:isMeasurementOf": {
+        "@id": "wswo:metriek-total-cells",
+        "@type": "dqv:Metric",
+        "skos:prefLabel": {
+          "@value": "Aantal cellen, hele grid",
+          "@language": "nl"
+        },
+        "sdmx-attribute:unitMeasure": {
+          "@id": "wswo:eenheid-cellen",
+          "@type": "skos:Concept",
+          "skos:prefLabel": {
+            "@value": "cellen",
+            "@language": "nl"
+          }
+        }
+      },
+      "prov:wasDerivedFrom": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/controle.gpkg"
+      },
+      "wswo:controlLayer": "raster_nodata",
+      "wswo:explanation": {
+        "@value": "Telling op het definitieve rastergrid. Open water en overig land zijn apart gemeten voor HydroDEM.",
+        "@language": "nl"
+      },
+      "wswo:status": "gemeten",
+      "dqv:value": {
+        "@value": "4",
+        "@type": "xsd:integer"
+      }
+    },
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/#meting-total-nodata_cells",
+      "@type": "dqv:QualityMeasurement",
+      "dqv:computedOn": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/"
+      },
+      "dqv:isMeasurementOf": {
+        "@id": "wswo:metriek-total-nodata_cells",
+        "@type": "dqv:Metric",
+        "skos:prefLabel": {
+          "@value": "Aantal NoData-cellen, hele grid",
+          "@language": "nl"
+        },
+        "sdmx-attribute:unitMeasure": {
+          "@id": "wswo:eenheid-cellen",
+          "@type": "skos:Concept",
+          "skos:prefLabel": {
+            "@value": "cellen",
+            "@language": "nl"
+          }
+        }
+      },
+      "prov:wasDerivedFrom": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/controle.gpkg"
+      },
+      "wswo:controlLayer": "raster_nodata",
+      "wswo:explanation": {
+        "@value": "Telling op het definitieve rastergrid. Open water en overig land zijn apart gemeten voor HydroDEM.",
+        "@language": "nl"
+      },
+      "wswo:status": "gemeten",
+      "dqv:value": {
+        "@value": "1",
+        "@type": "xsd:integer"
+      }
+    },
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/#meting-total-nodata_denominator_cells",
+      "@type": "dqv:QualityMeasurement",
+      "dqv:computedOn": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/"
+      },
+      "dqv:isMeasurementOf": {
+        "@id": "wswo:metriek-total-nodata_denominator_cells",
+        "@type": "dqv:Metric",
+        "skos:prefLabel": {
+          "@value": "Noemer van het NoData-percentage, hele grid",
+          "@language": "nl"
+        },
+        "sdmx-attribute:unitMeasure": {
+          "@id": "wswo:eenheid-cellen",
+          "@type": "skos:Concept",
+          "skos:prefLabel": {
+            "@value": "cellen",
+            "@language": "nl"
+          }
+        }
+      },
+      "prov:wasDerivedFrom": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/controle.gpkg"
+      },
+      "wswo:controlLayer": "raster_nodata",
+      "wswo:explanation": {
+        "@value": "Telling op het definitieve rastergrid. Open water en overig land zijn apart gemeten voor HydroDEM.",
+        "@language": "nl"
+      },
+      "wswo:status": "gemeten",
+      "dqv:value": {
+        "@value": "4",
+        "@type": "xsd:integer"
+      }
+    },
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/#meting-total-nodata_percentage",
+      "@type": "dqv:QualityMeasurement",
+      "dqv:computedOn": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/"
+      },
+      "dqv:isMeasurementOf": {
+        "@id": "wswo:metriek-total-nodata_percentage",
+        "@type": "dqv:Metric",
+        "skos:prefLabel": {
+          "@value": "NoData-percentage, hele grid",
+          "@language": "nl"
+        },
+        "sdmx-attribute:unitMeasure": {
+          "@id": "wswo:eenheid-procent",
+          "@type": "skos:Concept",
+          "skos:prefLabel": {
+            "@value": "procent",
+            "@language": "nl"
+          }
+        }
+      },
+      "prov:wasDerivedFrom": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/controle.gpkg"
+      },
+      "wswo:controlLayer": "raster_nodata",
+      "wswo:explanation": {
+        "@value": "Telling op het definitieve rastergrid. Open water en overig land zijn apart gemeten voor HydroDEM.",
+        "@language": "nl"
+      },
+      "wswo:status": "gemeten",
+      "dqv:value": {
+        "@value": "25.0",
+        "@type": "xsd:double"
+      },
+      "wswo:referenceValue": {
+        "@value": "4",
+        "@type": "xsd:integer"
+      },
+      "wswo:referenceUnit": {
+        "@id": "wswo:eenheid-cellen",
+        "@type": "skos:Concept",
+        "skos:prefLabel": {
+          "@value": "cellen",
+          "@language": "nl"
+        }
+      }
+    },
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/#meting-total-area_m2",
+      "@type": "dqv:QualityMeasurement",
+      "dqv:computedOn": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/"
+      },
+      "dqv:isMeasurementOf": {
+        "@id": "wswo:metriek-total-area_m2",
+        "@type": "dqv:Metric",
+        "skos:prefLabel": {
+          "@value": "Oppervlakte, hele grid",
+          "@language": "nl"
+        },
+        "sdmx-attribute:unitMeasure": {
+          "@id": "wswo:eenheid-m2",
+          "@type": "skos:Concept",
+          "skos:prefLabel": {
+            "@value": "vierkante meter",
+            "@language": "nl"
+          }
+        }
+      },
+      "prov:wasDerivedFrom": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/controle.gpkg"
+      },
+      "wswo:controlLayer": "raster_nodata",
+      "wswo:explanation": {
+        "@value": "Telling op het definitieve rastergrid. Open water en overig land zijn apart gemeten voor HydroDEM.",
+        "@language": "nl"
+      },
+      "wswo:status": "gemeten",
+      "dqv:value": {
+        "@value": "1.0",
+        "@type": "xsd:double"
+      }
+    },
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/#meting-total-nodata_area_m2",
+      "@type": "dqv:QualityMeasurement",
+      "dqv:computedOn": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/"
+      },
+      "dqv:isMeasurementOf": {
+        "@id": "wswo:metriek-total-nodata_area_m2",
+        "@type": "dqv:Metric",
+        "skos:prefLabel": {
+          "@value": "NoData-oppervlakte, hele grid",
+          "@language": "nl"
+        },
+        "sdmx-attribute:unitMeasure": {
+          "@id": "wswo:eenheid-m2",
+          "@type": "skos:Concept",
+          "skos:prefLabel": {
+            "@value": "vierkante meter",
+            "@language": "nl"
+          }
+        }
+      },
+      "prov:wasDerivedFrom": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/controle.gpkg"
+      },
+      "wswo:controlLayer": "raster_nodata",
+      "wswo:explanation": {
+        "@value": "Telling op het definitieve rastergrid. Open water en overig land zijn apart gemeten voor HydroDEM.",
+        "@language": "nl"
+      },
+      "wswo:status": "gemeten",
+      "dqv:value": {
+        "@value": "0.25",
+        "@type": "xsd:double"
+      }
+    },
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/#meting-inside_landgebied-cells",
+      "@type": "dqv:QualityMeasurement",
+      "dqv:computedOn": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/"
+      },
+      "dqv:isMeasurementOf": {
+        "@id": "wswo:metriek-inside_landgebied-cells",
+        "@type": "dqv:Metric",
+        "skos:prefLabel": {
+          "@value": "Aantal cellen, binnen landgebied",
+          "@language": "nl"
+        },
+        "sdmx-attribute:unitMeasure": {
+          "@id": "wswo:eenheid-cellen",
+          "@type": "skos:Concept",
+          "skos:prefLabel": {
+            "@value": "cellen",
+            "@language": "nl"
+          }
+        }
+      },
+      "prov:wasDerivedFrom": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/controle.gpkg"
+      },
+      "wswo:controlLayer": "raster_nodata",
+      "wswo:explanation": {
+        "@value": "Telling op het definitieve rastergrid. Open water en overig land zijn apart gemeten voor HydroDEM.",
+        "@language": "nl"
+      },
+      "wswo:status": "gemeten",
+      "dqv:value": {
+        "@value": "4",
+        "@type": "xsd:integer"
+      }
+    },
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/#meting-inside_landgebied-nodata_cells",
+      "@type": "dqv:QualityMeasurement",
+      "dqv:computedOn": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/"
+      },
+      "dqv:isMeasurementOf": {
+        "@id": "wswo:metriek-inside_landgebied-nodata_cells",
+        "@type": "dqv:Metric",
+        "skos:prefLabel": {
+          "@value": "Aantal NoData-cellen, binnen landgebied",
+          "@language": "nl"
+        },
+        "sdmx-attribute:unitMeasure": {
+          "@id": "wswo:eenheid-cellen",
+          "@type": "skos:Concept",
+          "skos:prefLabel": {
+            "@value": "cellen",
+            "@language": "nl"
+          }
+        }
+      },
+      "prov:wasDerivedFrom": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/controle.gpkg"
+      },
+      "wswo:controlLayer": "raster_nodata",
+      "wswo:explanation": {
+        "@value": "Telling op het definitieve rastergrid. Open water en overig land zijn apart gemeten voor HydroDEM.",
+        "@language": "nl"
+      },
+      "wswo:status": "gemeten",
+      "dqv:value": {
+        "@value": "1",
+        "@type": "xsd:integer"
+      }
+    },
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/#meting-inside_landgebied-nodata_denominator_cells",
+      "@type": "dqv:QualityMeasurement",
+      "dqv:computedOn": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/"
+      },
+      "dqv:isMeasurementOf": {
+        "@id": "wswo:metriek-inside_landgebied-nodata_denominator_cells",
+        "@type": "dqv:Metric",
+        "skos:prefLabel": {
+          "@value": "Noemer van het NoData-percentage, binnen landgebied",
+          "@language": "nl"
+        },
+        "sdmx-attribute:unitMeasure": {
+          "@id": "wswo:eenheid-cellen",
+          "@type": "skos:Concept",
+          "skos:prefLabel": {
+            "@value": "cellen",
+            "@language": "nl"
+          }
+        }
+      },
+      "prov:wasDerivedFrom": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/controle.gpkg"
+      },
+      "wswo:controlLayer": "raster_nodata",
+      "wswo:explanation": {
+        "@value": "Telling op het definitieve rastergrid. Open water en overig land zijn apart gemeten voor HydroDEM.",
+        "@language": "nl"
+      },
+      "wswo:status": "gemeten",
+      "dqv:value": {
+        "@value": "4",
+        "@type": "xsd:integer"
+      }
+    },
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/#meting-inside_landgebied-nodata_percentage",
+      "@type": "dqv:QualityMeasurement",
+      "dqv:computedOn": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/"
+      },
+      "dqv:isMeasurementOf": {
+        "@id": "wswo:metriek-inside_landgebied-nodata_percentage",
+        "@type": "dqv:Metric",
+        "skos:prefLabel": {
+          "@value": "NoData-percentage, binnen landgebied",
+          "@language": "nl"
+        },
+        "sdmx-attribute:unitMeasure": {
+          "@id": "wswo:eenheid-procent",
+          "@type": "skos:Concept",
+          "skos:prefLabel": {
+            "@value": "procent",
+            "@language": "nl"
+          }
+        }
+      },
+      "prov:wasDerivedFrom": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/controle.gpkg"
+      },
+      "wswo:controlLayer": "raster_nodata",
+      "wswo:explanation": {
+        "@value": "Telling op het definitieve rastergrid. Open water en overig land zijn apart gemeten voor HydroDEM.",
+        "@language": "nl"
+      },
+      "wswo:status": "gemeten",
+      "dqv:value": {
+        "@value": "25.0",
+        "@type": "xsd:double"
+      },
+      "wswo:referenceValue": {
+        "@value": "4",
+        "@type": "xsd:integer"
+      },
+      "wswo:referenceUnit": {
+        "@id": "wswo:eenheid-cellen",
+        "@type": "skos:Concept",
+        "skos:prefLabel": {
+          "@value": "cellen",
+          "@language": "nl"
+        }
+      }
+    },
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/#meting-inside_landgebied-area_m2",
+      "@type": "dqv:QualityMeasurement",
+      "dqv:computedOn": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/"
+      },
+      "dqv:isMeasurementOf": {
+        "@id": "wswo:metriek-inside_landgebied-area_m2",
+        "@type": "dqv:Metric",
+        "skos:prefLabel": {
+          "@value": "Oppervlakte, binnen landgebied",
+          "@language": "nl"
+        },
+        "sdmx-attribute:unitMeasure": {
+          "@id": "wswo:eenheid-m2",
+          "@type": "skos:Concept",
+          "skos:prefLabel": {
+            "@value": "vierkante meter",
+            "@language": "nl"
+          }
+        }
+      },
+      "prov:wasDerivedFrom": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/controle.gpkg"
+      },
+      "wswo:controlLayer": "raster_nodata",
+      "wswo:explanation": {
+        "@value": "Telling op het definitieve rastergrid. Open water en overig land zijn apart gemeten voor HydroDEM.",
+        "@language": "nl"
+      },
+      "wswo:status": "gemeten",
+      "dqv:value": {
+        "@value": "1.0",
+        "@type": "xsd:double"
+      }
+    },
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/#meting-inside_landgebied-nodata_area_m2",
+      "@type": "dqv:QualityMeasurement",
+      "dqv:computedOn": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/"
+      },
+      "dqv:isMeasurementOf": {
+        "@id": "wswo:metriek-inside_landgebied-nodata_area_m2",
+        "@type": "dqv:Metric",
+        "skos:prefLabel": {
+          "@value": "NoData-oppervlakte, binnen landgebied",
+          "@language": "nl"
+        },
+        "sdmx-attribute:unitMeasure": {
+          "@id": "wswo:eenheid-m2",
+          "@type": "skos:Concept",
+          "skos:prefLabel": {
+            "@value": "vierkante meter",
+            "@language": "nl"
+          }
+        }
+      },
+      "prov:wasDerivedFrom": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/controle.gpkg"
+      },
+      "wswo:controlLayer": "raster_nodata",
+      "wswo:explanation": {
+        "@value": "Telling op het definitieve rastergrid. Open water en overig land zijn apart gemeten voor HydroDEM.",
+        "@language": "nl"
+      },
+      "wswo:status": "gemeten",
+      "dqv:value": {
+        "@value": "0.25",
+        "@type": "xsd:double"
+      }
+    },
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/#meting-outside_landgebied-cells",
+      "@type": "dqv:QualityMeasurement",
+      "dqv:computedOn": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/"
+      },
+      "dqv:isMeasurementOf": {
+        "@id": "wswo:metriek-outside_landgebied-cells",
+        "@type": "dqv:Metric",
+        "skos:prefLabel": {
+          "@value": "Aantal cellen, buiten landgebied",
+          "@language": "nl"
+        },
+        "sdmx-attribute:unitMeasure": {
+          "@id": "wswo:eenheid-cellen",
+          "@type": "skos:Concept",
+          "skos:prefLabel": {
+            "@value": "cellen",
+            "@language": "nl"
+          }
+        }
+      },
+      "prov:wasDerivedFrom": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/controle.gpkg"
+      },
+      "wswo:controlLayer": "raster_nodata",
+      "wswo:explanation": {
+        "@value": "Telling op het definitieve rastergrid. Open water en overig land zijn apart gemeten voor HydroDEM.",
+        "@language": "nl"
+      },
+      "wswo:status": "gemeten",
+      "dqv:value": {
+        "@value": "0",
+        "@type": "xsd:integer"
+      }
+    },
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/#meting-outside_landgebied-nodata_cells",
+      "@type": "dqv:QualityMeasurement",
+      "dqv:computedOn": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/"
+      },
+      "dqv:isMeasurementOf": {
+        "@id": "wswo:metriek-outside_landgebied-nodata_cells",
+        "@type": "dqv:Metric",
+        "skos:prefLabel": {
+          "@value": "Aantal NoData-cellen, buiten landgebied",
+          "@language": "nl"
+        },
+        "sdmx-attribute:unitMeasure": {
+          "@id": "wswo:eenheid-cellen",
+          "@type": "skos:Concept",
+          "skos:prefLabel": {
+            "@value": "cellen",
+            "@language": "nl"
+          }
+        }
+      },
+      "prov:wasDerivedFrom": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/controle.gpkg"
+      },
+      "wswo:controlLayer": "raster_nodata",
+      "wswo:explanation": {
+        "@value": "Telling op het definitieve rastergrid. Open water en overig land zijn apart gemeten voor HydroDEM.",
+        "@language": "nl"
+      },
+      "wswo:status": "gemeten",
+      "dqv:value": {
+        "@value": "0",
+        "@type": "xsd:integer"
+      }
+    },
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/#meting-outside_landgebied-nodata_denominator_cells",
+      "@type": "dqv:QualityMeasurement",
+      "dqv:computedOn": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/"
+      },
+      "dqv:isMeasurementOf": {
+        "@id": "wswo:metriek-outside_landgebied-nodata_denominator_cells",
+        "@type": "dqv:Metric",
+        "skos:prefLabel": {
+          "@value": "Noemer van het NoData-percentage, buiten landgebied",
+          "@language": "nl"
+        },
+        "sdmx-attribute:unitMeasure": {
+          "@id": "wswo:eenheid-cellen",
+          "@type": "skos:Concept",
+          "skos:prefLabel": {
+            "@value": "cellen",
+            "@language": "nl"
+          }
+        }
+      },
+      "prov:wasDerivedFrom": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/controle.gpkg"
+      },
+      "wswo:controlLayer": "raster_nodata",
+      "wswo:explanation": {
+        "@value": "Telling op het definitieve rastergrid. Open water en overig land zijn apart gemeten voor HydroDEM.",
+        "@language": "nl"
+      },
+      "wswo:status": "gemeten",
+      "dqv:value": {
+        "@value": "0",
+        "@type": "xsd:integer"
+      }
+    },
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/#meting-outside_landgebied-nodata_percentage",
+      "@type": "dqv:QualityMeasurement",
+      "dqv:computedOn": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/"
+      },
+      "dqv:isMeasurementOf": {
+        "@id": "wswo:metriek-outside_landgebied-nodata_percentage",
+        "@type": "dqv:Metric",
+        "skos:prefLabel": {
+          "@value": "NoData-percentage, buiten landgebied",
+          "@language": "nl"
+        },
+        "sdmx-attribute:unitMeasure": {
+          "@id": "wswo:eenheid-procent",
+          "@type": "skos:Concept",
+          "skos:prefLabel": {
+            "@value": "procent",
+            "@language": "nl"
+          }
+        }
+      },
+      "prov:wasDerivedFrom": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/controle.gpkg"
+      },
+      "wswo:controlLayer": "raster_nodata",
+      "wswo:explanation": {
+        "@value": "Telling op het definitieve rastergrid. Open water en overig land zijn apart gemeten voor HydroDEM.",
+        "@language": "nl"
+      },
+      "wswo:status": "niet-van-toepassing",
+      "wswo:referenceValue": {
+        "@value": "0",
+        "@type": "xsd:integer"
+      },
+      "wswo:referenceUnit": {
+        "@id": "wswo:eenheid-cellen",
+        "@type": "skos:Concept",
+        "skos:prefLabel": {
+          "@value": "cellen",
+          "@language": "nl"
+        }
+      }
+    },
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/#meting-outside_landgebied-area_m2",
+      "@type": "dqv:QualityMeasurement",
+      "dqv:computedOn": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/"
+      },
+      "dqv:isMeasurementOf": {
+        "@id": "wswo:metriek-outside_landgebied-area_m2",
+        "@type": "dqv:Metric",
+        "skos:prefLabel": {
+          "@value": "Oppervlakte, buiten landgebied",
+          "@language": "nl"
+        },
+        "sdmx-attribute:unitMeasure": {
+          "@id": "wswo:eenheid-m2",
+          "@type": "skos:Concept",
+          "skos:prefLabel": {
+            "@value": "vierkante meter",
+            "@language": "nl"
+          }
+        }
+      },
+      "prov:wasDerivedFrom": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/controle.gpkg"
+      },
+      "wswo:controlLayer": "raster_nodata",
+      "wswo:explanation": {
+        "@value": "Telling op het definitieve rastergrid. Open water en overig land zijn apart gemeten voor HydroDEM.",
+        "@language": "nl"
+      },
+      "wswo:status": "gemeten",
+      "dqv:value": {
+        "@value": "0.0",
+        "@type": "xsd:double"
+      }
+    },
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/#meting-outside_landgebied-nodata_area_m2",
+      "@type": "dqv:QualityMeasurement",
+      "dqv:computedOn": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/"
+      },
+      "dqv:isMeasurementOf": {
+        "@id": "wswo:metriek-outside_landgebied-nodata_area_m2",
+        "@type": "dqv:Metric",
+        "skos:prefLabel": {
+          "@value": "NoData-oppervlakte, buiten landgebied",
+          "@language": "nl"
+        },
+        "sdmx-attribute:unitMeasure": {
+          "@id": "wswo:eenheid-m2",
+          "@type": "skos:Concept",
+          "skos:prefLabel": {
+            "@value": "vierkante meter",
+            "@language": "nl"
+          }
+        }
+      },
+      "prov:wasDerivedFrom": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/controle.gpkg"
+      },
+      "wswo:controlLayer": "raster_nodata",
+      "wswo:explanation": {
+        "@value": "Telling op het definitieve rastergrid. Open water en overig land zijn apart gemeten voor HydroDEM.",
+        "@language": "nl"
+      },
+      "wswo:status": "gemeten",
+      "dqv:value": {
+        "@value": "0.0",
+        "@type": "xsd:double"
+      }
+    },
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/#meting-open_water-cells",
+      "@type": "dqv:QualityMeasurement",
+      "dqv:computedOn": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/"
+      },
+      "dqv:isMeasurementOf": {
+        "@id": "wswo:metriek-open_water-cells",
+        "@type": "dqv:Metric",
+        "skos:prefLabel": {
+          "@value": "Aantal cellen, open water binnen landgebied",
+          "@language": "nl"
+        },
+        "sdmx-attribute:unitMeasure": {
+          "@id": "wswo:eenheid-cellen",
+          "@type": "skos:Concept",
+          "skos:prefLabel": {
+            "@value": "cellen",
+            "@language": "nl"
+          }
+        }
+      },
+      "prov:wasDerivedFrom": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/controle.gpkg"
+      },
+      "wswo:controlLayer": "raster_nodata",
+      "wswo:explanation": {
+        "@value": "Telling op het definitieve rastergrid. Open water en overig land zijn apart gemeten voor HydroDEM.",
+        "@language": "nl"
+      },
+      "wswo:status": "gemeten",
+      "dqv:value": {
+        "@value": "0",
+        "@type": "xsd:integer"
+      }
+    },
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/#meting-open_water-nodata_cells",
+      "@type": "dqv:QualityMeasurement",
+      "dqv:computedOn": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/"
+      },
+      "dqv:isMeasurementOf": {
+        "@id": "wswo:metriek-open_water-nodata_cells",
+        "@type": "dqv:Metric",
+        "skos:prefLabel": {
+          "@value": "Aantal NoData-cellen, open water binnen landgebied",
+          "@language": "nl"
+        },
+        "sdmx-attribute:unitMeasure": {
+          "@id": "wswo:eenheid-cellen",
+          "@type": "skos:Concept",
+          "skos:prefLabel": {
+            "@value": "cellen",
+            "@language": "nl"
+          }
+        }
+      },
+      "prov:wasDerivedFrom": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/controle.gpkg"
+      },
+      "wswo:controlLayer": "raster_nodata",
+      "wswo:explanation": {
+        "@value": "Telling op het definitieve rastergrid. Open water en overig land zijn apart gemeten voor HydroDEM.",
+        "@language": "nl"
+      },
+      "wswo:status": "gemeten",
+      "dqv:value": {
+        "@value": "0",
+        "@type": "xsd:integer"
+      }
+    },
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/#meting-open_water-nodata_denominator_cells",
+      "@type": "dqv:QualityMeasurement",
+      "dqv:computedOn": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/"
+      },
+      "dqv:isMeasurementOf": {
+        "@id": "wswo:metriek-open_water-nodata_denominator_cells",
+        "@type": "dqv:Metric",
+        "skos:prefLabel": {
+          "@value": "Noemer van het NoData-percentage, open water binnen landgebied",
+          "@language": "nl"
+        },
+        "sdmx-attribute:unitMeasure": {
+          "@id": "wswo:eenheid-cellen",
+          "@type": "skos:Concept",
+          "skos:prefLabel": {
+            "@value": "cellen",
+            "@language": "nl"
+          }
+        }
+      },
+      "prov:wasDerivedFrom": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/controle.gpkg"
+      },
+      "wswo:controlLayer": "raster_nodata",
+      "wswo:explanation": {
+        "@value": "Telling op het definitieve rastergrid. Open water en overig land zijn apart gemeten voor HydroDEM.",
+        "@language": "nl"
+      },
+      "wswo:status": "gemeten",
+      "dqv:value": {
+        "@value": "0",
+        "@type": "xsd:integer"
+      }
+    },
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/#meting-open_water-nodata_percentage",
+      "@type": "dqv:QualityMeasurement",
+      "dqv:computedOn": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/"
+      },
+      "dqv:isMeasurementOf": {
+        "@id": "wswo:metriek-open_water-nodata_percentage",
+        "@type": "dqv:Metric",
+        "skos:prefLabel": {
+          "@value": "NoData-percentage, open water binnen landgebied",
+          "@language": "nl"
+        },
+        "sdmx-attribute:unitMeasure": {
+          "@id": "wswo:eenheid-procent",
+          "@type": "skos:Concept",
+          "skos:prefLabel": {
+            "@value": "procent",
+            "@language": "nl"
+          }
+        }
+      },
+      "prov:wasDerivedFrom": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/controle.gpkg"
+      },
+      "wswo:controlLayer": "raster_nodata",
+      "wswo:explanation": {
+        "@value": "Telling op het definitieve rastergrid. Open water en overig land zijn apart gemeten voor HydroDEM.",
+        "@language": "nl"
+      },
+      "wswo:status": "niet-van-toepassing",
+      "wswo:referenceValue": {
+        "@value": "0",
+        "@type": "xsd:integer"
+      },
+      "wswo:referenceUnit": {
+        "@id": "wswo:eenheid-cellen",
+        "@type": "skos:Concept",
+        "skos:prefLabel": {
+          "@value": "cellen",
+          "@language": "nl"
+        }
+      }
+    },
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/#meting-open_water-area_m2",
+      "@type": "dqv:QualityMeasurement",
+      "dqv:computedOn": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/"
+      },
+      "dqv:isMeasurementOf": {
+        "@id": "wswo:metriek-open_water-area_m2",
+        "@type": "dqv:Metric",
+        "skos:prefLabel": {
+          "@value": "Oppervlakte, open water binnen landgebied",
+          "@language": "nl"
+        },
+        "sdmx-attribute:unitMeasure": {
+          "@id": "wswo:eenheid-m2",
+          "@type": "skos:Concept",
+          "skos:prefLabel": {
+            "@value": "vierkante meter",
+            "@language": "nl"
+          }
+        }
+      },
+      "prov:wasDerivedFrom": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/controle.gpkg"
+      },
+      "wswo:controlLayer": "raster_nodata",
+      "wswo:explanation": {
+        "@value": "Telling op het definitieve rastergrid. Open water en overig land zijn apart gemeten voor HydroDEM.",
+        "@language": "nl"
+      },
+      "wswo:status": "gemeten",
+      "dqv:value": {
+        "@value": "0.0",
+        "@type": "xsd:double"
+      }
+    },
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/#meting-open_water-nodata_area_m2",
+      "@type": "dqv:QualityMeasurement",
+      "dqv:computedOn": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/"
+      },
+      "dqv:isMeasurementOf": {
+        "@id": "wswo:metriek-open_water-nodata_area_m2",
+        "@type": "dqv:Metric",
+        "skos:prefLabel": {
+          "@value": "NoData-oppervlakte, open water binnen landgebied",
+          "@language": "nl"
+        },
+        "sdmx-attribute:unitMeasure": {
+          "@id": "wswo:eenheid-m2",
+          "@type": "skos:Concept",
+          "skos:prefLabel": {
+            "@value": "vierkante meter",
+            "@language": "nl"
+          }
+        }
+      },
+      "prov:wasDerivedFrom": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/controle.gpkg"
+      },
+      "wswo:controlLayer": "raster_nodata",
+      "wswo:explanation": {
+        "@value": "Telling op het definitieve rastergrid. Open water en overig land zijn apart gemeten voor HydroDEM.",
+        "@language": "nl"
+      },
+      "wswo:status": "gemeten",
+      "dqv:value": {
+        "@value": "0.0",
+        "@type": "xsd:double"
+      }
+    },
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/#meting-other_land-cells",
+      "@type": "dqv:QualityMeasurement",
+      "dqv:computedOn": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/"
+      },
+      "dqv:isMeasurementOf": {
+        "@id": "wswo:metriek-other_land-cells",
+        "@type": "dqv:Metric",
+        "skos:prefLabel": {
+          "@value": "Aantal cellen, overig land binnen landgebied",
+          "@language": "nl"
+        },
+        "sdmx-attribute:unitMeasure": {
+          "@id": "wswo:eenheid-cellen",
+          "@type": "skos:Concept",
+          "skos:prefLabel": {
+            "@value": "cellen",
+            "@language": "nl"
+          }
+        }
+      },
+      "prov:wasDerivedFrom": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/controle.gpkg"
+      },
+      "wswo:controlLayer": "raster_nodata",
+      "wswo:explanation": {
+        "@value": "Telling op het definitieve rastergrid. Open water en overig land zijn apart gemeten voor HydroDEM.",
+        "@language": "nl"
+      },
+      "wswo:status": "gemeten",
+      "dqv:value": {
+        "@value": "4",
+        "@type": "xsd:integer"
+      }
+    },
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/#meting-other_land-nodata_cells",
+      "@type": "dqv:QualityMeasurement",
+      "dqv:computedOn": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/"
+      },
+      "dqv:isMeasurementOf": {
+        "@id": "wswo:metriek-other_land-nodata_cells",
+        "@type": "dqv:Metric",
+        "skos:prefLabel": {
+          "@value": "Aantal NoData-cellen, overig land binnen landgebied",
+          "@language": "nl"
+        },
+        "sdmx-attribute:unitMeasure": {
+          "@id": "wswo:eenheid-cellen",
+          "@type": "skos:Concept",
+          "skos:prefLabel": {
+            "@value": "cellen",
+            "@language": "nl"
+          }
+        }
+      },
+      "prov:wasDerivedFrom": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/controle.gpkg"
+      },
+      "wswo:controlLayer": "raster_nodata",
+      "wswo:explanation": {
+        "@value": "Telling op het definitieve rastergrid. Open water en overig land zijn apart gemeten voor HydroDEM.",
+        "@language": "nl"
+      },
+      "wswo:status": "gemeten",
+      "dqv:value": {
+        "@value": "1",
+        "@type": "xsd:integer"
+      }
+    },
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/#meting-other_land-nodata_denominator_cells",
+      "@type": "dqv:QualityMeasurement",
+      "dqv:computedOn": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/"
+      },
+      "dqv:isMeasurementOf": {
+        "@id": "wswo:metriek-other_land-nodata_denominator_cells",
+        "@type": "dqv:Metric",
+        "skos:prefLabel": {
+          "@value": "Noemer van het NoData-percentage, overig land binnen landgebied",
+          "@language": "nl"
+        },
+        "sdmx-attribute:unitMeasure": {
+          "@id": "wswo:eenheid-cellen",
+          "@type": "skos:Concept",
+          "skos:prefLabel": {
+            "@value": "cellen",
+            "@language": "nl"
+          }
+        }
+      },
+      "prov:wasDerivedFrom": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/controle.gpkg"
+      },
+      "wswo:controlLayer": "raster_nodata",
+      "wswo:explanation": {
+        "@value": "Telling op het definitieve rastergrid. Open water en overig land zijn apart gemeten voor HydroDEM.",
+        "@language": "nl"
+      },
+      "wswo:status": "gemeten",
+      "dqv:value": {
+        "@value": "4",
+        "@type": "xsd:integer"
+      }
+    },
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/#meting-other_land-nodata_percentage",
+      "@type": "dqv:QualityMeasurement",
+      "dqv:computedOn": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/"
+      },
+      "dqv:isMeasurementOf": {
+        "@id": "wswo:metriek-other_land-nodata_percentage",
+        "@type": "dqv:Metric",
+        "skos:prefLabel": {
+          "@value": "NoData-percentage, overig land binnen landgebied",
+          "@language": "nl"
+        },
+        "sdmx-attribute:unitMeasure": {
+          "@id": "wswo:eenheid-procent",
+          "@type": "skos:Concept",
+          "skos:prefLabel": {
+            "@value": "procent",
+            "@language": "nl"
+          }
+        }
+      },
+      "prov:wasDerivedFrom": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/controle.gpkg"
+      },
+      "wswo:controlLayer": "raster_nodata",
+      "wswo:explanation": {
+        "@value": "Telling op het definitieve rastergrid. Open water en overig land zijn apart gemeten voor HydroDEM.",
+        "@language": "nl"
+      },
+      "wswo:status": "gemeten",
+      "dqv:value": {
+        "@value": "25.0",
+        "@type": "xsd:double"
+      },
+      "wswo:referenceValue": {
+        "@value": "4",
+        "@type": "xsd:integer"
+      },
+      "wswo:referenceUnit": {
+        "@id": "wswo:eenheid-cellen",
+        "@type": "skos:Concept",
+        "skos:prefLabel": {
+          "@value": "cellen",
+          "@language": "nl"
+        }
+      }
+    },
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/#meting-other_land-area_m2",
+      "@type": "dqv:QualityMeasurement",
+      "dqv:computedOn": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/"
+      },
+      "dqv:isMeasurementOf": {
+        "@id": "wswo:metriek-other_land-area_m2",
+        "@type": "dqv:Metric",
+        "skos:prefLabel": {
+          "@value": "Oppervlakte, overig land binnen landgebied",
+          "@language": "nl"
+        },
+        "sdmx-attribute:unitMeasure": {
+          "@id": "wswo:eenheid-m2",
+          "@type": "skos:Concept",
+          "skos:prefLabel": {
+            "@value": "vierkante meter",
+            "@language": "nl"
+          }
+        }
+      },
+      "prov:wasDerivedFrom": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/controle.gpkg"
+      },
+      "wswo:controlLayer": "raster_nodata",
+      "wswo:explanation": {
+        "@value": "Telling op het definitieve rastergrid. Open water en overig land zijn apart gemeten voor HydroDEM.",
+        "@language": "nl"
+      },
+      "wswo:status": "gemeten",
+      "dqv:value": {
+        "@value": "1.0",
+        "@type": "xsd:double"
+      }
+    },
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/#meting-other_land-nodata_area_m2",
+      "@type": "dqv:QualityMeasurement",
+      "dqv:computedOn": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/"
+      },
+      "dqv:isMeasurementOf": {
+        "@id": "wswo:metriek-other_land-nodata_area_m2",
+        "@type": "dqv:Metric",
+        "skos:prefLabel": {
+          "@value": "NoData-oppervlakte, overig land binnen landgebied",
+          "@language": "nl"
+        },
+        "sdmx-attribute:unitMeasure": {
+          "@id": "wswo:eenheid-m2",
+          "@type": "skos:Concept",
+          "skos:prefLabel": {
+            "@value": "vierkante meter",
+            "@language": "nl"
+          }
+        }
+      },
+      "prov:wasDerivedFrom": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/controle.gpkg"
+      },
+      "wswo:controlLayer": "raster_nodata",
+      "wswo:explanation": {
+        "@value": "Telling op het definitieve rastergrid. Open water en overig land zijn apart gemeten voor HydroDEM.",
+        "@language": "nl"
+      },
+      "wswo:status": "gemeten",
+      "dqv:value": {
+        "@value": "0.25",
+        "@type": "xsd:double"
+      }
+    },
+    {
+      "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/#meting-dem-maskers-gelijk",
+      "@type": "dqv:QualityMeasurement",
+      "dqv:computedOn": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/"
+      },
+      "dqv:isMeasurementOf": {
+        "@id": "wswo:metriek-dem-maskers-gelijk",
+        "@type": "dqv:Metric",
+        "skos:prefLabel": {
+          "@value": "Gelijke dekking van beide hoogteformaten",
+          "@language": "nl"
+        }
+      },
+      "prov:wasDerivedFrom": {
+        "@id": "https://www.rijkswaterstaat.nl/wswo-proeffixture/hydrodem/2026.12.0/controle.gpkg"
+      },
+      "wswo:controlLayer": "raster_nodata",
+      "wswo:explanation": {
+        "@value": "De integer- en Float32-uitvoer van HydroDEM hebben hetzelfde geldigheidsmasker.",
+        "@language": "nl"
+      },
+      "wswo:status": "gemeten",
+      "dqv:value": {
+        "@value": true,
+        "@type": "xsd:boolean"
+      }
+    }
+  ],
+  "dcat:spatialResolutionInMeters": {
+    "@value": "0.5",
+    "@type": "xsd:decimal"
+  }
+}
