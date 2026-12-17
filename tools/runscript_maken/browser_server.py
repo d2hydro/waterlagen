@@ -237,7 +237,12 @@ def open_browser(project: Path, *, publication: bool = False) -> None:
             return
         root.after(1000, check_closed)
 
+    close_identity = None
     try:
+        if announce_open and sys.platform == "win32":
+            from afwateringseenheden.windows_file_use import register_runmaker
+
+            close_identity = register_runmaker()
         if sys.platform == "win32":
             # Pixi starts hidden; open the Windows Runmaker maximized.
             startup = subprocess.STARTUPINFO()
@@ -266,4 +271,6 @@ def open_browser(project: Path, *, publication: bool = False) -> None:
 
         server.shutdown()
         server.server_close()
+        if close_identity is not None:
+            close_identity()
         root.destroy()

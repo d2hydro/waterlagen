@@ -9,6 +9,8 @@ from collections import deque
 from contextlib import closing
 from pathlib import Path
 
+from .windows_file_use import programs_using
+
 # Bewaar alleen bewezen paren. Bij elke controle lezen we de tabellen opnieuw.
 _VERIFIED: deque[tuple[str, str]] = deque(maxlen=32)
 
@@ -170,10 +172,28 @@ def _in_use_on_windows(path: Path) -> bool:
     return False
 
 
-def package_in_use(path: Path, action: str) -> OpenPackageError:
-    """Meld een bestandsvergrendeling zonder het programma te raden."""
+def package_in_use(
+    path: Path, action: str, *, fallback: str | None = None
+) -> OpenPackageError:
+    """Noem de programma's die Windows bij het bestand aantreft."""
+    programs = programs_using(path)
+    if programs:
+        names = (
+            " en ".join((", ".join(programs[:-1]), programs[-1]))
+            if len(programs) > 1
+            else programs[0]
+        )
+        instruction = (
+            "Wacht tot de controle klaar is"
+            if programs == ["deze Runmaker"]
+            else "Sluit het bestand daar"
+        )
+        return OpenPackageError(
+            f"{path.name} is in gebruik door {names}. {instruction} en kies opnieuw {action}."
+        )
     return OpenPackageError(
-        f"{path.name} is in gebruik. Sluit het bestand in QGIS of een ander "
+        fallback
+        or f"{path.name} is in gebruik. Sluit het bestand in QGIS of een ander "
         f"programma en kies opnieuw {action}."
     )
 
@@ -193,11 +213,12 @@ def check_writable_package(path: Path, action: str) -> None:
     if any(item.is_symlink() for item in helpers):
         raise ValueError(f"Ongeldige verwijzing bij {path.name}.")
 
+    fallback = None
     for delay in (0, 0.15, 0.35, 0.65):
         if delay:
             time.sleep(delay)
         if path.is_file() and _in_use_on_windows(path):
-            error = package_in_use(path, action)
+            fallback = None
             continue
         remaining = [item.name for item in helpers if item.exists()]
         if not remaining:
@@ -214,7 +235,7 @@ def check_writable_package(path: Path, action: str) -> None:
                     db.execute("SELECT count(*) FROM sqlite_master").fetchone()
             except sqlite3.Error as cause:
                 if sqlite_in_use(cause):
-                    error = package_in_use(path, action)
+                    fallback = None
                     continue
                 raise OpenPackageError(
                     f"SQLite kan {path.name} met zijn hulpbestanden niet openen. {cause}"
@@ -223,10 +244,10 @@ def check_writable_package(path: Path, action: str) -> None:
             if not remaining:
                 return
 
-        error = OpenPackageError(
+        fallback = (
             f"Bij {path.name} blijven SQLite-hulpbestanden staan "
             f"({', '.join(remaining)}). Rond een eventuele bewerking af "
             f"en kies opnieuw {action}."
         )
 
-    raise error
+    raise package_in_use(path, action, fallback=fallback)
