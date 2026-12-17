@@ -1555,7 +1555,7 @@ def test_preview_wacht_op_eigen_controle_van_hetzelfde_resultaat(
     monkeypatch.setattr(drainage_results, "package_identity", slow_identity)
     monkeypatch.setattr(drainage_results, "check_writable_package", verify_after_reader)
     with ThreadPoolExecutor(max_workers=2) as workers:
-        reader = workers.submit(drainage_results._result_identity, target)
+        reader = workers.submit(drainage_results._result_content, target, None, None)
         try:
             assert reading.wait(10)
             preview = workers.submit(
@@ -1631,3 +1631,25 @@ def test_sluitroute_en_uit_tellen_mee_bij_hergebruik(analysis_run, tmp_path):
     del point["sluitroute"]
     point["uit"] = True
     assert identity("uit", "inlaten_dicht") != closed
+
+
+def test_oude_kaartselectie_krijgt_stempels_en_blijft_actueel(
+    analysis_run, monkeypatch
+):
+    app, form, launcher, folder = analysis_run
+    run_execution.execute(*_prepare(app, form, launcher))
+    saved = drainage_results._read_selection(folder)
+    assert len(saved.pop("vingerafdrukken")) == 3
+    drainage_results._write_selection(folder, saved)
+    package_identity = Mock(wraps=drainage_results.package_identity)
+    monkeypatch.setattr(drainage_results, "package_identity", package_identity)
+
+    assert drainage_results.read_selection(folder)["status"] == "voltooid"
+    assert len(drainage_results._read_selection(folder)["vingerafdrukken"]) == 3
+    result_paths = set(_files(folder))
+    assert {
+        call.args[0] for call in package_identity.call_args_list
+    } & result_paths == result_paths
+    package_identity.reset_mock()
+    assert drainage_results.read_selection(folder)["status"] == "voltooid"
+    assert not {call.args[0] for call in package_identity.call_args_list} & result_paths

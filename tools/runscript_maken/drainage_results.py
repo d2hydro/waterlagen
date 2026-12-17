@@ -49,6 +49,8 @@ from afwateringseenheden.upstream_files import _publish_analysis_files
 from afwateringseenheden.upstream_network import CompletedRun
 from waterlagen._run_lock import cache_lock, run_is_locked
 
+from .drainage_result_stamp import result_stamp
+
 SELECTION_FILE = "kaartselectie.json"
 ANALYSIS_LOG = "analyse.log"
 _RESULT_TABLE = "waterlagen_runmaker_resultaat"
@@ -135,9 +137,31 @@ def _result_access(path: Path):
     return cache_lock(directory / name)
 
 
-def _result_identity(path: Path) -> str:
+def _result_content(
+    path: Path, expected: str | None, recorded: dict | None
+) -> tuple[str, dict | None]:
+    """Herlees de tabellen als de bestandstempel niet meer bij de controle past."""
     with _result_access(path):
-        return package_identity(path)
+        before = result_stamp(path)
+        if (
+            expected
+            and before is not None
+            and recorded == {"inhoud": expected, "stamp": before}
+        ):
+            return expected, recorded
+        digest = package_identity(path)
+        after = result_stamp(path) if before is not None else None
+        fingerprint = (
+            {"inhoud": digest, "stamp": after}
+            if after is not None and before == after
+            else None
+        )
+        return digest, fingerprint
+
+
+def _result_fingerprints(selection: dict) -> dict:
+    entries = selection.get("vingerafdrukken")
+    return entries if isinstance(entries, dict) else {}
 
 
 def _result_binding(path: Path) -> dict:
@@ -296,17 +320,34 @@ def read_selection(folder: Path) -> dict:
             data["status"] = "gewijzigd"
     # Bewaar oude, aan deze run gekoppelde resultaten apart van actuele invoer.
     contents = data.get("inhoud", {})
+    recorded = _result_fingerprints(data)
+    updated = {}
     if isinstance(contents, dict):
         for name in current.copy():
             if name in contents:
                 try:
-                    valid = _result_identity(folder / name) == contents[name]
+                    digest, fingerprint = _result_content(
+                        folder / name, contents[name], recorded.get(name)
+                    )
+                    valid = digest == contents[name]
+                    if (
+                        valid
+                        and fingerprint is not None
+                        and fingerprint != recorded.get(name)
+                    ):
+                        updated[name] = fingerprint
                 except (ValueError, OSError):
                     valid = False
                 if not valid:
                     current.remove(name)
                     data["resultaat_gewijzigd"] = True
                     data["status"] = "gewijzigd"
+    if updated:
+        try:
+            _remember_result_fingerprints(folder, data["run"], updated)
+        except (ValueError, OSError):
+            # De resultaatcontrole blijft bruikbaar als de opslag alleen-lezen is.
+            pass
     data["resultaten"] = current
     if data["status"] == "voltooid":
         data["opgeplust"] = _topup_results(folder, current)
@@ -442,6 +483,29 @@ def _selected_result_binding(folder: Path, name: str, selection: dict) -> dict:
 
 
 def _write_selection(folder: Path, selection: dict) -> None:
+    with _result_access(folder / SELECTION_FILE):
+        _replace_selection_file(folder, selection)
+
+
+def _remember_result_fingerprints(folder: Path, owner: str, updates: dict) -> None:
+    """Voeg stempels toe zonder intussen gepubliceerde resultaten terug te draaien."""
+    with _result_access(folder / SELECTION_FILE):
+        current = _read_selection(folder)
+        if current.get("run") != owner or not isinstance(
+            digests := current.get("inhoud"), dict
+        ):
+            return
+        matching = {
+            name: value
+            for name, value in updates.items()
+            if digests.get(name) == value["inhoud"]
+        }
+        if matching:
+            current["vingerafdrukken"] = _result_fingerprints(current) | matching
+            _replace_selection_file(folder, current)
+
+
+def _replace_selection_file(folder: Path, selection: dict) -> None:
     path = folder / SELECTION_FILE
     check_local_path(path)
     if path.exists() and _read_selection(folder).get("run") != selection["run"]:
@@ -902,6 +966,7 @@ def calculate_results(
     }
     previous_selection = _read_selection(folder)
     selection["inhoud"] = dict(previous_selection.get("inhoud", {}))
+    selection["vingerafdrukken"] = dict(_result_fingerprints(previous_selection))
     logfile = folder / ANALYSIS_LOG
     with _open_log(folder, owner) as log:
 
@@ -1081,8 +1146,11 @@ def _result_plan(
         for path in item.outputs:
             name = path.relative_to(folder).as_posix()
             recorded = selection.get("inhoud", {}).get(name)
-            if reuse and recorded and _result_identity(path) != recorded:
-                reuse = False
+            if reuse and recorded:
+                digest, _ = _result_content(
+                    path, recorded, _result_fingerprints(selection).get(name)
+                )
+                reuse = digest == recorded
         if write_action and not reuse:
             for path in item.outputs:
                 with _result_access(path):
@@ -1191,7 +1259,16 @@ def _calculate_selected(
                     name = path.relative_to(folder).as_posix()
                     selection["resultaten"].append(name)
                     selection["bestanden"][name] = manifest_hash(identity)
-                    selection["inhoud"][name] = _result_identity(path)
+                    digest, fingerprint = _result_content(
+                        path,
+                        selection["inhoud"].get(name),
+                        selection["vingerafdrukken"].get(name),
+                    )
+                    selection["inhoud"][name] = digest
+                    if fingerprint is None:
+                        selection["vingerafdrukken"].pop(name, None)
+                    else:
+                        selection["vingerafdrukken"][name] = fingerprint
                 _write_selection(folder, selection)
                 log.write(
                     f"[{item.target.name}] Uitvoercontrole {checked - started:.2f} s, "
