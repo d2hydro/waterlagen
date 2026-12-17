@@ -346,7 +346,7 @@ function pv(p,k){
     const [c, d] = w.sort;
     return list.sort((a, b) => { const x = wSortKey(a, c), y = wSortKey(b, c); return d * (typeof x === 'number' ? x - y : String(x).localeCompare(String(y), 'nl', {numeric: true})); });
   }
-  const ruleSel = (p, k) => `<select class="ci" data-wf="r" data-k="${esc(k)}" data-id="${esc(p.code)}" aria-label="Regel ${esc(p.code)} ${esc(k)}">${rulesFor(p.t,pv(p,k).r).map(([r, t]) => `<option value="${r}" ${r === (pv(p, k).r || '') ? 'selected' : ''}>${t}</option>`).join('')}</select>`;
+  const ruleSel = (p, k) => `<select class="ci" data-wf="r" data-k="${esc(k)}" data-id="${esc(p.code)}" title="${esc(rl(pv(p,k).r))}" aria-label="Regel ${esc(p.code)} ${esc(k)}">${rulesFor(p.t,pv(p,k).r).map(([r, t]) => `<option value="${r}" ${r === (pv(p, k).r || '') ? 'selected' : ''}>${t}</option>`).join('')}</select>`;
   const valIn = (p, k) => `<input class="ci n" data-wf="v" data-k="${esc(k)}" data-id="${esc(p.code)}" inputmode="decimal" value="${pv(p, k).v == null ? '' : nl(pv(p, k).v)}" aria-label="Waarde ${esc(p.code)} ${esc(k)}">`;
   const typeSel = p => p.t === 'anker' ? '<span class="mut">Ankerpunt</span>' : `<select class="ci" data-wf="t" data-id="${esc(p.code)}" aria-label="Type ${esc(p.code)}">${KINDS.map(t => `<option value="${t}" ${t === p.t ? 'selected' : ''}>${TYPE[t]}</option>`).join('')}</select>`;
   const codeIn = p => `<input class="ci" data-wf="code" data-id="${esc(p.code)}" value="${esc(p.code)}" aria-label="Code" style="font-weight:600;width:74px">`;
@@ -403,14 +403,14 @@ function pv(p,k){
     const highlight=code=>scenario&&(code===scenario||code===scenario+"_r")?" map-scenario-column":"";
     w.topups=verifiedTopups();
     const hasAlways=w.pts.some(p=>wScen().some(([code])=>pointRule(p,code)==="altijd"));
-    const head = `<tr><th class="ck"><input type="checkbox" data-wa="selall" ${list.length && list.every(p => w.sel.includes(p.code)) ? 'checked' : ''} aria-label="Alles selecteren"></th>${cs.map(([c, t]) => `<th class="${w.sort[0] === c ? 'on' : ''}${highlight(c)}"><button type="button" data-wsort="${esc(c)}" title="Sorteren op ${t.replace(/<[^>]+>/g, '')}">${t}<span class="ar">${w.sort[0] === c ? (w.sort[1] > 0 ? '▲' : '▼') : '↕'}</span></button></th>`).join('')}</tr>`;
+    const head = `<tr><th class="ck"><input type="checkbox" data-wa="selall" ${list.length && list.every(p => w.sel.includes(p.code)) ? 'checked' : ''} aria-label="Alles selecteren"></th>${cs.map(([c, t, cls]) => `<th class="${cls || ''} ${w.sort[0] === c ? 'on' : ''}${highlight(c)}"><button type="button" data-wsort="${esc(c)}" title="Sorteren op ${t.replace(/<[^>]+>/g, '')}">${t}<span class="ar">${w.sort[0] === c ? (w.sort[1] > 0 ? '▲' : '▼') : '↕'}</span></button></th>`).join('')}</tr>`;
     const body = list.map(p => {
       const sel = w.sel.includes(p.code);
       return `<tr tabindex="0" data-sel="${esc(p.id)}" class="editable-row ${sel ? 'issel' : ''} ${w.flash === p.code ? 'flash' : ''}"><td class="ck"><input type="checkbox" data-wsel="${esc(p.code)}" ${sel ? 'checked' : ''} aria-label="${esc(p.code)} selecteren"></td>${cs.map(([c, , cls]) => `<td class="${cls || ''}${highlight(c)}"${c.endsWith("_r")?' data-check-rule="'+esc(c.slice(0,-2))+'"':""}>${wCell(p, c, w.edit)}</td>`).join('')}</tr>`;
     }).join('') || `<tr><td colspan="${cs.length + 1}" class="mut" style="padding:8px">Geen punten gevonden.</td></tr>`;
     const sortName = (cs.find(c => c[0] === w.sort[0]) || ['', 'code'])[1].replace(/<[^>]+>/g, '');
     const mh = (big() ? 508 : 252) - (w.sel.length ? 38 : 0) - (w.edit ? 38 : 0) - (inletPending() ? 39 : 0);
-    return `<div id="distribution-list" class="tw" style="--mh:${mh}px"><table class="at ${w.edit ? 'wedit' : ''}"><thead>${head}</thead><tbody>${body}</tbody></table></div>
+    return `<div id="distribution-list" class="tw" style="--mh:${mh}px;--scenario-count:${wScen().length}"><table class="at ${w.edit ? 'wedit' : ''}"><thead>${head}</thead><tbody>${body}</tbody></table></div>
       <div class="tfoot"><span>${list.length} van ${w.pts.length} punten${w.sel.length ? ` · ${w.sel.length} geselecteerd` : ''} · gesorteerd op ${sortName}</span>${hasAlways?'<span>altijd = tekort van bovenstrooms wordt opgeplust</span>':""}</div>`;
   }
   function wAddMenu() {

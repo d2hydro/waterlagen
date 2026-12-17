@@ -204,11 +204,11 @@ async function run() {
     });
     const panel = page.locator("#body");
     const table = panel.getByRole("table", {name: "Verdeelregels"});
-    const scenarioSelect = page.locator("#map-scenario");
+    const chooseScenario = code => page.locator('[data-map-scenario="'+code+'"]').click();
     assert.equal(await page.locator("#foot [data-act=savewv]").count(), 0);
     const saved = () => page.evaluate(() => S.run.wvSaved);
     const heading = panel.getByRole("heading", {level: 2});
-    assert.ok(await page.locator("#map-scenario").isVisible());
+    assert.ok(await page.locator("#map-scenarios").isVisible());
     const row = destination => table.locator('tr[data-connection="' + destination + '"]');
     const cell = (destination, scenario = "zomer") =>
       row(destination).locator('[data-vp-cell][data-scenario="' + scenario + '"]');
@@ -310,8 +310,8 @@ async function run() {
     ]);
     assert.ok(priorityBox.x >= ruleBox.x + ruleBox.width);
     assert.ok(Math.abs(ruleBox.y-priorityBox.y) <= 1);
-    assert.equal(await scenarioSelect.inputValue(), "");
-    assert.equal(await page.locator(".vp-map-rule").count(), 0);
+    assert.equal(await page.locator("#map-scenarios [aria-pressed=true]").getAttribute("data-map-scenario"), "zomer");
+    assert.equal(await page.locator('[data-map-scenario=""]').count(),0);
     assert.equal(await saved(), true);
 
     await panel.locator("#vp-rename").click();
@@ -385,12 +385,12 @@ async function run() {
     await assertTableInView();
 
     const before = await page.evaluate(() => ({rules: JSON.stringify(S.run.groups[0].rules), saved: S.run.wvSaved}));
-    await scenarioSelect.selectOption("zomer");
+    await chooseScenario("zomer");
     assert.ok(await page.locator(".vp-map-rule").count() >= 3);
-    await scenarioSelect.selectOption("winter");
+    await chooseScenario("winter");
     assert.equal(await page.locator('[data-flow=out][opacity="0.4"][stroke-dasharray="9 6"]').count(), 3);
-    await scenarioSelect.selectOption("");
-    assert.equal(await page.locator(".vp-map-rule").count(), 0);
+    await chooseScenario("zomer");
+    assert.ok(await page.locator(".vp-map-rule").count() >= 3);
     assert.deepEqual(await page.evaluate(() => ({
       rules: JSON.stringify(S.run.groups[0].rules), saved: S.run.wvSaved,
     })), before);
@@ -583,7 +583,7 @@ async function run() {
     const listMap = await page.locator("#mapwrap").boundingBox();
     assert.equal(listMap.x, mapBox.x, "De kaart blijft links bij teruggaan naar de puntenlijst.");
     const listPanel = await page.locator("#panel").boundingBox();
-    assert.ok(await page.locator("#map-scenario").isVisible(), "Kies ook bij de punten het scenario op de kaart.");
+    assert.ok(await page.locator("#map-scenarios").isVisible(), "Kies ook bij de punten het scenario op de kaart.");
     assert.ok(Math.abs(listPanel.width - panelBox.width) <= 1, "De puntenlijst en het verdeelpunt gebruiken dezelfde paneelbreedte.");
     await page.evaluate(() => {
       const scenario = S.run.scenarios.find(s=>s.code==="zomer");

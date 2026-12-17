@@ -1230,19 +1230,195 @@ def test_afvoerwaarschuwingen_kort_in_terminal_volledig_in_log(
     assert log.getvalue() == "".join(lines)
 
 
+@pytest.mark.parametrize(
+    "error",
+    [
+        "Could not add feature: database or disk is full",
+        "OSError: [Errno 28] No space left on device",
+        "OSError: [WinError 112] There is not enough space on the disk",
+        "GDAL: No space left on device",
+        "Ongeldige geometrie",
+    ],
+)
+def test_analysefout_toont_korte_melding_en_bewaart_ruw_log(
+    tmp_path, monkeypatch, error
+):
+    launcher = r"D:\Waterlagen\run-maken-afwateringseenheden.bat"
+    lines = [
+        "INFO [alles open] 2000/2043 doelen verwerkt.\n",
+        f"ERROR [alles open] {error} {launcher}\n",
+        "INFO GeoPackage afgesloten.\n",
+    ]
+
+    @contextmanager
+    def popen(*args, **kwargs):
+        yield Mock(stdout=iter(lines), wait=Mock(return_value=1))
+
+    monkeypatch.setattr(subprocess, "Popen", popen)
+    monkeypatch.setattr(drainage_results, "_free_space", lambda _: 3_500_000_000)
+    monkeypatch.setattr(drainage_results, "_disk_description", lambda _: "schijf D:")
+    target = tmp_path / "alle_stuwen-alles_open.gpkg"
+    with closing(sqlite3.connect(target)) as db:
+        db.execute("CREATE TABLE proef (q REAL)")
+        db.commit()
+    stamp = drainage_results.result_stamp(target)
+    log = StringIO()
+    step_log = drainage_results._StepLog(
+        log,
+        {},
+        "digest",
+        None,
+        label="Afwateringsgebieden · Alles open",
+        target=target,
+        needed=6_000_000_000,
+        previous={target: stamp},
+    )
+    with pytest.raises(drainage_results._AnalysisStepFailure) as found:
+        drainage_results._run_step(["bovenstrooms"], step_log)
+    message = str(found.value)
+    if error == "Ongeldige geometrie":
+        assert message == error
+    else:
+        assert (
+            "Afwateringsgebieden · Alles open niet opgeslagen. Schijf D: was vol."
+            in message
+        )
+        assert "6 GB" in message and "3,5 GB vrij" in message
+        assert "Maak ruimte vrij en kies opnieuw Starten." in message
+        assert "De vorige resultaten zijn bewaard." in message
+        with closing(sqlite3.connect(target)) as db:
+            db.execute("INSERT INTO proef VALUES (1)")
+            db.commit()
+        assert "vorige resultaten" not in str(
+            drainage_results._analysis_failure(step_log, error)
+        )
+    assert "INFO" not in message and launcher not in message
+    assert log.getvalue() == "".join(lines)
+
+
+def test_analysefout_behoudt_tijdstip_en_leest_ruimte_opnieuw(
+    analysis_run, monkeypatch
+):
+    app, form, launcher, folder = analysis_run
+    _prepare(app, form, launcher)
+    config = folder / "run.toml"
+    revision = drainage_results.status_checksum(config)
+    owner = read_form(config)["metadata"]["run_owner"]
+    error = drainage_results._AnalysisStepFailure(
+        "Schijf D: was vol.", disk_needed=6_000_000_000
+    )
+    drainage_results.record_planning_failure(
+        folder, owner, revision, form["run"]["basis_sha256"], error
+    )
+    plan = folder / drainage_results.SELECTION_FILE
+    failed = json.loads(plan.read_text(encoding="utf-8"))
+    assert failed["mislukt_om"]
+    monkeypatch.setattr(drainage_results, "_free_space", lambda _: 30_000_000_000)
+    progress = drainage_results.read_selection(folder)
+    assert progress["mislukt_om"] == failed["mislukt_om"]
+    assert progress["schijfruimte_nu"] == "30 GB"
+    monkeypatch.setattr(drainage_results, "_free_space", lambda _: 1_000_000_000)
+    assert "schijfruimte_nu" not in drainage_results.read_selection(folder)
+    del failed["mislukt_om"]
+    del failed["schijfruimte_nodig"]
+    failed["fout"] = (
+        "alle_stuwen-alles_open.gpkg: INFO [voorbereiding] 1700/2043 doelen verwerkt. "
+        "INFO [voorbereiding] 1800/2043 doelen verwerkt. INFO [voorbereiding] 1900/2043 doelen verwerkt. "
+        "INFO [voorbereiding] 2000/2043 doelen verwerkt. ERROR [voorbereiding] Analyse gestopt: "
+        "Could not add feature to layer at index 107: failed to execute insert : database or disk is full"
+    )
+    plan.write_text(json.dumps(failed), encoding="utf-8")
+    before = plan.read_bytes()
+    monkeypatch.setattr(drainage_results, "_free_space", lambda _: 31_000_000_000)
+    reopened = drainage_results.read_selection(folder)
+    assert "INFO" not in reopened["fout"]
+    assert "was vol" in reopened["fout"]
+    assert reopened["schijfruimte_nu"] == "31 GB"
+    assert plan.read_bytes() == before
+    os.utime(plan, (1700000000, 1700000000))
+    assert (
+        drainage_results.datetime.fromisoformat(
+            drainage_results.read_selection(folder)["mislukt_om"]
+        ).timestamp()
+        == 1700000000
+    )
+
+
+def test_opgeslagen_onbekende_fout_toont_alleen_error():
+    raw = r"set.gpkg: INFO [voorbereiding] 1700/2043 doelen verwerkt. ERROR [zomer] Ongeldige geometrie. D:\Waterlagen\run-maken-afwateringseenheden.bat INFO [zomer] Berekening gestopt."
+    assert drainage_results._saved_error_message(raw) == "Ongeldige geometrie."
+
+
+def test_runnen_waarschuwt_bij_lage_schijfruimte(analysis_run, monkeypatch):
+    app, form, launcher, folder = analysis_run
+    monkeypatch.setattr(shutil, "disk_usage", lambda _: Mock(free=100_000_000))
+    checked = drainage_design.dispatch(
+        app, "preview", form | {"managed": True, "review_links": True}
+    )
+    warning = checked["replacements"]["schijfruimte_waarschuwing"]
+    assert "100 MB vrij" in warning and "GB nodig" in warning
+    _prepare(app, form, launcher)
+    assert launcher.called and (folder / "run.toml").is_file()
+
+
+def test_modelwijziging_blijft_zichtbaar_tot_herberekenen(analysis_run, monkeypatch):
+    app, form, launcher, folder = analysis_run
+    run_execution.execute(*_prepare(app, form, launcher))
+    config = folder / "run.toml"
+    original = form["run"]["basis_sha256"]
+    model = Path(form["run"]["basis"])
+    with closing(sqlite3.connect(model)) as db:
+        db.execute("UPDATE metadata SET softwareversie='andere versie'")
+        db.commit()
+    reopened = drainage_design.dispatch(app, "open-run", {"path": str(config)})["run"]
+    actual = reopened["basis_sha256"]
+    assert actual != original
+    assert reopened["previous_model_sha256"] == original
+    assert not reopened.get("basisError")
+    assert drainage_results.read_selection(folder)["status"] == "gewijzigd"
+    request = form | {"run": reopened}
+    saved = drainage_design.dispatch(app, "save-run", request)
+    assert saved["basis_sha256"] == read_form(config)["run"]["basis_sha256"] == original
+    queued = _prepare(app, request, launcher)
+    unchanged = _versions(_files(folder))
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            drainage_results, "_run_step", Mock(side_effect=ValueError("Proeffout"))
+        )
+        with pytest.raises(ValueError, match="Proeffout"):
+            run_execution.execute(*queued)
+    failed = drainage_results.read_selection(folder)
+    assert failed["status"] == "mislukt" and failed["vorig_model_sha256"] == original
+    assert _versions(_files(folder)) == unchanged
+    run_execution.execute(*queued)
+    assert read_form(config)["run"]["basis_sha256"] == actual
+    finished = drainage_results.read_selection(folder)
+    assert finished["status"] == "voltooid" and "vorig_model_sha256" not in finished
+
+
 def test_gewone_herberekening_behoudt_klant_zip(tmp_path, monkeypatch):
     form = {"run": {"name": "proef"}, "metadata": {"run_owner": "run-eigenaar"}}
     kaart = tmp_path / "proef - Scenarioresultaten.qgz"
     basiskaart = tmp_path / "proef - Afwateringseenheden.qgz"
     levering = tmp_path / "proef - Scenarioresultaten.zip"
+    oud_project = tmp_path / "proef.qgz"
+    oude_levering = tmp_path / "proef.zip"
     kaart.write_bytes(b"kaart")
+    oud_project.write_bytes(b"oude kaart")
+    oude_levering.write_bytes(b"oude levering")
     basiskaart.write_bytes(b"basiskaart")
     levering.write_bytes(b"levering")
     monkeypatch.setattr(drainage_project, "_project_owner", lambda _: "run-eigenaar")
     drainage_project.discard_run_project(tmp_path, form)
     assert not kaart.exists()
     assert basiskaart.read_bytes() == b"basiskaart"
+    assert not oud_project.exists()
+    assert oude_levering.read_bytes() == b"oude levering"
     assert levering.read_bytes() == b"levering"
+    kaart.write_bytes(b"vorige scenarioresultaten")
+    drainage_project.discard_run_project(tmp_path, form, analyses=False)
+    assert not basiskaart.exists() and not kaart.exists()
+    assert levering.exists()
     drainage_project.discard_run_project(tmp_path, form, transfer=True)
     assert not levering.exists()
 

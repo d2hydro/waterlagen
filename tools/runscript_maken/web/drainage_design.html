@@ -43,7 +43,6 @@
   <section id="mapwrap">
     <div class="maptools">
       <b id="maptitle">Gebied</b>
-      <div class="vp-map-tools"><label hidden>Toon op kaart: <select id="map-scenario"><option value="">Geen scenario</option></select></label></div>
     </div>
     <div id="map">
       <div id="tiles"></div><div id="overlay"></div>
@@ -69,12 +68,16 @@
       <button type="button" class="background-toggle" id="map-background" title="Luchtfoto tonen" aria-label="Luchtfoto tonen">
         <span data-map-icon="satellite">◩</span><span data-map-icon="map" hidden>▧</span>
       </button>
-      <details class="map-layers" open><summary>Kaartlagen</summary>
+      <aside class="map-scenario-panel" id="map-scenario-panel" aria-label="Scenario en kaartlagen" hidden>
+        <div id="map-scenarios" role="group" aria-label="Scenario op de kaart" hidden></div>
+        <div id="map-rule-legend" hidden></div>
+        <details class="map-layers"><summary>Kaartlagen</summary>
         <label><input type="checkbox" id="lyLines" checked><span class="legend-line" aria-hidden="true"></span>Waterlopen</label>
         <label><input type="checkbox" id="lyDirection" checked><span class="legend-arrow" aria-hidden="true">→</span>Stroomrichting</label>
         <label><input type="checkbox" id="lyWorks" checked><span class="legend-work" aria-hidden="true">≋</span>Kunstwerken</label>
         <label><input type="checkbox" id="lyPts" checked><span class="legend-point" aria-hidden="true"></span>Invoerpunten</label>
-      </details>
+        </details>
+      </aside>
       <div class="drawbar" id="drawbar" hidden></div><div class="mappop" id="mappop" hidden></div><div class="maptip" id="maptip" hidden></div><div class="attr" id="attr"></div>
     </div>
     <div class="maphint" id="maphint"></div>

@@ -5,6 +5,7 @@ import json
 import os
 import sys
 from collections import defaultdict
+from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from math import fsum
 from pathlib import Path
@@ -20,7 +21,7 @@ from shapely import from_wkt
 from shapely.geometry import Point
 from waterlagen import __version__
 from waterlagen._production import validate_run_options
-from waterlagen._run_logging import production_logging, run_log
+from waterlagen._run_logging import log_context, production_logging, run_log
 from waterlagen.logger import get_logger
 from waterlagen_run_script import build_batch_script, format_command
 
@@ -1917,141 +1918,160 @@ def main(
     args = parser.parse_args()
     if args.waterverdeling is not None and args.kies_scenario is None:
         args.kies_scenario = args.scenario
-    try:
-        if args.opnieuw is not None:
-            if (
-                any(
-                    value is not None
-                    for value in (
-                        args.mm_per_dag,
-                        args.afvoerraster,
-                        args.rasterpercentage,
-                        args.seizoen,
-                        args.verdeelpunten,
-                        args.waterverdeling,
-                        args.kies_scenario,
-                        args.inlaten,
-                        args.scenario,
-                        args.scenariomap,
-                        args.uitvoer,
+    with ExitStack() as contexts:
+        if prepared_model_sha256 is not None:
+            contexts.enter_context(
+                production_logging(namespaces=("afwateringseenheden",))
+            )
+            scenario = (args.kies_scenario or args.scenario or "alles open").replace(
+                "_", " "
+            )
+            contexts.enter_context(log_context(scenario))
+        try:
+            if args.opnieuw is not None:
+                if (
+                    any(
+                        value is not None
+                        for value in (
+                            args.mm_per_dag,
+                            args.afvoerraster,
+                            args.rasterpercentage,
+                            args.seizoen,
+                            args.verdeelpunten,
+                            args.waterverdeling,
+                            args.kies_scenario,
+                            args.inlaten,
+                            args.scenario,
+                            args.scenariomap,
+                            args.uitvoer,
+                        )
                     )
-                )
-                or args.qgis_project
-                or args.zonder_kortste_lusroute
-            ):
-                parser.error("--opnieuw gebruikt de opgeslagen scenario-invoer.")
-            options = read_discharge_scenario(args.opnieuw.resolve())
-        else:
-            if args.uitvoer is not None and (
-                args.scenario or args.scenariomap or args.qgis_project
-            ):
-                parser.error(
-                    "combineer --uitvoer niet met --scenario, --scenariomap of --qgis-project"
-                )
-            if args.uitvoer is not None:
-                _validate_stationary_output(args.uitvoer)
-                if args.waterverdeling is None and args.kies_scenario is None:
-                    args.kies_scenario = "alles_open"
-            if args.rasterpercentage is not None and args.afvoerraster is None:
-                parser.error("gebruik --rasterpercentage met --afvoerraster")
-            if args.waterverdeling is not None or args.kies_scenario is not None:
-                if args.kies_scenario is None:
-                    parser.error(
-                        "gebruik --waterverdeling met --scenario of --kies-scenario"
-                    )
-                if any(
-                    value is not None
-                    for value in (
-                        args.seizoen,
-                        args.verdeelpunten,
-                        args.inlaten,
-                    )
+                    or args.qgis_project
+                    or args.zonder_kortste_lusroute
+                ):
+                    parser.error("--opnieuw gebruikt de opgeslagen scenario-invoer.")
+                options = read_discharge_scenario(args.opnieuw.resolve())
+            else:
+                if args.uitvoer is not None and (
+                    args.scenario or args.scenariomap or args.qgis_project
                 ):
                     parser.error(
-                        "gebruik de beheerlagen voor de regels bij --waterverdeling"
+                        "combineer --uitvoer niet met --scenario, --scenariomap of --qgis-project"
                     )
-            elif args.mm_per_dag is None and args.afvoerraster is None:
-                parser.error("kies --mm-per-dag, --afvoerraster of --waterverdeling")
-            options = DischargeOptions(
-                args.bestaande_run,
-                args.mm_per_dag,
-                args.afvoerraster,
-                args.seizoen,
-                args.verdeelpunten,
-                args.inlaten,
-                args.scenariomap,
-                args.scenario,
-                args.qgis_project,
-                raster_percentage=100.0
-                if args.rasterpercentage is None or args.kies_scenario is not None
-                else args.rasterpercentage,
-                managed_raster_percentage=args.rasterpercentage
-                if args.kies_scenario is not None
-                else None,
-                prefer_shortest_loop_route=not args.zonder_kortste_lusroute,
-                distribution=args.waterverdeling,
-                distribution_origin=distribution_origin,
-                selected=args.kies_scenario,
-                output=args.uitvoer,
-                prepared_model_sha256=prepared_model_sha256,
-                supply_cache=supply_cache,
-            )
-        print(f"Stationaire afvoerkaart berekenen voor {options.basisrun}.", flush=True)
-        analysis = analyse_discharge(options)
-        if (
-            options.qgis_project
-            and analysis.run.model is not None
-            and (
-                options.basisrun.is_file()
-                or not (options.basisrun / "run.json").is_file()
-                or not (
-                    options.basisrun / "berekening" / "tegels" / "tiles.gpkg"
-                ).is_file()
-            )
-        ):
-            parser.error(
-                "--qgis-project vereist een volledige basisrun. Open het uitvoer-GeoPackage rechtstreeks in QGIS."
-            )
-        confirmed = bool(args.accepteer_waarschuwingen)
-        for warning in analysis.warnings:
-            print(f"Waarschuwing: {warning}", file=sys.stderr)
-        if analysis.warnings and not confirmed:
-            if not sys.stdin.isatty():
-                parser.exit(
-                    2,
-                    "Waarschuwingen vereisen bevestiging in een interactieve terminal of via --accepteer-waarschuwingen.\n",
+                if args.uitvoer is not None:
+                    _validate_stationary_output(args.uitvoer)
+                    if args.waterverdeling is None and args.kies_scenario is None:
+                        args.kies_scenario = "alles_open"
+                if args.rasterpercentage is not None and args.afvoerraster is None:
+                    parser.error("gebruik --rasterpercentage met --afvoerraster")
+                if args.waterverdeling is not None or args.kies_scenario is not None:
+                    if args.kies_scenario is None:
+                        parser.error(
+                            "gebruik --waterverdeling met --scenario of --kies-scenario"
+                        )
+                    if any(
+                        value is not None
+                        for value in (
+                            args.seizoen,
+                            args.verdeelpunten,
+                            args.inlaten,
+                        )
+                    ):
+                        parser.error(
+                            "gebruik de beheerlagen voor de regels bij --waterverdeling"
+                        )
+                elif args.mm_per_dag is None and args.afvoerraster is None:
+                    parser.error(
+                        "kies --mm-per-dag, --afvoerraster of --waterverdeling"
+                    )
+                options = DischargeOptions(
+                    args.bestaande_run,
+                    args.mm_per_dag,
+                    args.afvoerraster,
+                    args.seizoen,
+                    args.verdeelpunten,
+                    args.inlaten,
+                    args.scenariomap,
+                    args.scenario,
+                    args.qgis_project,
+                    raster_percentage=100.0
+                    if args.rasterpercentage is None or args.kies_scenario is not None
+                    else args.rasterpercentage,
+                    managed_raster_percentage=args.rasterpercentage
+                    if args.kies_scenario is not None
+                    else None,
+                    prefer_shortest_loop_route=not args.zonder_kortste_lusroute,
+                    distribution=args.waterverdeling,
+                    distribution_origin=distribution_origin,
+                    selected=args.kies_scenario,
+                    output=args.uitvoer,
+                    prepared_model_sha256=prepared_model_sha256,
+                    supply_cache=supply_cache,
                 )
-            # De Runmaker geeft alleen volledige regels door aan de terminal.
             print(
-                "Doorgaan en de afvoerkaart opslaan? Typ j en druk op Enter [j/N].",
+                f"Stationaire afvoerkaart berekenen voor {options.basisrun}.",
                 flush=True,
             )
-            reply = input()
-            confirmed = reply.strip().casefold() in {"j", "ja"}
-            if not confirmed:
-                parser.exit(1, "Afvoerkaart geannuleerd.\n")
-        if options.output is not None or (
-            analysis.run.model is not None
-            and args.opnieuw is None
-            and options.root is None
-            and options.name is None
-            and not options.qgis_project
-        ):
-            if options.prepared_model_sha256:
-                print("Debieten en aandachtspunten opslaan", flush=True)
-            result = write_stationary_discharge(analysis, confirmed=confirmed)
-        else:
-            directory = write_discharge_scenario(
-                analysis,
-                Path(os.environ.get("PIXI_PROJECT_ROOT", Path.cwd())),
-                confirmed=confirmed,
-            )
-            result = directory / AREA_FILE
-            if options.qgis_project and not (directory / "afvoerkaart.qgz").is_file():
-                parser.exit(1, f"QGIS-project ontbreekt. Zie {directory / LOG_FILE}.\n")
-        print(f"Stationaire afvoerkaart: {result}")
-    except (ValueError, OSError, RuntimeError) as error:
-        parser.exit(2, f"{error}\n")
+            analysis = analyse_discharge(options)
+            if (
+                options.qgis_project
+                and analysis.run.model is not None
+                and (
+                    options.basisrun.is_file()
+                    or not (options.basisrun / "run.json").is_file()
+                    or not (
+                        options.basisrun / "berekening" / "tegels" / "tiles.gpkg"
+                    ).is_file()
+                )
+            ):
+                parser.error(
+                    "--qgis-project vereist een volledige basisrun. Open het uitvoer-GeoPackage rechtstreeks in QGIS."
+                )
+            confirmed = bool(args.accepteer_waarschuwingen)
+            for warning in analysis.warnings:
+                print(f"Waarschuwing: {warning}", file=sys.stderr)
+            if analysis.warnings and not confirmed:
+                if not sys.stdin.isatty():
+                    parser.exit(
+                        2,
+                        "Waarschuwingen vereisen bevestiging in een interactieve terminal of via --accepteer-waarschuwingen.\n",
+                    )
+                # De Runmaker geeft alleen volledige regels door aan de terminal.
+                print(
+                    "Doorgaan en de afvoerkaart opslaan? Typ j en druk op Enter [j/N].",
+                    flush=True,
+                )
+                reply = input()
+                confirmed = reply.strip().casefold() in {"j", "ja"}
+                if not confirmed:
+                    parser.exit(1, "Afvoerkaart geannuleerd.\n")
+            if options.output is not None or (
+                analysis.run.model is not None
+                and args.opnieuw is None
+                and options.root is None
+                and options.name is None
+                and not options.qgis_project
+            ):
+                if options.prepared_model_sha256:
+                    print("Debieten en aandachtspunten opslaan", flush=True)
+                result = write_stationary_discharge(analysis, confirmed=confirmed)
+            else:
+                directory = write_discharge_scenario(
+                    analysis,
+                    Path(os.environ.get("PIXI_PROJECT_ROOT", Path.cwd())),
+                    confirmed=confirmed,
+                )
+                result = directory / AREA_FILE
+                if (
+                    options.qgis_project
+                    and not (directory / "afvoerkaart.qgz").is_file()
+                ):
+                    parser.exit(
+                        1, f"QGIS-project ontbreekt. Zie {directory / LOG_FILE}.\n"
+                    )
+            print(f"Stationaire afvoerkaart: {result}")
+        except (ValueError, OSError, RuntimeError) as error:
+            parser.exit(2, f"{error}\n")
 
 
 if __name__ == "__main__":

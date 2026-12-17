@@ -105,9 +105,11 @@ async function additionalPoints({win, $, run, settle, source, target}) {
 function verifyRuleIcons({win,$}){
   assert.equal(win.document.querySelectorAll(".point-rule-icon").length,0,"Bewerken gebruikt alleen keuzelijsten");
   $("[data-wa=edit]").click();
-  const map=$("#map-scenario"), previous=map.value;
-  for(const scenario of Array.from(map.options,option=>option.value).filter(Boolean)){
-    change(win,map,scenario);
+  const current=()=>$("#map-scenarios [aria-pressed=true]").dataset.mapScenario;
+  const previous=current();
+  const choose=code=>$('[data-map-scenario="'+code+'"]').click();
+  for(const scenario of Array.from(win.document.querySelectorAll("[data-map-scenario]"),button=>button.dataset.mapScenario)){
+    choose(scenario);
     const headers=Array.from(win.document.querySelectorAll("th.map-scenario-column button"),button=>button.dataset.wsort);
     assert.deepEqual(headers,[scenario,scenario+"_r"]);
     for(const row of win.document.querySelectorAll("#distribution-list tr[data-sel]")){
@@ -117,12 +119,10 @@ function verifyRuleIcons({win,$}){
       assert.equal(tableIcon,mapIcon,row.dataset.sel+" "+scenario);
     }
   }
-  change(win,map,"zomer");
+  choose("zomer");
   assert.equal($('[data-sel=test0] [data-check-rule=zomer] use').getAttribute("href"),"#rule-dicht");
-  change(win,map,"");
-  assert.equal(win.document.querySelectorAll(".map-scenario-column").length,0);
-  assert.equal(win.document.querySelectorAll("#overlay .rule-symbol").length,0);
-  change(win,map,previous);
+  assert.equal($('[data-map-scenario=""]'),null);
+  choose(previous);
   $("[data-wa=edit]").click();
 }
 

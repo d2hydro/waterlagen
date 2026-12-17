@@ -1,15 +1,18 @@
 """Hergebruik bewezen resultaten en publiceer de actuele kaartselectie."""
 
+import errno
 import hashlib
 import json
 import os
+import re
+import shutil
 import sqlite3
 import subprocess
 import sys
-from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import ExitStack, closing
+from datetime import datetime
 from threading import Lock
 from time import perf_counter
 from dataclasses import asdict, dataclass, field
@@ -353,6 +356,12 @@ def read_selection(
             # De resultaatcontrole blijft bruikbaar als de opslag alleen-lezen is.
             pass
     data["resultaten"] = current
+    if data["status"] == "mislukt":
+        data.update(
+            _failure_details(
+                folder, data, planned_run.steps if planned_run else (), previous
+            )
+        )
     if data["status"] == "voltooid":
         data["opgeplust"] = _topup_results(folder, current)
     data["eerdere_resultaten"] = [name for name in previous if name not in current]
@@ -436,6 +445,16 @@ def _result_references(selection: dict) -> dict[str, str | None]:
     for name in selection.get("resultaten", ()):
         known.setdefault(name, None)
     return known
+
+
+def _previous_outputs(selection: dict, model_sha256: str) -> dict:
+    outputs = {"eerder": _result_references(selection)}
+    previous_model = selection.get("vorig_model_sha256") or selection.get(
+        "model_sha256"
+    )
+    if outputs["eerder"] and previous_model and previous_model != model_sha256:
+        outputs["vorig_model_sha256"] = previous_model
+    return outputs
 
 
 def _known_results(folder: Path, selection: dict) -> dict[str, str]:
@@ -529,11 +548,10 @@ def record_planning_failure(
         "run": owner,
         "model_sha256": model_sha256,
         "revisie": revision,
-        "status": "mislukt",
+        **_failure_status(error),
         "resultaten": [],
-        "eerder": _result_references(_read_selection(folder)),
+        **_previous_outputs(_read_selection(folder), model_sha256),
         "log": ANALYSIS_LOG,
-        "fout": str(error),
     }
     with _open_log(folder, owner) as log:
         log.write(f"Analyse gestopt: {error}. Start opnieuw na herstel.\n")
@@ -629,6 +647,180 @@ def _distribution_identity(path: Path, scenario: str, *, fish: bool) -> dict:
     }
 
 
+# Raming voor nieuwe resultaten, afgerond boven de grootste Aa en Maas-bestanden.
+_NEW_OUTPUT_BYTES = {
+    "bovenstrooms": 1_500_000_000,
+    "afvoerkaart": 25_000_000,
+    subareas.SUBAREAS: 100_000_000,
+}
+
+
+def _output_size(task: str, paths: Iterable[Path]) -> int:
+    sizes = 0
+    missing = False
+    for path in paths:
+        try:
+            sizes += path.stat().st_size
+        except OSError:
+            missing = True
+    return max(sizes, _NEW_OUTPUT_BYTES[task]) if missing else sizes
+
+
+def _size_text(size: int) -> str:
+    unit, divisor = (
+        ("GB", 1_000_000_000) if size >= 1_000_000_000 else ("MB", 1_000_000)
+    )
+    value = f"{size / divisor:.1f}".rstrip("0").rstrip(".").replace(".", ",")
+    return f"{value} {unit}"
+
+
+def _free_space(folder: Path) -> int | None:
+    try:
+        existing = next(path for path in (folder, *folder.parents) if path.is_dir())
+        return shutil.disk_usage(existing).free
+    except (OSError, StopIteration):
+        return None
+
+
+def _disk_description(folder: Path) -> str:
+    return f"schijf {folder.drive}" if folder.drive else f"de schijf van {folder.name}"
+
+
+def disk_space_warning(
+    folder: Path, outputs: Iterable[tuple[str, Iterable[Path]]]
+) -> str | None:
+    """Vergelijk bestandsgroottes met vrije ruimte zonder GeoPackages in te lezen."""
+    needed = sum(_output_size(task, paths) for task, paths in outputs)
+    if not needed:
+        return None
+    needed = (6 * needed + 4) // 5
+    free = _free_space(folder)
+    if free is None or free >= needed:
+        return None
+    return (
+        f"Er is ongeveer {_size_text(needed)} nodig op {_disk_description(folder)}, "
+        f"met momenteel {_size_text(free)} vrij. Maak eerst ruimte vrij."
+    )
+
+
+_FULL_DISK = re.compile(
+    r"database or disk is full|no space left on device|\bSQLITE_FULL\b|\bENOSPC\b|"
+    r"\bErrno\s+28\b|\bWinError\s+112\b|\bERROR_DISK_FULL\b",
+    re.IGNORECASE,
+)
+_LOG_LINE = re.compile(r"^(DEBUG|INFO|WARNING|ERROR|CRITICAL)\s+(?:\[[^]]*\]\s*)?")
+_LAUNCHER_TAIL = re.compile(
+    r'\s+"?[A-Za-z]:[\\/][^\r\n"]*?[\\/]run-maken-afwateringseenheden\.bat"?\s*$',
+    re.IGNORECASE,
+)
+
+
+class _AnalysisStepFailure(ValueError):
+    """Een rekenstap is gestopt en levert een korte melding voor de Runmaker."""
+
+    def __init__(self, message: str, *, disk_needed: int | None = None):
+        super().__init__(message)
+        self.disk_needed = disk_needed
+
+
+def _failure_status(error: str | BaseException) -> dict:
+    status = {
+        "status": "mislukt",
+        "fout": str(error),
+        "mislukt_om": datetime.now().astimezone().isoformat(timespec="seconds"),
+    }
+    if isinstance(error, _AnalysisStepFailure) and error.disk_needed is not None:
+        status["schijfruimte_nodig"] = error.disk_needed
+    return status
+
+
+def _failure_details(
+    folder: Path,
+    selection: dict,
+    steps: Iterable["AnalysisStep"],
+    previous: Iterable[str],
+) -> dict:
+    details = {}
+    if not selection.get("mislukt_om"):
+        try:
+            changed = (folder / SELECTION_FILE).stat().st_mtime
+            details["mislukt_om"] = (
+                datetime.fromtimestamp(changed)
+                .astimezone()
+                .isoformat(timespec="seconds")
+            )
+        except OSError:
+            pass
+    needed = selection.get("schijfruimte_nodig")
+    message = selection.get("fout", "")
+    if needed is None and _disk_full(message):
+        filename = message.partition(": ")[0]
+        matching = next((step for step in steps if step.target.name == filename), None)
+        estimate_for = (matching,) if matching else steps
+        size = sum(_output_size(step.command[0], step.outputs) for step in estimate_for)
+        needed = (6 * size + 4) // 5
+        label = (
+            _analysis_label(matching)
+            if matching
+            else f"Resultaat {filename}"
+            if filename.endswith(".gpkg")
+            else "Analyse"
+        )
+        free = _free_space(folder)
+        details["fout"] = _disk_failure_message(folder, label, needed, free)
+    elif needed is None:
+        details["fout"] = _saved_error_message(message)
+        return details
+    else:
+        free = _free_space(folder)
+    if isinstance(needed, int) and needed > 0 and free is not None and free >= needed:
+        details["schijfruimte_nu"] = _size_text(free)
+        newest = 0.0
+        for path in previous:
+            try:
+                newest = max(newest, (folder / path).stat().st_mtime)
+            except OSError:
+                continue
+        if newest:
+            details["vorig_resultaat_om"] = (
+                datetime.fromtimestamp(newest)
+                .astimezone()
+                .isoformat(timespec="seconds")
+            )
+    return details
+
+
+def _saved_error_message(message: str) -> str:
+    logs = list(
+        re.finditer(r"(?<!\S)(DEBUG|INFO|WARNING|ERROR|CRITICAL) \[[^]]*\]\s*", message)
+    )
+    last_error = ""
+    for index, entry in enumerate(logs):
+        if entry[1] in {"ERROR", "CRITICAL"}:
+            end = logs[index + 1].start() if index + 1 < len(logs) else len(message)
+            last_error = message[entry.end() : end]
+    if logs and not last_error:
+        lines = [
+            line.strip() for line in message.splitlines() if not _LOG_LINE.match(line)
+        ]
+        last_error = (
+            lines[-1]
+            if lines and not re.search(r"\b(?:INFO|DEBUG)\s+\[", lines[-1])
+            else ""
+        )
+    text = _LAUNCHER_TAIL.sub("", last_error if logs else message).strip()
+    return text or "De berekening is gestopt. Bekijk het analyselog."
+
+
+def _disk_full(error: str | BaseException) -> bool:
+    return bool(
+        getattr(error, "errno", None) == errno.ENOSPC
+        or getattr(error, "winerror", None) == 112
+        or getattr(error, "sqlite_errorcode", None) == sqlite3.SQLITE_FULL
+        or _FULL_DISK.search(str(error))
+    )
+
+
 class _AreaBatch:
     """Houd alleen de subprocessen van deze tijdelijke groep bij."""
 
@@ -664,6 +856,45 @@ class _StepLog:
     prefix: str = ""
     console: AnalysisTimer | None = None
     label: str = ""
+    target: Path | None = None
+    needed: int = 0
+    previous: dict[Path, list[int]] = field(default_factory=dict)
+
+
+def _analysis_failure(
+    log: _StepLog, error: str | BaseException
+) -> _AnalysisStepFailure:
+    if not _disk_full(error):
+        message = _LAUNCHER_TAIL.sub("", str(error)).strip()
+        return _AnalysisStepFailure(
+            message or "De berekening is gestopt. Bekijk het analyselog."
+        )
+    folder = log.target.parent if log.target else Path.cwd()
+    message = _disk_failure_message(
+        folder, log.label or "Analyse", log.needed, _free_space(folder)
+    )
+    if log.previous and all(
+        result_stamp(path) == stamp for path, stamp in log.previous.items()
+    ):
+        message += " De vorige resultaten zijn bewaard."
+    return _AnalysisStepFailure(message, disk_needed=log.needed)
+
+
+def _disk_failure_message(
+    folder: Path, label: str, needed: int, free: int | None
+) -> str:
+    disk = _disk_description(folder)
+    parts = [f"{label} niet opgeslagen. {disk[0].upper()}{disk[1:]} was vol."]
+    if free is not None:
+        estimate = (
+            f"Er is ongeveer {_size_text(needed)} nodig voor deze stap, met "
+            if needed
+            else "Er is "
+        )
+        parts.append(f"{estimate}{_size_text(free)} vrij.")
+    if free is None or not needed or free < needed:
+        parts.append("Maak ruimte vrij en kies opnieuw Starten.")
+    return " ".join(parts)
 
 
 def _print_warning_summary(warnings: list[str], write: Callable[[str], None]) -> None:
@@ -715,7 +946,7 @@ def _run_step(step: list[str], log: _StepLog) -> None:
             str(log.supply_cache or ""),
             *args,
         ]
-    tail: deque[str] = deque(maxlen=5)
+    last_error = last_detail = disk_error = ""
 
     def write(line: str) -> None:
         if log.console:
@@ -751,10 +982,22 @@ def _run_step(step: list[str], log: _StepLog) -> None:
             if warnings:
                 _print_warning_summary(warnings, write)
                 warnings.clear()
-            tail.append(line.strip())
+            parsed = _LOG_LINE.match(line)
+            message = (line[parsed.end() :] if parsed else line).strip()
+            level = parsed[1] if parsed else ""
+            if _disk_full(message):
+                disk_error = message
+            if level in {"ERROR", "CRITICAL"}:
+                last_error = message
+            if (
+                not level
+                and message
+                and not work_progress(message, 0, None)[0]
+                and not message.lower().endswith(".bat")
+            ):
+                last_detail = message
             if log.console and log.console.live:
-                info = line.startswith("INFO [")
-                message = (line.partition("] ")[2] if info else line).strip()
+                info = level == "INFO"
                 work, first = work_progress(message, perf_counter(), first)
                 if work:
                     log.console.phase(f"{log.label} · {work}")
@@ -778,9 +1021,7 @@ def _run_step(step: list[str], log: _StepLog) -> None:
         if warnings:
             _print_warning_summary(warnings, write)
         if process.wait():
-            raise ValueError(
-                " ".join(filter(None, tail)) or "De berekening is gestopt."
-            )
+            raise _analysis_failure(log, disk_error or last_error or last_detail)
 
 
 def _target_options(
@@ -990,6 +1231,7 @@ def calculate_results(
     console: AnalysisTimer | None = None,
 ) -> None:
     """Schrijf alleen gewijzigde resultaten en bewaar de selectie onder het runslot."""
+    previous_selection = _read_selection(folder)
     selection: dict = {
         "format": _FORMAT,
         "run": owner,
@@ -999,11 +1241,10 @@ def calculate_results(
         "log": ANALYSIS_LOG,
         "resultaten": [],
         "bestanden": {},
-        "eerder": _result_references(_read_selection(folder)),
+        **_previous_outputs(previous_selection, expected_model),
         "invoer": analysis_inputs(folder, steps),
         "overgeslagen": skipped,
     }
-    previous_selection = _read_selection(folder)
     selection["inhoud"] = dict(previous_selection.get("inhoud", {}))
     selection["vingerafdrukken"] = dict(_result_fingerprints(previous_selection))
     logfile = folder / ANALYSIS_LOG
@@ -1029,25 +1270,42 @@ def calculate_results(
                 console,
             )
             selection["status"] = "voltooid"
+            selection.pop("vorig_model_sha256", None)
             progress("Kaartselectie bijgewerkt.")
         except OpenPackageError as error:
+            progress(f"Analyse gestopt. {error}")
             if previous_selection and not selection["resultaten"]:
                 selection = previous_selection
             else:
-                selection.update(status="mislukt", fout=str(error))
+                selection.update(_failure_status(error))
             raise
         except BaseException as error:
-            reason = (
-                "De analyse is onderbroken."
-                if isinstance(error, KeyboardInterrupt)
-                else str(error)
-            )
-            progress(f"Analyse gestopt. {reason}")
-            progress(f"Start opnieuw na herstel. Log: {logfile}")
-            selection.update(status="mislukt", fout=reason)
+            failure = error
+            if isinstance(error, KeyboardInterrupt):
+                failure = "De analyse is onderbroken."
+            elif not isinstance(error, _AnalysisStepFailure) and _disk_full(error):
+                failure = _analysis_failure(
+                    _StepLog(log, {}, expected_model, None, target=logfile), error
+                )
+            selection.update(_failure_status(failure))
+            try:
+                if failure is not error and not isinstance(error, KeyboardInterrupt):
+                    log.write(f"{error}\n")
+                progress(f"Analyse gestopt. {failure}")
+                progress(f"Start opnieuw na herstel. Log: {logfile}")
+            except OSError as log_error:
+                if not _disk_full(log_error):
+                    raise
+                print(f"Analyse gestopt. {failure}", flush=True)
+            if isinstance(failure, _AnalysisStepFailure) and failure is not error:
+                raise failure from error
             raise
         finally:
-            _write_selection(folder, selection)
+            try:
+                _write_selection(folder, selection)
+            except OSError as status_error:
+                if selection["status"] != "mislukt" or not _disk_full(status_error):
+                    raise
 
 
 def analysis_inputs(folder: Path, steps: list[AnalysisStep]) -> dict[str, str]:
@@ -1264,6 +1522,7 @@ def replacements(
     route_cache: dict | None = None,
     load_network: Callable[[bool], tuple[DrainageModel, DrainageNetwork, float]]
     | None = None,
+    check_space: bool = False,
 ) -> dict:
     plan = _result_plan(
         folder,
@@ -1285,7 +1544,19 @@ def replacements(
         for path in item.outputs
         if path.is_file()
     }
-    return {"bijwerken": list(outputs), "vervangingen": outputs}
+    result = {"bijwerken": list(outputs), "vervangingen": outputs}
+    if check_space and (
+        warning := disk_space_warning(
+            folder,
+            (
+                (item.command[0], item.outputs)
+                for item, _, _, reuse in plan
+                if not reuse
+            ),
+        )
+    ):
+        result["schijfruimte_waarschuwing"] = warning
+    return result
 
 
 def _calculate_selected(
@@ -1441,6 +1712,11 @@ def _prepare_job(
         if item.cache_dir and archive_digest
         else None
     )
+    previous = {
+        path: stamp
+        for path in item.outputs
+        if (stamp := result_stamp(path)) is not None
+    }
     return _Job(
         command,
         staged,
@@ -1454,13 +1730,21 @@ def _prepare_job(
             f"[{staged.name}] ",
             console,
             label,
+            target=item.target,
+            needed=(6 * _output_size(item.command[0], item.outputs) + 4) // 5,
+            previous=previous if len(previous) == len(item.outputs) else {},
         ),
     )
 
 
 def _run_job(job: _Job) -> None:
     started = perf_counter()
-    _run_step(job.command, job.log)
+    try:
+        _run_step(job.command, job.log)
+    except OSError as error:
+        if _disk_full(error):
+            raise _analysis_failure(job.log, error) from error
+        raise
     message = f"{job.log.prefix}Rekentijd inclusief opstarten {perf_counter() - started:.2f} s.\n"
     if job.log.batch:
         with job.log.batch.lock:
@@ -1479,6 +1763,10 @@ def _run_area_batch(jobs: list[_Job], batch: _AreaBatch) -> None:
             for future in as_completed(futures):
                 try:
                     future.result()
+                except _AnalysisStepFailure as error:
+                    if error.disk_needed is not None:
+                        raise
+                    raise _AnalysisStepFailure(f"{futures[future]}: {error}") from error
                 except Exception as error:
                     raise ValueError(f"{futures[future]}: {error}") from error
         except BaseException:

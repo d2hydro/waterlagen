@@ -280,7 +280,7 @@ function clearRun() {
   S.analysisProgress=null;S.analysisWatch=null;S.basisStop=null;
   M.fitted=false;AREA="";areaPreview=null;regionKey="";
   applyNetwork({lines:[],works:[],codes:[]});
-  Object.assign(S,{selected:null,scen:null,mapScen:null,group:null,areaSet:null,listSelection:null,
+  Object.assign(S,{selected:null,scen:null,mapScen:null,dischargeMapScen:null,group:null,areaSet:null,listSelection:null,
     listType:"",listReview:false,listSort:null,listQuery:"",listReturn:false});
 }
 function closeRunMenu(){
@@ -332,7 +332,7 @@ ACT.new=()=>changeRun(()=>{
   refreshArea();
 });
 function forkBasis(run){
-  const {basis,basisSettings,basisCoverage,basisError,basis_source_name,basis_local,basis_scope,basis_sha256,hasBasisInlets,run_file,run_directory,saved_at,reopenWarning,error,...input}=run;
+  const {basis,basisSettings,basisCoverage,basisError,basis_source_name,basis_local,basis_scope,basis_sha256,previous_model_sha256,hasBasisInlets,run_file,run_directory,saved_at,reopenWarning,error,...input}=run;
   const draft=JSON.parse(JSON.stringify(input));
   draft.name="";
   draft.label="";
@@ -441,6 +441,7 @@ function readCompletedBasis(run,data){
   delete run.basisError;
   run.basis=data.path||run.basis;
   run.basis_sha256=data.sha256||run.basis_sha256;
+  run.previous_model_sha256=data.previous_model_sha256||run.previous_model_sha256;
   run.basis_scope=data.scope||run.basis_scope;
   run.basisCoverage=data.coverage;
   run.basisSettings=data.basis_settings||{};
@@ -811,7 +812,7 @@ function loadInput(d) {
   applyInput(S.run,d,LINES);
   tableStates.delete(S.run);
   migrateSupplyPoints(S.run);
-  S.selected=null;S.group=null;S.scen=null;S.mapScen=null;S.listSelection=null;S.listType="";S.listReview=false;S.listSort=null;S.listQuery="";
+  S.selected=null;S.group=null;S.scen=null;S.listSelection=null;S.listType="";S.listReview=false;S.listSort=null;S.listQuery="";
 }
 function showWaterverdeling(data) {
   loadInput(data);
@@ -990,7 +991,7 @@ function waterwayName(source,lines=LINES) {
   return lines.find(line=>line.source.toLowerCase()===source.toLowerCase())?.label || source;
 }
 function inputData() {
-  const {basisCoverage,basisError,reopenWarning,...r}=S.run;
+  const {basisCoverage,basisError,reopenWarning,previous_model_sha256,...r}=S.run;
   const removed=(removedPoints.get(S.run)||[]).map(({point})=>point.original).filter(Boolean);
   return {...r,removedPointCodes:removed,points:r.points.map(p=>({...p,xy:sch2ll(p.x,p.y)})),
     groups:r.groups.map(g=>({
@@ -1180,7 +1181,7 @@ function pendingRunFiles(run){
   };
 }
 function draftRun(){
-  const {basisCoverage,basisError,reopenWarning,...draft}=S.run;
+  const {basisCoverage,basisError,reopenWarning,previous_model_sha256,...draft}=S.run;
   return {...draft,removedPointHistory:removedPoints.get(S.run)||[]};
 }
 function runSetup(){
@@ -1402,6 +1403,7 @@ function showReplacements(run,checkedProgress){
     <ul>${files.map(path=>`<li>${esc(path)}</li>`).join("")}</ul></details>`;
 }
 
+let retryAnalysis=null;
 V.script=()=>{
   const r=S.run, selected=selectedDischarge(r), items=[];
   const goals=willRunBasis(r)?r.network.extraGoals:null;
@@ -1446,6 +1448,7 @@ V.script=()=>{
   async function checkScript(){
     const issues=runReviewErrors(r);
     const warnings=inletPending(r)?["Inlaten dicht wordt overgeslagen tot er een inlaat is."]:[];
+    if(r.previous_model_sha256)warnings.push("Het afwateringsmodel is gewijzigd. Starten berekent de resultaten met dit model.");
     for(const s of availableScenarios(r).filter(s=>!needsInlet(r,s.code)&&s.calc&&scenErrors(s).length)){
       warnings.push(`${esc(scenarioLabel(s.code))} wordt overgeslagen. ${esc(scenErrors(s).join(" "))}`);
     }
@@ -1463,6 +1466,7 @@ V.script=()=>{
     checks.innerHTML=issues.map(issue=>reviewIssue(issue)).join("")
       +warnings.map(message=>`<li class="warn">${message}</li>`).join("");
     if(issues.length){
+      retryAnalysis=null;
       pre.textContent="Los eerst de fouten op.";
       reviewFooter(true,"Los eerst de fouten op.");
       return;
@@ -1494,6 +1498,11 @@ V.script=()=>{
       if(!pre.isConnected)return;
       progress.hidden=true;
       if(data.replacements)showReplacements(r,data.replacements);
+      const spaceWarning=data.replacements?.schijfruimte_waarschuwing;
+      if(spaceWarning){
+        warnings.push(spaceWarning);
+        checks.insertAdjacentHTML("afterbegin",`<li class="warn" id="run-disk-space">${esc(spaceWarning)}</li>`);
+      }
       if(goalFile&&data.large_goal_layer){
         const count=data.extra_goal_count<0?"veel":data.extra_goal_count.toLocaleString("nl-NL");
         const message=`${goalFile} bevat ${count} punten. De berekening gebruikt alleen punten in het gekozen gebied en tot 2 m buiten de grens.`;
@@ -1530,8 +1539,12 @@ V.script=()=>{
       }
       if(!warnings.length)checks.innerHTML='<li class="ok">Geen fouten gevonden.</li>';
       reviewFooter(false);
+      const retry=retryAnalysis===r;
+      retryAnalysis=null;
+      if(retry&&!warnings.length)ACT.start();
     }catch(error){
       if(!pre.isConnected)return;
+      retryAnalysis=null;
       progress.hidden=true;
       checks.querySelector("[data-checking-links]")?.remove();
       const target=goalFile&&error.message.includes(goalFile)?"network":"home";
@@ -1554,6 +1567,12 @@ ACT.script=()=>{
   dialog(`<h3>Inlaten dicht heeft nog geen inlaat</h3><p>Zonder inlaat kan dit scenario niet worden berekend. Voeg een inlaat toe in stap 3, of run zonder Inlaten dicht; het scenario blijft dan aangevinkt voor een volgende keer.</p>`,[
     ["Runnen zonder Inlaten dicht","",()=>go("script")],["Inlaat toevoegen","prim2",ACT.addinlet]
   ]);
+};
+ACT.retryanalysis=()=>{
+  if(S.saving||S.switching)return;
+  if(inletPending())return ACT.script();
+  retryAnalysis=S.run;
+  go("script");
 };
 function applyRunSave(result){
   const r=S.run;
@@ -1587,7 +1606,12 @@ function applyRunSave(result){
   }
   if(result.area)r.area=result.area;
   for(const key of ["basis_sha256","basis_scope","basis_local"]){
-    if(Object.hasOwn(result,key))r[key]=result[key];
+    if(!Object.hasOwn(result,key))continue;
+    if(key==="basis_sha256"&&r.previous_model_sha256){
+      if(result[key]===r.previous_model_sha256)continue;
+      if(result[key]===r.basis_sha256)delete r.previous_model_sha256;
+    }
+    r[key]=result[key];
   }
   rememberRunSetup();
 }
@@ -1646,6 +1670,7 @@ ACT.resumebasis=attempt(async()=>{
   }
 });
 ACT.openbasislog=attempt(()=>command("open-production-log",{}));
+ACT.openanalysislog=attempt(()=>command("open-analysis-log",{}));
 ACT.copybasislog=attempt(()=>copyRunPath(
   $("basis-stop").querySelector('[data-act="copybasislog"]'),S.basisStop.log_path
 ));

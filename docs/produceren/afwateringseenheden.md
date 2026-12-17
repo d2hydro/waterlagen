@@ -102,7 +102,7 @@ Voor de geselecteerde analyses worden het model en de gebruikte invoer tijdelijk
 
 Na opslaan of heropenen geeft de Runmaker aan of de uitgevoerde analyse bij de opgeslagen invoer past. Onder **Eerdere resultaten in de runmap** staan bestanden uit een eerdere of onvoltooide uitvoering die niet actueel zijn voor de opgeslagen selectie.
 
-Bekijk `analyse.log` bij een afgebroken of mislukte analyse. Sluit een vergrendeld GeoPackage of herstel de invoer en start opnieuw. Een eerder resultaat blijft beschikbaar totdat de vervangende berekening is geslaagd. Per run kan tegelijk één productie schrijven.
+Kies **Log openen** om een analysefout te bekijken. Herstel de fout en kies **Opnieuw starten**. Is er weer genoeg schijfruimte? Kies **Analyse starten** om de resultaten bij te werken. Een eerder resultaat blijft beschikbaar totdat de vervangende berekening is geslaagd. Per run kan tegelijk één productie schrijven.
 
 ## Uitvoeren buiten de Runmaker
 
@@ -142,7 +142,9 @@ Open via **Wissel van run** een berekende run. De Runmaker laadt het afwaterings
 
 ### Koppeling herstellen
 
-Kies bij een ontbrekend model **Ander model kiezen…** en open `run.toml` van de bronrun. De Runmaker controleert of de afwateringseenheden overeenkomen. Ga bij gewijzigde inhoud verder in een nieuwe run. Controleer daarna **Waterverdeling** en **Runnen**.
+Kies bij een ontbrekend model **Ander model kiezen…** en open `run.toml` van de bronrun. Kies een nieuwe run als je een ander afwateringsmodel wilt gebruiken.
+
+Meldt de Runmaker dat het model op de bestaande locatie is gewijzigd? Kies **Opnieuw berekenen** en controleer de invoer. Met **Starten** bereken je de analyses voor het gewijzigde model.
 
 - [Waterverdeling invoeren](waterverdeling.md)
 - [Afwateringsdeelgebieden en volledige afwateringsgebieden berekenen](afstroomgebieden.md)

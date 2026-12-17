@@ -18,6 +18,7 @@ import geopandas as gpd
 import pytest
 from shapely.geometry import LineString, Point, box, mapping, shape
 from test_afwateringseenheden_watersysteem import standalone_model as standalone_model
+from test_runmaker_results import _prepare, analysis_run as analysis_run
 from test_runscript_maken import REPOSITORY, generator
 
 app = importlib.import_module("runscript_tool_tests.browser_app")
@@ -142,6 +143,69 @@ def test_point_review_in_edge(application, tmp_path, monkeypatch, request):
         server.shutdown()
         server.server_close()
         thread.join()
+
+
+def test_failed_analysis_can_restart_in_edge(tmp_path, monkeypatch, request):
+    from tools.runscript_maken import browser_app as real_browser
+    from tools.runscript_maken import drainage_design, drainage_results
+
+    application, form, launcher, folder = request.getfixturevalue("analysis_run")
+    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path / "voorkeuren"))
+    store = SimpleNamespace(
+        processed_data_dir=folder.parents[2], source_data_dir=tmp_path / "source_data"
+    )
+    for module in (real_browser, drainage_design):
+        monkeypatch.setattr(module, "DataStore", lambda: store)
+    monkeypatch.setattr(
+        real_browser,
+        "available_layers",
+        lambda: {"afwateringseenheden": "Afwateringseenheden"},
+    )
+    monkeypatch.setattr(drainage_design, "_managed_run_root", lambda: tmp_path / "oud")
+    form["run"]["points"] = []
+    _prepare(application, form, launcher)
+    config = folder / "run.toml"
+    stored = drainage_design.drainage_runfile.read_form(config)
+    error = drainage_results._AnalysisStepFailure(
+        "Afwateringsgebieden · Alles open niet opgeslagen. Schijf D: was vol. Maak ruimte vrij en kies opnieuw Starten.",
+        disk_needed=6_000_000_000,
+    )
+    drainage_results.record_planning_failure(
+        folder,
+        stored["metadata"]["run_owner"],
+        drainage_results.status_checksum(config),
+        stored["run"]["basis_sha256"],
+        error,
+    )
+    free_marker = tmp_path / "ruimte-vrij"
+    monkeypatch.setattr(
+        shutil,
+        "disk_usage",
+        lambda _: SimpleNamespace(
+            free=30_000_000_000 if free_marker.exists() else 100_000_000
+        ),
+    )
+    launcher.reset_mock()
+    server = server_module.create_server(
+        application.dispatch, tmp_path / "tiles", entry="drainage_design.html"
+    )
+    thread = threading.Thread(target=server.serve_forever)
+    thread.start()
+    try:
+        _run_edge_probe(
+            application,
+            tmp_path,
+            monkeypatch,
+            "run_maken_schijfruimte.cjs",
+            server.url,
+            str(config),
+            str(free_marker),
+        )
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+    assert launcher.call_count == 1
 
 
 def test_complete_workspace_in_edge(application, tmp_path, monkeypatch, request):

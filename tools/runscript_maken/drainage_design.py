@@ -897,10 +897,27 @@ def _preview_replacements(
     """Controleer de actuele keuze, ook voordat wijzigingen zijn opgeslagen."""
     from .run_execution import _planned_steps
 
+    from .drainage_results import _target_options, disk_space_warning
+
     folder = outputs.result_directory
-    if not folder or not outputs.model or not (previous := _read_selection(folder)):
+    if not folder or not outputs.model:
+        return None
+    previous = _read_selection(folder)
+    if warm and not previous:
         return None
     steps = _planned_steps(app.project, commands)
+    if not previous:
+        targets = []
+        for step in steps:
+            path, _, _ = _target_options(step, folder)
+            paths = (
+                [path, path.with_name(subareas.CONTROL_FILE)]
+                if step[0] == subareas.SUBAREAS
+                else [path]
+            )
+            targets.append((step[0], paths))
+        warning = disk_space_warning(folder, targets)
+        return {"schijfruimte_waarschuwing": warning} if warning else None
     ids = {item["name"]: item["id"] for item in area_sets(run)}
     if not run.get("wvSaved", True) and any(
         "--waterverdeling" in step for step in steps
@@ -933,6 +950,7 @@ def _preview_replacements(
         write_action=None if warm else "Controle herhalen",
         route_cache=app._preview_routes,
         load_network=load_network,
+        check_space=not warm,
     )
 
 
@@ -1319,6 +1337,7 @@ def _opened_model_identity(run: dict, basis: Path, *, app=None) -> str:
             raise ValueError(
                 f"De inhoud van het afwateringsmodel is gewijzigd of beschadigd: {basis}"
             ) from error
+        run["previous_model_sha256"] = expected
     return actual
 
 
@@ -1461,6 +1480,7 @@ def _run_values(values: dict) -> dict:
             "saved_at",
             "name_locked",
             "draft_revision",
+            "previous_model_sha256",
         }
     }
     if "brand" in run:
@@ -1897,9 +1917,19 @@ def _write_run(
         or uses_standalone_model(Path(run["basis"]), run.get("basis_sha256"))
     ):
         model = Path(run["basis"]).resolve()
-        if not run.get("basis_sha256") and old.get("run", {}).get("basis_sha256"):
-            run["basis_sha256"] = old["run"]["basis_sha256"]
+        previous = old.get("run", {})
+        previous_digest = previous.get("basis_sha256")
+        previous_model = model_file(
+            Path(previous.get("basis") or target.parent)
+        ).resolve()
+        if previous_digest and (
+            not run.get("basis_sha256") or previous_model != model_file(model)
+        ):
+            run["basis_sha256"] = previous_digest
         run["basis_sha256"] = _check_bound_model(run, model)
+        if previous_digest and calculation is None:
+            # Opslaan mag de invoer bewaren terwijl de kaart nog op het vorige model berust.
+            run["basis_sha256"] = previous_digest
         if (
             not copied_basis
             and read_model(model_file(model)).scope != target.parent.parent.name
@@ -3181,6 +3211,8 @@ def dispatch(app, action: str, values: dict) -> dict:
             raise
         if standalone:
             result["sha256"] = digest
+            if rule.get("previous_model_sha256"):
+                result["previous_model_sha256"] = rule["previous_model_sha256"]
             result["model_directory"] = str(model_file(path).parent)
         if source_name:
             result["basis_source_name"] = source_name
@@ -3194,13 +3226,15 @@ def dispatch(app, action: str, values: dict) -> dict:
         )
         remember_basis(root, path.parent if path.is_file() else path)
         return result
-    if action == "open-production-log":
+    if action in {"open-production-log", "open-analysis-log"}:
         directory = getattr(app, "drainage_run_directory", None)
         if not isinstance(directory, Path):
             raise ValueError("Open eerst een opgeslagen run.")
-        log = directory / "productie.log"
+        log = directory / (
+            "analyse.log" if action == "open-analysis-log" else "productie.log"
+        )
         if not log.is_file() or log.resolve() != log or log.is_symlink():
-            raise ValueError("Het productielog van deze run ontbreekt.")
+            raise ValueError("Het logbestand van deze run ontbreekt.")
         os.startfile(log)
         return {}
     if action == "open-run-folder":

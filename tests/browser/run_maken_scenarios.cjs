@@ -219,7 +219,9 @@ async function checkScenarios() {
     assert.deepEqual(imported.mapping,[{field:"ZOMER",scenario:"zomer"},{field:"ZOMER",scenario:"eigen"}]);
     assert.equal(await page.evaluate(()=>S.run.scenarios.some(s=>s.code==="hoogwater")),false);
     assert.equal(await page.evaluate(()=>S.run.scenarios.find(s=>s.code==="zomer_droog").factor),9);
-    assert.equal(await panel.locator("[data-wsort=winter], [data-wsort=eigen]").count(),0);
+    assert.equal(await panel.locator("[data-wsort=winter]").count(),0);
+    assert.ok(await panel.locator("[data-wsort=eigen]").count());
+    assert.ok(await page.evaluate(()=>!availableScenarios(S.run).some(s=>s.code==="eigen")));
     await page.evaluate(()=>{S.run.scenarios.find(s=>s.code==="eigen").available=true;render();});
     assert.ok(await panel.locator("[data-wsort=eigen]").count());
     assert.deepEqual(errors, []);

@@ -149,12 +149,13 @@ async function checkWorkspace() {
     assert.ok(queued.loading>0&&queued.loading<=3&&queued.waiting>0&&queued.reused);
     await page.locator('[data-act=pickhydamo]').click();
     await page.locator(".hydamo-preview").waitFor();
-    assert.match(await page.locator(".map-layers").innerText(),/Eigen HyDAMO · waterlopen/);
+    assert.match(await page.locator(".map-layers").textContent(),/Eigen HyDAMO · waterlopen/);
     assert.equal(await page.locator("#lyDirection").isVisible(),false);
     assert.equal(await page.locator("#lyPts").isVisible(),false);
     await page.evaluate(()=>{M.z=13;drawMap()});
     await page.waitForFunction(()=>sourcePreviews.get(S.run.network)?.works.length===3);
-    assert.match(await page.locator(".map-layers").innerText(),/Eigen HyDAMO · kunstwerken/);
+    assert.match(await page.locator(".map-layers").textContent(),/Eigen HyDAMO · kunstwerken/);
+    await page.locator(".map-layers summary").click();
     await page.locator("#lyLines").uncheck();
     assert.equal(await page.locator(".hydamo-preview").count(),0);
     await page.locator("#lyLines").check();
@@ -460,7 +461,11 @@ async function checkWorkspace() {
     await checkSteps();
     await page.setViewportSize({width:1280, height});
     await page.getByRole("checkbox", {name:"Bereken Alles open"}).check();
-    assert.equal(await page.locator("#map-scenario").inputValue(), "alles_open");
+    const currentMapScenario=page.locator("#map-scenarios [aria-pressed=true]");
+    assert.equal(await currentMapScenario.getAttribute("data-map-scenario"),"alles_open");
+    await page.getByRole("button",{name:"Geen",exact:true}).click();
+    assert.equal(await currentMapScenario.getAttribute("data-map-scenario"),"");
+    await page.getByRole("button",{name:"Alles open",exact:true}).click();
     await run.click();
     await page.getByText("Geen fouten gevonden.").waitFor();
     await fitActions();

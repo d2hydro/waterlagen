@@ -45,7 +45,14 @@ function availableScenarios(run){
   return run?.scenarios.filter(s=>s.available!==false)||[];
 }
 function ruleScenarios(run){
-  return availableScenarios(run).filter(s=>!["alles_open","inlaten_dicht"].includes(s.code));
+  if(!run)return [];
+  return run.scenarios.filter(s=>{
+    if(["alles_open","inlaten_dicht"].includes(s.code))return false;
+    return s.available!==false||run.points.some(point=>{
+      const value=point.vals?.[s.code];
+      return value?.v!=null||value?.status==="dicht";
+    })||run.groups.some(group=>group.rules[s.code]?.active);
+  });
 }
 function selectedDischarge(run){
   return availableScenarios(run).filter(s=>!needsInlet(run,s.code)&&s.calc&&!scenErrors(s).length);
@@ -195,7 +202,7 @@ function editingGroup(){
 function openGroup(id, fromMap=false, scenario=null, editScenario=false){
   const group=S.run.groups.find(g=>g.id===id);
   if(!group)return;
-  S.mapScen=null;S.balanceScen=null;S.vpExampleOpen=false;S.vpExampleScenario=null;
+  S.balanceScen=null;S.vpExampleOpen=false;S.vpExampleScenario=null;
   if(scenario)S.balanceScen=scenario;
   S.selected=null;S.group=id;S.destination=null;S.linkStep=null;
   if(group.spot===false)S.linkStep="spot";
@@ -496,7 +503,7 @@ function drawMap(){
     workSymbols.push(...inletSymbols);
   }
   if(r&&showInput&&$("lyPts").checked&&r.groups) r.groups.forEach(g=>{if(g.spot===false)return;
-    const sel=editingGroup()&&S.group===g.id, sc=S.mapScen, gs=g.rules[sc], full=sel||!editingGroup();
+    const sel=editingGroup()&&S.group===g.id, sc=mapScenarioCode(), gs=g.rules[sc], full=sel||!editingGroup();
     const pd=g.kind==="pand"&&sel&&PANDEN.find(x=>x.id===g.from); if(pd)p.push(`<path d="${projPath(pd.d)}" fill="rgba(208,109,0,.14)" stroke="#d06d00" stroke-width="2" stroke-dasharray="7 4"/>`);
     const at=c=>{
       const q=r.points.find(x=>x.code===c), anchor=g.pos[c];
@@ -532,7 +539,8 @@ function drawMap(){
   if(r&&S.newKind==="pand") PANDEN.filter(n=>!r.groups.some(g=>g.from===n.id)).forEach(n=>{const [x,y]=sp(n.x,n.y);p.push(`<g data-pand="${n.id}" style="cursor:pointer"><path d="${projPath(n.d)}" fill="rgba(208,109,0,.18)" stroke="#d06d00" stroke-width="3" stroke-dasharray="7 4"/><text x="${x}" y="${y-30}" text-anchor="middle" font-size="12" font-weight="700" fill="#7a3d00" paint-order="stroke" stroke="#fff" stroke-width="3">${esc(n.name)}</text></g>`);});
   const gSel=editingGroup()&&r&&r.groups.find(x=>x.id===S.group);
   const pointsView=S.view==="points"&&r?W():null;
-  const mapScenario=pointsView?pointMapScenario():S.mapScen;
+  const mapScenario=mapScenarioCode();
+  const ruleCounts={};
   const shown=pointsView?.tab==="pt"?pointsView.visibleCodes:null;
   const selection=pointsView?new Set(pointsView.sel):null;
   if(r&&showInput&&$("lyPts").checked) r.points.forEach(q=>{const sel=S.selected===q.id||selection?.has(q.code),[x,y]=sp(q.x,q.y);
@@ -543,11 +551,12 @@ function drawMap(){
     if(sel)p.push(`<circle cx="${x}" cy="${y}" r="20" fill="rgba(208,109,0,.16)" stroke="#d06d00" stroke-width="3"/>${M.justSel===q.id?`<circle cx="${x}" cy="${y}" r="14" fill="none" stroke="#d06d00" stroke-width="3"><animate attributeName="r" from="14" to="34" dur=".6s" fill="freeze"/><animate attributeName="opacity" from="1" to="0" dur=".6s" fill="freeze"/></circle>`:""}`);
     const work=WORK_BY_CODE.get(q.code)?.[0]||Object.keys(WTYPE).find(kind=>WTYPE[kind]===q.workType?.toLowerCase());
     const rule=mapRule(q,mapScenario);
+    if(rule)ruleCounts[rule]=(ruleCounts[rule]||0)+1;
     const ruleName=rule?(POINT_RULES[rule]||rule):"";
     const detail=scale<=60000||sel;
     const showWork=work&&$("lyWorks").checked;
     const icon=q.klass==="lozing"
-      ? `<rect class="mk lozing" x="${x-8}" y="${y-8}" width="16" height="16" transform="rotate(45 ${x} ${y})" fill="${KCOL.lozing}" stroke="#fff" stroke-width="2"/>`
+      ? (rule?"":`<rect class="mk lozing" x="${x-8}" y="${y-8}" width="16" height="16" transform="rotate(45 ${x} ${y})" fill="${KCOL.lozing}" stroke="#fff" stroke-width="2"/>`)
       : showWork&&!q.anker?structureMarkup(work,q.klass==="inlaat",x,y,scale):"";
     const paired=rule&&icon&&detail;
     const ruleIcon=rule?mapRuleSymbol(rule,paired?x+23:x,y,scale):"";
@@ -566,6 +575,8 @@ function drawMap(){
   if(!r) p.push(`<text x="${M.w/2}" y="${M.h/2}" text-anchor="middle" fill="#142e38" font-size="18" paint-order="stroke" stroke="#fff" stroke-width="4">Kies of open een run</text>`);
   p.push(`</svg>`);
   $("overlay").innerHTML=p.join("");
+  updateMapLegend(mapScenario,ruleCounts);
+  $("map-scenario-panel").hidden=mapScenarioButtons.hidden&&!lines&&!works&&!input&&!preview;
   M.hoverSource=null;
   drawPop();
   positionDrawingActions();
@@ -898,7 +909,7 @@ function openPoint(id,centre=false){
 }
 function setupMap(){
   const m=$("map");
-  const controls=".mapctl,.background-toggle,.map-layers,.drawbar,.mappop,#draw-actions";
+  const controls=".mapctl,.background-toggle,.map-scenario-panel,.drawbar,.mappop,#draw-actions";
   m.addEventListener("wheel",e=>{
     if(e.target.closest(controls))return;
     e.preventDefault();
@@ -995,6 +1006,7 @@ function esc(s){return String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;","
 const inlineSteps={area:"1",network:"1",brand:"1",terrain:"1",settings:"1",scenarios:"2",points:"water",groups:"water",upstream:"3A"};
 const stepViews={"2":"scenarios",water:"points","3A":"upstream"};
 function go(v){
+  if(v!=="script")retryAnalysis=null;
   pendingBrandFit=v==="brand"&&S.view!=="brand"?S.run:null;
   if(v==="home"&&stepViews[S.step])S.step=null;
   if(inlineSteps[v])S.step=inlineSteps[v];
@@ -1428,23 +1440,47 @@ function basisStopMarkup(run){
     </div>
   </section>`;
 }
+function analysisEventTime(value){
+  const time=new Date(value);
+  if(!value||Number.isNaN(time.getTime()))return "";
+  const hour=time.toLocaleTimeString("nl-NL",{hour:"2-digit",minute:"2-digit"});
+  if(time.toDateString()===new Date().toDateString())return `om ${hour}`;
+  const date=time.toLocaleDateString("nl-NL",{day:"numeric",month:"short",year:"numeric"});
+  return `op ${date} om ${hour}`;
+}
+function analysisFailureNotice(progress){
+  if(progress?.status!=="mislukt"||!progress.fout)return "";
+  const when=analysisEventTime(progress.mislukt_om);
+  const free=progress.schijfruimte_nu;
+  const previous=analysisEventTime(progress.vorig_resultaat_om);
+  const detail=free
+    ?`${previous?`Laatste opgeslagen resultaat ${esc(previous)}. `:""}De vorige analyse stopte omdat de schijf vol was. Er is nu ${esc(free)} vrij.`
+    :esc(progress.fout);
+  const outdated=progress.vorig_model_sha256?" Eerdere resultaten horen bij het vorige afwateringsmodel.":"";
+  const title=when?`Mislukt ${when}`:"Mislukt";
+  return `<div class="previous-analysis analysis-error${free?" disk-recovered":""}" role="status">
+    <span><strong>${esc(title)}</strong> · ${detail}${outdated}</span>
+    <div class="analysis-error-actions"><button type="button" class="btn" data-act="retryanalysis">${free?"Analyse starten":"Opnieuw starten"}</button>
+    <button type="button" class="btn" data-act="openanalysislog">Log openen</button></div></div>`;
+}
 function showRunWarnings(run){
   const steps=$("body").querySelector(".steps");
   if(!steps)return;
   steps.querySelectorAll(":scope > .previous-analysis, :scope > .smsg").forEach(el=>el.remove());
-  const warning=S.analysisProgress?.status==="mislukt"?S.analysisProgress.fout:
-    S.analysisProgress?.status==="bezig"?"Analyses worden uitgevoerd.":
-    "";
+  const warning=S.analysisProgress?.status==="bezig"?"Analyses worden uitgevoerd.":"";
+  const failure=analysisFailureNotice(S.analysisProgress);
   const previous=S.analysisProgress?.status==="gewijzigd";
   const files=S.analysisProgress?.bijwerken;
   let changed="";
-  if(previous&&!S.analysisProgress.resultaat_gewijzigd&&Array.isArray(files)){
+  if(run.previous_model_sha256){
+    changed='<div class="previous-analysis" role="status"><span>Het afwateringsmodel is gewijzigd. Eerdere resultaten horen bij het vorige model.</span><button type="button" id="recalculate-analysis">Opnieuw berekenen</button></div>';
+  }else if(previous&&!S.analysisProgress.resultaat_gewijzigd&&Array.isArray(files)){
     if(!files.length)changed='<p class="previous-analysis analysis-update">De selectie is gewijzigd. Klik op Runnen om de kaart bij te werken.</p>';
   }else if(previous){
     changed='<div class="previous-analysis" role="status"><span>De invoer is gewijzigd na deze berekening. De resultaten horen bij de vorige invoer.</span><button type="button" id="recalculate-analysis">Opnieuw berekenen</button></div>';
   }
   const issues=[!S.missingBasisPath&&run.basisError,run.reopenWarning,warning].filter(Boolean);
-  steps.insertAdjacentHTML("afterbegin",changed+issues.map(note=>`<p class="smsg" role="status">${esc(note)}</p>`).join(""));
+  steps.insertAdjacentHTML("afterbegin",failure+changed+issues.map(note=>`<p class="smsg" role="status">${esc(note)}</p>`).join(""));
   $("recalculate-analysis")?.addEventListener("click",()=>ACT.script());
 }
 
@@ -1886,6 +1922,7 @@ function renameScenario(scenario,name){
   }
   if(S.scen===old)S.scen=name;
   if(S.mapScen===old)S.mapScen=name;
+  if(S.dischargeMapScen===old)S.dischargeMapScen=name;
   if(S.balanceScen===old)S.balanceScen=name;
   scenario.code=name;
 }
@@ -2759,6 +2796,7 @@ function removeScenario(scenario){
         }else if(set.scenario===code)set.scenario=null;
       }
       if(S.mapScen===code)S.mapScen=null;
+      if(S.dischargeMapScen===code)S.dischargeMapScen=null;
       if(S.scen===code)S.scen=null;
       if(S.balanceScen===code)S.balanceScen=null;
       if(r.source||count)r.wvSaved=false;
@@ -3024,7 +3062,7 @@ document.addEventListener("change",e=>{
   }
   if(t.dataset.calc!==undefined){
     sc("calc").calc=t.checked;
-    if(t.checked)S.mapScen=sc("calc").code;
+    if(t.checked)S.dischargeMapScen=sc("calc").code;
     return render();
   }
   if(t.dataset.sc!==undefined){
@@ -3047,19 +3085,41 @@ document.addEventListener("keydown",e=>{if(/INPUT|SELECT|TEXTAREA/.test(e.target
 document.addEventListener("click",e=>{const k=e.target.closest("[data-newkind]");if(k){M.pop=null;S.newKind=S.newKind===k.dataset.newkind?null:k.dataset.newkind;render();}});
 document.addEventListener("click",e=>{const b=e.target.closest("[data-linkstep]");if(b&&!b.disabled){S.linkStep=S.linkStep===b.dataset.linkstep?null:b.dataset.linkstep;S.pickWl=null;$("lyPts").checked=true;if(["in","out"].includes(S.linkStep))$("lyLines").checked=true;M.pop=null;render();}});
 document.addEventListener("click",e=>{const b=e.target.closest("[data-pickwl]");if(!b)return;S.pickWl=S.pickWl===b.dataset.pickwl?null:b.dataset.pickwl;render();});
-$("map-scenario").onchange=e=>{
-  if(S.view==="points"){
-    S.mapScen=e.target.value;
-    render();
-  }else{
-    S.mapScen=e.target.value||null;
-    drawMap();
-  }
-};
+const mapScenarioButtons=$("map-scenarios");
+mapScenarioButtons.addEventListener("click",event=>{
+  const button=event.target.closest("[data-map-scenario]");
+  if(!button)return;
+  if(inDischargeMap())S.dischargeMapScen=button.dataset.mapScenario;
+  else S.mapScen=button.dataset.mapScenario;
+  render();
+});
+function inDischargeMap(){
+  return S.view==="home"&&S.step==="3B";
+}
 function pointMapScenario(){
   const scenarios=ruleScenarios(S.run);
-  if(S.mapScen===""||scenarios.some(s=>s.code===S.mapScen))return S.mapScen;
-  return scenarios.find(s=>s.code===S.scen)?.code||scenarios[0]?.code||"";
+  return scenarios.find(s=>s.code===S.mapScen)?.code
+    ||scenarios.find(s=>s.code==="zomer")?.code
+    ||scenarios.find(s=>s.code===S.scen)?.code||scenarios[0]?.code||"";
+}
+function mapScenarioCode(){
+  if(inDischargeMap())return availableScenarios(S.run).find(s=>s.code===S.dischargeMapScen)?.code||"";
+  return S.view==="points"||editingGroup()?pointMapScenario():"";
+}
+// De volgorde en namen volgen de QGIS-legenda Verdeelregels.
+const mapRuleLabels={
+  open:"open",pct:"%",max:"m³/s max",debiet:"m³/s gevraagd",altijd:"m³/s altijd",extern:"m³/s erbij",dicht:"dicht",
+};
+function updateMapLegend(scenario, counts){
+  const block=$("map-rule-legend");
+  const legend=Object.entries(mapRuleLabels).filter(([rule])=>counts[rule]);
+  block.hidden=mapScenarioButtons.hidden||!scenario||!legend.length;
+  if(block.hidden)return;
+  const title=scenarioLabel(scenario).toLocaleLowerCase("nl-NL");
+  const label=["zomer","winter"].includes(scenario)?"In de "+title:"Scenario "+title;
+  block.innerHTML=`<p>${esc(label)}:</p><ul>${legend.map(([rule,text])=>`
+    <li data-legend-rule="${rule}"><svg width="20" height="20" aria-hidden="true"><use href="#rule-${rule}"/></svg>
+    <span>${esc(text)}</span><span class="map-rule-count">${counts[rule].toLocaleString("nl-NL")}</span></li>`).join("")}</ul>`;
 }
 ["lyLines","lyDirection","lyWorks","lyPts"].forEach(id=>$(id).onchange=drawMap);
 function ensureRules(r){
@@ -3070,13 +3130,17 @@ function ensureRules(r){
   }
 }
 function updateMapScenario(){
-  const mapScenario=$("map-scenario");
-  const discharge=S.view==="home"&&S.step==="3B";
-  const scenarios=!S.run?[]:discharge?availableScenarios(S.run):ruleScenarios(S.run);
-  if((discharge||editingGroup())&&!scenarios.some(s=>s.code===S.mapScen))S.mapScen=null;
-  mapScenario.parentElement.hidden=!(discharge||editingGroup()||S.view==="points")||!scenarios.length;
-  mapScenario.innerHTML='<option value="">Geen scenario</option>'+scenarios.map(s=>`<option value="${esc(s.code)}">${esc(scenarioLabel(s.code))}</option>`).join("");
-  mapScenario.value=S.view==="points"?pointMapScenario():S.mapScen||"";
+  const discharge=inDischargeMap();
+  const scenarios=discharge?[{code:""},...availableScenarios(S.run)]:ruleScenarios(S.run);
+  mapScenarioButtons.hidden=!S.run||!(discharge||editingGroup()||S.view==="points")||!scenarios.length;
+  if(mapScenarioButtons.hidden)return;
+  const signature=JSON.stringify(scenarios.map(s=>s.code));
+  if(mapScenarioButtons.dataset.scenarios!==signature){
+    mapScenarioButtons.dataset.scenarios=signature;
+    mapScenarioButtons.innerHTML=scenarios.map(({code})=>`<button type="button" data-map-scenario="${esc(code)}"><span class="map-scenario-label">${code==="zomer"?'<span aria-hidden="true">☀</span> ':code==="winter"?'<span aria-hidden="true">❄</span> ':""}${esc(code?scenarioLabel(code):"Geen")}</span></button>`).join("");
+  }
+  const value=mapScenarioCode();
+  for(const button of mapScenarioButtons.children)button.setAttribute("aria-pressed",button.dataset.mapScenario===value);
 }
 function render(){
   document.body.classList.toggle("big",big());

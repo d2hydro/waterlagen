@@ -30,7 +30,7 @@ Verpak het bestaande QGZ-project met `afvoerkaart-leveren --zip` voor een
 klantlevering. Pak de ZIP uit en open de QGZ in de uitgepakte map.
 
 ```powershell
-pixi run --locked --environment afwateringseenheden afvoerkaart-leveren "Aa en Maas - Scenarioresultaten.qgz" --zip "Aa en Maas.zip"
+pixi run --locked --environment afwateringseenheden afvoerkaart-leveren "Aa en Maas - Scenarioresultaten.qgz" --zip "Aa en Maas - Scenarioresultaten.zip"
 ```
 
 ## Losse basislagen bekijken

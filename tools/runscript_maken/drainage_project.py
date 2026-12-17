@@ -42,10 +42,17 @@ def discard_run_project(
     folder: Path, form: dict, *, analyses: bool = True, transfer: bool = False
 ) -> None:
     """Ruim de eigen kaart op. Vervang een overdrachts-ZIP alleen op verzoek."""
-    _, stem = _project_name(folder, form, analyses=analyses)
     owner = form["metadata"]["run_owner"]
-    for extension in (".qgz", ".zip") if transfer else (".qgz",):
-        path = folder / (stem + extension)
+    kinds = (True, None) if analyses else (False, True, None)
+    paths = [
+        folder / f"{_project_name(folder, form, analyses=kind)[1]}.qgz"
+        for kind in kinds
+    ]
+    if transfer:
+        paths.append(
+            folder / f"{_project_name(folder, form, analyses=analyses)[1]}.zip"
+        )
+    for path in paths:
         if not path.is_file() or path.is_symlink():
             continue
         try:
@@ -91,7 +98,9 @@ def discard_changed_run_project(folder: Path, previous: dict, current: dict) -> 
         discard_run_project(folder, previous)
 
 
-def _project_name(folder: Path, form: dict, *, analyses: bool) -> tuple[str, str]:
+def _project_name(
+    folder: Path, form: dict, *, analyses: bool | None
+) -> tuple[str, str]:
     run = form["run"]
     title = str(run.get("label") or "").strip()
     if not title:
@@ -110,7 +119,7 @@ def _project_name(folder: Path, form: dict, *, analyses: bool) -> tuple[str, str
     stem = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "-", title).strip(" .")
     # Houd ruimte voor de extensie en QGIS-hulpbestanden op Windows.
     kind = "Scenarioresultaten" if analyses else "Afwateringseenheden"
-    suffix = f" - {kind}"
+    suffix = f" - {kind}" if analyses is not None else ""
     max_length = min(100, max(len(suffix) + 12, 244 - len(str(folder))))
     stem = stem[: max_length - len(suffix)].rstrip(" .")
     if re.fullmatch(
@@ -118,7 +127,8 @@ def _project_name(folder: Path, form: dict, *, analyses: bool) -> tuple[str, str
         stem.partition(".")[0].rstrip().upper(),
     ):
         stem = f"Run {stem}"
-    return title + suffix, (stem or "Run") + suffix
+    fallback = "Afwateringseenheden" if analyses is None else "Run"
+    return title + suffix, (stem or fallback) + suffix
 
 
 def publish_run_project(

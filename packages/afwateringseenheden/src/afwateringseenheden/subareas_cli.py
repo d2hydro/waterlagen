@@ -3,7 +3,7 @@
 import argparse
 from pathlib import Path
 
-from waterlagen._run_logging import production_logging
+from waterlagen._run_logging import log_context, production_logging
 from waterlagen.logger import get_logger
 
 from .subareas import calculate_subareas
@@ -32,7 +32,10 @@ def main() -> None:
         help="Nieuw resultaat-GeoPackage met controle.gpkg ernaast",
     )
     args = parser.parse_args()
-    with production_logging(namespaces=("afwateringseenheden",)):
+    with (
+        production_logging(namespaces=("afwateringseenheden",)),
+        log_context("deelgebieden"),
+    ):
         try:
             calculate_subareas(
                 args.bestaande_run,

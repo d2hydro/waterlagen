@@ -213,6 +213,10 @@ def test_runmaker_project_opent_met_exact_de_gekozen_resultaten(
     directory = root / "afwateringseenheden/testgebied/proef"
     project = directory / "proef - Scenarioresultaten.qgz"
     assert list(directory.rglob("*.qgz")) == [project]
+    if mode == "sets":
+        log = (directory / "analyse.log").read_text(encoding="utf-8")
+        assert "INFO [alles open] Bereken set set-a" in log
+        assert "INFO [voorbereiding] Bereken set" not in log
     expected = (
         {basis, basis.parent / "signaalkaart.gpkg"} if mode == "gemengd" else {basis}
     )
@@ -616,7 +620,7 @@ def test_openingsbeeld_met_verdeelregels_en_debietlabels(tmp_path, request, pyqg
     content = encode_form(form, snapshot=True)
     execute(content, sha256(content).hexdigest(), _input_digest(form), Path.cwd())
     folder = tmp_path / "afwateringseenheden/testgebied/openingsbeeld"
-    project = folder / "openingsbeeld.qgz"
+    project = folder / "openingsbeeld - Scenarioresultaten.qgz"
 
     def read_tree(path):
         with ZipFile(path) as archive:

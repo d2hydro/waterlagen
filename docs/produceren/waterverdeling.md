@@ -8,6 +8,10 @@ editorial_status: ai
 2. Kies **Punten op de kaart zetten** of **Toevoegen** voor een nieuw punt. Kies het type en klik op een kunstwerk of waterloop.
 3. Zet **Bewerken** aan. Vul per scenario de waarde in en kies de regel ernaast. Kies **Opslaan** om de gegevens in de runmap te bewaren.
 
+## Controleer de regels op de kaart
+
+Kies **Zomer**, **Winter** of een ander scenario rechtsboven op de kaart. De legenda telt de punten per regel. In **Punten** krijgt het gekozen scenario een lichte kolomkleur en staan dezelfde iconen als op de kaart. Open **Kaartlagen** om de invoerpunten aan of uit te zetten.
+
 ## Kies de regel per scenario
 
 | Kies | Wat gebeurt er? |

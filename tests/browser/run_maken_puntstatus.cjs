@@ -92,22 +92,40 @@ async function checkPointLayout(page, screenshotDirectory){
   console.log("Puntenlijst (ms)",JSON.stringify(timing));
 }
 
+async function assertLegendCounts(page){
+  const counts=await page.evaluate(()=>{
+    const markers={};
+    for(const icon of document.querySelectorAll("#overlay [data-pt] .rule-symbol")){
+      const key=icon.getAttribute("href").slice("#rule-".length);
+      markers[key]=(markers[key]||0)+1;
+    }
+    const legend=Object.fromEntries(Array.from(document.querySelectorAll("#map-rule-legend:not([hidden]) [data-legend-rule]"),row=>[
+      row.dataset.legendRule,Number(row.querySelector(".map-rule-count").textContent.replaceAll(".","")),
+    ]));
+    return {markers,legend};
+  });
+  assert.deepEqual(counts.legend,counts.markers);
+}
+
 async function checkIntakeIcons(page, screenshotDirectory, checkFixedInput){
-  const scenario=page.locator("#map-scenario");
-  const original=await scenario.inputValue();
+  const scenario=code=>page.locator('[data-map-scenario="'+code+'"]');
+  const original=await page.locator("#map-scenarios [aria-pressed=true]").getAttribute("data-map-scenario");
   const filter=page.locator("[data-wfilter]");
   const timings=await page.evaluate(async()=>{
     const choose=async(selector,value)=>{
       const start=performance.now(),control=document.querySelector(selector);
-      control.value=value;
-      control.dispatchEvent(new Event("change",{bubbles:true}));
+      if(control instanceof HTMLButtonElement)control.click();
+      else{
+        control.value=value;
+        control.dispatchEvent(new Event("change",{bubbles:true}));
+      }
       await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
       return performance.now()-start;
     };
     return {
       filter:await choose("[data-wfilter]","inlaat"),
-      zomer:await choose("#map-scenario","zomer"),
-      winter:await choose("#map-scenario","winter"),
+      zomer:await choose('[data-map-scenario="zomer"]'),
+      winter:await choose('[data-map-scenario="winter"]'),
     };
   });
   assert.ok(Object.values(timings).every(ms=>ms<1000),JSON.stringify(timings));
@@ -132,7 +150,12 @@ async function checkIntakeIcons(page, screenshotDirectory, checkFixedInput){
     });
   }
   for(const code of ["zomer","winter"]){
-    await scenario.selectOption(code);
+    await scenario(code).click();
+    assert.deepEqual(await scenario(code).evaluate(button=>{
+      const label=button.querySelector(".map-scenario-label");
+      return [getComputedStyle(button).backgroundColor,getComputedStyle(label).webkitTextFillColor];
+    }),["rgb(27, 61, 88)","rgb(255, 255, 255)"]);
+    await assertLegendCounts(page);
     assert.deepEqual(await page.locator("th.map-scenario-column button").evaluateAll(
       items=>items.map(element=>element.dataset.wsort)),[code,code+"_r"]);
     if(checkFixedInput){
@@ -156,7 +179,7 @@ async function checkIntakeIcons(page, screenshotDirectory, checkFixedInput){
   }
   await filter.selectOption("");
   assert.equal(await page.locator("#overlay [data-pt].outside-rule").count(),0);
-  await scenario.selectOption(original);
+  await scenario(original).click();
   if(checkFixedInput){
     await page.evaluate(({center,zoom})=>{
       M.c=center;
@@ -307,7 +330,7 @@ async function main(){
     const row=code=>page.locator('tr[data-sel]').filter({has:page.locator('[data-wsel="'+code+'"]')});
     const status=code=>row(code).locator(".point-status");
     if(data.points){
-      await page.locator("#map-scenario").selectOption("zomer");
+      await page.locator('[data-map-scenario="zomer"]').click();
       for(const [width,height] of [[1280,640],[1920,1080]]){
         await page.setViewportSize({width,height});
         await page.evaluate(()=>{M.c=[5.62,51.58];M.z=10;drawMap();});
@@ -324,7 +347,7 @@ async function main(){
         assert.ok(await markers.evaluateAll(items=>items.every(el=>Number(el.getAttribute("width"))>16)));
       }
       await page.setViewportSize({width:1280,height:640});
-      await page.locator("#map-scenario").selectOption("winter");
+      await page.locator('[data-map-scenario="winter"]').click();
       await page.evaluate(view=>{M.c=view.c;M.z=view.z;drawMap();},previous);
       const report=await page.evaluate(()=>Array.from(document.querySelectorAll("tr[data-sel]"),row=>{
         const code=row.querySelector("[data-wsel]").dataset.wsel;
@@ -410,9 +433,25 @@ async function main(){
       return;
     }
     await shot("Waterverdeling-regels");
-    const selector=page.locator("#map-scenario");
-    assert.equal(await selector.inputValue(),"winter");
-    await selector.selectOption("zomer");
+    const selector=code=>page.locator('[data-map-scenario="'+code+'"]');
+    assert.equal(await selector("winter").getAttribute("aria-pressed"),"true");
+    assert.equal(await page.evaluate(()=>{
+      const previous=S.mapScen;
+      S.mapScen=null;
+      const fallback=pointMapScenario();
+      S.mapScen=previous;
+      return fallback;
+    }),"zomer");
+    await page.evaluate(()=>{
+      S.run.scenarios.find(s=>s.code==="zomer").available=false;
+      render();
+    });
+    assert.ok(await page.evaluate(()=>!availableScenarios(S.run).some(s=>s.code==="zomer")));
+    await selector("zomer").click();
+    assert.equal(await selector("zomer").getAttribute("aria-pressed"),"true");
+    assert.equal(await page.locator(".map-layers").getAttribute("open"),null);
+    await assertLegendCounts(page);
+    await page.evaluate(()=>{S.run.scenarios.find(s=>s.code==="zomer").available=true;render();});
     const symbol=code=>page.locator('[data-pt="'+code+'"] use.rule-symbol');
     assert.equal(await symbol("A").getAttribute("href"),"#rule-debiet");
     const cup=page.locator("#rule-debiet path");
@@ -435,9 +474,14 @@ async function main(){
     ]),["dicht","pct","max"]);
     assert.equal(await page.locator("#work-S-in rect").count(),1);
     assert.equal(await page.locator("#work-S rect").count(),1);
-    await selector.selectOption("");
-    assert.equal(await page.locator("use.rule-symbol").count(),0);
-    await selector.selectOption("winter");
+    assert.equal(await selector("").count(),0);
+    await page.locator(".map-layers summary").click();
+    await page.locator("#lyPts").uncheck();
+    assert.equal(await page.locator("#overlay use.rule-symbol").count(),0);
+    assert.ok(await page.locator("#map-rule-legend").isHidden());
+    await page.locator("#lyPts").check();
+    await selector("winter").click();
+    await assertLegendCounts(page);
     assert.equal(await status("A").innerText(),"kies waterloop");
     assert.equal(await status("B").innerText(),"geen waterloop");
     assert.equal(await status("C").innerText(),"telt mee");
@@ -451,7 +495,7 @@ async function main(){
     assert.match(await row("C").innerText(),/open/);
     assert.equal(await row("E").locator(".rule-problem").count(),0);
     assert.ok(await page.locator(".review-ring").count()>=2);
-    assert.equal(await page.locator("rect.lozing").count(),1);
+    assert.equal(await page.locator("rect.lozing").count(),0,"Een lozing met een regelsymbool krijgt geen dubbele ruit");
     assert.match(await row("F").innerText(),/altijd · 0,8 opgeplust/);
     assert.match(await row("F").locator(".topup.warn").getAttribute("title"),/meer dan 0,5/);
     assert.match(await page.locator(".tfoot").innerText(),/altijd = tekort/);
@@ -546,7 +590,9 @@ async function main(){
       const p=S.run.points.at(-1);
       return [p.klass,p.functie,p.eenheid];
     }),["lozing","externe aanvoer","m3/s"]);
-    assert.ok(await page.locator("rect.lozing").count()>0);
+    const newPoint=await page.evaluate(()=>S.run.points.at(-1).id);
+    assert.equal(await symbol(newPoint).getAttribute("href"),"#rule-open");
+    assert.equal(await page.locator('[data-pt="'+newPoint+'"] rect.lozing').count(),0);
     assert.deepEqual(errors,[]);
   }finally{await browser.close();}
 }
