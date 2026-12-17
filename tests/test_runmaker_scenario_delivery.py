@@ -601,10 +601,10 @@ def test_openingsbeeld_met_verdeelregels_en_debietlabels(tmp_path, request, pyqg
     points = assert_node(drainage, "Stuw kiezen (met Select Features)", True, True)
     areas = assert_node(drainage, "Afwateringsgebieden", False, False)
     assert_node(areas, "Zomer", True, False)
-    parts = assert_node(drainage, "Afwateringsdeelgebieden", False, False)
+    parts = assert_node(drainage, "Afwateringsdeelgebieden", True, False)
     units = assert_node(drainage, "Afwateringseenheden", True, False)
     drainage_nodes = [item for item in drainage if item.get("name")]
-    assert drainage_nodes == [points, areas, parts, units]
+    assert drainage_nodes == [points, parts, areas, units]
     assert_node(parts, "Deelgebieden", True, False)
     assert_node(parts, "Controle", False, False)
     system = assert_node(tree, "03 Watersysteem", True, False)

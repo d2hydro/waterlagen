@@ -586,7 +586,7 @@ root = project.layerTreeRoot()
 drainage = next(group for group in root.children() if group.name().endswith(" Afwatering"))
 points, = project.mapLayersByName("Stuw kiezen (met Select Features)")
 group = drainage.findGroup("Afwateringsdeelgebieden")
-assert not group.isExpanded() and not group.isVisible()
+assert not group.isExpanded() and group.isVisible()
 assert [item.name() for item in group.children()] == ["Deelgebieden", "Controle"]
 areas = group.children()[0].layer()
 assert not group.children()[0].isExpanded()
@@ -616,7 +616,7 @@ complete = os.environ["FULL"] == "1"
 full_group = drainage.findGroup("Afwateringsgebieden")
 assert bool(full_group) == complete
 if complete:
-    assert drainage.children()[1] == full_group
+    assert drainage.children()[1:3] == [group, full_group]
     assert not full_group.isExpanded() and not full_group.itemVisibilityChecked()
     assert {item.name() for item in full_group.children()} == {"Winter", "Zomer"}
     assert [item.name() for item in full_group.children() if item.itemVisibilityChecked()] == ["Zomer"]

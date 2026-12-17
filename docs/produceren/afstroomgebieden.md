@@ -43,7 +43,7 @@ open hebt, kun je de instellingen terughalen door de kaart weer aan te vinken.
 1. Zoom in tot **1:100.000** of verder.
 2. Klik in het lagenpaneel op **Stuw kiezen**. Gebruik **Punt kiezen** bij eigen punten.
 3. Klik op ![Select Features](img/qgis-select-features.png) **Select Features** (**Objecten selecteren**) op de werkbalk en klik op een stuw.
-4. Vink **Afwateringsdeelgebieden** aan voor de deelgebieden, of **Afwateringsgebieden** voor het volledige gebied en de bijbehorende waterlopen. Wissel van scenario om dezelfde stuw te vergelijken.
+4. Bekijk de deelgebieden in **Afwateringsdeelgebieden**. Vink **Afwateringsgebieden** aan voor het volledige gebied en de bijbehorende waterlopen. Wissel van scenario om dezelfde stuw te vergelijken.
 
 Om te zien op welke stuw een deelgebied afwatert, wis je de stuwselectie en selecteer je een vlak in **Deelgebieden**.
 

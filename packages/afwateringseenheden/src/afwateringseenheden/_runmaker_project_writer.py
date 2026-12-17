@@ -201,8 +201,7 @@ def _area_sets(project, parent, paths, subareas, labels, attached, waterway_laye
     branches = []
     if not paths:
         return branches
-    order = 1 if subareas is not None else len(parent.children())
-    group = parent.insertGroup(order, "Afwateringsgebieden")
+    group = parent.addGroup("Afwateringsgebieden")
     sources = [_area_source(path) for path in paths]
     titles = [
         labels.get(code, code or path.stem)
@@ -350,10 +349,13 @@ def _opening_view(root, drainage, area_branches, scenarios):
     signals = drainage.findGroup("Signaalkaart")
     if signals is not None:
         signals.setExpanded(False)
-    for title in ("Afwateringsgebieden", "Afwateringsdeelgebieden"):
+    for title, checked in (
+        ("Afwateringsdeelgebieden", True),
+        ("Afwateringsgebieden", False),
+    ):
         branch = drainage.findGroup(title)
         if branch is not None:
-            branch.setItemVisibilityChecked(False)
+            branch.setItemVisibilityChecked(checked)
             branch.setExpanded(False)
     if area_branches:
         start = (
