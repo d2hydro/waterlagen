@@ -340,6 +340,7 @@ async function checkWorkspace() {
     await name.click();
     assert.ok(await name.evaluate(el=>!el.readOnly));
     await name.press("Escape");
+    assert.ok(await page.locator(".copy-run").isHidden());
     await screenshot("A5-mislukte-basisberekening");
 
     await switchRun.click();

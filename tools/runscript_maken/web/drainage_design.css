@@ -586,7 +586,8 @@ body.c2.big main{--s:1.1}
 .hd2 .rinfo:has(#run-origin:not([hidden])) #run-help .hlp{height:20px}
 .hd2 .rinfo #run-name-error{direction:ltr}
 .copy-run{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:4px 12px;color:var(--muted);font-size:.86em}
-.copy-run .btn{font-size:inherit;min-height:30px;color:var(--ink)}
+.copy-run span{flex:1 1 min(100%,38em);text-align:left}
+.copy-run .btn{flex:none;font-size:inherit;min-height:30px;color:var(--ink)}
 .bfrom.copy-hint{margin-left:34px;padding:8px 12px;color:#2f5d52}
 .bfrom{margin:0 0 6px;padding:6px 6px 6px 12px;border-radius:8px;background:#f3f8f5;border:1px solid #d5e5dc;font-size:.86em}
 .bfrom .bft{display:flex;align-items:center;gap:8px;min-width:0}

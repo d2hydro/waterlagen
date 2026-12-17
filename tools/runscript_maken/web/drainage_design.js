@@ -1280,7 +1280,7 @@ function basisRows(run){
         run.basis_source_name?reusedBasis(run):""}
       ${!S.missingBasisPath&&(editable||otherModel)?`<p class="sub" title="${esc(run.basis)}">${esc(file)}</p>`:""}
       ${canUseBasis(run)&&!run.basis_source_name?`<div class="copy-run">
-        <span>De afwateringseenheden zijn berekend en liggen vast.</span>
+        <span>De afwateringseenheden liggen vast, want de deelgebieden en de afvoerkaart van deze run zijn erop gebaseerd. Wil je ze anders? Maak een nieuwe run. Deze run blijft bewaard.</span>
         <button class="btn" type="button" data-act="copyrun" title="Maakt een nieuwe run met dezelfde instellingen. Daarin pas je deze stap aan en worden de afwateringseenheden opnieuw berekend. Deze run blijft zoals hij is.">Aanpassen in een nieuwe run…</button>
       </div>`:""}
       ${canUseBasis(run)?modelDetails(run):""}
