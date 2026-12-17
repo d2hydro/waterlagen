@@ -427,7 +427,14 @@ async function checkWorkspace() {
     const water=["inlaten_dicht · 104FCW · Inlaat niet eenduidig gekoppeld aan een gerichte passage.",
       ...Array.from({length:25},(_,i)=>"Waarschuwing "+(i+2))];
     await page.route(preview,route=>route.fulfill({json:{model_checks:{water},steps:"proef"}}));
+    await page.route(preview,route=>route.fulfill({status:400,json:{
+      error:"winter.gpkg is open in QGIS. Sluit het project in QGIS en klik opnieuw op Controle herhalen."
+    }}),{times:1});
     await page.evaluate(()=>render());
+    const retry=button("Controle herhalen");
+    await retry.waitFor();
+    assert.ok(await start.isDisabled() && await exportRun.isDisabled());
+    await retry.click();
     const warning=page.locator("#run-checks .warn summary");
     await warning.waitFor();
     assert.equal(await warning.innerText(),"26 waarschuwingen");

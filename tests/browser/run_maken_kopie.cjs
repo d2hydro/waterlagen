@@ -48,7 +48,9 @@ async function checkCopy() {
     assert.equal(await page.locator(".model-details dt").count(), 5);
     assert.equal(await page.locator("#step-1 :is(input,select,[data-open])").count(), 0);
     assert.ok(await fits());
+    const listNames=page.waitForRequest(req=>req.url().endsWith("/drainage-design-listed-runs"));
     await copy.click();
+    assert.equal((await listNames).postDataJSON().summary,true);
     await hint.waitFor();
     const finished=page.waitForEvent("requestfinished",req=>req.url().endsWith("/drainage-design-analysis-progress"));
     finish();

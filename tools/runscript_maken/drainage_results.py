@@ -82,7 +82,12 @@ def distribution_checksum(
     path: Path, *, for_status: bool = False, expected: str | None = None
 ) -> str:
     """Lees de vastgelegde regels, ook wanneer QGIS de laag toont."""
-    return package_identity(path, expected)
+    try:
+        return package_identity(path, expected)
+    except ValueError as error:
+        raise ValueError(
+            f"De gekoppelde invoer wijkt af. Controleer het bestand voor waterverdeling: {path}."
+        ) from error
 
 
 def check_local_path(path: Path) -> None:
@@ -294,7 +299,7 @@ def read_selection(folder: Path) -> dict:
         ]
         try:
             data.update(
-                replacements(folder, planned_run.model, steps, data, check_writes=False)
+                replacements(folder, planned_run.model, steps, data, write_action=None)
             )
         except (OSError, ValueError, RuntimeError):
             # Een onuitvoerbaar plan mag het openen niet blokkeren. Runnen toont de fout.
@@ -962,7 +967,7 @@ def _result_plan(
     steps: list[AnalysisStep],
     selection: dict,
     *,
-    check_writes: bool,
+    write_action: str | None,
 ) -> list[tuple[AnalysisStep, dict, dict, bool]]:
     """Gebruik voor de aankondiging en de uitvoering dezelfde hergebruiktoets."""
     expected_model = selection["model_sha256"]
@@ -1051,9 +1056,9 @@ def _result_plan(
             recorded = selection.get("inhoud", {}).get(name)
             if reuse and recorded and package_identity(path) != recorded:
                 reuse = False
-        if check_writes and not reuse:
+        if write_action and not reuse:
             for path in item.outputs:
-                check_writable_package(path, "Starten")
+                check_writable_package(path, write_action)
         pending.append((item, identity, previous, reuse))
 
     return pending
@@ -1065,9 +1070,9 @@ def replacements(
     steps: list[AnalysisStep],
     selection: dict,
     *,
-    check_writes: bool,
+    write_action: str | None,
 ) -> dict:
-    plan = _result_plan(folder, model, steps, selection, check_writes=check_writes)
+    plan = _result_plan(folder, model, steps, selection, write_action=write_action)
     outputs = {
         path.relative_to(folder).as_posix(): {
             "analyse": item.command[0],
@@ -1093,7 +1098,7 @@ def _calculate_selected(
     expected_model = selection["model_sha256"]
     if not steps:
         return
-    pending = _result_plan(folder, model, steps, selection, check_writes=True)
+    pending = _result_plan(folder, model, steps, selection, write_action="Starten")
     # Het CLI-archief verwijst naar de daadwerkelijke tijdelijke rekenkopie.
     archive_digest = None
     _write_selection(folder, selection)

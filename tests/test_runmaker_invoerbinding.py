@@ -258,7 +258,7 @@ def test_ruimtegebrek_bij_vastleggen_behoudt_eerdere_bestanden(request, monkeypa
     previous = [(path.stat().st_mtime_ns, path.read_bytes()) for path in paths]
     with monkeypatch.context() as patch:
         patch.setattr(
-            "afwateringseenheden.distribution_archive.copy_with_checksum",
+            "afwateringseenheden.runmaker_package.copy_package",
             Mock(side_effect=OSError("Onvoldoende schijfruimte.")),
         )
         with pytest.raises(OSError, match="Onvoldoende schijfruimte"):

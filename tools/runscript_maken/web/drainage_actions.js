@@ -305,7 +305,7 @@ function forkBasis(run){
 ACT.copyrun=attempt(async()=>{
   const run=S.run;
   if(!canUseBasis(run)||run.basis_source_name||S.saving)return;
-  const {runs}=await command("listed-runs");
+  const {runs}=await command("listed-runs",{summary:true});
   if(S.run!==run)return;
   const draft=forkBasis(run);
   const from=run.label||run.name;
@@ -1428,6 +1428,12 @@ V.script=()=>{
       const target=goalFile&&error.message.includes(goalFile)?"network":"home";
       checks.insertAdjacentHTML("afterbegin",reviewIssue({target,messages:[error.message]}));
       pre.textContent=error.message;
+      const retry=document.createElement("button");
+      retry.type="button";
+      retry.className="btn";
+      retry.textContent="Controle herhalen";
+      retry.onclick=checkScript;
+      checks.firstElementChild.append(retry);
       reviewFooter(true,"Los eerst de fouten op.");
     }
   }

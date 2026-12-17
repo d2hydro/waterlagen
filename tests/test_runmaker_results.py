@@ -1468,12 +1468,16 @@ def test_preview_en_starten_controleren_alleen_vervangingen(analysis_run, monkey
     def locked(path, action):
         assert path != _files(folder)[0], "De bereikbaarheid verandert niet"
         if path == _files(folder)[1]:
-            raise drainage_results.OpenPackageError("winter.gpkg is open in QGIS")
+            raise drainage_results.OpenPackageError(
+                f"winter.gpkg is open in QGIS. Klik op {action}."
+            )
         original(path, action)
 
     with monkeypatch.context() as patch:
         patch.setattr(drainage_results, "check_writable_package", locked)
-        with pytest.raises(drainage_results.OpenPackageError, match="winter.gpkg"):
+        with pytest.raises(
+            drainage_results.OpenPackageError, match="winter.gpkg.*Controle herhalen"
+        ):
             drainage_design.dispatch(app, "preview", preview)
         with pytest.raises(drainage_results.OpenPackageError, match="winter.gpkg"):
             run_execution.execute(*args)

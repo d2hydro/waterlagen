@@ -815,7 +815,7 @@ def _preview_replacements(
             outputs.model,
             plan,
             previous | {"model_sha256": outputs.model_sha256},
-            check_writes=True,
+            write_action="Controle herhalen",
         )
 
 
