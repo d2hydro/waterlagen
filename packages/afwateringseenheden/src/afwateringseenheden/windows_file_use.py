@@ -76,7 +76,7 @@ def register_runmaker() -> Callable[[], None] | None:
 
 def _applications(paths: list[Path]) -> list[_Application]:
     """Lees de houders uit Windows Restart Manager."""
-    if not paths:
+    if sys.platform != "win32" or not paths:
         return []
     manager = ctypes.WinDLL("rstrtmgr")
     manager.RmStartSession.argtypes = [
@@ -141,6 +141,8 @@ def _applications(paths: list[Path]) -> list[_Application]:
 
 
 def _windows_labels(applications: list[_Application]) -> list[str]:
+    if sys.platform != "win32":
+        return []
     kernel = ctypes.WinDLL("kernel32")
     kernel.OpenMutexW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
     kernel.OpenMutexW.restype = wintypes.HANDLE

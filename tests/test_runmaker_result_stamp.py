@@ -90,3 +90,19 @@ def test_ander_bestand_met_hetzelfde_tijdstip_krijgt_een_nieuwe_stempel(tmp_path
     )
     assert copied_digest == digest
     assert copied_fingerprint != fingerprint
+
+
+def test_wal_modus_zonder_hulpbestanden_gebruikt_ook_de_volledige_controle(
+    tmp_path, monkeypatch
+):
+    path = tmp_path / "afvoergebied.gpkg"
+    _package(path)
+    digest, fingerprint = results._result_content(path, None, None)
+    with closing(sqlite3.connect(path)) as writer:
+        assert writer.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
+    assert not path.with_name(path.name + "-wal").exists()
+    verify = Mock(wraps=results.package_identity)
+    monkeypatch.setattr(results, "package_identity", verify)
+
+    assert results._result_content(path, digest, fingerprint) == (digest, None)
+    verify.assert_called_once_with(path)

@@ -33,6 +33,8 @@ def result_stamp(path: Path) -> list[int] | None:
             or not before[1]
             or len(header) != 100
             or not header.startswith(b"SQLite format 3\x00")
+            # In WAL-modus telt de SQLite-kop niet elke wijziging mee.
+            or header[18:20] != b"\x01\x01"
             or any(file.exists() or file.is_symlink() for file in helpers)
         ):
             return None
