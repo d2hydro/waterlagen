@@ -14,7 +14,7 @@ from threading import Lock
 from time import perf_counter
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, gettempdir
 from typing import TextIO
 
 from afwateringseenheden import area_sets, discharge_cli, subareas
@@ -47,7 +47,7 @@ from afwateringseenheden.scenario_routing import area_scenario
 from afwateringseenheden.source_version import capture_source_version
 from afwateringseenheden.upstream_files import _publish_analysis_files
 from afwateringseenheden.upstream_network import CompletedRun
-from waterlagen._run_lock import run_is_locked
+from waterlagen._run_lock import cache_lock, run_is_locked
 
 SELECTION_FILE = "kaartselectie.json"
 ANALYSIS_LOG = "analyse.log"
@@ -127,6 +127,19 @@ def _same_result(binding: dict, identity: dict) -> bool:
     )
 
 
+def _result_access(path: Path):
+    """Laat Runmaker-processen hetzelfde resultaat om beurten lezen of vervangen."""
+    directory = Path(gettempdir()) / "waterlagen-resultaatcontrole"
+    directory.mkdir(exist_ok=True)
+    name = hashlib.sha256(os.fsencode(os.path.normcase(path.resolve()))).hexdigest()
+    return cache_lock(directory / name)
+
+
+def _result_identity(path: Path) -> str:
+    with _result_access(path):
+        return package_identity(path)
+
+
 def _result_binding(path: Path) -> dict:
     try:
         with closing(_sqlite(path)) as db:
@@ -156,6 +169,15 @@ def _validate_result(path: Path, required: set[str]) -> None:
 
 
 def _publish_result(
+    staged: Path, item: "AnalysisStep", identity: dict, previous: dict
+) -> None:
+    with ExitStack() as access:
+        for path in sorted(item.outputs):
+            access.enter_context(_result_access(path))
+        _replace_results(staged, item, identity, previous)
+
+
+def _replace_results(
     staged: Path, item: "AnalysisStep", identity: dict, previous: dict
 ) -> None:
     target = item.target
@@ -278,7 +300,7 @@ def read_selection(folder: Path) -> dict:
         for name in current.copy():
             if name in contents:
                 try:
-                    valid = package_identity(folder / name) == contents[name]
+                    valid = _result_identity(folder / name) == contents[name]
                 except (ValueError, OSError):
                     valid = False
                 if not valid:
@@ -317,7 +339,8 @@ def _topup_results(folder: Path, current: list[str]) -> dict:
         if relative.parent != Path(discharge_cli.STATIONARY_DISCHARGE_DIR):
             continue
         try:
-            with closing(_sqlite(folder / relative)) as db:
+            path = folder / relative
+            with _result_access(path), closing(_sqlite(path)) as db:
                 rows = db.execute(
                     "SELECT code, q_aangeboden_m3s, q_bovenstrooms_m3s, q_aanvoer_extern_m3s "
                     "FROM koppelingen_waterverdeling WHERE bronrol = 'aanvullen' "
@@ -400,7 +423,8 @@ def _selected_result_binding(folder: Path, name: str, selection: dict) -> dict:
     except ValueError:
         return {}
     try:
-        binding = _result_binding(target)
+        with _result_access(target):
+            binding = _result_binding(target)
     except ValueError:
         return {}
     kind = {
@@ -1039,7 +1063,8 @@ def _result_plan(
         for path in item.outputs:
             if not path.exists():
                 continue
-            binding = _result_binding(path)
+            with _result_access(path):
+                binding = _result_binding(path)
             if (
                 binding.get("format") != _FORMAT
                 or binding.get("run") != selection["run"]
@@ -1056,11 +1081,12 @@ def _result_plan(
         for path in item.outputs:
             name = path.relative_to(folder).as_posix()
             recorded = selection.get("inhoud", {}).get(name)
-            if reuse and recorded and package_identity(path) != recorded:
+            if reuse and recorded and _result_identity(path) != recorded:
                 reuse = False
         if write_action and not reuse:
             for path in item.outputs:
-                check_writable_package(path, write_action)
+                with _result_access(path):
+                    check_writable_package(path, write_action)
         pending.append((item, identity, previous, reuse))
 
     return pending
@@ -1151,7 +1177,11 @@ def _calculate_selected(
                 started = perf_counter()
                 staged = item.target if reuse else jobs[offset].staged
                 for path, required in item.outputs.items():
-                    _validate_result(staged.with_name(path.name), required)
+                    if reuse:
+                        with _result_access(path):
+                            _validate_result(path, required)
+                    else:
+                        _validate_result(staged.with_name(path.name), required)
                 checked = perf_counter()
                 _verify_step_inputs(item, expected_model, distribution_sha256)
                 verified = perf_counter()
@@ -1161,7 +1191,7 @@ def _calculate_selected(
                     name = path.relative_to(folder).as_posix()
                     selection["resultaten"].append(name)
                     selection["bestanden"][name] = manifest_hash(identity)
-                    selection["inhoud"][name] = package_identity(path)
+                    selection["inhoud"][name] = _result_identity(path)
                 _write_selection(folder, selection)
                 log.write(
                     f"[{item.target.name}] Uitvoercontrole {checked - started:.2f} s, "

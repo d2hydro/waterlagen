@@ -7,9 +7,11 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from io import StringIO
 from pathlib import Path
+from threading import Event
 from unittest.mock import Mock
 from xml.etree import ElementTree
 from zipfile import ZipFile
@@ -1510,6 +1512,65 @@ def test_preview_en_starten_controleren_alleen_vervangingen(analysis_run, monkey
         for p, stamp in before.items()
         if stamp != p.stat().st_mtime_ns
     ] == expected
+
+
+def test_preview_wacht_op_eigen_controle_van_hetzelfde_resultaat(
+    analysis_run, monkeypatch
+):
+    app, form, launcher, folder = analysis_run
+    run_execution.execute(*_prepare(app, form, launcher))
+    run = form["run"]
+    run["points"][0]["vals"]["winter"]["v"] = 60.0
+    run["wvSaved"] = False
+    target = _files(folder)[1]
+    reading, allow_close, waiting = Event(), Event(), Event()
+    access = drainage_results._result_access
+    identity = drainage_results.package_identity
+    check_package = drainage_results.check_writable_package
+
+    @contextmanager
+    def track_access(path):
+        if path == target and reading.is_set() and not allow_close.is_set():
+            waiting.set()
+        with access(path):
+            yield
+
+    def slow_identity(path, *args, **kwargs):
+        if path == target and not reading.is_set():
+            with closing(
+                sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
+            ) as db:
+                db.execute("SELECT COUNT(*) FROM sqlite_master").fetchone()
+                reading.set()
+                assert allow_close.wait(15)
+        return identity(path, *args, **kwargs)
+
+    def verify_after_reader(path, action):
+        assert path != target or allow_close.is_set()
+        return check_package(path, action)
+
+    monkeypatch.setattr(drainage_results, "_result_access", track_access)
+    monkeypatch.setattr(drainage_results, "package_identity", slow_identity)
+    monkeypatch.setattr(drainage_results, "check_writable_package", verify_after_reader)
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        reader = workers.submit(drainage_results._result_identity, target)
+        try:
+            assert reading.wait(10)
+            preview = workers.submit(
+                drainage_design.dispatch,
+                app,
+                "preview",
+                form | {"managed": True, "review_links": True},
+            )
+            assert waiting.wait(15)
+            with pytest.raises(TimeoutError):
+                preview.result(timeout=0.25)
+        finally:
+            allow_close.set()
+        assert reader.result(timeout=10)
+        assert preview.result(timeout=15)["replacements"]["bijwerken"] == [
+            "stationaire_afvoer/winter.gpkg"
+        ]
 
 
 def test_aangepast_resultaat_staat_bij_vervangingen(analysis_run):
