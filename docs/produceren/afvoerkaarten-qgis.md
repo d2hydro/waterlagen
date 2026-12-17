@@ -20,7 +20,7 @@ Open voor de waterbalans de tabel `waterbalans` in `stationaire_afvoer/<scenario
 
 ## Invoer, aanvoer en waterlopen controleren
 
-- Bekijk **Specifieke afvoer (mm/dag)** onderaan het scenario. De naam toont het toegepaste percentage. Vink de laag uit om de achtergrondkaart beter te zien.
+- Bekijk **Specifieke afvoer (mm/dag)** onderaan het scenario. De naam toont het toegepaste percentage. De laag staat bij openen uit.
 - Open **Aanvoer en waterverdeling → Verdeelregels**. Een gele cirkel met ≥ betekent *altijd* en met + *erbij*.
 - Zoom in tot **1:100.000** om het berekende debiet naast de verdeelregel te zien. Een **→** vóór het getal geeft aanvoer van buiten aan. Klik met **Objecten identificeren** op het punt voor de code.
 - Klap het verdeelpunt en **Waterverdeling (m³/s)** open. Volg de blauwe aanvoerpijlen naar de ruit en de oranje afvoerpijlen vanaf de ruit. Lees het debiet per aansluiting in de legenda.

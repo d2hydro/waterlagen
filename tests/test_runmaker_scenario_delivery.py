@@ -483,7 +483,7 @@ if mode in {"afvoer", "gemengd"}:
         assert branch.itemVisibilityChecked() == (branch.name() == start)
         for node in branch.findLayers():
             if node.name().startswith("Specifieke afvoer"):
-                assert node.itemVisibilityChecked() and branch.children()[-1] == node
+                assert not node.itemVisibilityChecked() and branch.children()[-1] == node
         flow, = [node.layer() for node in branch.findLayers() if node.name() == "Totale afvoer (m³/s)"]
         assert any("q_m3s" in rule.filterExpression() for rule in flow.renderer().rootRule().children())
         flow_group = branch.findGroup("Afvoerkaart")
@@ -606,6 +606,7 @@ def test_openingsbeeld_met_verdeelregels_en_debietlabels(tmp_path, request, pyqg
     drainage_nodes = [item for item in drainage if item.get("name")]
     assert drainage_nodes == [points, parts, areas, units]
     assert_node(parts, "Deelgebieden", True, False)
+    assert_node(parts, "Waterlopen in het deelgebied", True, False)
     assert_node(parts, "Controle", False, False)
     system = assert_node(tree, "03 Watersysteem", True, False)
     waterways = assert_node(system, "Waterlopen", True, False)

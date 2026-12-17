@@ -33,7 +33,7 @@ dus de unieke deelgebieden op.
 
 ## Uitvoer
 
-In `afwateringsdeelgebieden/afwateringsdeelgebieden.gpkg` staan twee lagen.
+Open `afwateringsdeelgebieden/afwateringsdeelgebieden.gpkg` voor de deelgebieden, punten en waterloopkoppelingen.
 
 - `afwateringsdeelgebieden` bevat per `deelgebied_id` de `oppervlakte_ha` en de
   punt-ID's in `bovenstroomse_punten` en `benedenstroomse_punten`. Zonder vorig
@@ -41,6 +41,7 @@ In `afwateringsdeelgebieden/afwateringsdeelgebieden.gpkg` staan twee lagen.
 - `afwateringspunten` bevat de gekoppelde punten met `punt_id`, `code`, `type`,
   `bron`, `deelgebied_ids` en hun gezamenlijke `oppervlakte_ha`. De kaart gebruikt
   `aanvoersegmenten` om dezelfde knoop te herkennen in een volledige gebiedenset.
+- `deelgebied_waterlopen` koppelt `segment_id` uit het waternetwerk aan `deelgebied_id`.
 
 Bekijk `controle.gpkg` in dezelfde map. Gedeelde gebieden zijn informatief.
 Overlap tussen deelgebieden wijst op een rekenfout. Controleer ook gesloten

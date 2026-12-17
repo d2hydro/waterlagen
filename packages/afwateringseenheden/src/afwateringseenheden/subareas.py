@@ -8,6 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import geopandas as gpd
+import pandas as pd
 import pyogrio
 from shapely import get_parts, union_all
 from shapely.geometry import MultiLineString, MultiPolygon
@@ -29,6 +30,7 @@ logger = get_logger(__name__)
 SUBAREAS = "afwateringsdeelgebieden"
 SUBAREA_FILE = f"{SUBAREAS}.gpkg"
 POINTS = "afwateringspunten"
+WATERWAY_MEMBERSHIP = "deelgebied_waterlopen"
 CONTROL_FILE = "controle.gpkg"
 CONTROL_LAYERS = {
     "gesloten_lussen": "MultiLineString",
@@ -63,7 +65,7 @@ def calculate_subareas(
     Returns
     -------
     pathlib.Path
-        GeoPackage met de deelgebieden en punten.
+        GeoPackage met deelgebieden, punten en gekoppelde waterloopsegmenten.
 
     Raises
     ------
@@ -123,12 +125,12 @@ def calculate_subareas(
         )
 
     units = read_file(run.units_path, layer=UNITS_LAYER, columns=["segment_id"])
-    areas, locations = _layers(units, points, receivers, upper, findings)
+    areas, locations, waterways = _layers(units, points, receivers, upper, findings)
     output.parent.mkdir(exist_ok=True, parents=True)
     with TemporaryDirectory(dir=output.parent) as temp:
         staged = Path(temp) / output.name
         checks = Path(temp) / CONTROL_FILE
-        _write_layers(staged, checks, areas, locations, findings)
+        _write_layers(staged, checks, areas, locations, waterways, findings)
         # Publiceer alleen gesloten bestanden. Bescherm ook nieuw verschenen uitvoer.
         _publish_new(checks, control)
         try:
@@ -282,7 +284,7 @@ def _layers(
     receivers: dict[int, tuple[str, ...]],
     upper: dict[tuple[str, ...], set[str]],
     findings: dict[str, list[dict]],
-) -> tuple[gpd.GeoDataFrame, gpd.GeoDataFrame]:
+) -> tuple[gpd.GeoDataFrame, gpd.GeoDataFrame, pd.DataFrame]:
     # Bundel de eenheden slechts één keer, ook wanneer meerdere punten ze delen.
     groups = defaultdict(list)
     for row in units.itertuples():
@@ -291,7 +293,8 @@ def _layers(
 
     memberships = defaultdict(list)
     areas = []
-    for index, names in enumerate(sorted(groups), start=1):
+    group_ids = {names: index for index, names in enumerate(sorted(groups), start=1)}
+    for names, index in group_ids.items():
         polygon = MultiPolygon(get_parts(union_all(groups[names])))
         hectares = polygon.area / 10_000
         areas.append(
@@ -358,7 +361,17 @@ def _layers(
         geometry="geometry",
         crs=units.crs,
     ).astype({"oppervlakte_ha": "float64"})
-    return polygons, nodes
+    # Ook segmenten zonder afwateringseenheid kunnen water door een deelgebied voeren.
+    waterways = pd.DataFrame(
+        (
+            (segment, group_ids[names])
+            for segment, names in sorted(receivers.items())
+            if names in group_ids
+        ),
+        columns=["segment_id", "deelgebied_id"],
+        dtype="int64",
+    )
+    return polygons, nodes, waterways
 
 
 def _overlaps(areas: gpd.GeoDataFrame) -> list[dict]:
@@ -391,10 +404,12 @@ def _write_layers(
     control: Path,
     areas: gpd.GeoDataFrame,
     locations: gpd.GeoDataFrame,
+    waterways: pd.DataFrame,
     findings: dict[str, list[dict]],
 ) -> None:
     pyogrio.write_dataframe(areas, path, layer=SUBAREAS, geometry_type="MultiPolygon")
     pyogrio.write_dataframe(locations, path, layer=POINTS, geometry_type="Point")
+    pyogrio.write_dataframe(waterways, path, layer=WATERWAY_MEMBERSHIP)
     findings["overlappende_deelgebieden"] = _overlaps(areas)
     for layer, kind in CONTROL_LAYERS.items():
         rows = findings[layer]

@@ -575,7 +575,7 @@ const checks=process.argv.includes('--product-only') ? `
 async function runWaterverdeling(){
  const fixture=JSON.parse(fs.readFileSync(process.argv[2],'utf8'));
  const map=new JSDOM(fs.readFileSync(path.join(directory,'drainage_design.html'),'utf8'),{
-  url:'http://127.0.0.1:12345/session/',runScripts:'outside-only',
+  url:'http://127.0.0.1:12345/session/',runScripts:'outside-only',pretendToBeVisual:true,
  });
  const win=map.window;
  const ctx=map.getInternalVMContext();
@@ -629,6 +629,7 @@ async function runWaterverdeling(){
    'drainage-design-import-input':win.importError?{error:win.importError}:{groups:[],
     points:[{id:'P0',code:'DL-001',xy:[5.49,51.57],klass:'doorlaat',aansl:'',van:'',naar:'',vals:{}}]},
    'drainage-design-area-goal-layer':values,
+   'drainage-design-review-model':{model_checks:{water:[],sets:[]}},
    'drainage-design-choose':{path:'D:/eigen.gpkg',layers:['meetlocaties','innamepunten']},
    'drainage-design-preview':{script:'pixi run --locked afvoeranalyses afvoeranalyse-oud.json',
     steps:'pixi run --locked bovenstrooms --bestaande-run "D:\\basis"'},

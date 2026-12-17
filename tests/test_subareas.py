@@ -18,6 +18,7 @@ from afwateringseenheden.subareas import (
     CONTROL_LAYERS,
     SUBAREAS,
     SUBAREA_FILE,
+    WATERWAY_MEMBERSHIP,
     _first_points,
     _layers,
     _overlaps,
@@ -66,7 +67,7 @@ def test_local_areas(graph, stops, hectares, expected):
         ],
         crs=28992,
     )
-    areas, _ = _layers(units, [], receivers, upper, defaultdict(list))
+    areas, _, _ = _layers(units, [], receivers, upper, defaultdict(list))
     assert (
         areas.set_index("benedenstroomse_punten").oppervlakte_ha.to_dict() == expected
     )
@@ -206,7 +207,17 @@ def test_split_cli_and_controls(tmp_path):
     target = tmp_path / SUBAREAS / SUBAREA_FILE
     areas = gpd.read_file(target, layer=SUBAREAS)
     points = gpd.read_file(target, layer="afwateringspunten")
-    assert set(dict(pyogrio.list_layers(target))) == {SUBAREAS, "afwateringspunten"}
+    assert set(dict(pyogrio.list_layers(target))) == {
+        SUBAREAS,
+        "afwateringspunten",
+        WATERWAY_MEMBERSHIP,
+    }
+    waterways = pyogrio.read_dataframe(target, layer=WATERWAY_MEMBERSHIP)
+    assert waterways.set_index("segment_id").deelgebied_id.to_dict() == {
+        1: 2,
+        2: 1,
+        3: 3,
+    }
     assert areas.set_index("benedenstroomse_punten").oppervlakte_ha.to_dict() == {
         "A": 10,
         "B": 15,
@@ -587,9 +598,14 @@ drainage = next(group for group in root.children() if group.name().endswith(" Af
 points, = project.mapLayersByName("Stuw kiezen (met Select Features)")
 group = drainage.findGroup("Afwateringsdeelgebieden")
 assert not group.isExpanded() and group.isVisible()
-assert [item.name() for item in group.children()] == ["Deelgebieden", "Controle"]
-areas = group.children()[0].layer()
-assert not group.children()[0].isExpanded()
+assert [item.name() for item in group.children()] == [
+    "Waterlopen in het deelgebied", "Deelgebieden", "Controle",
+]
+local_lines = group.children()[0].layer()
+areas = group.children()[1].layer()
+assert group.children()[0].itemVisibilityChecked()
+assert not local_lines.labelsEnabled()
+assert not group.children()[1].isExpanded()
 controls = group.findGroup("Controle")
 assert not controls.itemVisibilityChecked() and len(controls.findLayers()) == 6
 assert all(node.layer().isValid() for node in group.findLayers())
@@ -655,20 +671,25 @@ def check_full(n):
 
 assert not picked(points, "code")
 assert not picked(areas, "deelgebied_id")
+assert not picked(local_lines, "segment_id")
 check_full(0)
 points.selectByIds([feature.id() for feature in points.getFeatures() if feature["code"] == "A"])
 assert picked(areas, "deelgebied_id") == {1, 2}
+assert picked(local_lines, "segment_id") == {1, 2}
 check_full(1)
 points.selectByIds([feature.id() for feature in points.getFeatures() if feature["code"] in ("A", "B")])
 assert {1, 2} <= picked(areas, "deelgebied_id")
+assert picked(local_lines, "segment_id") == {1, 2, 3}
 check_full(2)
 points.removeSelection()
 areas.selectByIds([feature.id() for feature in areas.getFeatures() if feature["deelgebied_id"] == 2])
 assert picked(points, "code") == {"A", "B"}
+assert picked(local_lines, "segment_id") == {1}
 check_full(2)
 areas.removeSelection()
 assert not picked(points, "code")
 assert not picked(areas, "deelgebied_id")
+assert not picked(local_lines, "segment_id")
 check_full(0)
 os._exit(0)
 """

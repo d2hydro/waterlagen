@@ -41,11 +41,13 @@ def test_runnen_hergebruikt_alleen_het_ongewijzigde_netwerk(request, monkeypatch
         "groups": [],
         "scenarios": [{"code": code, "factor": 100} for code in ("winter", "zomer")],
     }
-    builds = Mock(wraps=drainage_design.CompletedRun)
+    readers = Mock(wraps=drainage_design.read_model)
+    builds = Mock(wraps=drainage_design.DrainageNetwork)
     from afwateringseenheden import scenario_routing
 
     scenarios = Mock(wraps=scenario_routing.prepare_scenario)
-    monkeypatch.setattr(drainage_design, "CompletedRun", builds)
+    monkeypatch.setattr(drainage_design, "read_model", readers)
+    monkeypatch.setattr(drainage_design, "DrainageNetwork", builds)
     monkeypatch.setattr(
         drainage_design,
         "_write_distribution",
@@ -67,7 +69,7 @@ def test_runnen_hergebruikt_alleen_het_ongewijzigde_netwerk(request, monkeypatch
     assert len(first["water"]) == 2
     point.update(van="a", naar="c")
     assert review()["water"] == []
-    assert builds.call_count == 1
+    assert readers.call_count == builds.call_count == 1
     assert scenarios.call_count == 4
     assert all(
         call.kwargs["lookup"] is scenarios.call_args.kwargs["lookup"]
@@ -76,7 +78,7 @@ def test_runnen_hergebruikt_alleen_het_ongewijzigde_netwerk(request, monkeypatch
     # Ook bij gelijk pad en tijdstempel maakt een gewijzigde checksum de index ongeldig.
     digest = "0" * 64
     review()
-    assert builds.call_count == 2
+    assert readers.call_count == builds.call_count == 2
     point["vals"]["winter"]["v"] = 120
     messages = review()["water"]
     assert len(messages) == 1 and "winter" in messages[0] and "100" in messages[0]

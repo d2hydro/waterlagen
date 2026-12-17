@@ -372,7 +372,7 @@ def _opening_view(root, drainage, area_branches, scenarios):
             if role == "specifieke-afvoer-scenario":
                 # Houd stuwen en gebiedsgrenzen onder het blauwe raster leesbaar.
                 node.layer().setBlendMode(QPainter.CompositionMode_Multiply)
-                node.setItemVisibilityChecked(True)
+                node.setItemVisibilityChecked(False)
 
 
 def _overview_style(project):
@@ -428,7 +428,7 @@ def main() -> None:
     drainage = _add_drainage_units(project, units)
     drainage.setExpanded(True)
     subareas = (
-        add_subareas(project, drainage, Path(data["subareas"]))
+        add_subareas(project, drainage, Path(data["subareas"]), model)
         if data.get("subareas")
         else None
     )

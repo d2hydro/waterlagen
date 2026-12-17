@@ -2,6 +2,7 @@
 
 from _discharge_project_layers import load
 from _discharge_project_selection import _add_selection_field, _selected_feature
+from _discharge_project_styles import responsive_waterway
 from _qgis_project_writer import _structure_marker, _structure_types
 from qgis.core import (
     Qgis,
@@ -132,15 +133,13 @@ def _style_areas(areas, points, *, own_points):
     renderer = QgsRuleBasedRenderer(base)
     root = renderer.rootRule()
     root.children()[0].setLabel("Deelgebied")
-    selected = _selected(points, "deelgebied_ids")
-    ids = f"string_to_array(array_to_string({selected}, ', '), ', ')"
     chosen = QgsFillSymbol.createSimple(
         {"color": "15,74,132,165", "outline_color": "#103d71", "outline_width": "0.45"}
     )
     root.appendChild(
         QgsRuleBasedRenderer.Rule(
             chosen,
-            filterExp=f'array_contains({ids}, to_string("deelgebied_id"))',
+            filterExp=f'array_contains({_point_area_ids(points)}, to_string("deelgebied_id"))',
             label=f"Deelgebied van {selected_name(own_points)}",
         )
     )
@@ -149,7 +148,53 @@ def _style_areas(areas, points, *, own_points):
     _highlight(areas, "#0f4a84")
 
 
-def add_subareas(project, parent, path):
+def _point_area_ids(points):
+    selected = _selected(points, "deelgebied_ids")
+    return f"string_to_array(array_to_string({selected}, ', '), ', ')"
+
+
+def _add_subarea_waterways(project, group, path, model, points, areas):
+    membership = load(path, "deelgebied_waterlopen")
+    if membership is None:
+        return
+
+    waterways = load(model, "hydroobject_segment", "Waterlopen in het deelgebied")
+    project.addMapLayer(membership, False)
+    project.addMapLayer(waterways, False)
+
+    join = QgsVectorLayerJoinInfo()
+    join.setJoinLayer(membership)
+    join.setJoinFieldName("segment_id")
+    join.setTargetFieldName("segment_id")
+    join.setJoinFieldNamesSubset(["deelgebied_id"])
+    join.setPrefix("koppeling_")
+    join.setUsingMemoryCache(True)
+    if not waterways.addJoin(join):
+        raise ValueError(
+            "Kan de waterlopen niet aan de afwateringsdeelgebieden koppelen."
+        )
+
+    outline = responsive_waterway("#ffffff", 1.65, 1.05)
+    accent = responsive_waterway("#00978e", 1.15, 0.65)
+    outline.appendSymbolLayer(accent.symbolLayer(0).clone())
+    renderer = QgsRuleBasedRenderer(outline)
+    rule = renderer.rootRule().children()[0]
+    rule.setFilterExpression(f"""CASE
+        WHEN "koppeling_deelgebied_id" IS NOT NULL THEN
+            array_contains({_point_area_ids(points)}, to_string("koppeling_deelgebied_id"))
+            OR array_contains({_selected(areas, "deelgebied_id")}, to_string("koppeling_deelgebied_id"))
+        ELSE false END""")
+    waterways.setRenderer(renderer)
+    waterways.setLabelsEnabled(False)
+    if not waterways.setDependencies(
+        {QgsMapLayerDependency(layer.id()) for layer in (membership, points, areas)}
+    ):
+        raise ValueError("Kan de waterlopen niet aan de kaartselectie koppelen.")
+    # Teken de geselecteerde waterlopen boven de gekleurde vlakken.
+    group.insertLayer(0, waterways).setExpanded(False)
+
+
+def add_subareas(project, parent, path, model):
     group = parent.addGroup("Afwateringsdeelgebieden")
     points = load(path, "afwateringspunten")
     areas = load(path, "afwateringsdeelgebieden", "Deelgebieden")
@@ -164,6 +209,7 @@ def add_subareas(project, parent, path):
     group.addLayer(areas).setExpanded(False)
     _style_points(points, areas, own_points=own_points)
     _style_areas(areas, points, own_points=own_points)
+    _add_subarea_waterways(project, group, path, model, points, areas)
     checks = group.addGroup("Controle")
     for table, title in _CONTROLS.items():
         layer = load(path.with_name("controle.gpkg"), table, title)
