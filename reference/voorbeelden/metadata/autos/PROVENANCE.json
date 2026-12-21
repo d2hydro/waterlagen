@@ -1,0 +1,1026 @@
+{
+  "rights": {
+    "dataset": "autos",
+    "version": "2026.12.0",
+    "issued": "2026-12-15",
+    "base_url": "https://www.rijkswaterstaat.nl/wswo-proeffixture/",
+    "publisher": {
+      "name": "Landelijke Voorziening Overstromingsinformatie",
+      "abbreviation": "LVO",
+      "uri": "https://www.rijkswaterstaat.nl/",
+      "contact_point": "https://www.rijkswaterstaat.nl/contact"
+    },
+    "credits": [
+      {
+        "name": "D2Hydro",
+        "roles": [
+          "methodiek",
+          "software"
+        ],
+        "uri": null
+      },
+      {
+        "name": "Hoes Wateradvies",
+        "roles": [
+          "methodiek",
+          "software"
+        ],
+        "uri": null
+      }
+    ],
+    "title": "Personenauto’s Nederland",
+    "description": "Geschatte aantallen personenauto’s per woonverblijfsobject.",
+    "themes": [
+      "http://publications.europa.eu/resource/authority/data-theme/TRAN"
+    ],
+    "keywords": [
+      "WSWO",
+      "WaterSchadeSchatter",
+      "overstromingsschade",
+      "waterveiligheid",
+      "Nederland",
+      "personenauto’s",
+      "autobezit"
+    ],
+    "license": {
+      "identifier": "CC-BY-4.0",
+      "uri": "https://creativecommons.org/licenses/by/4.0/"
+    },
+    "rights_statement": "Synthetische gegevens voor de metadataproef.",
+    "attribution": [],
+    "processing": [
+      "CBS-buurttotalen aan woonverblijfsobjecten koppelen en over de woonverblijfsobjecten verdelen."
+    ],
+    "citation_preference": "Citeer de uitgifte met de vaste versie-URL.",
+    "applicable_legislation": [],
+    "hvd_categories": [],
+    "sources": [
+      {
+        "source": "Testbron",
+        "supplier": "Fictieve bronhouder",
+        "version": "testlevering-A",
+        "reference_date": "2025-01-01",
+        "sha256": "4465c1aa917fd733e754e0289ef0c107885779991b2d195e710bfb3e16f4541e",
+        "license": {
+          "identifier": "CC-BY-4.0",
+          "uri": "https://creativecommons.org/licenses/by/4.0/"
+        },
+        "attribution": [
+          "Vermeld dat dit een fictieve bron is."
+        ],
+        "conditions": [],
+        "operations": [
+          "Brongegevens omzetten"
+        ],
+        "via_landuse": false
+      },
+      {
+        "source": "Testbron",
+        "supplier": "Fictieve bronhouder",
+        "version": "testlevering-A",
+        "reference_date": "2025-01-01",
+        "sha256": "ce77ed117b3bed9a186784d1f204890e21b84a19a60a6395829b61a8272d89ae",
+        "license": {
+          "identifier": "CC-BY-4.0",
+          "uri": "https://creativecommons.org/licenses/by/4.0/"
+        },
+        "attribution": [
+          "Vermeld dat dit een fictieve bron is."
+        ],
+        "conditions": [],
+        "operations": [
+          "Brongegevens omzetten",
+          "GeoPackage uit ZIP extraheren en CRS controleren"
+        ],
+        "via_landuse": false
+      },
+      {
+        "source": "Testbron",
+        "supplier": "Fictieve bronhouder",
+        "version": "testlevering-A",
+        "reference_date": "2025-01-01",
+        "sha256": "f273878a0bb00de20cdfccad1576db08aa984ddec9a807cd695cf0c5a9f020d7",
+        "license": {
+          "identifier": "CC-BY-4.0",
+          "uri": "https://creativecommons.org/licenses/by/4.0/"
+        },
+        "attribution": [
+          "Vermeld dat dit een fictieve bron is."
+        ],
+        "conditions": [],
+        "operations": [
+          "Brongegevens omzetten",
+          "Buurtcodes en geselecteerde kerncijfers samenvoegen"
+        ],
+        "via_landuse": false
+      }
+    ]
+  },
+  "production": {
+    "run_id": "test_metadata",
+    "scope": "nederland",
+    "created": "2026-12-14T00:00:00Z",
+    "recorded_at": "2026-12-14T00:00:00Z"
+  },
+  "version_notes": "Synthetisch voorbeeld voor validatie van het publicatiecontract.",
+  "software": {
+    "name": "autos",
+    "software": {
+      "packages": {
+        "waterlagen": {
+          "version": "2026.12.0",
+          "content_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+          "release": {
+            "package": "waterlagen",
+            "version": "2026.12.0",
+            "filename": "waterlagen-2026.12.0-py3-none-any.whl",
+            "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+            "release_url": "https://github.com/d2hydro/waterlagen/releases/tag/waterlagen-v2026.12.0"
+          },
+          "problem": null
+        },
+        "wswo-lagen": {
+          "version": "2026.12.0",
+          "content_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+          "release": {
+            "package": "wswo-lagen",
+            "version": "2026.12.0",
+            "filename": "wswo_lagen-2026.12.0-py3-none-any.whl",
+            "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+            "release_url": "https://github.com/d2hydro/waterlagen/releases/tag/wswo-lagen-v2026.12.0"
+          },
+          "problem": null
+        }
+      },
+      "runtime": {
+        "python": "1.0",
+        "gdal": "1.0",
+        "proj": "1.0",
+        "rasterio_gdal": "1.0",
+        "rasterio_proj": "1.0"
+      },
+      "bundle": null
+    },
+    "parameters": {
+      "area": {
+        "name": "nederland",
+        "crs": "EPSG:28992",
+        "sha256": "75d569b426aab7398a49e8a59f6b69112f4a6ba3ca1bfa7bfbf33dc1e7fe8c92"
+      },
+      "cbs_year": 2025,
+      "crs": "EPSG:28992",
+      "write_geoparquet": true
+    },
+    "inputs": {
+      "cbs_inputs/bag": "4465c1aa917fd733e754e0289ef0c107885779991b2d195e710bfb3e16f4541e",
+      "cbs_inputs/buurtkaart": "f04f51b98aaa17dfab54e202cafdbbf954c6c8fe59371d7c1a13c220aa2c9089",
+      "cbs_inputs/cbs": "8bbef7a0fc4969a532dba46d4729ce5ff37937a4b55faac591d982ee3c90e2de",
+      "vbo_buurt/bag_vbo": "af6a91f505448e56222233eadcc50d3bf50bed5e2e0aa522d40d259f998783c7",
+      "vbo_buurt/cbs_buurt": "cdda8c108463feb4529ea579ed048d6d24547b11740a9be9855867118bb0fdd5"
+    },
+    "outputs": {
+      "autos.gpkg": "c259ff4b1db2284fa0129f60ca556358ff12d342f8efd5766ebe53bc675bd0bb",
+      "autos.parquet": "7356b357c330a49f5bc72998409e0350dd94caeeaccf5ffb8ca897e523734496"
+    },
+    "dependencies": {
+      "vbo_buurt": {
+        "name": "BAG-woonverblijfsobjecten aan CBS-buurten koppelen",
+        "software": {
+          "packages": {
+            "waterlagen": {
+              "version": "2026.12.0",
+              "content_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+              "release": {
+                "package": "waterlagen",
+                "version": "2026.12.0",
+                "filename": "waterlagen-2026.12.0-py3-none-any.whl",
+                "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+                "release_url": "https://github.com/d2hydro/waterlagen/releases/tag/waterlagen-v2026.12.0"
+              },
+              "problem": null
+            },
+            "wswo-lagen": {
+              "version": "2026.12.0",
+              "content_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+              "release": {
+                "package": "wswo-lagen",
+                "version": "2026.12.0",
+                "filename": "wswo_lagen-2026.12.0-py3-none-any.whl",
+                "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+                "release_url": "https://github.com/d2hydro/waterlagen/releases/tag/wswo-lagen-v2026.12.0"
+              },
+              "problem": null
+            }
+          },
+          "runtime": {
+            "python": "1.0",
+            "gdal": "1.0",
+            "proj": "1.0",
+            "rasterio_gdal": "1.0",
+            "rasterio_proj": "1.0"
+          },
+          "bundle": null
+        },
+        "parameters": {
+          "cbs_year": 2025,
+          "crs": "EPSG:28992"
+        },
+        "inputs": {
+          "bag": "4465c1aa917fd733e754e0289ef0c107885779991b2d195e710bfb3e16f4541e",
+          "buurtkaart": "f04f51b98aaa17dfab54e202cafdbbf954c6c8fe59371d7c1a13c220aa2c9089",
+          "cbs": "8bbef7a0fc4969a532dba46d4729ce5ff37937a4b55faac591d982ee3c90e2de"
+        },
+        "outputs": {
+          "bag_vbo.gpkg": "af6a91f505448e56222233eadcc50d3bf50bed5e2e0aa522d40d259f998783c7",
+          "cbs_buurt.gpkg": "cdda8c108463feb4529ea579ed048d6d24547b11740a9be9855867118bb0fdd5"
+        },
+        "dependencies": {},
+        "dependency_inputs": {},
+        "required_dependencies": []
+      },
+      "cbs_inputs/buurtkaart/ontvangst-1": {
+        "name": "Ontvangst Testbron",
+        "software": {
+          "packages": {
+            "waterlagen": {
+              "version": "2026.10.0",
+              "content_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+              "release": {
+                "package": "waterlagen",
+                "version": "2026.10.0",
+                "filename": "waterlagen-2026.10.0-py3-none-any.whl",
+                "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+                "release_url": "https://github.com/d2hydro/waterlagen/releases/tag/waterlagen-v2026.10.0"
+              },
+              "problem": null
+            }
+          },
+          "runtime": {
+            "python": "1.0",
+            "gdal": "1.0",
+            "proj": "1.0",
+            "rasterio_gdal": "1.0",
+            "rasterio_proj": "1.0"
+          },
+          "bundle": null
+        },
+        "parameters": {
+          "conversion": "GeoPackage uit ZIP extraheren en CRS controleren",
+          "expected_crs": "EPSG:28992",
+          "member": "buurtkaart.gpkg"
+        },
+        "inputs": {
+          "input_1": "ce77ed117b3bed9a186784d1f204890e21b84a19a60a6395829b61a8272d89ae"
+        },
+        "outputs": {
+          "file": "f04f51b98aaa17dfab54e202cafdbbf954c6c8fe59371d7c1a13c220aa2c9089"
+        },
+        "dependencies": {},
+        "dependency_inputs": {},
+        "required_dependencies": []
+      },
+      "cbs_inputs/cbs/ontvangst-1": {
+        "name": "Ontvangst Testbron",
+        "software": {
+          "packages": {
+            "waterlagen": {
+              "version": "2026.10.0",
+              "content_sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+              "release": {
+                "package": "waterlagen",
+                "version": "2026.10.0",
+                "filename": "waterlagen-2026.10.0-py3-none-any.whl",
+                "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+                "release_url": "https://github.com/d2hydro/waterlagen/releases/tag/waterlagen-v2026.10.0"
+              },
+              "problem": null
+            }
+          },
+          "runtime": {
+            "python": "1.0",
+            "gdal": "1.0",
+            "proj": "1.0",
+            "rasterio_gdal": "1.0",
+            "rasterio_proj": "1.0"
+          },
+          "bundle": null
+        },
+        "parameters": {
+          "conversion": "Buurtcodes en geselecteerde kerncijfers samenvoegen",
+          "table_identifier": "86165NED",
+          "report_year": 2025,
+          "measure_codes": [
+            "T001036",
+            "1050010_2",
+            "A018943_2"
+          ]
+        },
+        "inputs": {
+          "input_1": "f273878a0bb00de20cdfccad1576db08aa984ddec9a807cd695cf0c5a9f020d7"
+        },
+        "outputs": {
+          "file": "8bbef7a0fc4969a532dba46d4729ce5ff37937a4b55faac591d982ee3c90e2de"
+        },
+        "dependencies": {},
+        "dependency_inputs": {},
+        "required_dependencies": []
+      }
+    },
+    "dependency_inputs": {
+      "vbo_buurt": {
+        "bag_vbo.gpkg": "af6a91f505448e56222233eadcc50d3bf50bed5e2e0aa522d40d259f998783c7",
+        "cbs_buurt.gpkg": "cdda8c108463feb4529ea579ed048d6d24547b11740a9be9855867118bb0fdd5"
+      },
+      "cbs_inputs/buurtkaart/ontvangst-1": {
+        "file": "f04f51b98aaa17dfab54e202cafdbbf954c6c8fe59371d7c1a13c220aa2c9089"
+      },
+      "cbs_inputs/cbs/ontvangst-1": {
+        "file": "8bbef7a0fc4969a532dba46d4729ce5ff37937a4b55faac591d982ee3c90e2de"
+      }
+    },
+    "required_dependencies": [
+      "cbs_inputs/buurtkaart/ontvangst-1",
+      "cbs_inputs/cbs/ontvangst-1",
+      "vbo_buurt"
+    ]
+  },
+  "source_files": {
+    "area_selection": {
+      "boundary": {
+        "operation": "selection",
+        "reference": null,
+        "origin": {
+          "source": null,
+          "supplier": null,
+          "version": null,
+          "reference_date": null,
+          "original_filename": null,
+          "download_url": null,
+          "downloaded_at": null,
+          "license": null,
+          "rights": null
+        },
+        "details": {},
+        "parents": {}
+      }
+    },
+    "cbs_inputs": {
+      "bag": {
+        "operation": "use",
+        "reference": {
+          "datastore_key": "source_archive",
+          "relative_path": "4465c1aa917fd733e754e0289ef0c107885779991b2d195e710bfb3e16f4541e",
+          "sha256": "4465c1aa917fd733e754e0289ef0c107885779991b2d195e710bfb3e16f4541e"
+        },
+        "origin": {
+          "source": "Testbron",
+          "supplier": "Fictieve bronhouder",
+          "version": "testlevering-A",
+          "reference_date": "2025-01-01",
+          "original_filename": "bag.bin",
+          "download_url": null,
+          "downloaded_at": null,
+          "license": "CC-BY-4.0",
+          "rights": "Voorwaarden in de fixture"
+        },
+        "details": {
+          "acquisition_mode": "local"
+        },
+        "parents": {}
+      },
+      "buurtkaart": {
+        "operation": "use",
+        "reference": {
+          "datastore_key": "source_archive",
+          "relative_path": "f04f51b98aaa17dfab54e202cafdbbf954c6c8fe59371d7c1a13c220aa2c9089",
+          "sha256": "f04f51b98aaa17dfab54e202cafdbbf954c6c8fe59371d7c1a13c220aa2c9089"
+        },
+        "origin": {
+          "source": "Testbron",
+          "supplier": "Fictieve bronhouder",
+          "version": "testlevering-A",
+          "reference_date": "2025-01-01",
+          "original_filename": "buurtkaart.gpkg",
+          "download_url": null,
+          "downloaded_at": null,
+          "license": "CC-BY-4.0",
+          "rights": "Voorwaarden in de fixture"
+        },
+        "details": {
+          "acquisition_mode": "conversion"
+        },
+        "parents": {
+          "acquisition": {
+            "operation": "conversion",
+            "reference": {
+              "datastore_key": "source_archive",
+              "relative_path": "f04f51b98aaa17dfab54e202cafdbbf954c6c8fe59371d7c1a13c220aa2c9089",
+              "sha256": "f04f51b98aaa17dfab54e202cafdbbf954c6c8fe59371d7c1a13c220aa2c9089"
+            },
+            "origin": {
+              "source": "Testbron",
+              "supplier": "Fictieve bronhouder",
+              "version": "testlevering-A",
+              "reference_date": "2025-01-01",
+              "original_filename": "buurtkaart.gpkg",
+              "download_url": null,
+              "downloaded_at": null,
+              "license": "CC-BY-4.0",
+              "rights": "Voorwaarden in de fixture"
+            },
+            "details": {
+              "conversion": "GeoPackage uit ZIP extraheren en CRS controleren"
+            },
+            "parents": {
+              "input_1": {
+                "operation": "download",
+                "reference": {
+                  "datastore_key": "source_archive",
+                  "relative_path": "ce77ed117b3bed9a186784d1f204890e21b84a19a60a6395829b61a8272d89ae",
+                  "sha256": "ce77ed117b3bed9a186784d1f204890e21b84a19a60a6395829b61a8272d89ae"
+                },
+                "origin": {
+                  "source": "Testbron",
+                  "supplier": "Fictieve bronhouder",
+                  "version": "testlevering-A",
+                  "reference_date": "2025-01-01",
+                  "original_filename": "origineel-buurtkaart.gpkg",
+                  "download_url": "https://example.invalid/bronnen/buurtkaart.gpkg",
+                  "downloaded_at": "2026-12-14T00:00:00Z",
+                  "license": "CC-BY-4.0",
+                  "rights": "Voorwaarden in de fixture"
+                },
+                "details": {},
+                "parents": {}
+              }
+            }
+          }
+        }
+      },
+      "cbs": {
+        "operation": "use",
+        "reference": {
+          "datastore_key": "source_archive",
+          "relative_path": "8bbef7a0fc4969a532dba46d4729ce5ff37937a4b55faac591d982ee3c90e2de",
+          "sha256": "8bbef7a0fc4969a532dba46d4729ce5ff37937a4b55faac591d982ee3c90e2de"
+        },
+        "origin": {
+          "source": "Testbron",
+          "supplier": "Fictieve bronhouder",
+          "version": "testlevering-A",
+          "reference_date": "2025-01-01",
+          "original_filename": "cbs.bin",
+          "download_url": null,
+          "downloaded_at": null,
+          "license": "CC-BY-4.0",
+          "rights": "Voorwaarden in de fixture"
+        },
+        "details": {
+          "acquisition_mode": "conversion"
+        },
+        "parents": {
+          "acquisition": {
+            "operation": "conversion",
+            "reference": {
+              "datastore_key": "source_archive",
+              "relative_path": "8bbef7a0fc4969a532dba46d4729ce5ff37937a4b55faac591d982ee3c90e2de",
+              "sha256": "8bbef7a0fc4969a532dba46d4729ce5ff37937a4b55faac591d982ee3c90e2de"
+            },
+            "origin": {
+              "source": "Testbron",
+              "supplier": "Fictieve bronhouder",
+              "version": "testlevering-A",
+              "reference_date": "2025-01-01",
+              "original_filename": "cbs.bin",
+              "download_url": null,
+              "downloaded_at": null,
+              "license": "CC-BY-4.0",
+              "rights": "Voorwaarden in de fixture"
+            },
+            "details": {
+              "conversion": "Buurtcodes en geselecteerde kerncijfers samenvoegen"
+            },
+            "parents": {
+              "input_1": {
+                "operation": "download",
+                "reference": {
+                  "datastore_key": "source_archive",
+                  "relative_path": "f273878a0bb00de20cdfccad1576db08aa984ddec9a807cd695cf0c5a9f020d7",
+                  "sha256": "f273878a0bb00de20cdfccad1576db08aa984ddec9a807cd695cf0c5a9f020d7"
+                },
+                "origin": {
+                  "source": "Testbron",
+                  "supplier": "Fictieve bronhouder",
+                  "version": "testlevering-A",
+                  "reference_date": "2025-01-01",
+                  "original_filename": "origineel-cbs.bin",
+                  "download_url": "https://example.invalid/bronnen/cbs.bin",
+                  "downloaded_at": "2026-12-14T00:00:00Z",
+                  "license": "CC-BY-4.0",
+                  "rights": "Voorwaarden in de fixture"
+                },
+                "details": {},
+                "parents": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "vbo_buurt": {
+      "bag_vbo": {
+        "operation": "conversion",
+        "reference": {
+          "datastore_key": "source_archive",
+          "relative_path": "af6a91f505448e56222233eadcc50d3bf50bed5e2e0aa522d40d259f998783c7",
+          "sha256": "af6a91f505448e56222233eadcc50d3bf50bed5e2e0aa522d40d259f998783c7"
+        },
+        "origin": {
+          "source": null,
+          "supplier": null,
+          "version": null,
+          "reference_date": null,
+          "original_filename": null,
+          "download_url": null,
+          "downloaded_at": null,
+          "license": null,
+          "rights": null
+        },
+        "details": {},
+        "parents": {
+          "bag": {
+            "operation": "use",
+            "reference": {
+              "datastore_key": "source_archive",
+              "relative_path": "4465c1aa917fd733e754e0289ef0c107885779991b2d195e710bfb3e16f4541e",
+              "sha256": "4465c1aa917fd733e754e0289ef0c107885779991b2d195e710bfb3e16f4541e"
+            },
+            "origin": {
+              "source": "Testbron",
+              "supplier": "Fictieve bronhouder",
+              "version": "testlevering-A",
+              "reference_date": "2025-01-01",
+              "original_filename": "bag.bin",
+              "download_url": null,
+              "downloaded_at": null,
+              "license": "CC-BY-4.0",
+              "rights": "Voorwaarden in de fixture"
+            },
+            "details": {
+              "acquisition_mode": "local"
+            },
+            "parents": {}
+          },
+          "buurtkaart": {
+            "operation": "use",
+            "reference": {
+              "datastore_key": "source_archive",
+              "relative_path": "f04f51b98aaa17dfab54e202cafdbbf954c6c8fe59371d7c1a13c220aa2c9089",
+              "sha256": "f04f51b98aaa17dfab54e202cafdbbf954c6c8fe59371d7c1a13c220aa2c9089"
+            },
+            "origin": {
+              "source": "Testbron",
+              "supplier": "Fictieve bronhouder",
+              "version": "testlevering-A",
+              "reference_date": "2025-01-01",
+              "original_filename": "buurtkaart.gpkg",
+              "download_url": null,
+              "downloaded_at": null,
+              "license": "CC-BY-4.0",
+              "rights": "Voorwaarden in de fixture"
+            },
+            "details": {
+              "acquisition_mode": "conversion"
+            },
+            "parents": {
+              "acquisition": {
+                "operation": "conversion",
+                "reference": {
+                  "datastore_key": "source_archive",
+                  "relative_path": "f04f51b98aaa17dfab54e202cafdbbf954c6c8fe59371d7c1a13c220aa2c9089",
+                  "sha256": "f04f51b98aaa17dfab54e202cafdbbf954c6c8fe59371d7c1a13c220aa2c9089"
+                },
+                "origin": {
+                  "source": "Testbron",
+                  "supplier": "Fictieve bronhouder",
+                  "version": "testlevering-A",
+                  "reference_date": "2025-01-01",
+                  "original_filename": "buurtkaart.gpkg",
+                  "download_url": null,
+                  "downloaded_at": null,
+                  "license": "CC-BY-4.0",
+                  "rights": "Voorwaarden in de fixture"
+                },
+                "details": {
+                  "conversion": "GeoPackage uit ZIP extraheren en CRS controleren"
+                },
+                "parents": {
+                  "input_1": {
+                    "operation": "download",
+                    "reference": {
+                      "datastore_key": "source_archive",
+                      "relative_path": "ce77ed117b3bed9a186784d1f204890e21b84a19a60a6395829b61a8272d89ae",
+                      "sha256": "ce77ed117b3bed9a186784d1f204890e21b84a19a60a6395829b61a8272d89ae"
+                    },
+                    "origin": {
+                      "source": "Testbron",
+                      "supplier": "Fictieve bronhouder",
+                      "version": "testlevering-A",
+                      "reference_date": "2025-01-01",
+                      "original_filename": "origineel-buurtkaart.gpkg",
+                      "download_url": "https://example.invalid/bronnen/buurtkaart.gpkg",
+                      "downloaded_at": "2026-12-14T00:00:00Z",
+                      "license": "CC-BY-4.0",
+                      "rights": "Voorwaarden in de fixture"
+                    },
+                    "details": {},
+                    "parents": {}
+                  }
+                }
+              }
+            }
+          },
+          "cbs": {
+            "operation": "use",
+            "reference": {
+              "datastore_key": "source_archive",
+              "relative_path": "8bbef7a0fc4969a532dba46d4729ce5ff37937a4b55faac591d982ee3c90e2de",
+              "sha256": "8bbef7a0fc4969a532dba46d4729ce5ff37937a4b55faac591d982ee3c90e2de"
+            },
+            "origin": {
+              "source": "Testbron",
+              "supplier": "Fictieve bronhouder",
+              "version": "testlevering-A",
+              "reference_date": "2025-01-01",
+              "original_filename": "cbs.bin",
+              "download_url": null,
+              "downloaded_at": null,
+              "license": "CC-BY-4.0",
+              "rights": "Voorwaarden in de fixture"
+            },
+            "details": {
+              "acquisition_mode": "conversion"
+            },
+            "parents": {
+              "acquisition": {
+                "operation": "conversion",
+                "reference": {
+                  "datastore_key": "source_archive",
+                  "relative_path": "8bbef7a0fc4969a532dba46d4729ce5ff37937a4b55faac591d982ee3c90e2de",
+                  "sha256": "8bbef7a0fc4969a532dba46d4729ce5ff37937a4b55faac591d982ee3c90e2de"
+                },
+                "origin": {
+                  "source": "Testbron",
+                  "supplier": "Fictieve bronhouder",
+                  "version": "testlevering-A",
+                  "reference_date": "2025-01-01",
+                  "original_filename": "cbs.bin",
+                  "download_url": null,
+                  "downloaded_at": null,
+                  "license": "CC-BY-4.0",
+                  "rights": "Voorwaarden in de fixture"
+                },
+                "details": {
+                  "conversion": "Buurtcodes en geselecteerde kerncijfers samenvoegen"
+                },
+                "parents": {
+                  "input_1": {
+                    "operation": "download",
+                    "reference": {
+                      "datastore_key": "source_archive",
+                      "relative_path": "f273878a0bb00de20cdfccad1576db08aa984ddec9a807cd695cf0c5a9f020d7",
+                      "sha256": "f273878a0bb00de20cdfccad1576db08aa984ddec9a807cd695cf0c5a9f020d7"
+                    },
+                    "origin": {
+                      "source": "Testbron",
+                      "supplier": "Fictieve bronhouder",
+                      "version": "testlevering-A",
+                      "reference_date": "2025-01-01",
+                      "original_filename": "origineel-cbs.bin",
+                      "download_url": "https://example.invalid/bronnen/cbs.bin",
+                      "downloaded_at": "2026-12-14T00:00:00Z",
+                      "license": "CC-BY-4.0",
+                      "rights": "Voorwaarden in de fixture"
+                    },
+                    "details": {},
+                    "parents": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "cbs_buurt": {
+        "operation": "conversion",
+        "reference": {
+          "datastore_key": "source_archive",
+          "relative_path": "cdda8c108463feb4529ea579ed048d6d24547b11740a9be9855867118bb0fdd5",
+          "sha256": "cdda8c108463feb4529ea579ed048d6d24547b11740a9be9855867118bb0fdd5"
+        },
+        "origin": {
+          "source": null,
+          "supplier": null,
+          "version": null,
+          "reference_date": null,
+          "original_filename": null,
+          "download_url": null,
+          "downloaded_at": null,
+          "license": null,
+          "rights": null
+        },
+        "details": {},
+        "parents": {
+          "bag": {
+            "operation": "use",
+            "reference": {
+              "datastore_key": "source_archive",
+              "relative_path": "4465c1aa917fd733e754e0289ef0c107885779991b2d195e710bfb3e16f4541e",
+              "sha256": "4465c1aa917fd733e754e0289ef0c107885779991b2d195e710bfb3e16f4541e"
+            },
+            "origin": {
+              "source": "Testbron",
+              "supplier": "Fictieve bronhouder",
+              "version": "testlevering-A",
+              "reference_date": "2025-01-01",
+              "original_filename": "bag.bin",
+              "download_url": null,
+              "downloaded_at": null,
+              "license": "CC-BY-4.0",
+              "rights": "Voorwaarden in de fixture"
+            },
+            "details": {
+              "acquisition_mode": "local"
+            },
+            "parents": {}
+          },
+          "buurtkaart": {
+            "operation": "use",
+            "reference": {
+              "datastore_key": "source_archive",
+              "relative_path": "f04f51b98aaa17dfab54e202cafdbbf954c6c8fe59371d7c1a13c220aa2c9089",
+              "sha256": "f04f51b98aaa17dfab54e202cafdbbf954c6c8fe59371d7c1a13c220aa2c9089"
+            },
+            "origin": {
+              "source": "Testbron",
+              "supplier": "Fictieve bronhouder",
+              "version": "testlevering-A",
+              "reference_date": "2025-01-01",
+              "original_filename": "buurtkaart.gpkg",
+              "download_url": null,
+              "downloaded_at": null,
+              "license": "CC-BY-4.0",
+              "rights": "Voorwaarden in de fixture"
+            },
+            "details": {
+              "acquisition_mode": "conversion"
+            },
+            "parents": {
+              "acquisition": {
+                "operation": "conversion",
+                "reference": {
+                  "datastore_key": "source_archive",
+                  "relative_path": "f04f51b98aaa17dfab54e202cafdbbf954c6c8fe59371d7c1a13c220aa2c9089",
+                  "sha256": "f04f51b98aaa17dfab54e202cafdbbf954c6c8fe59371d7c1a13c220aa2c9089"
+                },
+                "origin": {
+                  "source": "Testbron",
+                  "supplier": "Fictieve bronhouder",
+                  "version": "testlevering-A",
+                  "reference_date": "2025-01-01",
+                  "original_filename": "buurtkaart.gpkg",
+                  "download_url": null,
+                  "downloaded_at": null,
+                  "license": "CC-BY-4.0",
+                  "rights": "Voorwaarden in de fixture"
+                },
+                "details": {
+                  "conversion": "GeoPackage uit ZIP extraheren en CRS controleren"
+                },
+                "parents": {
+                  "input_1": {
+                    "operation": "download",
+                    "reference": {
+                      "datastore_key": "source_archive",
+                      "relative_path": "ce77ed117b3bed9a186784d1f204890e21b84a19a60a6395829b61a8272d89ae",
+                      "sha256": "ce77ed117b3bed9a186784d1f204890e21b84a19a60a6395829b61a8272d89ae"
+                    },
+                    "origin": {
+                      "source": "Testbron",
+                      "supplier": "Fictieve bronhouder",
+                      "version": "testlevering-A",
+                      "reference_date": "2025-01-01",
+                      "original_filename": "origineel-buurtkaart.gpkg",
+                      "download_url": "https://example.invalid/bronnen/buurtkaart.gpkg",
+                      "downloaded_at": "2026-12-14T00:00:00Z",
+                      "license": "CC-BY-4.0",
+                      "rights": "Voorwaarden in de fixture"
+                    },
+                    "details": {},
+                    "parents": {}
+                  }
+                }
+              }
+            }
+          },
+          "cbs": {
+            "operation": "use",
+            "reference": {
+              "datastore_key": "source_archive",
+              "relative_path": "8bbef7a0fc4969a532dba46d4729ce5ff37937a4b55faac591d982ee3c90e2de",
+              "sha256": "8bbef7a0fc4969a532dba46d4729ce5ff37937a4b55faac591d982ee3c90e2de"
+            },
+            "origin": {
+              "source": "Testbron",
+              "supplier": "Fictieve bronhouder",
+              "version": "testlevering-A",
+              "reference_date": "2025-01-01",
+              "original_filename": "cbs.bin",
+              "download_url": null,
+              "downloaded_at": null,
+              "license": "CC-BY-4.0",
+              "rights": "Voorwaarden in de fixture"
+            },
+            "details": {
+              "acquisition_mode": "conversion"
+            },
+            "parents": {
+              "acquisition": {
+                "operation": "conversion",
+                "reference": {
+                  "datastore_key": "source_archive",
+                  "relative_path": "8bbef7a0fc4969a532dba46d4729ce5ff37937a4b55faac591d982ee3c90e2de",
+                  "sha256": "8bbef7a0fc4969a532dba46d4729ce5ff37937a4b55faac591d982ee3c90e2de"
+                },
+                "origin": {
+                  "source": "Testbron",
+                  "supplier": "Fictieve bronhouder",
+                  "version": "testlevering-A",
+                  "reference_date": "2025-01-01",
+                  "original_filename": "cbs.bin",
+                  "download_url": null,
+                  "downloaded_at": null,
+                  "license": "CC-BY-4.0",
+                  "rights": "Voorwaarden in de fixture"
+                },
+                "details": {
+                  "conversion": "Buurtcodes en geselecteerde kerncijfers samenvoegen"
+                },
+                "parents": {
+                  "input_1": {
+                    "operation": "download",
+                    "reference": {
+                      "datastore_key": "source_archive",
+                      "relative_path": "f273878a0bb00de20cdfccad1576db08aa984ddec9a807cd695cf0c5a9f020d7",
+                      "sha256": "f273878a0bb00de20cdfccad1576db08aa984ddec9a807cd695cf0c5a9f020d7"
+                    },
+                    "origin": {
+                      "source": "Testbron",
+                      "supplier": "Fictieve bronhouder",
+                      "version": "testlevering-A",
+                      "reference_date": "2025-01-01",
+                      "original_filename": "origineel-cbs.bin",
+                      "download_url": "https://example.invalid/bronnen/cbs.bin",
+                      "downloaded_at": "2026-12-14T00:00:00Z",
+                      "license": "CC-BY-4.0",
+                      "rights": "Voorwaarden in de fixture"
+                    },
+                    "details": {},
+                    "parents": {}
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "quality": {
+    "schema_version": 1,
+    "dataset": "autos",
+    "scope": "nederland",
+    "run_id": "test_metadata",
+    "products": {
+      "autos.gpkg": "c259ff4b1db2284fa0129f60ca556358ff12d342f8efd5766ebe53bc675bd0bb",
+      "autos.parquet": "7356b357c330a49f5bc72998409e0350dd94caeeaccf5ffb8ca897e523734496"
+    },
+    "inputs": {
+      "statline": "8bbef7a0fc4969a532dba46d4729ce5ff37937a4b55faac591d982ee3c90e2de",
+      "buurtkaart": "f04f51b98aaa17dfab54e202cafdbbf954c6c8fe59371d7c1a13c220aa2c9089",
+      "woonvbos": "af6a91f505448e56222233eadcc50d3bf50bed5e2e0aa522d40d259f998783c7"
+    },
+    "control_sha256": "9e422eddde5ffeb66515904e3afc617ac42566517be96a841f15419a3b37d320",
+    "layers": {
+      "cbs_buurtcontrole": 2
+    },
+    "measurement": {
+      "kind": "cbs",
+      "year": 2025,
+      "neighbourhoods": 2,
+      "absolute_tolerance": 1e-09,
+      "relative_tolerance": 1e-09,
+      "methods": {
+        "personenautos": {
+          "reference": 2.0,
+          "result": 2.0,
+          "comparable_reference": 2.0,
+          "shortage": 0.0,
+          "excess": 0.0,
+          "difference": 0.0,
+          "shortage_percentage": 0.0,
+          "excess_percentage": 0.0,
+          "difference_percentage": 0.0,
+          "different_neighbourhoods": 0,
+          "unknown_reference_neighbourhoods": 1,
+          "unusable_neighbourhoods": 1
+        }
+      }
+    },
+    "findings": []
+  },
+  "schema_version": 1,
+  "profile": "https://docs.geostandaarden.nl/dcat/def-st-dcat-ap-nl30-20250526",
+  "applicability": {
+    "legislation_applies": false,
+    "hvd_applies": false
+  },
+  "files": [
+    {
+      "name": "autos.gpkg",
+      "meaning": "Geschatte personenauto’s per woonverblijfsobject (GeoPackage)",
+      "size_bytes": 71,
+      "sha256": "87247a4164b84496bf75285e8deb124ab4a8864c0406372cb9691fc0826de259",
+      "production_sha256": "c259ff4b1db2284fa0129f60ca556358ff12d342f8efd5766ebe53bc675bd0bb",
+      "source_inputs": [
+        "cbs_inputs/bag",
+        "cbs_inputs/buurtkaart",
+        "cbs_inputs/cbs",
+        "vbo_buurt/bag_vbo",
+        "vbo_buurt/cbs_buurt"
+      ],
+      "derived_from_files": [],
+      "software_step": "autos",
+      "license": "https://creativecommons.org/licenses/by/4.0/"
+    },
+    {
+      "name": "autos.parquet",
+      "meaning": "Geschatte personenauto’s per woonverblijfsobject (GeoParquet)",
+      "size_bytes": 74,
+      "sha256": "e5ce3047a5a79c0d9b51452b00a8838644dddcaad807c40e1e1e7b9998734706",
+      "production_sha256": "7356b357c330a49f5bc72998409e0350dd94caeeaccf5ffb8ca897e523734496",
+      "source_inputs": [
+        "cbs_inputs/bag",
+        "cbs_inputs/buurtkaart",
+        "cbs_inputs/cbs",
+        "vbo_buurt/bag_vbo",
+        "vbo_buurt/cbs_buurt"
+      ],
+      "derived_from_files": [],
+      "software_step": "autos",
+      "license": "https://creativecommons.org/licenses/by/4.0/"
+    },
+    {
+      "name": "controle.gpkg",
+      "meaning": "Ruimtelijke onderbouwing van de kwaliteitscontrole",
+      "size_bytes": 74,
+      "sha256": "9e422eddde5ffeb66515904e3afc617ac42566517be96a841f15419a3b37d320",
+      "production_sha256": "9e422eddde5ffeb66515904e3afc617ac42566517be96a841f15419a3b37d320",
+      "source_inputs": [
+        "cbs_inputs/bag",
+        "cbs_inputs/buurtkaart",
+        "cbs_inputs/cbs",
+        "vbo_buurt/bag_vbo",
+        "vbo_buurt/cbs_buurt"
+      ],
+      "derived_from_files": [
+        "autos.gpkg",
+        "autos.parquet"
+      ],
+      "software_step": "autos",
+      "license": "https://creativecommons.org/licenses/by/4.0/"
+    },
+    {
+      "name": "README.md",
+      "meaning": "Toelichting op deze versie",
+      "size_bytes": 70,
+      "sha256": "c9bd2d888e884a9aa025c72b7351f67af64cdbd2348dc4c95c1b414e4a1a14ed",
+      "production_sha256": null,
+      "source_inputs": [],
+      "derived_from_files": [],
+      "software_step": null,
+      "license": null
+    },
+    {
+      "name": "RIGHTS.txt",
+      "meaning": "Rechtenverklaring van deze versie",
+      "size_bytes": 1246,
+      "sha256": "d02d6ddb9aac24dc39bb94980fb93683aedb4585e296a0d6037dead2a23d950e",
+      "production_sha256": null,
+      "source_inputs": [],
+      "derived_from_files": [],
+      "software_step": null,
+      "license": null
+    }
+  ]
+}
