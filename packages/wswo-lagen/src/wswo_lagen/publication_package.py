@@ -509,9 +509,11 @@ def assemble_publication(
             )
     if published is not None:
         result = expose_publication_reports(published)
-        if trial is None:
+        if trial is not None:
+            logger.info("Proefpublicatie opgeslagen: %s", target)
+        elif result.report.published:
             logger.info("Publicatiepakket vrijgegeven: %s", target)
         else:
-            logger.info("Proefpublicatie opgeslagen: %s", target)
+            logger.warning("Overdrachtspakket opgeslagen, niet vrijgegeven: %s", target)
         return result
     return expose_publication_reports(write_publication_reports(attempt, report()))
