@@ -1,0 +1,17 @@
+{
+  "base_content_sha256": "2c33848b2921fb3e78598fadbd2dbfd048d02894262b1149873ed9277d123d34",
+  "edits": [
+    {
+      "after_sha256": "bb538d5d5229121a7e175182d6d48b447931081622384107cccf0ba0abdb0f9f",
+      "before_sha256": "fdc39ea0f43b838fdc9bd992dae3cab6366ad2021ce3c174a0c199efa0a60c88",
+      "insert": "                publication_coverage=ahn_version is None,\n",
+      "member": "wswo_lagen/dem/workflow.py",
+      "offset": 10012,
+      "remove": ""
+    }
+  ],
+  "package": "wswo-lagen",
+  "result_content_sha256": "b3df63a5a5a5896e8c42b502e4916d5a8383adbe42f068ef5e28558fb4b7091d",
+  "version": "2026.12.3",
+  "wheel_sha256": "6f5442c63f89d6dae6b339542f4f93fe0bdc277b3f916f778c1995a98d66bc66"
+}
