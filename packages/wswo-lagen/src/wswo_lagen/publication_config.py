@@ -183,6 +183,7 @@ class SourcePolicy(_ConfigModel):
     reference_date: Text | None = None
     sha256: Sha256 | None = None
     license: License | None = None
+    use_run_evidence: bool = False
     recorded_rights: Text | None = None
     evidence_urls: tuple[WebAddress, ...] = ()
     uses: dict[Dataset, SourceUse]
