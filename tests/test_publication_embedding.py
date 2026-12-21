@@ -33,6 +33,17 @@ def gpkg_and_rights(tmp_path):
     return gpkg, rights
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows-pad met uitgebreide prefix")
+def test_extended_local_path_stays_read_only(gpkg_and_rights):
+    source, _ = gpkg_and_rights
+    prefix = "\\\\?\\"
+    extended = Path(prefix + str(source.resolve()).removeprefix(prefix))
+    with closing(_publication_formats._sqlite_readonly(extended)) as database:
+        assert database.execute("SELECT COUNT(*) FROM inwoners").fetchone() == (1,)
+        with pytest.raises(sqlite3.OperationalError, match="readonly"):
+            database.execute("CREATE TABLE verboden (id INTEGER)")
+
+
 def test_adds_to_existing_geopackage_metadata(gpkg_and_rights, tmp_path):
     source, rights = gpkg_and_rights
     original = source.read_bytes()
@@ -197,12 +208,19 @@ def test_cog_with_private_pam(tmp_path, monkeypatch, fallback):
         b"</PAMRasterBand></PAMDataset>"
     )
     pam.write_bytes(original)
+    monkeypatch.setenv("WSWO_TIFF_HARDLINKS_VERPLICHT", "1")
     if fallback:
 
         def no_link(*args):
             raise OSError("ander volume")
 
         monkeypatch.setattr(os, "link", no_link)
+        with pytest.raises(OSError, match="Verplichte TIFF-hardlink mislukt"):
+            _publication_formats.write_record(source, target, "{}")
+        assert not target.exists()
+        assert not target.with_suffix(".tif.aux.xml").exists()
+        assert pam.read_bytes() == original
+        monkeypatch.delenv("WSWO_TIFF_HARDLINKS_VERPLICHT")
     payload = '{"title":"water & <hoogte> · één"}'
     _publication_formats.write_record(source, target, payload)
     assert source.samefile(target) == (not fallback)

@@ -1,6 +1,7 @@
 import json
 import os
 import shutil
+from pathlib import Path
 
 import pytest
 
@@ -18,9 +19,30 @@ from waterlagen.source_provenance import (
     archive_directory,
     archive_local_source,
     capture_source_file,
+    complete_origin,
     prepare_public_source_files,
     resolve_source_file,
 )
+
+
+def test_example_register_only_supplements_documented_sources(tmp_path):
+    register = (
+        Path(__file__).resolve().parents[1]
+        / "docs/reference/voorbeelden/source_metadata.json"
+    )
+    store = DataStore(_env_file=(), data_dir=tmp_path, source_metadata_file=register)
+    for key, fields in json.loads(register.read_text(encoding="utf-8")).items():
+        assert key.startswith("source:")
+        SourceOrigin.model_validate(fields)
+    origin = SourceOrigin(source="AHN6")
+    resolved = complete_origin(store, "a" * 64, origin)
+    assert resolved.archive_allowed is True
+    assert resolved.license == "CC-BY-4.0"
+    assert resolved.version is None
+    denied = SourceOrigin(source="AHN6", archive_allowed=False)
+    assert complete_origin(store, "b" * 64, denied).archive_allowed is False
+    unknown = SourceOrigin(source="GKW HYDAMO")
+    assert complete_origin(store, "c" * 64, unknown).archive_allowed is None
 
 
 def test_logical_locations_survive_move_and_replacement(tmp_path):

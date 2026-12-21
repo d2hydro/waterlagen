@@ -22,6 +22,19 @@ worden opgenomen met de vastgestelde licentie, rechten en `archive_allowed`.
 Gebruik voor een versie of peildatum die per levering verschilt een regel per
 SHA-256.
 
+Gebruik het [voorbeeldregister](../reference/voorbeelden/source_metadata.json)
+als startpunt. Controleer per levering de bronnaam en de voorwaarden voordat
+je regels overneemt. Een lege regel laat de toestemming open. Gebruik bij
+wisselende voorwaarden een regel per SHA-256. Een herstelde download moet
+exact dezelfde SHA-256 hebben als de oorspronkelijke invoer.
+
+Het voorbeeld volgt voor [BAG Light](https://service.pdok.nl/lv/bag/atom/bag.xml)
+de CC0-vermelding van het GeoPackage en voor de
+[BGT-download](https://data.overheid.nl/dataset/0c9799f5-7906-49a5-950d-69e495e1a260)
+de landelijke dataset. Controleer de licentie ook tegen het uitgiftebesluit
+in `publicatie.toml`. Een verschil blokkeert ook een overdracht.
+`archive_allowed` gaat alleen over intern bewaren.
+
 Standaard staan het register en het archief onder `source_data/`. Kies
 eventueel andere locaties in `.datastore`.
 

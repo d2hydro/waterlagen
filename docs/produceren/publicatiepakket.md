@@ -85,6 +85,11 @@ op hetzelfde volume met ondersteuning voor hardlinks. Anders schrijft de
 publicatie een byte-identieke kopie. Reserveer in dat geval ook de ruimte
 voor de rasters. GeoPackages en GeoParquets krijgen een eigen kopie.
 
+Stel voor grote rasters in de omgeving van het publicatieproces
+`WSWO_TIFF_HARDLINKS_VERPLICHT=1` in om kopiëren te voorkomen.
+De publicatie stopt dan als een TIFF-hardlink mislukt. Controleer vooraf
+of de run en de uitvoermap op hetzelfde volume staan.
+
 Behandel beide TIFF-paden als alleen-lezen. Een wijziging aan de inhoud
 via één hardlink verandert ook de andere. Iedere uitgifte heeft een eigen
 `.tif.aux.xml` met de versiegebonden publicatiemetadata. Neem deze bijlage

@@ -17,6 +17,7 @@ from waterlagen.administratieve_gebieden.download import WATERSCHAPSGRENZEN_FILE
 from waterlagen.areas import ProductionArea, area_from_file, resolve_area
 from waterlagen.datastore import DataStore
 from waterlagen.settings import settings
+from waterlagen.source_provenance import SourceOrigin
 from pathlib import Path
 
 
@@ -33,14 +34,18 @@ def map_feature(area: ProductionArea) -> dict:
 def map_boundaries(names: dict[str, str], progress: Callable[[str], None]) -> dict:
     """Hergebruik lokale grenzen; haal alleen ontbrekende grensbestanden op."""
     store = DataStore()
-    preparation = SourcePreparation()
+    preparation = SourcePreparation(store=store)
     source = store.administratieve_gebieden_dir / WATERSCHAPSGRENZEN_FILENAME
 
     def download() -> None:
         progress("Waterschapsgrenzen downloaden…")
         download_waterschapsgrenzen(download_dir=source.parent, progress=False)
 
-    preparation.ensure(source, download)
+    preparation.ensure(
+        source,
+        download,
+        origin=SourceOrigin(source="Waterschapsgrenzen", supplier="PDOK"),
+    )
     progress("Waterschapsgrenzen inlezen en tekenen…")
     frame = normaliseer_waterschapsgrenzen(
         read_waterschapsgrenzen_layer(path=source)
