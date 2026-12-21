@@ -107,6 +107,11 @@ class Decision(_ConfigModel):
     reference: Text | None = None
     rationale: Text | None = None
     open_issues: tuple[Text, ...] = ()
+    allow_transfer: bool = False
+
+    @property
+    def pending_transfer(self) -> bool:
+        return self.allow_transfer and self.status == "unconfirmed"
 
 
 class Publisher(_ConfigModel):
