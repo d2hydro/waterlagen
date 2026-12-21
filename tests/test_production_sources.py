@@ -474,7 +474,9 @@ def test_example_profile_limits_transfer_to_matched_sources(rights_store):
         assert layer.rights_statement
         assert layer.regulation.decision.status == "unconfirmed"
         if name in {"functioneel_landgebruik", "dem"}:
-            rights = resolve_publication_rights(config, name, _VERSION, _ISSUED, sources)
+            rights = resolve_publication_rights(
+                config, name, _VERSION, _ISSUED, sources
+            )
             assert rights.base_url == "https://wswo-lagen.d2hydro.nl"
             assert rights.publisher.abbreviation == "LVO"
             assert rights.pending_reviews == ("Overdracht aan LVO", "Waterketen DAMO")
