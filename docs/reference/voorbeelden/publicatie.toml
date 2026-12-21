@@ -1,10 +1,15 @@
 # Kopieer als publicatie.toml naast de gekozen .datastore.
 # Vul de bevestigde organisatie-URI, contactpunt, basis-URL en besluitreferenties in.
-# De onderstaande licenties zijn onderzoeksuitkomsten of voorgenomen keuzes.
+# D2607, Licenties WSWO waterlagen, concept 04-12-2026.
+# De productkeuze is geen goedkeuring namens LVO of toets van de bronlevering.
+# base_url = "..."  # vóór [publisher] invullen
+
 
 [publisher]
 name = "Landelijke Voorziening Overstromingsinformatie"
 abbreviation = "LVO"
+# uri = "..."
+# contact_point = "..."
 decision = { status = "unconfirmed", open_issues = ["Overdracht, productieverantwoordelijkheid, organisatiegegevens, contactpunt en publicatiedomein bevestigen."] }
 
 [[credits]]
@@ -23,7 +28,8 @@ keywords = ["WSWO", "WaterSchadeSchatter", "overstromingsschade", "waterveilighe
 license = { identifier = "CC-BY-4.0", uri = "https://creativecommons.org/licenses/by/4.0/" }
 citation_preference = "Citeer de uitgifte met de vaste versie-URL."
 processing = ["Bronobjecten classificeren, rasteriseren en waar toegestaan cellen aanvullen."]
-decision = { status = "unconfirmed", open_issues = ["Productlicentie en bronvoorwaarden voor beide rasters en controlebestanden met LVO/RWS en RWS/STOWA beoordelen."] }
+rights_statement = "Deze dataset wordt beschikbaar gesteld onder CC BY 4.0. Vermeld bij hergebruik de bron, de licentie en eventuele wijzigingen. Zie RIGHTS.txt voor de bronvermeldingen."
+decision = { status = "confirmed", reference = "WSWO-productkeuze CC BY 4.0 op basis van D2607, concept 04-12-2026, p. 1" }
 regulation.decision = { status = "unconfirmed", open_issues = ["Toepasselijke wetgeving en HVD-status van dit resultaat vaststellen."] }
 
 [datasets.dem]
@@ -34,7 +40,8 @@ keywords = ["WSWO", "WaterSchadeSchatter", "overstromingsschade", "waterveilighe
 license = { identifier = "CC-BY-4.0", uri = "https://creativecommons.org/licenses/by/4.0/" }
 citation_preference = "Citeer de uitgifte met de vaste versie-URL."
 processing = ["Maaiveldhoogte overnemen, gaten interpoleren en vloerpeilen schatten."]
-decision = { status = "unconfirmed", open_issues = ["Productlicentie en indirecte landgebruiksvoorwaarden voor hoogte, herkomst en controles met LVO/RWS en RWS/STOWA beoordelen."] }
+rights_statement = "Deze dataset wordt beschikbaar gesteld onder CC BY 4.0. Vermeld bij hergebruik de bron, de licentie en eventuele wijzigingen. Zie RIGHTS.txt voor de bronvermeldingen."
+decision = { status = "confirmed", reference = "WSWO-productkeuze CC BY 4.0 op basis van D2607, concept 04-12-2026, p. 1" }
 regulation.decision = { status = "unconfirmed", open_issues = ["Toepasselijke wetgeving en HVD-status van dit resultaat vaststellen."] }
 
 [datasets.inwoners]
@@ -45,7 +52,8 @@ keywords = ["WSWO", "WaterSchadeSchatter", "overstromingsschade", "waterveilighe
 license = { identifier = "CC-BY-4.0", uri = "https://creativecommons.org/licenses/by/4.0/" }
 citation_preference = "Citeer de uitgifte met de vaste versie-URL."
 processing = ["CBS-buurttotalen aan woonverblijfsobjecten koppelen en over de woonverblijfsobjecten verdelen."]
-decision = { status = "unconfirmed", open_issues = ["Productlicentie en voorwaarden voor de uitvoer en buurtencontrole met LVO/RWS en RWS/STOWA beoordelen."] }
+rights_statement = "Deze dataset wordt beschikbaar gesteld onder CC BY 4.0. Vermeld bij hergebruik de bron, de licentie en eventuele wijzigingen. Zie RIGHTS.txt voor de bronvermeldingen."
+decision = { status = "confirmed", reference = "WSWO-productkeuze CC BY 4.0 op basis van D2607, concept 04-12-2026, p. 1" }
 regulation.decision = { status = "unconfirmed", open_issues = ["Toepasselijke wetgeving en HVD-status van dit resultaat vaststellen."] }
 
 [datasets.autos]
@@ -56,10 +64,11 @@ keywords = ["WSWO", "WaterSchadeSchatter", "overstromingsschade", "waterveilighe
 license = { identifier = "CC-BY-4.0", uri = "https://creativecommons.org/licenses/by/4.0/" }
 citation_preference = "Citeer de uitgifte met de vaste versie-URL."
 processing = ["CBS-buurttotalen aan woonverblijfsobjecten koppelen en over de woonverblijfsobjecten verdelen."]
-decision = { status = "unconfirmed", open_issues = ["Productlicentie en voorwaarden voor de uitvoer en buurtencontrole met LVO/RWS en RWS/STOWA beoordelen."] }
+rights_statement = "Deze dataset wordt beschikbaar gesteld onder CC BY 4.0. Vermeld bij hergebruik de bron, de licentie en eventuele wijzigingen. Zie RIGHTS.txt voor de bronvermeldingen."
+decision = { status = "confirmed", reference = "WSWO-productkeuze CC BY 4.0 op basis van D2607, concept 04-12-2026, p. 1" }
 regulation.decision = { status = "unconfirmed", open_issues = ["Toepasselijke wetgeving en HVD-status van dit resultaat vaststellen."] }
 
-# Leg vóór bevestiging per bron een versie, peildatum of SHA-256 vast.
+# Vul per levering recorded_rights en een versie, peildatum of SHA-256 in.
 # Leg aparte besluiten vast voor lokaal aangeleverde bestanden, rasterbijlagen,
 # de landgebruikscodetabel en het OSM-beoordelingenbestand.
 
@@ -96,58 +105,95 @@ uses.dem.decision = { status = "unconfirmed", open_issues = ["Beoordeel doorwerk
 [[sources]]
 source = "BGT"
 supplier = "PDOK"
+license = { identifier = "CC-BY-4.0", uri = "https://creativecommons.org/licenses/by/4.0/" }
 evidence_urls = ["https://api.pdok.nl/lv/bgt/ogc/v1", "https://data.overheid.nl/dataset/0c9799f5-7906-49a5-950d-69e495e1a260"]
-uses.functioneel_landgebruik.decision = { status = "unconfirmed", open_issues = ["Stel de voorwaarden van de specifieke GML-light-levering vast."] }
-uses.dem.decision.status = "unconfirmed"
+uses.functioneel_landgebruik.attribution = ["BGT – Kadaster en bronhouders"]
+uses.functioneel_landgebruik.product_license = { identifier = "CC-BY-4.0", uri = "https://creativecommons.org/licenses/by/4.0/" }
+uses.functioneel_landgebruik.decision = { status = "confirmed", reference = "WSWO-bronbeleid op basis van D2607, concept 04-12-2026, tabel 1" }
+uses.dem.attribution = ["BGT – Kadaster en bronhouders"]
+uses.dem.product_license = { identifier = "CC-BY-4.0", uri = "https://creativecommons.org/licenses/by/4.0/" }
+uses.dem.decision = { status = "confirmed", reference = "WSWO-bronbeleid op basis van D2607, concept 04-12-2026, tabel 1" }
 
 [[sources]]
 source = "BAG Light"
 supplier = "PDOK"
+license = { identifier = "PDM-1.0", uri = "https://creativecommons.org/publicdomain/mark/1.0/" }
 evidence_urls = ["https://service.pdok.nl/lv/bag/atom/index.xml", "https://www.kadaster.nl/-/welke-voorwaarden-gelden-er-voor-het-gebruik-van-bag-data-7c-algemeen"]
-uses.functioneel_landgebruik.decision = { status = "unconfirmed", open_issues = ["Verifieer de licentieverklaring voor de daadwerkelijke BAG Light-levering."] }
-uses.dem.decision.status = "unconfirmed"
-uses.inwoners.decision.status = "unconfirmed"
-uses.autos.decision.status = "unconfirmed"
+uses.functioneel_landgebruik.attribution = ["BAG Light – Kadaster"]
+uses.functioneel_landgebruik.product_license = { identifier = "CC-BY-4.0", uri = "https://creativecommons.org/licenses/by/4.0/" }
+uses.functioneel_landgebruik.decision = { status = "confirmed", reference = "WSWO-bronbeleid op basis van D2607, concept 04-12-2026, tabel 1" }
+uses.dem.attribution = ["BAG Light – Kadaster"]
+uses.dem.product_license = { identifier = "CC-BY-4.0", uri = "https://creativecommons.org/licenses/by/4.0/" }
+uses.dem.decision = { status = "confirmed", reference = "WSWO-bronbeleid op basis van D2607, concept 04-12-2026, tabel 1" }
+uses.inwoners.attribution = ["BAG Light – Kadaster"]
+uses.inwoners.product_license = { identifier = "CC-BY-4.0", uri = "https://creativecommons.org/licenses/by/4.0/" }
+uses.inwoners.decision = { status = "confirmed", reference = "WSWO-bronbeleid op basis van D2607, concept 04-12-2026, tabel 1" }
+uses.autos.attribution = ["BAG Light – Kadaster"]
+uses.autos.product_license = { identifier = "CC-BY-4.0", uri = "https://creativecommons.org/licenses/by/4.0/" }
+uses.autos.decision = { status = "confirmed", reference = "WSWO-bronbeleid op basis van D2607, concept 04-12-2026, tabel 1" }
 
 [[sources]]
 source = "BRP"
 supplier = "PDOK"
 license = { identifier = "PDM-1.0", uri = "https://creativecommons.org/publicdomain/mark/1.0/" }
 evidence_urls = ["https://service.pdok.nl/rvo/gewaspercelen/atom/basisregistratie_gewaspercelen_brp.xml"]
-uses.functioneel_landgebruik.decision.status = "unconfirmed"
-uses.dem.decision.status = "unconfirmed"
+uses.functioneel_landgebruik.attribution = ["BRP – RVO"]
+uses.functioneel_landgebruik.product_license = { identifier = "CC-BY-4.0", uri = "https://creativecommons.org/licenses/by/4.0/" }
+uses.functioneel_landgebruik.decision = { status = "confirmed", reference = "WSWO-bronbeleid op basis van D2607, concept 04-12-2026, tabel 1" }
+uses.dem.attribution = ["BRP – RVO"]
+uses.dem.product_license = { identifier = "CC-BY-4.0", uri = "https://creativecommons.org/licenses/by/4.0/" }
+uses.dem.decision = { status = "confirmed", reference = "WSWO-bronbeleid op basis van D2607, concept 04-12-2026, tabel 1" }
 
 [[sources]]
 source = "TOP10NL"
 supplier = "PDOK"
 license = { identifier = "CC-BY-4.0", uri = "https://creativecommons.org/licenses/by/4.0/" }
 evidence_urls = ["https://service.pdok.nl/kadaster/brt-topnl/atom/index.xml"]
-uses.functioneel_landgebruik.decision.status = "unconfirmed"
-uses.dem.decision.status = "unconfirmed"
+uses.functioneel_landgebruik.attribution = ["TOP10NL – Kadaster"]
+uses.functioneel_landgebruik.product_license = { identifier = "CC-BY-4.0", uri = "https://creativecommons.org/licenses/by/4.0/" }
+uses.functioneel_landgebruik.decision = { status = "confirmed", reference = "WSWO-bronbeleid op basis van D2607, concept 04-12-2026, tabel 1" }
+uses.dem.attribution = ["TOP10NL – Kadaster"]
+uses.dem.product_license = { identifier = "CC-BY-4.0", uri = "https://creativecommons.org/licenses/by/4.0/" }
+uses.dem.decision = { status = "confirmed", reference = "WSWO-bronbeleid op basis van D2607, concept 04-12-2026, tabel 1" }
 
 [[sources]]
 source = "Bestuurlijke Gebieden"
 supplier = "PDOK"
 license = { identifier = "CC-BY-4.0", uri = "https://creativecommons.org/licenses/by/4.0/" }
 evidence_urls = ["https://service.pdok.nl/kadaster/brk-bestuurlijke-gebieden/atom/index.xml"]
-uses.functioneel_landgebruik.decision.status = "unconfirmed"
-uses.dem.decision.status = "unconfirmed"
-uses.inwoners.decision.status = "unconfirmed"
-uses.autos.decision.status = "unconfirmed"
+uses.functioneel_landgebruik.attribution = ["Bestuurlijke Gebieden – Kadaster"]
+uses.functioneel_landgebruik.product_license = { identifier = "CC-BY-4.0", uri = "https://creativecommons.org/licenses/by/4.0/" }
+uses.functioneel_landgebruik.decision = { status = "confirmed", reference = "WSWO-bronbeleid op basis van D2607, concept 04-12-2026, tabel 1" }
+uses.dem.attribution = ["Bestuurlijke Gebieden – Kadaster"]
+uses.dem.product_license = { identifier = "CC-BY-4.0", uri = "https://creativecommons.org/licenses/by/4.0/" }
+uses.dem.decision = { status = "confirmed", reference = "WSWO-bronbeleid op basis van D2607, concept 04-12-2026, tabel 1" }
+uses.inwoners.attribution = ["Bestuurlijke Gebieden – Kadaster"]
+uses.inwoners.product_license = { identifier = "CC-BY-4.0", uri = "https://creativecommons.org/licenses/by/4.0/" }
+uses.inwoners.decision = { status = "confirmed", reference = "WSWO-bronbeleid op basis van D2607, concept 04-12-2026, tabel 1" }
+uses.autos.attribution = ["Bestuurlijke Gebieden – Kadaster"]
+uses.autos.product_license = { identifier = "CC-BY-4.0", uri = "https://creativecommons.org/licenses/by/4.0/" }
+uses.autos.decision = { status = "confirmed", reference = "WSWO-bronbeleid op basis van D2607, concept 04-12-2026, tabel 1" }
 
 [[sources]]
 source = "Wijk- en Buurtkaart"
 supplier = "CBS"
 evidence_urls = ["https://www.cbs.nl/nl-nl/longread/diversen/2025/toelichting-wijk-en-buurtkaart-2023-2024-en-2025"]
+uses.inwoners.attribution = ["CBS en Kadaster – Wijk- en Buurtkaart"]
 uses.inwoners.decision = { status = "unconfirmed", open_issues = ["Stel de vereiste vermeldingen vast voor geometrieën, cijfers en combinatie in de controlelaag."] }
+uses.autos.attribution = ["CBS en Kadaster – Wijk- en Buurtkaart"]
 uses.autos.decision = { status = "unconfirmed", open_issues = ["Stel de vereiste vermeldingen vast voor geometrieën, cijfers en combinatie in de controlelaag."] }
 
 [[sources]]
 source = "Kerncijfers wijken en buurten"
 supplier = "CBS"
+license = { identifier = "CC-BY-4.0", uri = "https://creativecommons.org/licenses/by/4.0/" }
 evidence_urls = ["https://www.cbs.nl/nl-nl/onze-diensten/open-data/statline-als-open-data"]
-uses.inwoners.decision.status = "unconfirmed"
-uses.autos.decision.status = "unconfirmed"
+uses.inwoners.attribution = ["Kerncijfers wijken en buurten – CBS"]
+uses.inwoners.product_license = { identifier = "CC-BY-4.0", uri = "https://creativecommons.org/licenses/by/4.0/" }
+uses.inwoners.decision = { status = "confirmed", reference = "WSWO-bronbeleid op basis van D2607, concept 04-12-2026, tabel 1" }
+uses.autos.attribution = ["Kerncijfers wijken en buurten – CBS"]
+uses.autos.product_license = { identifier = "CC-BY-4.0", uri = "https://creativecommons.org/licenses/by/4.0/" }
+uses.autos.decision = { status = "confirmed", reference = "WSWO-bronbeleid op basis van D2607, concept 04-12-2026, tabel 1" }
 
 [[sources]]
 source = "AHN4"
@@ -155,14 +201,19 @@ supplier = "Rijkswaterstaat"
 version = "AHN4"
 license = { identifier = "CC0-1.0", uri = "https://creativecommons.org/publicdomain/zero/1.0/" }
 evidence_urls = ["https://www.ahn.nl/dataroom"]
-uses.dem.decision.status = "unconfirmed"
+uses.dem.attribution = ["AHN4 – AHN"]
+uses.dem.product_license = { identifier = "CC-BY-4.0", uri = "https://creativecommons.org/licenses/by/4.0/" }
+uses.dem.decision = { status = "confirmed", reference = "WSWO-bronbeleid op basis van D2607, concept 04-12-2026, tabel 1" }
 
 [[sources]]
 source = "AHN5"
 supplier = "Rijkswaterstaat"
 version = "AHN5"
+license = { identifier = "CC-BY-4.0", uri = "https://creativecommons.org/licenses/by/4.0/" }
 evidence_urls = ["https://www.ahn.nl/dataroom"]
-uses.dem.decision = { status = "unconfirmed", open_issues = ["Verifieer de licentie en verplichte bronvermelding voor de gebruikte AHN5-producten."] }
+uses.dem.attribution = ["AHN5 – AHN"]
+uses.dem.product_license = { identifier = "CC-BY-4.0", uri = "https://creativecommons.org/licenses/by/4.0/" }
+uses.dem.decision = { status = "confirmed", reference = "WSWO-bronbeleid op basis van D2607, concept 04-12-2026, tabel 1" }
 
 [[sources]]
 source = "AHN6"
@@ -170,4 +221,6 @@ supplier = "Rijkswaterstaat"
 version = "AHN6"
 license = { identifier = "CC-BY-4.0", uri = "https://creativecommons.org/licenses/by/4.0/" }
 evidence_urls = ["https://www.ahn.nl/eerste-deel-ahn-6-beschikbaar"]
-uses.dem.decision.status = "unconfirmed"
+uses.dem.attribution = ["AHN6 – AHN"]
+uses.dem.product_license = { identifier = "CC-BY-4.0", uri = "https://creativecommons.org/licenses/by/4.0/" }
+uses.dem.decision = { status = "confirmed", reference = "WSWO-bronbeleid op basis van D2607, concept 04-12-2026, tabel 1" }
