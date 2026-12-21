@@ -1,9 +1,10 @@
 """Formaatspecifieke opslag en controle van metadata op publicatiekopieën."""
 
+import os
 import sqlite3
 from contextlib import closing, contextmanager
 from pathlib import Path
-from shutil import copyfile
+from shutil import copyfile, copyfileobj
 from typing import Iterator
 from xml.etree import ElementTree
 
@@ -12,11 +13,6 @@ from osgeo import gdal
 
 from waterlagen._downloads import validate_geopackage
 from waterlagen._geoparquet import _validate_geoparquet
-from waterlagen.raster.vrt import (
-    COG_CREATION_OPTIONS,
-    _validate_cog_file,
-    validate_raster_attribute_table,
-)
 
 METADATA_KEY = "WSWO_PUBLICATION"
 _PARQUET_KEY = METADATA_KEY.encode("ascii")
@@ -44,7 +40,7 @@ def _gdal_file(path: Path, *, update: bool = False) -> Iterator[gdal.Dataset]:
 
 
 def read_record(path: Path) -> str | None:
-    """Lees één record uit het bestand zelf, zonder GIS-nevenbestanden."""
+    """Lees TIFF-metadata uit PAM of een ouder intern record en vectoren intern."""
     if path.suffix == ".parquet":
         value = (pq.read_metadata(path).metadata or {}).get(_PARQUET_KEY)
         return value.decode("utf-8") if value is not None else None
@@ -53,6 +49,12 @@ def read_record(path: Path) -> str | None:
             _require_closed_geopackage(path)
         with _gdal_file(path) as dataset:
             value = dataset.GetMetadataItem(METADATA_KEY)
+        if path.suffix == ".tif":
+            external = read_pam_record(path)
+            if external is not None:
+                if value is not None:
+                    raise ValueError(f"Dubbele TIFF-publicatiemetadata: {path}")
+                return external
         if value is not None and path.suffix == ".gpkg":
             with closing(_sqlite_readonly(path)) as database:
                 _gpkg_marker_id(database)
@@ -60,74 +62,52 @@ def read_record(path: Path) -> str | None:
     raise ValueError(f"Geen ondersteund geobestand: {path}")
 
 
-def _compare_pixels(source: gdal.Band, target: gdal.Band, path: Path) -> None:
-    if (source.XSize, source.YSize, source.DataType) != (
-        target.XSize,
-        target.YSize,
-        target.DataType,
-    ):
-        raise ValueError(f"Rasterafmetingen of datatype gewijzigd: {path}")
-    width, height = source.GetBlockSize()
-    for y in range(0, source.YSize, height):
-        for x in range(0, source.XSize, width):
-            window = (x, y, min(width, source.XSize - x), min(height, source.YSize - y))
-            if source.ReadRaster(*window) != target.ReadRaster(*window):
-                raise ValueError(
-                    f"Rasterwaarden of maskers gewijzigd: {path}, {window}"
-                )
-
-
-def _color_table(band: gdal.Band) -> tuple | None:
-    colors = band.GetRasterColorTable()
-    if colors is None:
+def pam_record(root: ElementTree.Element) -> str | None:
+    """Lees uitsluitend het WSWO-record uit de standaard PAM-metadatatabel."""
+    tables = root.findall("Metadata")
+    if not tables:
         return None
-    return (
-        colors.GetPaletteInterpretation(),
-        tuple(colors.GetColorEntry(index) for index in range(colors.GetCount())),
-    )
+    table = tables[0]
+    if (
+        root.tag != "PAMDataset"
+        or len(tables) != 1
+        or table.attrib
+        or (table.text or "").strip()
+        or len(table) != 1
+        or table[0].tag != "MDI"
+        or table[0].attrib != {"key": METADATA_KEY}
+        or len(table[0])
+        or (table[0].tail or "").strip()
+        or not table[0].text
+    ):
+        raise ValueError("Ongeldige of dubbele PAM-publicatiemetadata.")
+    return table[0].text
 
 
-def _compare_rasters(original: gdal.Dataset, target: Path) -> None:
-    _validate_cog_file(target, original)
-    with _gdal_file(target) as copy:
-        if original.RasterCount != copy.RasterCount:
-            raise ValueError(f"Bandenaantal gewijzigd: {target}")
-        metadata = copy.GetMetadata()
-        metadata.pop(METADATA_KEY, None)
-        original_layout = original.GetMetadata("IMAGE_STRUCTURE")
-        copy_layout = copy.GetMetadata("IMAGE_STRUCTURE")
-        # GDAL omits the resampling operation label when it copies overviews.
-        original_layout.pop("OVERVIEW_RESAMPLING", None)
-        copy_layout.pop("OVERVIEW_RESAMPLING", None)
-        if original.GetMetadata() != metadata or original_layout != copy_layout:
-            raise ValueError(f"Rastermetadata of compressie gewijzigd: {target}")
-        for index in range(1, original.RasterCount + 1):
-            source_band = original.GetRasterBand(index)
-            target_band = copy.GetRasterBand(index)
-            if (
-                source_band.GetOverviewCount() != target_band.GetOverviewCount()
-                or source_band.GetMaskFlags() != target_band.GetMaskFlags()
-                or source_band.GetColorInterpretation()
-                != target_band.GetColorInterpretation()
-                or source_band.GetMetadata() != target_band.GetMetadata()
-                or _color_table(source_band) != _color_table(target_band)
-            ):
-                raise ValueError(f"Rasterband of weergave gewijzigd: {target}")
-            _compare_pixels(source_band, target_band, target)
-            _compare_pixels(
-                source_band.GetMaskBand(), target_band.GetMaskBand(), target
-            )
-            for level in range(source_band.GetOverviewCount()):
-                source_overview = source_band.GetOverview(level)
-                target_overview = target_band.GetOverview(level)
-                _compare_pixels(source_overview, target_overview, target)
-                _compare_pixels(
-                    source_overview.GetMaskBand(), target_overview.GetMaskBand(), target
-                )
-            rat = source_band.GetDefaultRAT()
-            if rat is None:
-                raise ValueError(f"Ingebedde rasterattribuuttabel ontbreekt: {target}")
-            validate_raster_attribute_table(target, rat, embedded=True)
+def read_pam_record(path: Path) -> str | None:
+    """Lees een lokale TIFF-bijlage zonder GDAL-instellingen te overschrijven."""
+    sidecar = path.with_suffix(".tif.aux.xml")
+    if sidecar.is_symlink():
+        raise ValueError(f"Ongeldige PAM-verwijzing: {sidecar}")
+    if not sidecar.exists():
+        return None
+    return pam_record(ElementTree.parse(sidecar).getroot())
+
+
+def _link_or_copy(source: Path, target: Path) -> None:
+    """Schrijf nooit via een bestaande koppeling, ook niet bij een race."""
+    try:
+        os.link(source, target)
+    except FileExistsError:
+        raise
+    except OSError:
+        output = target.open("xb")
+        try:
+            with output, source.open("rb") as original:
+                copyfileobj(original, output, length=8 * 1024 * 1024)
+        except BaseException:
+            target.unlink()
+            raise
 
 
 def _write_tiff(source: Path, target: Path, payload: str) -> None:
@@ -141,21 +121,24 @@ def _write_tiff(source: Path, target: Path, payload: str) -> None:
             or dataset.GetMetadataItem("LAYOUT", "IMAGE_STRUCTURE") != "COG"
         ):
             raise ValueError(f"Verwacht een COG met één band: {source}")
-        options = [*COG_CREATION_OPTIONS, "OVERVIEWS=FORCE_USE_EXISTING"]
-        if dataset.GetMetadataItem("PREDICTOR", "IMAGE_STRUCTURE") == "3":
-            options.extend(
-                ("PREDICTOR=FLOATING_POINT", "OVERVIEW_PREDICTOR=FLOATING_POINT")
-            )
-        with gdal.config_option("GTIFF_WRITE_RAT_TO_PAM", "NO"):
-            result = gdal.Translate(
-                str(target),
-                dataset,
-                format="COG",
-                creationOptions=options,
-                metadataOptions=[f"{METADATA_KEY}={payload}"],
-            )
-            result.Close()
-        _compare_rasters(dataset, target)
+    original = source.with_suffix(".tif.aux.xml")
+    if original.is_symlink() or not original.is_file():
+        raise ValueError(f"Reguliere PAM-bijlage ontbreekt: {original}")
+    tree = ElementTree.parse(original)
+    root = tree.getroot()
+    if root.tag != "PAMDataset" or pam_record(root) is not None:
+        raise ValueError(f"Onverwachte PAM-inhoud: {original}")
+    table = ElementTree.SubElement(root, "Metadata")
+    ElementTree.SubElement(table, "MDI", key=METADATA_KEY).text = payload
+    sidecar = target.with_suffix(".tif.aux.xml")
+    output = sidecar.open("xb")
+    try:
+        with output:
+            tree.write(output, encoding="utf-8")
+        _link_or_copy(source, target)
+    except BaseException:
+        sidecar.unlink()
+        raise
 
 
 def _require_closed_geopackage(path: Path) -> None:
