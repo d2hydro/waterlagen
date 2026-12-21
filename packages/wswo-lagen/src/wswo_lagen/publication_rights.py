@@ -8,7 +8,14 @@ from pathlib import Path
 from typing import Annotated
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, StringConstraints, TypeAdapter
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    SerializerFunctionWrapHandler,
+    StringConstraints,
+    TypeAdapter,
+    model_serializer,
+)
 from waterlagen.datastore import DataStore
 from waterlagen.source_provenance import Sha256, SourceFile, SourceOrigin
 
@@ -104,6 +111,15 @@ class ResolvedPublicationRights(_PublicModel):
     applicable_legislation: tuple[WebAddress, ...]
     hvd_categories: tuple[WebAddress, ...]
     sources: tuple[ResolvedSourceRights, ...]
+    regulatory_review_pending: bool = False
+
+    @model_serializer(mode="wrap")
+    def serialize_rights(self, handler: SerializerFunctionWrapHandler) -> dict:
+        """Behoud de canonieke bytes van bestaande, beoordeelde pakketten."""
+        data = handler(self)
+        if not self.regulatory_review_pending:
+            data.pop("regulatory_review_pending", None)
+        return data
 
     @property
     def version_uri(self) -> str:
@@ -198,6 +214,16 @@ def _publisher_findings(
 def _regulatory_findings(layer: DatasetPolicy) -> list[str]:
     regulation = layer.regulation
     label = f"{layer.title} — wetgeving en HVD"
+    if regulation.defer_assessment:
+        if (
+            regulation.decision.status == "unconfirmed"
+            and regulation.legislation_applies is None
+            and regulation.hvd_applies is None
+            and not regulation.applicable_legislation
+            and not regulation.hvd_categories
+        ):
+            return []
+        return [f"{label}: uitstel vereist een open beoordeling zonder uitkomst."]
     findings = _decision_findings(regulation.decision, label)
     if (
         regulation.legislation_applies != bool(regulation.applicable_legislation)
@@ -614,6 +640,7 @@ def resolve_publication_rights(
         citation_preference=layer.citation_preference,
         applicable_legislation=layer.regulation.applicable_legislation,
         hvd_categories=layer.regulation.hvd_categories,
+        regulatory_review_pending=layer.regulation.defer_assessment,
         sources=tuple(sources),
     )
 
@@ -780,6 +807,8 @@ def render_rights_text(rights: ResolvedPublicationRights) -> str:
         f"{license_label}: {rights.license.identifier} ({rights.license.uri})",
         rights.rights_statement,
     ]
+    if rights.regulatory_review_pending:
+        lines.append("Niet vrijgegeven. Beoordeling van wetgeving en HVD staat open.")
     if rights.attribution:
         lines.extend(("", "Verplichte productvermelding", *rights.attribution))
     lines.extend(
