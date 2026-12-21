@@ -40,6 +40,18 @@ geldt voor de software. Controleer de vooraf ingevulde `rights_statement`. Beoor
 en HVD-status. Leg de uitkomst met onderbouwing vast, inclusief wanneer een
 verplichting niet van toepassing is.
 
+### Overdracht vóór beoordeling
+
+Het voorbeeld stelt de beoordeling van wetgeving en HVD expliciet uit met
+`regulation.defer_assessment = true`. Houd de status op `unconfirmed` en laat
+de toepasselijkheid en URI’s leeg. Het pakket krijgt een waarschuwing in het
+rapport en in `RIGHTS.txt`. Ook bij verificatie blijft de waarschuwing zichtbaar.
+Gebruik een aparte uitvoermap voor overdracht. Publiceer dit pakket niet.
+
+Verwijder na beoordeling de uitsteloptie, leg het besluit inclusief onderbouwing
+en eventuele URI’s vast en maak het pakket opnieuw in de definitieve uitvoermap.
+Overige controles, waaronder bronrechten en uitgeverschap, blijven gelden.
+
 ## Onderzoek per bron
 
 Beoordeel alle gebruikte bronbestanden voor de volledige uitgifte, inclusief
