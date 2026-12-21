@@ -517,14 +517,18 @@ def test_run_evidence_supplies_delivery_and_rights(rights_store, publication_dat
     assert rights.sources[0].sha256 == source.reference.sha256
 
 
+def test_missing_rights_block_public_source_evidence(rights_store):
+    source = _recorded_source(rights_store, "bron.gpkg", rights=None)
+    with pytest.raises(ValueError, match=r"invoer/bron: bronherkomst .* \(rights\)"):
+        prepare_public_source_files(rights_store, {"invoer": {"bron": source}})
+
+
 @pytest.mark.parametrize(
     "change",
-    ["missing_rights", "different_license", "different_rights", "version", "pending"],
+    ["different_license", "different_rights", "version", "pending"],
 )
 def test_run_evidence_respects_constraints(change, rights_store, publication_data):
-    source = _recorded_source(
-        rights_store, "bron.gpkg", rights=None if change == "missing_rights" else "A"
-    )
+    source = _recorded_source(rights_store, "bron.gpkg", rights="A")
     policy = _source_policy(source, "dem", use_run_evidence=True)
     del policy["version"], policy["recorded_rights"]
     if change == "different_license":
