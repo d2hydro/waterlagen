@@ -29,6 +29,7 @@ citation_preference = "Citeer de uitgifte met de vaste versie-URL."
 processing = ["Bronobjecten classificeren, rasteriseren en waar toegestaan cellen aanvullen."]
 rights_statement = "Deze dataset wordt beschikbaar gesteld onder CC BY 4.0. Vermeld bij hergebruik de bron, de licentie en eventuele wijzigingen. Zie RIGHTS.txt voor de bronvermeldingen."
 decision = { status = "confirmed", reference = "WSWO-productkeuze CC BY 4.0 op basis van D2607, concept 04-12-2026, p. 1" }
+regulation.defer_assessment = true
 regulation.decision = { status = "unconfirmed", open_issues = ["Toepasselijke wetgeving en HVD-status van dit resultaat vaststellen."] }
 
 [datasets.dem]
@@ -41,6 +42,7 @@ citation_preference = "Citeer de uitgifte met de vaste versie-URL."
 processing = ["Maaiveldhoogte overnemen, gaten interpoleren en vloerpeilen schatten."]
 rights_statement = "Deze dataset wordt beschikbaar gesteld onder CC BY 4.0. Vermeld bij hergebruik de bron, de licentie en eventuele wijzigingen. Zie RIGHTS.txt voor de bronvermeldingen."
 decision = { status = "confirmed", reference = "WSWO-productkeuze CC BY 4.0 op basis van D2607, concept 04-12-2026, p. 1" }
+regulation.defer_assessment = true
 regulation.decision = { status = "unconfirmed", open_issues = ["Toepasselijke wetgeving en HVD-status van dit resultaat vaststellen."] }
 
 [datasets.inwoners]
@@ -53,6 +55,7 @@ citation_preference = "Citeer de uitgifte met de vaste versie-URL."
 processing = ["CBS-buurttotalen aan woonverblijfsobjecten koppelen en over de woonverblijfsobjecten verdelen."]
 rights_statement = "Deze dataset wordt beschikbaar gesteld onder CC BY 4.0. Vermeld bij hergebruik de bron, de licentie en eventuele wijzigingen. Zie RIGHTS.txt voor de bronvermeldingen."
 decision = { status = "confirmed", reference = "WSWO-productkeuze CC BY 4.0 op basis van D2607, concept 04-12-2026, p. 1" }
+regulation.defer_assessment = true
 regulation.decision = { status = "unconfirmed", open_issues = ["Toepasselijke wetgeving en HVD-status van dit resultaat vaststellen."] }
 
 [datasets.autos]
@@ -65,6 +68,7 @@ citation_preference = "Citeer de uitgifte met de vaste versie-URL."
 processing = ["CBS-buurttotalen aan woonverblijfsobjecten koppelen en over de woonverblijfsobjecten verdelen."]
 rights_statement = "Deze dataset wordt beschikbaar gesteld onder CC BY 4.0. Vermeld bij hergebruik de bron, de licentie en eventuele wijzigingen. Zie RIGHTS.txt voor de bronvermeldingen."
 decision = { status = "confirmed", reference = "WSWO-productkeuze CC BY 4.0 op basis van D2607, concept 04-12-2026, p. 1" }
+regulation.defer_assessment = true
 regulation.decision = { status = "unconfirmed", open_issues = ["Toepasselijke wetgeving en HVD-status van dit resultaat vaststellen."] }
 
 # Gebruikte levering en rechten uit het bronbewijs. Ingevulde filters blijven gelden.
