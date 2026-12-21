@@ -16,8 +16,7 @@ de [organisatie-URI van LVO](https://www.overstromingsinformatie.nl/) en de
 [contactpagina](https://www.overstromingsinformatie.nl/contact).
 Leg de bevestiging van de overdracht apart vast.
 
-Controleer per gebruikte levering de versie, peildatum of SHA-256 en neem
-de rechtenverklaring uit de bronregistratie over in `recorded_rights`.
+Gebruik het geverifieerde bronbewijs van de run voor de leveringsgegevens.
 Bij een afwijking van tabel 1 blijft de uitgifte geblokkeerd.
 Beoordeel bij BAG Light en BGT expliciet of de rechten van de geleverde
 variant overeenkomen met de registratie in de notitie.
@@ -68,10 +67,17 @@ Onderstaande tabel beschrijft de controles per levering.
 
 ## Besluiten en leveringsvoorwaarden
 
-Gebruik de bron- en leveranciersnaam uit `run.json`. Beperk elk definitief
-bronbesluit met `version`, `reference_date` of `sha256`. Als meer velden zijn
-ingevuld moeten ze allemaal overeenkomen. Neem de vastgelegde bronlicentie en
-oorspronkelijke rechtenverklaring (`recorded_rights`) op. Leg onder
+Gebruik de bron- en leveranciersnaam uit `run.json`. Het voorbeeld
+gebruikt per bron `use_run_evidence = true`. De publicatie leest versie,
+peildatum, SHA-256 en rechten uit het bronbewijs. De bronlicentie moet
+overeenkomen met het profiel en de rechtenverklaring mag niet leeg zijn.
+Zonder `recorded_rights` is er geen tekstvergelijking met eerdere leveringen.
+Leg dit veld vast als de exacte voorwaarden gelijk moeten blijven.
+De openbare vermeldingen blijven afzonderlijk vastgelegd.
+
+Zonder deze optie blijven `recorded_rights` en ten minste één van
+`version`, `reference_date` en `sha256` verplicht. In beide modi moeten
+alle opgegeven filters overeenkomen. Leg onder
 `uses.<laag>` de gekozen `product_license`, verplichte vermeldingen
 (`attribution`) en overige toepasselijke voorwaarden (`conditions`) vast.
 Houd open verplichtingen bij in `decision.open_issues`.
