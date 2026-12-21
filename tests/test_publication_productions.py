@@ -309,6 +309,8 @@ def test_offline_landelijke_publicatieproducties(
             if item.embeds_metadata:
                 embed_publication_file(source, target, inputs.rights)
                 validate_embedded_metadata(target, inputs.rights)
+            elif item.name.endswith(".tif.aux.xml"):
+                continue
             elif item.name == "README.md":
                 target.write_text(
                     "# Proefbestand voor metadatacontrole", encoding="utf-8"
