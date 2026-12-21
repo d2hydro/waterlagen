@@ -469,8 +469,32 @@ def test_example_publication_config_requires_actual_decisions(rights_store):
     source = _recorded_source(rights_store, "bron.gpkg")
     sources = prepare_public_source_files(rights_store, {"invoer": {"bron": source}})
     for name, layer in config.datasets.items():
-        assert layer.decision.status == "unconfirmed"
+        assert layer.decision.status == "confirmed"
+        assert layer.license.identifier == "CC-BY-4.0"
+        assert layer.rights_statement
+        assert layer.regulation.decision.status == "unconfirmed"
         with pytest.raises(
             PublicationRightsError, match="Productieverantwoordelijkheid LVO"
         ):
             resolve_publication_rights(config, name, _VERSION, _ISSUED, sources)
+
+
+def test_wswo_profile_keeps_unresolved_sources_open():
+    config = load_publication_config(_EXAMPLE_PROFILE)
+    sources = {policy.source: policy for policy in config.sources}
+    for name in (
+        "Waterketen DAMO",
+        "OpenStreetMap",
+        "GKW HYDAMO",
+        "LIWO overstromingsgevoelige gebieden",
+    ):
+        for dataset in ("functioneel_landgebruik", "dem"):
+            decision = sources[name].uses[dataset].decision
+            assert decision.status == "unconfirmed"
+            assert decision.open_issues
+    for policy in config.sources:
+        for dataset, use in policy.uses.items():
+            if use.decision.status == "confirmed":
+                assert use.decision.reference
+                assert policy.license and use.attribution
+                assert use.product_license == config.datasets[dataset].license
