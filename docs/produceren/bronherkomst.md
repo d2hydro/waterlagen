@@ -110,6 +110,28 @@ BGT-archief, LIWO-raster en TOP10NL-bestand is een rechtstreeks
 ontvangstbewijs vereist. Bij een expliciet gekozen eigen bestand wordt die
 keuze in de bronrol vastgelegd.
 
+## Een eerdere levering controleren
+
+Een online levering kan veranderen. Bewaar de URL, het downloadtijdstip,
+de bekende leveringsdatum of versie, de SHA-256, de voorwaarden en de
+omzettingsstappen van de gebruikte levering. Houd onbekende datums open.
+Een nieuwe download kan de oude alleen herstellen bij gelijke SHA-256.
+
+Bij een ZIP met een GeoPackage kan de beheerder het gebruikte bestand
+afzonderlijk archiveren met
+`waterlagen.source_provenance.archive_extracted_geopackage(profiel, ontvangst)`.
+Geef het omzettingsbewijs uit de bronketen mee. De functie controleert de
+koppeling van ZIP-hash, bestandsnaam, omzetting en uitvoerhash, de
+softwarerelease en de archieftoestemming. Het archiefexemplaar krijgt de
+eigen hash van de gebruikte GeoPackage na eventuele CRS-controle.
+De ZIP-hash blijft bij de oorspronkelijke download. Een ontbrekende ZIP
+blijft zichtbaar bij de controle op volledige reproduceerbaarheid.
+
+Bij een rechtstreeks ontvangen raster zoals LIWO is het raster zelf de
+levering. Bij AHN blijven de ontvangen TIFF en de omzetting naar centimeters
+afzonderlijke bestanden. Toets in alle gevallen de archiefrechten los van
+de beschikbaarheid van een download en de toestemming voor uitgifte.
+
 ## Officiële softwarereleases bewijzen
 
 Bereid vóór de productie een vertrouwde referentiemap voor. Gebruik

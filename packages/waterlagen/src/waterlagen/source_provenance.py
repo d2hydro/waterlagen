@@ -12,7 +12,11 @@ from urllib.parse import urlsplit, urlunsplit
 
 from pydantic import BaseModel, ConfigDict, StringConstraints
 
-from waterlagen._download_conversion import incomplete_conversion_parameter
+from waterlagen._download_conversion import (
+    GEOPACKAGE_ZIP_CONVERSION,
+    GEOPACKAGE_ZIP_CRS_CONVERSION,
+    incomplete_conversion_parameter,
+)
 from waterlagen._filesystem import (
     replace_file,
 )
@@ -435,6 +439,66 @@ def _has_download_release_evidence(record: SourceFile) -> bool:
         and not package.problem
         and (environment.bundle is None or not environment.bundle.problem)
     )
+
+
+def archive_extracted_geopackage(store: DataStore, receipt: SourceFile) -> Path:
+    """Archiveer het gebruikte GeoPackage uit een aantoonbare ZIP-ontvangst.
+
+    De hash hoort bij het gebruikte bestand na de eventuele CRS-controle.
+    Dit bewijst niet dat de oorspronkelijke ZIP nog reproduceerbaar is.
+    """
+    from waterlagen.software_provenance import (
+        validate_software_record,
+        verify_software_steps,
+    )
+
+    step = receipt.software
+    used = receipt.reference
+    original = receipt.parents.get("input_1")
+    if (
+        used is None
+        or receipt.operation != "conversion"
+        or not _has_download_release_evidence(receipt)
+        or step is None
+        or step.parameters.get("conversion")
+        not in (GEOPACKAGE_ZIP_CONVERSION, GEOPACKAGE_ZIP_CRS_CONVERSION)
+        or step.outputs != {"file": used.sha256}
+        or PurePosixPath(str(step.parameters["member"])).name
+        != receipt.origin.original_filename
+        or len(receipt.parents) != 1
+        or original is None
+        or original.reference is None
+        or original.operation != "download"
+        or original.problem in {"legacy", "unknown_conversion", "missing_download"}
+        or original.parents
+        or not original.origin.download_url
+        or original.origin.downloaded_at is None
+        or original.reference.sha256 == used.sha256
+        or step.inputs != {"input_1": original.reference.sha256}
+    ):
+        raise ValueError("Onvolledig of afwijkend bewijs voor de ZIP-extractie.")
+    validate_software_record(step, stable_only=True)
+    verify_software_steps(store, step)
+    origin = complete_origin(store, original.reference.sha256, original.origin)
+    result = complete_origin(store, used.sha256, receipt.origin)
+    if (
+        origin.archive_allowed is not True
+        or result.archive_allowed is False
+        or original.problem == "archive_denied"
+        or receipt.problem == "archive_denied"
+    ):
+        raise ValueError("Toestemming voor intern archiveren ontbreekt.")
+    _validate_source_fields(
+        original, origin, "ZIP", traced=False, internal=True, for_trial=False
+    )
+    target = _archive_path(store, used.sha256)
+    if target.exists():
+        if sha256_file(target) != used.sha256:
+            raise ValueError("Het archiefexemplaar heeft een afwijkende SHA-256.")
+        return target
+    path = resolve_source_file(store, used, reject_changed_source=True)
+    _archive_file(store, path, used.sha256)
+    return target
 
 
 def _prefer_existing_evidence(previous: SourceFile, download: SourceFile) -> bool:

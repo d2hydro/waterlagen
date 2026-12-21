@@ -52,6 +52,8 @@ from waterlagen.software_provenance import (
 from waterlagen.source_provenance import (
     SourceFile,
     SourceOrigin,
+    archive_directory,
+    archive_extracted_geopackage,
     evidence_path,
     read_evidence,
     relocate_evidence,
@@ -1161,6 +1163,41 @@ def _install_converted_fixture_source(
             conversion=conversion,
             parameters=parameters,
         )
+
+
+def test_archive_verified_member_preserves_missing_zip(cbs_cache_run):
+    store, metadata = cbs_cache_run
+    source = SourceFile.model_validate(
+        metadata["source_files"]["cbs_inputs"]["buurtkaart"]
+    )
+    receipt = source.parents["acquisition"]
+    original = receipt.parents["input_1"]
+    root = archive_directory(store)
+    digest = original.reference.sha256
+    archive = root / digest[:2] / digest
+    archive.unlink()
+    used = receipt.reference.sha256
+    target = root / used[:2] / used
+    target.unlink()
+    assert archive_extracted_geopackage(store, receipt) == target
+    assert sha256_file(target) == used
+    assert archive_extracted_geopackage(store, receipt) == target
+    assert not archive.exists()
+
+    # Een archiefexemplaar van de gebruikte inhoud bewijst geen volledige ZIP.
+    with pytest.raises(FileNotFoundError, match=digest):
+        verify_production_evidence(store, metadata)
+
+    target.write_bytes(b"corrupt")
+    with pytest.raises(ValueError, match="afwijkende SHA-256"):
+        archive_extracted_geopackage(store, receipt)
+    assert target.read_bytes() == b"corrupt"
+    original.origin = original.origin.model_copy(update={"archive_allowed": False})
+    with pytest.raises(ValueError, match="Toestemming"):
+        archive_extracted_geopackage(store, receipt)
+    receipt.software.inputs["input_1"] = "0" * 64
+    with pytest.raises(ValueError, match="ZIP-extractie"):
+        archive_extracted_geopackage(store, receipt)
 
 
 def test_production_pins_cbs_cache_output_to_actual_source_hash(cbs_cache_run):
