@@ -142,6 +142,7 @@ class RegulatoryPolicy(_ConfigModel):
     """Toepasselijkheid van wetgeving en hoogwaardige datasets per uitgifte."""
 
     decision: Decision
+    defer_assessment: bool = False
     legislation_applies: bool | None = None
     hvd_applies: bool | None = None
     applicable_legislation: tuple[WebAddress, ...] = ()
