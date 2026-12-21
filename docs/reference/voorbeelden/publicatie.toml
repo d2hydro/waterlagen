@@ -1,15 +1,15 @@
 # Kopieer als publicatie.toml naast de gekozen .datastore.
-# Vul de basis-URL en besluitreferenties in.
+# Controleer de basis-URL en besluitreferenties.
 # D2607, Licenties WSWO waterlagen, concept 04-12-2026.
 # De productkeuze is geen goedkeuring namens LVO of toets van de bronlevering.
-# base_url = "..."  # vóór [publisher] invullen
+base_url = "https://wswo-lagen.d2hydro.nl"
 
 [publisher]
 name = "Landelijke Voorziening Overstromingsinformatie"
 abbreviation = "LVO"
 uri = "https://www.overstromingsinformatie.nl/"
 contact_point = "https://www.overstromingsinformatie.nl/contact"
-decision = { status = "unconfirmed", open_issues = ["Overdracht en productieverantwoordelijkheid van LVO bevestigen."] }
+decision = { status = "unconfirmed", allow_transfer = true, open_issues = ["Overdracht en productieverantwoordelijkheid van LVO bevestigen."] }
 
 [[credits]]
 name = "D2Hydro"
@@ -81,8 +81,8 @@ source = "Waterketen DAMO"
 supplier = "PDOK"
 license = { identifier = "CC-BY-SA-4.0", uri = "https://creativecommons.org/licenses/by-sa/4.0/" }
 evidence_urls = ["https://api.pdok.nl/hwh/waterschappen-waterketen-damo/ogc/v1"]
-uses.functioneel_landgebruik.decision = { status = "unconfirmed", open_issues = ["Beoordeel gelijk delen bij RWZI-classificatie en begeleidende bestanden."] }
-uses.dem.decision = { status = "unconfirmed", open_issues = ["Beoordeel doorwerking via landgebruik naar HydroDEM."] }
+uses.functioneel_landgebruik.decision = { status = "unconfirmed", allow_transfer = true, open_issues = ["Beoordeel gelijk delen bij RWZI-classificatie en begeleidende bestanden."] }
+uses.dem.decision = { status = "unconfirmed", allow_transfer = true, open_issues = ["Beoordeel doorwerking via landgebruik naar HydroDEM."] }
 
 [[sources]]
 use_run_evidence = true
@@ -90,24 +90,24 @@ source = "OpenStreetMap"
 supplier = "OpenStreetMap-bijdragers"
 license = { identifier = "ODbL-1.0", uri = "https://opendatacommons.org/licenses/odbl/1-0/" }
 evidence_urls = ["https://www.openstreetmap.org/copyright"]
-uses.functioneel_landgebruik.decision = { status = "unconfirmed", open_issues = ["Beoordeel naamsvermelding en ODbL-verplichtingen voor de OSM-selectie, koppeling en uit te geven bestanden."] }
-uses.dem.decision = { status = "unconfirmed", open_issues = ["Beoordeel doorwerking via landgebruik naar HydroDEM."] }
+uses.functioneel_landgebruik.decision = { status = "unconfirmed", allow_transfer = true, open_issues = ["Beoordeel naamsvermelding en ODbL-verplichtingen voor de OSM-selectie, koppeling en uit te geven bestanden."] }
+uses.dem.decision = { status = "unconfirmed", allow_transfer = true, open_issues = ["Beoordeel doorwerking via landgebruik naar HydroDEM."] }
 
 [[sources]]
 use_run_evidence = true
 source = "GKW HYDAMO"
 supplier = "NHI"
 evidence_urls = ["https://nhi.nu/data/oppervlaktewater/hydamo-regionaal/"]
-uses.functioneel_landgebruik.decision = { status = "unconfirmed", open_issues = ["Stel de rechten op de gebruikte gemaalgegevens in de gebruikte ZIP-levering vast."] }
-uses.dem.decision = { status = "unconfirmed", open_issues = ["Beoordeel doorwerking via landgebruik naar HydroDEM."] }
+uses.functioneel_landgebruik.decision = { status = "unconfirmed", allow_transfer = true, open_issues = ["Stel de rechten op de gebruikte gemaalgegevens in de gebruikte ZIP-levering vast."] }
+uses.dem.decision = { status = "unconfirmed", allow_transfer = true, open_issues = ["Beoordeel doorwerking via landgebruik naar HydroDEM."] }
 
 [[sources]]
 use_run_evidence = true
 source = "LIWO overstromingsgevoelige gebieden"
 supplier = "WMCN"
 evidence_urls = ["https://iplo.nl/thema/water/applicaties-modellen/berichtgeving-crisismanagement/liwo/"]
-uses.functioneel_landgebruik.decision = { status = "unconfirmed", open_issues = ["Stel de rechthebbende en uitgiftevoorwaarden voor de gebruikte WCS-dekking en de afgeleide selectie vast."] }
-uses.dem.decision = { status = "unconfirmed", open_issues = ["Beoordeel doorwerking via landgebruik naar HydroDEM."] }
+uses.functioneel_landgebruik.decision = { status = "unconfirmed", allow_transfer = true, open_issues = ["Stel de rechthebbende en uitgiftevoorwaarden voor de gebruikte WCS-dekking en de afgeleide selectie vast."] }
+uses.dem.decision = { status = "unconfirmed", allow_transfer = true, open_issues = ["Beoordeel doorwerking via landgebruik naar HydroDEM."] }
 
 [[sources]]
 use_run_evidence = true
@@ -192,9 +192,9 @@ source = "Wijk- en Buurtkaart"
 supplier = "CBS"
 evidence_urls = ["https://www.cbs.nl/nl-nl/longread/diversen/2025/toelichting-wijk-en-buurtkaart-2023-2024-en-2025"]
 uses.inwoners.attribution = ["CBS en Kadaster – Wijk- en Buurtkaart"]
-uses.inwoners.decision = { status = "unconfirmed", open_issues = ["Stel de vereiste vermeldingen vast voor geometrieën, cijfers en combinatie in de controlelaag."] }
+uses.inwoners.decision = { status = "unconfirmed", allow_transfer = true, open_issues = ["Stel de vereiste vermeldingen vast voor geometrieën, cijfers en combinatie in de controlelaag."] }
 uses.autos.attribution = ["CBS en Kadaster – Wijk- en Buurtkaart"]
-uses.autos.decision = { status = "unconfirmed", open_issues = ["Stel de vereiste vermeldingen vast voor geometrieën, cijfers en combinatie in de controlelaag."] }
+uses.autos.decision = { status = "unconfirmed", allow_transfer = true, open_issues = ["Stel de vereiste vermeldingen vast voor geometrieën, cijfers en combinatie in de controlelaag."] }
 
 [[sources]]
 use_run_evidence = true
