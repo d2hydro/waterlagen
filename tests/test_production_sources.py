@@ -498,3 +498,37 @@ def test_wswo_profile_keeps_unresolved_sources_open():
                 assert use.decision.reference
                 assert policy.license and use.attribution
                 assert use.product_license == config.datasets[dataset].license
+
+
+def test_run_evidence_supplies_delivery_and_rights(rights_store, publication_data):
+    source = _recorded_source(rights_store, "bron.gpkg")
+    policy = _source_policy(source, "dem", use_run_evidence=True)
+    del policy["version"], policy["recorded_rights"]
+    publication_data["sources"].append(policy)
+    groups = {"invoer": {"bron": source}}
+    rights = _resolve(publication_data, "dem", rights_store, groups)
+    assert rights.sources[0].version == "levering-A"
+    assert rights.sources[0].sha256 == source.reference.sha256
+
+
+@pytest.mark.parametrize(
+    "change",
+    ["missing_rights", "different_license", "different_rights", "version", "pending"],
+)
+def test_run_evidence_respects_constraints(change, rights_store, publication_data):
+    source = _recorded_source(
+        rights_store, "bron.gpkg", rights=None if change == "missing_rights" else "A"
+    )
+    policy = _source_policy(source, "dem", use_run_evidence=True)
+    del policy["version"], policy["recorded_rights"]
+    if change == "different_license":
+        policy["license"] = _PRODUCT_LICENSE
+    elif change == "different_rights":
+        policy["recorded_rights"] = "B"
+    elif change == "version":
+        policy["version"] = "levering-B"
+    elif change == "pending":
+        policy["uses"]["dem"]["decision"] = {"status": "unconfirmed"}
+    publication_data["sources"].append(policy)
+    with pytest.raises(PublicationRightsError):
+        _resolve(publication_data, "dem", rights_store, {"invoer": {"bron": source}})
