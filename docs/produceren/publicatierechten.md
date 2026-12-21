@@ -11,7 +11,7 @@ volgt de productkeuze uit de conceptnotitie *Licenties WSWO waterlagen*
 (D2607, 4 december 2026, p. 1–2). Een bevestigde productkeuze is geen
 verklaring dat LVO de overdracht heeft geaccepteerd.
 
-Vul `base_url` boven de eerste tabel in. Het profiel bevat onder `[publisher]`
+De basis-URL is `https://wswo-lagen.d2hydro.nl`. Het profiel bevat onder `[publisher]`
 de [organisatie-URI van LVO](https://www.overstromingsinformatie.nl/) en de
 [contactpagina](https://www.overstromingsinformatie.nl/contact).
 Leg de bevestiging van de overdracht apart vast.
@@ -50,7 +50,16 @@ Gebruik een aparte uitvoermap voor overdracht. Publiceer dit pakket niet.
 
 Verwijder na beoordeling de uitsteloptie, leg het besluit inclusief onderbouwing
 en eventuele URI’s vast en maak het pakket opnieuw in de definitieve uitvoermap.
-Overige controles, waaronder bronrechten en uitgeverschap, blijven gelden.
+De uitgever is LVO. Voor de overdracht en voor afzonderlijke bronbesluiten
+kan een open besluit met `status = "unconfirmed"` en `allow_transfer = true`
+een overdrachtspakket opleveren. Alleen daadwerkelijk gebruikte bronnen tellen.
+Een onbekende bronlicentie blijft onbekend. Een expliciet conflict, een afwijkend
+licentiegegeven, een ontbrekende bronidentiteit of een ontbrekend profiel voor
+een gebruikte bron blokkeert ook de overdracht.
+
+Verwijder na beoordeling `allow_transfer` en leg de bevestiging vast met een
+besluitreferentie en de geldende voorwaarden. Controleer vóór verspreiding of
+de versiemappen via de ingestelde basis-URL daadwerkelijk bereikbaar zijn.
 
 ## Onderzoek per bron
 
