@@ -97,8 +97,8 @@ class PublishedProduction(_Record):
 class Applicability(_Record):
     """Vastgelegde uitkomst van de beoordeling van het resultaat zelf."""
 
-    legislation_applies: bool
-    hvd_applies: bool
+    legislation_applies: bool | None
+    hvd_applies: bool | None
 
 
 class PublicationInputs(_Record):
@@ -283,6 +283,10 @@ def _verify_inputs(inputs: PublicationInputs) -> None:
             <= quality.products.keys()
         ):
             raise ValueError("Het kwaliteitsbewijs van de CBS-uitvoer is onvolledig.")
+    if rights.regulatory_review_pending and (
+        rights.hvd_categories or rights.applicable_legislation
+    ):
+        raise ValueError("Open beoordeling bevat al wetgeving of HVD-categorieën.")
     if set(rights.hvd_categories) - _TOP_LEVEL_HVD:
         raise ValueError("HVD-categorie ontbreekt in de vastgelegde EU-waardelijst.")
     if bool(rights.hvd_categories) != (
@@ -461,8 +465,12 @@ def build_publication_provenance(
         schema_version=1,
         profile=DCAT_AP_NL,
         applicability=Applicability(
-            legislation_applies=bool(inputs.rights.applicable_legislation),
-            hvd_applies=bool(inputs.rights.hvd_categories),
+            legislation_applies=None
+            if inputs.rights.regulatory_review_pending
+            else bool(inputs.rights.applicable_legislation),
+            hvd_applies=None
+            if inputs.rights.regulatory_review_pending
+            else bool(inputs.rights.hvd_categories),
         ),
         files=_files(directory, inputs),
     )

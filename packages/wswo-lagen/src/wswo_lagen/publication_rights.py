@@ -8,7 +8,14 @@ from pathlib import Path
 from typing import Annotated
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, StringConstraints, TypeAdapter
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    SerializerFunctionWrapHandler,
+    StringConstraints,
+    TypeAdapter,
+    model_serializer,
+)
 from waterlagen.datastore import DataStore
 from waterlagen.source_provenance import Sha256, SourceFile, SourceOrigin
 
@@ -76,7 +83,8 @@ class ResolvedSourceRights(_PublicModel):
     version: Text | None
     reference_date: Text | None
     sha256: Sha256
-    license: License
+    license: License | None
+    review_pending: bool = False
     attribution: tuple[Text, ...]
     conditions: tuple[Text, ...]
     operations: tuple[Text, ...]
@@ -104,6 +112,28 @@ class ResolvedPublicationRights(_PublicModel):
     applicable_legislation: tuple[WebAddress, ...]
     hvd_categories: tuple[WebAddress, ...]
     sources: tuple[ResolvedSourceRights, ...]
+    regulatory_review_pending: bool = False
+    transfer_pending: bool = False
+
+    @property
+    def pending_reviews(self) -> tuple[str, ...]:
+        pending = sorted({s.source for s in self.sources if s.review_pending})
+        if self.transfer_pending:
+            pending.insert(0, "Overdracht aan LVO")
+        return tuple(pending)
+
+    @model_serializer(mode="wrap")
+    def serialize_rights(self, handler: SerializerFunctionWrapHandler) -> dict:
+        """Behoud de canonieke bytes van bestaande, beoordeelde pakketten."""
+        data = handler(self)
+        if not self.regulatory_review_pending:
+            data.pop("regulatory_review_pending", None)
+        if not self.transfer_pending:
+            data.pop("transfer_pending", None)
+        for source in data.get("sources", ()):
+            if not source.get("review_pending"):
+                source.pop("review_pending", None)
+        return data
 
     @property
     def version_uri(self) -> str:
@@ -198,6 +228,16 @@ def _publisher_findings(
 def _regulatory_findings(layer: DatasetPolicy) -> list[str]:
     regulation = layer.regulation
     label = f"{layer.title} — wetgeving en HVD"
+    if regulation.defer_assessment:
+        if (
+            regulation.decision.status == "unconfirmed"
+            and regulation.legislation_applies is None
+            and regulation.hvd_applies is None
+            and not regulation.applicable_legislation
+            and not regulation.hvd_categories
+        ):
+            return []
+        return [f"{label}: uitstel vereist een open beoordeling zonder uitkomst."]
     findings = _decision_findings(regulation.decision, label)
     if (
         regulation.legislation_applies != bool(regulation.applicable_legislation)
@@ -417,10 +457,30 @@ def _check_source(
     claim: _SourceClaim,
     label: str,
 ) -> list[str]:
+    if use.decision.pending_transfer:
+        findings = []
+        if policy.license is not None:
+            findings.extend(_license_findings(policy.license, label))
+            if claim.origin.license and _license_key(claim.origin.license) not in {
+                _license_key(policy.license.identifier),
+                _license_key(policy.license.uri),
+            }:
+                findings.append(f"{label}: tegenstrijdige bronlicentie.")
+        if policy.recorded_rights and policy.recorded_rights != claim.origin.rights:
+            findings.append(f"{label}: afwijkende rechtenverklaring.")
+        for required in (use.product_license, use.required_product_license):
+            if required is not None and required != layer.license:
+                findings.append(f"{label}: strijdige productlicentie.")
+        return findings
     findings = _decision_findings(use.decision, label)
     if use.decision.status != "confirmed":
         return findings
-    if not (policy.version or policy.reference_date or policy.sha256):
+    if not (
+        policy.use_run_evidence
+        or policy.version
+        or policy.reference_date
+        or policy.sha256
+    ):
         findings.append(
             f"{label}: bevestiging hoort bij een versie, peildatum of SHA-256."
         )
@@ -433,8 +493,12 @@ def _check_source(
             _license_key(policy.license.identifier),
             _license_key(policy.license.uri),
         }
-        or not policy.recorded_rights
-        or policy.recorded_rights != claim.origin.rights
+        or not (claim.origin.rights or "").strip()
+        or (not policy.use_run_evidence and not policy.recorded_rights)
+        or (
+            policy.recorded_rights is not None
+            and policy.recorded_rights != claim.origin.rights
+        )
     ):
         findings.append(
             f"{label}: bronlicentie of rechten wijken af van het besluit of ontbreken."
@@ -486,7 +550,6 @@ def _resolve_source(
         )
     if findings:
         return None, sorted(set(findings))
-    assert first.license is not None
     return ResolvedSourceRights(
         source=first.source,
         supplier=first.supplier,
@@ -494,6 +557,7 @@ def _resolve_source(
         reference_date=origin.reference_date,
         sha256=claim.sha256,
         license=first.license,
+        review_pending=use.decision.pending_transfer,
         attribution=use.attribution,
         conditions=use.conditions,
         operations=tuple(sorted(claim.operations)),
@@ -505,9 +569,13 @@ def publication_config_findings(
     config: PublicationConfig, dataset: Dataset, version: str
 ) -> list[str]:
     """Toets uitgiftebesluiten die onafhankelijk zijn van het bronbewijs."""
-    findings = _decision_findings(
-        config.publisher.decision, "Productieverantwoordelijkheid LVO"
-    )
+    findings: list[str] = []
+    if not config.publisher.decision.pending_transfer:
+        findings.extend(
+            _decision_findings(
+                config.publisher.decision, "Productieverantwoordelijkheid LVO"
+            )
+        )
     findings.extend(
         _publisher_findings(
             config.publisher,
@@ -605,6 +673,8 @@ def resolve_publication_rights(
         citation_preference=layer.citation_preference,
         applicable_legislation=layer.regulation.applicable_legislation,
         hvd_categories=layer.regulation.hvd_categories,
+        regulatory_review_pending=layer.regulation.defer_assessment,
+        transfer_pending=config.publisher.decision.pending_transfer,
         sources=tuple(sources),
     )
 
@@ -735,11 +805,19 @@ def validate_resolved_source_rights(
         if (
             claim is None
             or key in checked
-            or _license_key(claim.origin.license)
-            not in {
-                _license_key(source.license.identifier),
-                _license_key(source.license.uri),
-            }
+            or (
+                not source.review_pending
+                and (source.license is None or not claim.origin.license)
+            )
+            or (
+                source.license is not None
+                and claim.origin.license
+                and _license_key(claim.origin.license)
+                not in {
+                    _license_key(source.license.identifier),
+                    _license_key(source.license.uri),
+                }
+            )
             or tuple(sorted(claim.operations)) != source.operations
             or claim.via_landuse != source.via_landuse
         ):
@@ -747,7 +825,12 @@ def validate_resolved_source_rights(
                 f"Openbare bronrechten wijken af voor {source.source} ({source.sha256})."
             )
         checked.add(key)
-        findings.extend(_public_source_findings(source.license, source, source.source))
+        if not source.review_pending:
+            findings.extend(
+                _public_source_findings(source.license, source, source.source)
+            )
+        elif source.license is not None:
+            findings.extend(_license_findings(source.license, source.source))
     if checked != expected.keys():
         findings.append(
             "De openbare bronrechten dekken niet alle gebruikte bronbestanden."
@@ -771,6 +854,11 @@ def render_rights_text(rights: ResolvedPublicationRights) -> str:
         f"{license_label}: {rights.license.identifier} ({rights.license.uri})",
         rights.rights_statement,
     ]
+    if rights.pending_reviews:
+        lines.append("Niet vrijgegeven. Open beoordeling voor overdracht:")
+        lines.extend(f"- {review}" for review in rights.pending_reviews)
+    if rights.regulatory_review_pending:
+        lines.append("Niet vrijgegeven. Beoordeling van wetgeving en HVD staat open.")
     if rights.attribution:
         lines.extend(("", "Verplichte productvermelding", *rights.attribution))
     lines.extend(
@@ -795,7 +883,9 @@ def render_rights_text(rights: ResolvedPublicationRights) -> str:
             title += " (via functioneel landgebruik)"
         note = (
             title,
-            f"Licentie: {source.license.identifier} ({source.license.uri})",
+            f"Licentie: {source.license.identifier} ({source.license.uri})"
+            if source.license is not None
+            else "Bronlicentie nog te beoordelen",
             *source.attribution,
             *source.conditions,
             *(f"Bewerking: {operation}" for operation in source.operations),

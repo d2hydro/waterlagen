@@ -458,7 +458,7 @@ def test_conflicting_registered_claims_for_one_source_block_release(
         )
 
 
-def test_example_publication_config_requires_actual_decisions(rights_store):
+def test_example_profile_limits_transfer_to_matched_sources(rights_store):
     config = load_publication_config(_EXAMPLE_PROFILE)
     assert set(config.datasets) == {
         "functioneel_landgebruik",
@@ -469,8 +469,98 @@ def test_example_publication_config_requires_actual_decisions(rights_store):
     source = _recorded_source(rights_store, "bron.gpkg")
     sources = prepare_public_source_files(rights_store, {"invoer": {"bron": source}})
     for name, layer in config.datasets.items():
-        assert layer.decision.status == "unconfirmed"
-        with pytest.raises(
-            PublicationRightsError, match="Productieverantwoordelijkheid LVO"
-        ):
-            resolve_publication_rights(config, name, _VERSION, _ISSUED, sources)
+        assert layer.decision.status == "confirmed"
+        assert layer.license.identifier == "CC-BY-4.0"
+        assert layer.rights_statement
+        assert layer.regulation.decision.status == "unconfirmed"
+        if name in {"functioneel_landgebruik", "dem"}:
+            rights = resolve_publication_rights(
+                config, name, _VERSION, _ISSUED, sources
+            )
+            assert rights.base_url == "https://wswo-lagen.d2hydro.nl"
+            assert rights.publisher.abbreviation == "LVO"
+            assert rights.pending_reviews == ("Overdracht aan LVO", "Waterketen DAMO")
+        else:
+            with pytest.raises(PublicationRightsError, match="uitgiftebesluit"):
+                resolve_publication_rights(config, name, _VERSION, _ISSUED, sources)
+
+
+def test_wswo_profile_keeps_unresolved_sources_open():
+    config = load_publication_config(_EXAMPLE_PROFILE)
+    sources = {policy.source: policy for policy in config.sources}
+    for name in (
+        "Waterketen DAMO",
+        "OpenStreetMap",
+        "GKW HYDAMO",
+        "LIWO overstromingsgevoelige gebieden",
+    ):
+        for dataset in ("functioneel_landgebruik", "dem"):
+            decision = sources[name].uses[dataset].decision
+            assert decision.status == "unconfirmed"
+            assert decision.open_issues
+    for policy in config.sources:
+        for dataset, use in policy.uses.items():
+            if use.decision.status == "confirmed":
+                assert use.decision.reference
+                assert policy.license and use.attribution
+                assert use.product_license == config.datasets[dataset].license
+
+
+def test_run_evidence_supplies_delivery_and_rights(rights_store, publication_data):
+    source = _recorded_source(rights_store, "bron.gpkg")
+    policy = _source_policy(source, "dem", use_run_evidence=True)
+    del policy["version"], policy["recorded_rights"]
+    publication_data["sources"].append(policy)
+    groups = {"invoer": {"bron": source}}
+    rights = _resolve(publication_data, "dem", rights_store, groups)
+    assert rights.sources[0].version == "levering-A"
+    assert rights.sources[0].sha256 == source.reference.sha256
+
+
+def test_missing_rights_block_public_source_evidence(rights_store):
+    source = _recorded_source(rights_store, "bron.gpkg", rights=None)
+    with pytest.raises(ValueError, match=r"invoer/bron: bronherkomst .* \(rights\)"):
+        prepare_public_source_files(rights_store, {"invoer": {"bron": source}})
+
+
+@pytest.mark.parametrize(
+    "change",
+    ["different_license", "different_rights", "version", "pending"],
+)
+def test_run_evidence_respects_constraints(change, rights_store, publication_data):
+    source = _recorded_source(rights_store, "bron.gpkg", rights="A")
+    policy = _source_policy(source, "dem", use_run_evidence=True)
+    del policy["version"], policy["recorded_rights"]
+    if change == "different_license":
+        policy["license"] = _PRODUCT_LICENSE
+    elif change == "different_rights":
+        policy["recorded_rights"] = "B"
+    elif change == "version":
+        policy["version"] = "levering-B"
+    elif change == "pending":
+        policy["uses"]["dem"]["decision"] = {"status": "unconfirmed"}
+    publication_data["sources"].append(policy)
+    with pytest.raises(PublicationRightsError):
+        _resolve(publication_data, "dem", rights_store, {"invoer": {"bron": source}})
+
+
+@pytest.mark.parametrize("defect", ["publisher", "source", "license", "product"])
+def test_transfer_keeps_conflicts_blocking(defect, rights_store, publication_data):
+    source = _recorded_source(rights_store, "bron.gpkg")
+    policy = _source_policy(source, "dem")
+    publication_data["sources"].append(policy)
+    use = policy["uses"]["dem"]
+    use["decision"] = {"status": "unconfirmed", "allow_transfer": True}
+    if defect == "publisher":
+        publication_data["publisher"]["decision"] = {
+            "status": "conflict",
+            "allow_transfer": True,
+        }
+    elif defect == "source":
+        use["decision"]["status"] = "conflict"
+    elif defect == "license":
+        policy["license"] = _PRODUCT_LICENSE
+    else:
+        use["required_product_license"] = policy["license"]
+    with pytest.raises(PublicationRightsError):
+        _resolve(publication_data, "dem", rights_store, {"invoer": {"bron": source}})

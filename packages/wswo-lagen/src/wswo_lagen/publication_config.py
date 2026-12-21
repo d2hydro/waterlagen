@@ -107,6 +107,11 @@ class Decision(_ConfigModel):
     reference: Text | None = None
     rationale: Text | None = None
     open_issues: tuple[Text, ...] = ()
+    allow_transfer: bool = False
+
+    @property
+    def pending_transfer(self) -> bool:
+        return self.allow_transfer and self.status == "unconfirmed"
 
 
 class Publisher(_ConfigModel):
@@ -142,6 +147,7 @@ class RegulatoryPolicy(_ConfigModel):
     """Toepasselijkheid van wetgeving en hoogwaardige datasets per uitgifte."""
 
     decision: Decision
+    defer_assessment: bool = False
     legislation_applies: bool | None = None
     hvd_applies: bool | None = None
     applicable_legislation: tuple[WebAddress, ...] = ()
@@ -183,6 +189,7 @@ class SourcePolicy(_ConfigModel):
     reference_date: Text | None = None
     sha256: Sha256 | None = None
     license: License | None = None
+    use_run_evidence: bool = False
     recorded_rights: Text | None = None
     evidence_urls: tuple[WebAddress, ...] = ()
     uses: dict[Dataset, SourceUse]

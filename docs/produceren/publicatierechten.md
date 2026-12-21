@@ -6,7 +6,22 @@ editorial_status: ai
 
 Kopieer het [voorbeeldprofiel](../reference/voorbeelden/publicatie.toml) als
 `publicatie.toml` naast de gekozen `.datastore`. Het profiel bevat de vaste
-publicatiegegevens en besluiten per laag. Alle voorbeeldbesluiten staan open.
+publicatiegegevens en besluiten per laag. Het [downloadbare profiel](https://raw.githubusercontent.com/d2hydro/waterlagen/main/docs/reference/voorbeelden/publicatie.toml)
+volgt de productkeuze uit de conceptnotitie *Licenties WSWO waterlagen*
+(D2607, 4 december 2026, p. 1–2). Een bevestigde productkeuze is geen
+verklaring dat LVO de overdracht heeft geaccepteerd.
+
+De basis-URL is `https://wswo-lagen.d2hydro.nl`. Het profiel bevat onder `[publisher]`
+de [organisatie-URI van LVO](https://www.overstromingsinformatie.nl/) en de
+[contactpagina](https://www.overstromingsinformatie.nl/contact).
+Leg de bevestiging van de overdracht apart vast.
+
+Gebruik het geverifieerde bronbewijs van de run voor de leveringsgegevens.
+Bij een afwijking van tabel 1 blijft de uitgifte geblokkeerd.
+Beoordeel bij BAG Light en BGT expliciet of de rechten van de geleverde
+variant overeenkomen met de registratie in de notitie.
+
+
 De [bronregistratie](bronherkomst.md) bewaart de gebruikte bytes, herkomst en
 toestemming voor interne archivering.
 
@@ -14,23 +29,50 @@ toestemming voor interne archivering.
 
 Leg de overdracht en productieverantwoordelijkheid vast. Na bevestiging is
 Landelijke Voorziening Overstromingsinformatie (LVO) creator en publisher.
-Voer de definitieve organisatie-URI, het contactpunt en de basis-URL in.
+Controleer de uitgeversgegevens en vul de basis-URL van de uitgiften in.
 D2Hydro en Hoes Wateradvies krijgen bij iedere laag credits voor methodiek en
 software. De datasetcitatie gebruikt LVO, het uitgiftejaar en de vaste
 versie-URL. Wettelijk verplichte vermeldingen worden afzonderlijk opgenomen.
 
-De beoogde productlicentie is CC BY 4.0. Laat LVO/RWS de productlicentie en
+Het profiel kiest CC BY 4.0 voor de vier lagen. Laat LVO/RWS de productlicentie en
 voorwaarden per laag bevestigen en stem ze af met RWS/STOWA. De MIT-licentie
-geldt voor de software. Vul de openbare `rights_statement` in zodra het
-productbesluit is bevestigd. Beoordeel per resultaat ook de toepasselijke wetgeving
+geldt voor de software. Controleer de vooraf ingevulde `rights_statement`. Beoordeel per resultaat ook de toepasselijke wetgeving
 en HVD-status. Leg de uitkomst met onderbouwing vast, inclusief wanneer een
 verplichting niet van toepassing is.
+
+### Overdracht vóór beoordeling
+
+Het voorbeeld stelt de beoordeling van wetgeving en HVD expliciet uit met
+`regulation.defer_assessment = true`. Houd de status op `unconfirmed` en laat
+de toepasselijkheid en URI’s leeg. Het pakket krijgt een waarschuwing in het
+rapport en in `RIGHTS.txt`. Ook bij verificatie blijft de waarschuwing zichtbaar.
+Gebruik een aparte uitvoermap voor overdracht. Publiceer dit pakket niet.
+
+Verwijder na beoordeling de uitsteloptie, leg het besluit inclusief onderbouwing
+en eventuele URI’s vast en maak het pakket opnieuw in de definitieve uitvoermap.
+De uitgever is LVO. Voor de overdracht en voor afzonderlijke bronbesluiten
+kan een open besluit met `status = "unconfirmed"` en `allow_transfer = true`
+een overdrachtspakket opleveren. Alleen daadwerkelijk gebruikte bronnen tellen.
+Een onbekende bronlicentie blijft onbekend. Een expliciet conflict, een afwijkend
+licentiegegeven, een ontbrekende bronidentiteit of een ontbrekend profiel voor
+een gebruikte bron blokkeert ook de overdracht.
+
+Verwijder na beoordeling `allow_transfer` en leg de bevestiging vast met een
+besluitreferentie en de geldende voorwaarden. Controleer vóór verspreiding of
+de versiemappen via de ingestelde basis-URL daadwerkelijk bereikbaar zijn.
 
 ## Onderzoek per bron
 
 Beoordeel alle gebruikte bronbestanden voor de volledige uitgifte, inclusief
 herkomstrasters en controlebestanden. Beoordeel bij HydroDEM ook de bronnen die
-via de gebruikte landgebruikrun doorwerken. De volgende punten staan nog open.
+via de gebruikte landgebruikrun doorwerken. De notitie veronderstelt dat DAMO- en OSM-geometrieën alleen voor
+identificatie dienen. Bevestig de gevolgen voor gelijk delen vóór definitieve
+publicatie. Controleer ook de voorwaarden bij de bronhouders van GKW HyDAMO
+en LIWO. Voor HydroDEM veronderstelt de notitie uitsluitend doorwerking van
+BAG en BGT via landgebruik. Toets dit aan de gebruikte run, inclusief de
+controlebestanden.
+
+Onderstaande tabel beschrijft de controles per levering.
 
 | Gebruikte invoer | Vast te stellen vóór uitgifte |
 | --- | --- |
@@ -46,10 +88,17 @@ via de gebruikte landgebruikrun doorwerken. De volgende punten staan nog open.
 
 ## Besluiten en leveringsvoorwaarden
 
-Gebruik de bron- en leveranciersnaam uit `run.json`. Beperk elk definitief
-bronbesluit met `version`, `reference_date` of `sha256`. Als meer velden zijn
-ingevuld moeten ze allemaal overeenkomen. Neem de vastgelegde bronlicentie en
-oorspronkelijke rechtenverklaring (`recorded_rights`) op. Leg onder
+Gebruik de bron- en leveranciersnaam uit `run.json`. Het voorbeeld
+gebruikt per bron `use_run_evidence = true`. De publicatie leest versie,
+peildatum, SHA-256 en rechten uit het bronbewijs. De bronlicentie moet
+overeenkomen met het profiel en de rechtenverklaring mag niet leeg zijn.
+Zonder `recorded_rights` is er geen tekstvergelijking met eerdere leveringen.
+Leg dit veld vast als de exacte voorwaarden gelijk moeten blijven.
+De openbare vermeldingen blijven afzonderlijk vastgelegd.
+
+Zonder deze optie blijven `recorded_rights` en ten minste één van
+`version`, `reference_date` en `sha256` verplicht. In beide modi moeten
+alle opgegeven filters overeenkomen. Leg onder
 `uses.<laag>` de gekozen `product_license`, verplichte vermeldingen
 (`attribution`) en overige toepasselijke voorwaarden (`conditions`) vast.
 Houd open verplichtingen bij in `decision.open_issues`.

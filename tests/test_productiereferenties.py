@@ -100,12 +100,22 @@ def _assert_embedded_publication(run, dataset, tmp_path, expected_files):
             continue
         source = run / spec.name
         output = embed_publication_file(source, embedded_dir / spec.name, rights)
-        assert sha256_file(output) != snapshot[source][0]
-        # Open via een losse fysieke kopie zonder QML, PAM of andere nevenbestanden.
+        if source.suffix == ".tif":
+            assert sha256_file(output) == snapshot[source][0]
+        else:
+            assert sha256_file(output) != snapshot[source][0]
+        # De publicatiekopie van een TIFF heeft de eigen PAM-bijlage nodig.
         standalone_dir = tmp_path / "standalone" / layer / spec.name
         standalone_dir.mkdir(parents=True)
         alone = standalone_dir / spec.name
         shutil.copyfile(output, alone)
+        companions = {alone}
+        if alone.suffix == ".tif":
+            with pytest.raises(ValueError, match="ontbreekt"):
+                read_embedded_metadata(alone)
+            pam = alone.with_suffix(".tif.aux.xml")
+            shutil.copyfile(output.with_suffix(".tif.aux.xml"), pam)
+            companions.add(pam)
         validate_embedded_metadata(alone, rights)
         record = read_embedded_metadata(alone)
         assert record.title == rights.title
@@ -152,14 +162,15 @@ def _assert_embedded_publication(run, dataset, tmp_path, expected_files):
                 pq.read_metadata(alone).metadata[b"WSWO_PUBLICATION"].decode("utf-8")
                 == record.model_dump_json()
             )
-        assert set(standalone_dir.iterdir()) == {alone}
+        assert set(standalone_dir.iterdir()) == companions
         with pytest.raises(FileExistsError):
             embed_publication_file(source, output, rights)
         with pytest.raises(ValueError, match="wijkt af"):
             validate_embedded_metadata(
                 alone, rights.model_copy(update={"version": "2026.12.1"})
             )
-    assert {path.name for path in embedded_dir.iterdir()} == expected_files
+    sidecars = {name + ".aux.xml" for name in expected_files if name.endswith(".tif")}
+    assert {path.name for path in embedded_dir.iterdir()} == expected_files | sidecars
     assert {
         path: (sha256_file(path), path.stat().st_mtime_ns) for path in checked
     } == snapshot

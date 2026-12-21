@@ -16,6 +16,7 @@ from waterlagen.datastore import DataStore
 from waterlagen.logger import get_logger
 from waterlagen.source_provenance import archive_directory
 
+from wswo_lagen._publication_formats import read_pam_record
 from wswo_lagen._publication_paths import (
     directory_was_promoted,
     plain_path,
@@ -203,11 +204,17 @@ def check_publication_package(
                     findings,
                     "geobestand",
                     item.name,
-                    "Ingebedde metadata en bijbehorende weergave zijn geldig.",
+                    "Publicatiemetadata en bijbehorende weergave zijn geldig.",
                     "Gebruik het geobestand en de bijlagen van dezelfde uitgifte.",
                 ):
                     validate_embedded_metadata(path, provenance.rights)
                     if path.suffix == ".tif":
+                        if read_pam_record(path) is not None:
+                            proof_file = next(
+                                f for f in provenance.files if f.name == item.name
+                            )
+                            if proof_file.sha256 != proof_file.production_sha256:
+                                raise ValueError(f"Productiehash wijkt af: {item.name}")
                         verify_raster_presentation(path)
         with report_check(
             findings,
@@ -272,6 +279,9 @@ def _write_package_files(
     for item in publication_inventory(dataset):
         if item.role == "manifest" or item.name in {"README.md", "RIGHTS.txt"}:
             continue
+        if item.name.endswith(".tif.aux.xml"):
+            # De TIFF-stap schrijft de aangevulde bijlage al.
+            continue
         source, target = run / item.name, stage / item.name
         if item.role in {"data", "distribution"} and recorded[
             item.name
@@ -291,6 +301,28 @@ def _write_package_files(
     write_rights_file(stage, inputs.rights)
     write_publication_metadata(stage, inputs)
     _write_checksums(stage, dataset)
+
+
+def transfer_warning(reviews: tuple[str, ...]) -> PublicationFinding:
+    """Vermeld uitsluitend open besluiten die voor deze laag gelden."""
+    return PublicationFinding(
+        code="overdracht",
+        status="afwijkend",
+        severity="waarschuwing",
+        message="Niet vrijgegeven. Nog te beoordelen: " + ", ".join(reviews),
+        recovery="Bevestig de open besluiten en maak het pakket opnieuw.",
+    )
+
+
+def regulatory_warning() -> PublicationFinding:
+    """Houd een overdracht met open beoordeling herkenbaar bij verificatie."""
+    return PublicationFinding(
+        code="wetgeving-hvd",
+        status="afwijkend",
+        severity="waarschuwing",
+        message="Wetgeving en HVD-status zijn nog niet beoordeeld. Niet vrijgegeven.",
+        recovery="Laat de uitgever de beoordeling afronden en maak het pakket opnieuw.",
+    )
 
 
 def publication_quality_warnings(report: QualityReport) -> list[PublicationFinding]:
@@ -433,6 +465,12 @@ def assemble_publication(
                 message="De oorspronkelijke productie, bronnen, releases, rechten en kwaliteit zijn gecontroleerd.",
             )
         )
+        reviews = inputs.rights.pending_reviews
+        pending = inputs.rights.regulatory_review_pending or bool(reviews)
+        if reviews:
+            findings.append(transfer_warning(reviews))
+        if inputs.rights.regulatory_review_pending:
+            findings.append(regulatory_warning())
         findings.extend(publication_quality_warnings(inputs.quality))
         phase = "schrijven"
         recovery = "Controleer vrije ruimte, bestandsrechten en de uitvoermap en probeer opnieuw."
@@ -468,7 +506,7 @@ def assemble_publication(
             recovery = "Controleer de persoonlijke rapportmap en de schrijfrechten."
             logger.info("JSON- en HTML-controleverslag schrijven voor %s", target)
             result = write_publication_reports(
-                attempt, report(published=trial is None), target
+                attempt, report(published=trial is None and not pending), target
             )
             phase = "promotie"
             recovery = "Controleer de uitvoermap. Kies een nieuwe revisie als de versie al bestaat."
@@ -495,9 +533,11 @@ def assemble_publication(
             )
     if published is not None:
         result = expose_publication_reports(published)
-        if trial is None:
+        if trial is not None:
+            logger.info("Proefpublicatie opgeslagen: %s", target)
+        elif result.report.published:
             logger.info("Publicatiepakket vrijgegeven: %s", target)
         else:
-            logger.info("Proefpublicatie opgeslagen: %s", target)
+            logger.warning("Overdrachtspakket opgeslagen, niet vrijgegeven: %s", target)
         return result
     return expose_publication_reports(write_publication_reports(attempt, report()))
