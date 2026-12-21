@@ -293,6 +293,17 @@ def _write_package_files(
     _write_checksums(stage, dataset)
 
 
+def transfer_warning(reviews: tuple[str, ...]) -> PublicationFinding:
+    """Vermeld uitsluitend open besluiten die voor deze laag gelden."""
+    return PublicationFinding(
+        code="overdracht",
+        status="afwijkend",
+        severity="waarschuwing",
+        message="Niet vrijgegeven. Nog te beoordelen: " + ", ".join(reviews),
+        recovery="Bevestig de open besluiten en maak het pakket opnieuw.",
+    )
+
+
 def regulatory_warning() -> PublicationFinding:
     """Houd een overdracht met open beoordeling herkenbaar bij verificatie."""
     return PublicationFinding(
@@ -444,8 +455,11 @@ def assemble_publication(
                 message="De oorspronkelijke productie, bronnen, releases, rechten en kwaliteit zijn gecontroleerd.",
             )
         )
-        pending = inputs.rights.regulatory_review_pending
-        if pending:
+        reviews = inputs.rights.pending_reviews
+        pending = inputs.rights.regulatory_review_pending or bool(reviews)
+        if reviews:
+            findings.append(transfer_warning(reviews))
+        if inputs.rights.regulatory_review_pending:
             findings.append(regulatory_warning())
         findings.extend(publication_quality_warnings(inputs.quality))
         phase = "schrijven"
