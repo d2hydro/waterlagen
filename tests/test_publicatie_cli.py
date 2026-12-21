@@ -194,13 +194,19 @@ def test_publicatievoorbeelden_werken_met_expliciet_profiel_en_spaties(
     )
 
 
+@pytest.mark.parametrize("pending_transfer", [False, True])
 def test_pending_regulation_allows_transfer_without_release(
-    publication_productions, tmp_path, monkeypatch
+    publication_productions, tmp_path, monkeypatch, pending_transfer
 ):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("USERPROFILE", str(tmp_path))
     export_hydrodem_fixture(publication_productions, tmp_path)
     config = publication_productions.config.model_dump(mode="json", exclude_none=True)
+    if pending_transfer:
+        config["publisher"]["decision"] = {
+            "status": "unconfirmed",
+            "allow_transfer": True,
+        }
     config["datasets"]["dem"]["regulation"] = {
         "defer_assessment": True,
         "decision": {"status": "unconfirmed"},
@@ -227,3 +233,5 @@ def test_pending_regulation_allows_transfer_without_release(
     for report in (result.report, verifieer_publicatie(package).report):
         assert report.verdict == "waarschuwing"
         assert any(item.code == "wetgeving-hvd" for item in report.findings)
+        codes = {item.code for item in report.findings}
+        assert ("overdracht" in codes) == pending_transfer
