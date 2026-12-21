@@ -1,4 +1,4 @@
-"""Zelfstandige publicatiemetadata in WSWO-geobestanden."""
+"""Publicatiemetadata in geobestanden en TIFF-bijlagen."""
 
 import os
 from datetime import date
@@ -92,7 +92,7 @@ def _expected(
 
 
 def read_embedded_metadata(path: Path) -> EmbeddedPublicationMetadata:
-    """Lees de WSWO-publicatievelden direct uit een zelfstandig geobestand.
+    """Lees de WSWO-publicatievelden uit het geobestand of de TIFF-bijlage.
 
     Parameters
     ----------
@@ -126,7 +126,7 @@ def validate_embedded_metadata(path: Path, rights: ResolvedPublicationRights) ->
     Parameters
     ----------
     path : pathlib.Path
-        Zelfstandig geobestand met de naam uit de publicatie-inventaris.
+        Geobestand met de naam uit de publicatie-inventaris.
     rights : ResolvedPublicationRights
         Dezelfde rechten en versiegegevens als in het pakketmanifest.
     """
@@ -142,7 +142,7 @@ def _file_identity(path: Path) -> tuple[int, int, int, int]:
 def embed_publication_file(
     source: Path, target: Path, rights: ResolvedPublicationRights
 ) -> Path:
-    """Maak en valideer een afzonderlijke publicatiekopie met ingebedde metadata.
+    """Publiceer TIFF met eigen PAM-bijlage en vectoren met ingebedde metadata.
 
     Parameters
     ----------
@@ -169,6 +169,17 @@ def embed_publication_file(
     if read_record(source) is not None:
         raise ValueError(f"Productiebestand bevat al WSWO-publicatiemetadata: {source}")
     target.parent.mkdir(parents=True, exist_ok=True)
+    if source.suffix == ".tif":
+        write_record(source, target, record.model_dump_json())
+        try:
+            validate_embedded_metadata(target, rights)
+            if _file_identity(source) != original:
+                raise ValueError(f"Productiebestand gewijzigd: {source}")
+        except BaseException:
+            target.unlink()
+            target.with_suffix(".tif.aux.xml").unlink()
+            raise
+        return target
     with TemporaryDirectory(prefix=".embed-", dir=target.parent) as directory:
         staged = Path(directory) / target.name
         write_record(source, staged, record.model_dump_json())
