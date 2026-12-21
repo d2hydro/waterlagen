@@ -11,9 +11,9 @@ volgt de productkeuze uit de conceptnotitie *Licenties WSWO waterlagen*
 (D2607, 4 december 2026, p. 1–2). Een bevestigde productkeuze is geen
 verklaring dat LVO de overdracht heeft geaccepteerd.
 
-Vul `base_url` boven de eerste tabel in. Onder `[publisher]` identificeert
-`uri` de uitgever (voorstel [LVO](https://www.overstromingsinformatie.nl/)).
-Gebruik voor `contact_point` een openbaar webadres voor vragen.
+Vul `base_url` boven de eerste tabel in. Het profiel bevat onder `[publisher]`
+de [organisatie-URI van LVO](https://www.overstromingsinformatie.nl/) en de
+[contactpagina](https://www.overstromingsinformatie.nl/contact).
 Leg de bevestiging van de overdracht apart vast.
 
 Controleer per gebruikte levering de versie, peildatum of SHA-256 en neem
@@ -30,7 +30,7 @@ toestemming voor interne archivering.
 
 Leg de overdracht en productieverantwoordelijkheid vast. Na bevestiging is
 Landelijke Voorziening Overstromingsinformatie (LVO) creator en publisher.
-Voer de definitieve organisatie-URI, het contactpunt en de basis-URL in.
+Controleer de uitgeversgegevens en vul de basis-URL van de uitgiften in.
 D2Hydro en Hoes Wateradvies krijgen bij iedere laag credits voor methodiek en
 software. De datasetcitatie gebruikt LVO, het uitgiftejaar en de vaste
 versie-URL. Wettelijk verplichte vermeldingen worden afzonderlijk opgenomen.
