@@ -20,6 +20,7 @@ from wswo_lagen.publication_package import (
     check_publication_package,
     publication_quality_warnings,
     regulatory_warning,
+    transfer_warning,
 )
 from wswo_lagen.publication_provenance import (
     PublicationProvenance,
@@ -224,6 +225,8 @@ def verify_publication(
                     message=f"Lokale releaseproef {trial.tag}.",
                 )
             )
+        if provenance.rights.pending_reviews:
+            findings.append(transfer_warning(provenance.rights.pending_reviews))
         if provenance.rights.regulatory_review_pending:
             findings.append(regulatory_warning())
         findings.extend(publication_quality_warnings(provenance.quality))
