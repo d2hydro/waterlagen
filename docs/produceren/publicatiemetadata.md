@@ -29,8 +29,8 @@ bevestigde rechten en toepasselijkheidsbesluiten vereist.
 
 ## Metadata in afzonderlijke geobestanden
 
-De publicatiekopieën van de vijf Cloud Optimized GeoTIFFs (COG), zeven
-GeoPackages en twee GeoParquets bevatten elk een UTF-8-JSON-record met de
+Voor de vijf Cloud Optimized GeoTIFFs (COG), zeven GeoPackages en twee
+GeoParquets bevat de uitgifte per bestand één UTF-8-JSON-record met de
 sleutel `WSWO_PUBLICATION`. Het record bevat titel, beschrijving, versie,
 publicatiedatum, creator, uitgever, methodiek- en softwarecredits,
 licentie-URI, brondatasets, volledige citatie en de vaste versie-URL’s
@@ -42,27 +42,23 @@ manifesten.
 
 | Formaat | Opslag en geverifieerde ondersteuning |
 | --- | --- |
-| COG | GDAL schrijft en leest het record in de interne GeoTIFF-tag `GDAL_METADATA` (42112). Rasterio leest het via `tags()`. De publicatiekopie houdt de pixels, maskers, overviews, schaal, CRS, kleurentabel en ingebedde rasterattribuuttabel. GDAL kan bij het overnemen van de bestaande overviews het label voor hun oorspronkelijke resampling weglaten. De overzichtspixels blijven gelijk. [GDAL GeoTIFF](https://gdal.org/en/stable/drivers/raster/gtiff.html) |
+| COG | De eigen `.tif.aux.xml` bevat één `MDI` met sleutel `WSWO_PUBLICATION` in de `Metadata` van `PAMDataset`, naast de bestaande rasterattribuuttabel. GDAL met PAM en Rasterio met `tags()` kunnen dit lezen. De TIFF blijft ongewijzigd. [GDAL COG](https://gdal.org/en/stable/drivers/raster/cog.html) |
 | GeoPackage | De metadata-extensie bewaart het GDAL XML-record in `gpkg_metadata`. De koppeling in `gpkg_metadata_reference` geldt voor het hele bestand. GDAL en `pyogrio.read_info()` lezen het record op bestandsniveau. [OGC GeoPackage](https://www.geopackage.org/spec131/#extension_metadata) |
 | GeoParquet | PyArrow schrijft het record in de Parquet-footer naast de gestandaardiseerde `geo`-metadata. Lees het met `pyarrow.parquet.read_metadata()`. De publicatiekopie houdt de bestaande metadata, geometriekolom, rijgroepen, ZSTD-compressie en statistieken voor het ruimtelijk selecteren van rijgroepen. [GeoParquet 1.1](https://geoparquet.org/releases/v1.1.0/) |
 
-De proeven gebruikten GDAL 3.12.1 en 3.13.3, GeoPandas 1.1.2 en 1.1.4,
+De eerdere proeven met interne metadata gebruikten GDAL 3.12.1 en 3.13.3, GeoPandas 1.1.2 en 1.1.4,
 PyArrow 25.0.0, Pyogrio 0.12.1 en 0.13.0 en Rasterio 1.5.0 en 1.5.1.
 Beide geteste Pixi-omgevingen missen de GDAL-Parquet-driver.
 
-QGIS 3.44.15 met GDAL 3.13.3 opent alle drie formaten. Het
-rasterrecord is zichtbaar in de HTML-laaginformatie. De standaard
-laagtitel in het metadatatabblad wordt door deze sleutel niet ingevuld
-en het vectorrecord is daar niet zichtbaar. Bij een gewone rasterexport
-met GDAL Translate naar GTiff blijven marker en rasterattribuuttabel in
-de proef behouden en gaan COG-indeling en overviews verloren. De geteste
-QGIS-rasterexport via de ruwe provider verliest ook de marker en
-rasterattribuuttabel. Opnieuw schrijven met GeoPandas of via de geteste
-QGIS-vectorexport verliest de marker bij zowel GeoPackage als GeoParquet.
-Andere versies en exportmethoden zijn niet getoetst.
+In QGIS 3.44.15 met GDAL 3.13.3 was het interne vectorrecord niet zichtbaar
+in het metadatatabblad. Bij herschrijven met GeoPandas of de geteste
+QGIS-vectorexport ging de marker bij GeoPackage en GeoParquet verloren.
 
-De metadata worden toegevoegd vóór het berekenen van de
-publicatiechecksums. De afgeronde productierun blijft beschikbaar met het
-oorspronkelijke bestand en de productiehash. Bij de TIFFs blijven de
-QGIS-stijlen en PAM-bestanden aparte begeleidende bestanden. Voor het
-lezen van de publicatievelden uit een kopie zijn die bijlagen niet nodig.
+Neem voor een losse rasterdownload ook de gelijknamige `.tif.aux.xml` mee.
+Zonder die bijlage blijven de rasterwaarden en de interne rasterattribuuttabel
+beschikbaar, maar ontbreekt het publicatierecord. Oudere uitgiften met een
+intern TIFF-record blijven leesbaar. Een dubbel record wordt afgekeurd.
+
+De publicatiechecksums worden na het toevoegen van de metadata bepaald.
+De SHA-256 van iedere nieuwe TIFF blijft gelijk aan de productiehash.
+De XML-bijlage heeft een eigen checksum.
