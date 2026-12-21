@@ -1,16 +1,15 @@
 # Kopieer als publicatie.toml naast de gekozen .datastore.
-# Vul de bevestigde organisatie-URI, contactpunt, basis-URL en besluitreferenties in.
+# Vul de basis-URL en besluitreferenties in.
 # D2607, Licenties WSWO waterlagen, concept 04-12-2026.
 # De productkeuze is geen goedkeuring namens LVO of toets van de bronlevering.
 # base_url = "..."  # vóór [publisher] invullen
 
-
 [publisher]
 name = "Landelijke Voorziening Overstromingsinformatie"
 abbreviation = "LVO"
-# uri = "..."
-# contact_point = "..."
-decision = { status = "unconfirmed", open_issues = ["Overdracht, productieverantwoordelijkheid, organisatiegegevens, contactpunt en publicatiedomein bevestigen."] }
+uri = "https://www.overstromingsinformatie.nl/"
+contact_point = "https://www.overstromingsinformatie.nl/contact"
+decision = { status = "unconfirmed", open_issues = ["Overdracht en productieverantwoordelijkheid van LVO bevestigen."] }
 
 [[credits]]
 name = "D2Hydro"
