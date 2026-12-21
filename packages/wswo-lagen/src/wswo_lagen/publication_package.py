@@ -293,6 +293,17 @@ def _write_package_files(
     _write_checksums(stage, dataset)
 
 
+def regulatory_warning() -> PublicationFinding:
+    """Houd een overdracht met open beoordeling herkenbaar bij verificatie."""
+    return PublicationFinding(
+        code="wetgeving-hvd",
+        status="afwijkend",
+        severity="waarschuwing",
+        message="Wetgeving en HVD-status zijn nog niet beoordeeld. Niet vrijgegeven.",
+        recovery="Laat de uitgever de beoordeling afronden en maak het pakket opnieuw.",
+    )
+
+
 def publication_quality_warnings(report: QualityReport) -> list[PublicationFinding]:
     """Geef dezelfde kwaliteitswaarschuwingen bij samenstellen en verificatie."""
     return [
@@ -433,6 +444,9 @@ def assemble_publication(
                 message="De oorspronkelijke productie, bronnen, releases, rechten en kwaliteit zijn gecontroleerd.",
             )
         )
+        pending = inputs.rights.regulatory_review_pending
+        if pending:
+            findings.append(regulatory_warning())
         findings.extend(publication_quality_warnings(inputs.quality))
         phase = "schrijven"
         recovery = "Controleer vrije ruimte, bestandsrechten en de uitvoermap en probeer opnieuw."
@@ -468,7 +482,7 @@ def assemble_publication(
             recovery = "Controleer de persoonlijke rapportmap en de schrijfrechten."
             logger.info("JSON- en HTML-controleverslag schrijven voor %s", target)
             result = write_publication_reports(
-                attempt, report(published=trial is None), target
+                attempt, report(published=trial is None and not pending), target
             )
             phase = "promotie"
             recovery = "Controleer de uitvoermap. Kies een nieuwe revisie als de versie al bestaat."
