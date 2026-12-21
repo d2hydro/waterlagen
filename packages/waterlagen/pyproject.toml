@@ -76,6 +76,7 @@ only-include = [
   "src/waterlagen/rijkswateren",
   "src/waterlagen/settings.py",
   "src/waterlagen/official_releases.py",
+  "src/waterlagen/software_patch.py",
   "src/waterlagen/software_provenance.py",
   "src/waterlagen/source_provenance.py",
   "src/waterlagen/styles/hwh_waterschapsgrenzenimso_geopackage_IMWA — waterschap.qml",
