@@ -1,3 +1,4 @@
+import os
 import shutil
 import sqlite3
 from contextlib import closing
@@ -10,7 +11,7 @@ from osgeo import gdal
 from shapely import Point
 
 from waterlagen import _geoparquet
-from wswo_lagen import publication_embedding
+from wswo_lagen import _publication_formats, publication_embedding
 from wswo_lagen.publication_embedding import (
     embed_publication_file,
     read_embedded_metadata,
@@ -179,3 +180,52 @@ def test_geoparquet_keeps_row_groups_and_covering(
     expected = gpd.read_parquet(source)
     assert gpd.read_parquet(target).equals(expected)
     assert read_embedded_metadata(target).license_uri == rights.license.uri
+
+
+@pytest.mark.parametrize("fallback", [False, True])
+def test_cog_with_private_pam(tmp_path, monkeypatch, fallback):
+    source = tmp_path / "dem.tif"
+    target = tmp_path / "uitgifte" / source.name
+    target.parent.mkdir()
+    with gdal.GetDriverByName("MEM").Create("", 32, 32, 1) as data:
+        data.GetRasterBand(1).Fill(17)
+        gdal.GetDriverByName("COG").CreateCopy(str(source), data).Close()
+    pam = source.with_suffix(".tif.aux.xml")
+    original = (
+        b'<PAMDataset><PAMRasterBand band="1">'
+        b'<GDALRasterAttributeTable tableType="thematic"/>'
+        b"</PAMRasterBand></PAMDataset>"
+    )
+    pam.write_bytes(original)
+    if fallback:
+
+        def no_link(*args):
+            raise OSError("ander volume")
+
+        monkeypatch.setattr(os, "link", no_link)
+    payload = '{"title":"water & <hoogte> · één"}'
+    _publication_formats.write_record(source, target, payload)
+    assert source.samefile(target) == (not fallback)
+    assert source.read_bytes() == target.read_bytes()
+    assert pam.read_bytes() == original
+    sidecar = target.with_suffix(".tif.aux.xml")
+    assert not sidecar.samefile(pam)
+    assert b"GDALRasterAttributeTable" in sidecar.read_bytes()
+    assert _publication_formats.read_record(source) is None
+    assert _publication_formats.read_record(target) == payload
+    with gdal.config_option("GDAL_PAM_ENABLED", "YES"), gdal.Open(str(target)) as ds:
+        assert ds.GetMetadataItem("WSWO_PUBLICATION") == payload
+    with pytest.raises(FileExistsError):
+        _publication_formats.write_record(source, target, payload)
+    assert pam.read_bytes() == original
+    sidecar.write_bytes(
+        sidecar.read_bytes().replace(b"</PAMDataset>", b"<Metadata/></PAMDataset>")
+    )
+    with pytest.raises(ValueError, match="dubbele PAM"):
+        _publication_formats.read_record(target)
+    sidecar.unlink()
+    assert _publication_formats.read_record(target) is None
+    with pytest.raises(FileExistsError):
+        _publication_formats.write_record(source, target, payload)
+    assert not sidecar.exists()
+    assert source.read_bytes() == target.read_bytes()
