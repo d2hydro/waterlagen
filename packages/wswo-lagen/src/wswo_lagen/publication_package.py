@@ -16,6 +16,7 @@ from waterlagen.datastore import DataStore
 from waterlagen.logger import get_logger
 from waterlagen.source_provenance import archive_directory
 
+from wswo_lagen._publication_formats import read_pam_record
 from wswo_lagen._publication_paths import (
     directory_was_promoted,
     plain_path,
@@ -203,11 +204,17 @@ def check_publication_package(
                     findings,
                     "geobestand",
                     item.name,
-                    "Ingebedde metadata en bijbehorende weergave zijn geldig.",
+                    "Publicatiemetadata en bijbehorende weergave zijn geldig.",
                     "Gebruik het geobestand en de bijlagen van dezelfde uitgifte.",
                 ):
                     validate_embedded_metadata(path, provenance.rights)
                     if path.suffix == ".tif":
+                        if read_pam_record(path) is not None:
+                            proof_file = next(
+                                f for f in provenance.files if f.name == item.name
+                            )
+                            if proof_file.sha256 != proof_file.production_sha256:
+                                raise ValueError(f"Productiehash wijkt af: {item.name}")
                         verify_raster_presentation(path)
         with report_check(
             findings,
@@ -271,6 +278,9 @@ def _write_package_files(
     }
     for item in publication_inventory(dataset):
         if item.role == "manifest" or item.name in {"README.md", "RIGHTS.txt"}:
+            continue
+        if item.name.endswith(".tif.aux.xml"):
+            # De TIFF-stap schrijft de aangevulde bijlage al.
             continue
         source, target = run / item.name, stage / item.name
         if item.role in {"data", "distribution"} and recorded[
