@@ -32,7 +32,7 @@ from waterlagen.raster.hoogtestijl import (
 )
 from waterlagen.raster.legenda import build_palette_rat, palette_qml_content
 from waterlagen.raster.vrt import _run_cog_validator, validate_raster_attribute_table
-from wswo_lagen._publication_formats import _gdal_file
+from wswo_lagen._publication_formats import _gdal_file, pam_record
 from wswo_lagen.cbs_quality import (
     BUURTCODE,
     CONTROL_LAYER,
@@ -85,10 +85,13 @@ def _pam_enum_attributes(
 
 
 def _validate_pam(sidecar: Path, rat: gdal.RasterAttributeTable) -> None:
-    # Een openbare bijlage mag de betekenis van de TIFF alleen aanvullen met de
-    # al ingebedde tabel. GDAL leest ook grid, CRS en bandinstellingen uit PAM.
+    # Sta alleen de RAT en één WSWO-record toe. PAM mag het raster niet wijzigen.
     root = ET.parse(sidecar).getroot()
-    if root.tag != "PAMDataset" or len(root) != 1 or not _pam_container(root, {}):
+    if root.tag != "PAMDataset" or not _pam_container(root, {}):
+        raise ValueError(f"PAM-structuur wijkt af: {sidecar.name}")
+    if pam_record(root) is not None:
+        root.remove(root.findall("Metadata")[0])
+    if len(root) != 1:
         raise ValueError(f"PAM-structuur wijkt af: {sidecar.name}")
     band = root[0]
     if (
