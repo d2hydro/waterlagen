@@ -420,7 +420,12 @@ def _check_source(
     findings = _decision_findings(use.decision, label)
     if use.decision.status != "confirmed":
         return findings
-    if not (policy.version or policy.reference_date or policy.sha256):
+    if not (
+        policy.use_run_evidence
+        or policy.version
+        or policy.reference_date
+        or policy.sha256
+    ):
         findings.append(
             f"{label}: bevestiging hoort bij een versie, peildatum of SHA-256."
         )
@@ -433,8 +438,12 @@ def _check_source(
             _license_key(policy.license.identifier),
             _license_key(policy.license.uri),
         }
-        or not policy.recorded_rights
-        or policy.recorded_rights != claim.origin.rights
+        or not (claim.origin.rights or "").strip()
+        or (not policy.use_run_evidence and not policy.recorded_rights)
+        or (
+            policy.recorded_rights is not None
+            and policy.recorded_rights != claim.origin.rights
+        )
     ):
         findings.append(
             f"{label}: bronlicentie of rechten wijken af van het besluit of ontbreken."
