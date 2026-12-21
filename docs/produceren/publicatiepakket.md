@@ -78,6 +78,19 @@ hangen af van de laag.
 | `inwoners` | `inwoners.gpkg`, `inwoners.parquet` | — | 8 |
 | `autos` | `autos.gpkg`, `autos.parquet` | — | 8 |
 
+### Schijfruimte en rasterbijlagen
+
+De publicatie probeert per GeoTIFF een hardlink te maken. Dat lukt alleen
+op hetzelfde volume met ondersteuning voor hardlinks. Anders schrijft de
+publicatie een byte-identieke kopie. Reserveer in dat geval ook de ruimte
+voor de rasters. GeoPackages en GeoParquets krijgen een eigen kopie.
+
+Behandel beide TIFF-paden als alleen-lezen. Een wijziging aan de inhoud
+via één hardlink verandert ook de andere. Iedere uitgifte heeft een eigen
+`.tif.aux.xml` met de versiegebonden publicatiemetadata. Neem deze bijlage
+mee bij verspreiding. De validatie controleert de productiehash van de TIFF
+en de checksum van de bijlage.
+
 Bij iedere TIFF staat een gelijknamige `.qml` en `.tif.aux.xml`. De
 attribuuttabel staat ook in de TIFF. Lees waar de overige velden staan bij
 [publicatiemetadata per bestandsformaat](publicatiemetadata.md#metadata-in-afzonderlijke-geobestanden).
