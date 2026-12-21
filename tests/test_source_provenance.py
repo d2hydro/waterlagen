@@ -308,3 +308,61 @@ def test_original_download_required_is_recorded_if_receipt_is_missing(tmp_path):
     assert source.details["acquisition_mode"] == "download"
     with pytest.raises(ValueError, match="example/archive: ontvangstbewijs"):
         prepare_public_source_files(store, {"example": sources})
+
+
+def test_explicit_restriction_overrides_internal_decision(tmp_path):
+    register = tmp_path / "register.json"
+    store = DataStore(_env_file=(), data_dir=tmp_path, source_metadata_file=register)
+    digest = "c" * 64
+    for generic in (False, True):
+        register.write_text(
+            json.dumps(
+                {
+                    "source:WCS": {"archive_allowed": generic},
+                    digest: {"archive_allowed": not generic},
+                }
+            )
+        )
+        assert (
+            complete_origin(store, digest, SourceOrigin(source="WCS")).archive_allowed
+            is False
+        )
+
+
+def test_extra_read_only_archive_checks_hash_and_avoids_duplicate(tmp_path):
+    from waterlagen.source_provenance import SourceFile
+    from hashlib import sha256
+
+    profile = tmp_path / "profiel"
+    profile.write_text("SOURCE_ARCHIVE_EXTRA_DIR=./vervolg\n", encoding="utf-8")
+    store = DataStore(_env_file=profile)
+    assert store.source_archive_extra_dir == tmp_path / "vervolg"
+    digest = sha256(b"historisch").hexdigest()
+    reference = FileReference(
+        datastore_key="source_archive", relative_path=digest, sha256=digest
+    )
+    source = SourceFile(
+        operation="use",
+        reference=reference,
+        origin=SourceOrigin(
+            source="kaart",
+            supplier="bron",
+            original_filename="kaart.tif",
+            license="CC0",
+            rights="CC0",
+            archive_allowed=True,
+            version="1",
+        ),
+    )
+    group = {"groep": {"kaart": source}}
+    extra = store.source_archive_extra_dir / digest[:2] / digest
+    extra.parent.mkdir(parents=True)
+    extra.write_bytes(b"historisch")
+    assert resolve_source_file(store, reference) == extra
+    prepare_public_source_files(store, group)
+    assert not archive_directory(store).exists()
+    extra.write_bytes(b"defect")
+    with pytest.raises(ValueError, match="afwijkende SHA-256"):
+        prepare_public_source_files(store, group)
+    assert extra.read_bytes() == b"defect"
+    assert not archive_directory(store).exists()

@@ -50,6 +50,7 @@ from waterlagen.software_provenance import (
     verify_software_steps,
 )
 from waterlagen.source_provenance import (
+    ARCHIVED_MEMBER,
     SourceFile,
     SourceOrigin,
     archive_directory,
@@ -1185,9 +1186,33 @@ def test_archive_verified_member_preserves_missing_zip(cbs_cache_run):
     assert not archive.exists()
 
     # Een archiefexemplaar van de gebruikte inhoud bewijst geen volledige ZIP.
-    with pytest.raises(FileNotFoundError, match=digest):
-        verify_production_evidence(store, metadata)
+    evidence = verify_production_evidence(store, metadata)
+    sources = evidence["source_files"]
+    member = sources["cbs_inputs"]["buurtkaart"]["parents"]["acquisition"]
+    raw = member["parents"]["input_1"]
+    assert raw["reference"]["sha256"] == digest
+    assert raw["details"][ARCHIVED_MEMBER] == used
+    assert not archive.exists()
 
+    from types import SimpleNamespace
+    from wswo_lagen.production_evidence import _SOURCE_GROUPS
+    from wswo_lagen.publication_verification import _check_sources
+    from waterlagen.source_provenance import validate_public_source_fields
+
+    validate_public_source_fields(_SOURCE_GROUPS.validate_python(sources))
+    findings = []
+    _check_sources(store, SimpleNamespace(source_files=sources), findings)
+    assert any(
+        item.severity == "waarschuwing" and used in item.message for item in findings
+    )
+    assert not any(item.severity == "blokkade" for item in findings)
+    raw["details"][ARCHIVED_MEMBER] = "0" * 64
+    with pytest.raises(ValueError, match="archiefexemplaar"):
+        validate_public_source_fields(_SOURCE_GROUPS.validate_python(sources))
+
+    archive.write_bytes(b"wrong zip")
+    with pytest.raises(ValueError, match="afwijkende SHA-256"):
+        verify_production_evidence(store, metadata)
     target.write_bytes(b"corrupt")
     with pytest.raises(ValueError, match="afwijkende SHA-256"):
         archive_extracted_geopackage(store, receipt)
@@ -1437,7 +1462,7 @@ def _assert_release_checks_keep_reused_steps(store, software, monkeypatch):
     reads = Counter()
     original_wheel = software_provenance.wheel_reference
     original_bundle = software_provenance.bundle_reference
-    original_content = software_provenance._wheel_content
+    original_content = software_provenance._wheel_inventory
 
     def read_wheel(store, name, version):
         reads["wheel", name] += 1
@@ -1454,7 +1479,7 @@ def _assert_release_checks_keep_reused_steps(store, software, monkeypatch):
     with monkeypatch.context() as checks:
         checks.setattr(software_provenance, "wheel_reference", read_wheel)
         checks.setattr(software_provenance, "bundle_reference", read_bundle)
-        checks.setattr(software_provenance, "_wheel_content", read_wheel_content)
+        checks.setattr(software_provenance, "_wheel_inventory", read_wheel_content)
         results = list(check_release_references(store, step))
     assert len(reads) == 5
     assert set(reads.values()) == {1}

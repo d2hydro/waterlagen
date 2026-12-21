@@ -32,6 +32,7 @@ from waterlagen.software_provenance import SoftwareStep
 
 Sha256 = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 ACQUISITION_MODE = "acquisition_mode"
+ARCHIVED_MEMBER = "archived_geopackage_sha256"
 ReceiptOperation = Literal["download", "conversion"]
 
 
@@ -120,6 +121,14 @@ def _archive_path(store: DataStore, sha256: str) -> Path:
     return archive_directory(store) / sha256[:2] / sha256
 
 
+def _archive_locations(store: DataStore, digest: str) -> list[Path]:
+    """Lees het primaire en eventueel een aanvullend archief op hash."""
+    paths = [_archive_path(store, digest)]
+    if extra := store.source_archive_extra_dir:
+        paths.append(extra / digest[:2] / digest)
+    return paths
+
+
 def _archive_file(store: DataStore, path: Path, digest: str) -> None:
     target = _archive_path(store, digest)
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -205,7 +214,7 @@ def resolve_source_file(
     elif key in ("bag_file", "bgt_file", "brp_file", "top10nl_file"):
         if (path := getattr(store, key)) is not None:
             candidates.append(path)
-    candidates.append(_archive_path(store, reference.sha256))
+    candidates.extend(_archive_locations(store, reference.sha256))
     changed = False
     for path in candidates:
         if path.is_file():
@@ -228,7 +237,10 @@ def _supplement(store: DataStore, digest: str, source: str | None) -> SourceOrig
     if not isinstance(payload, dict):
         raise ValueError(f"Verwacht een bronregister met SHA-256-sleutels: {path}")
     policy = payload.get(f"source:{source}", {}) if source else {}
-    return SourceOrigin.model_validate({**policy, **payload.get(digest, {})})
+    fields = {**policy, **payload.get(digest, {})}
+    if policy.get("archive_allowed") is False:
+        fields["archive_allowed"] = False
+    return SourceOrigin.model_validate(fields)
 
 
 def complete_origin(
@@ -647,13 +659,35 @@ def _checked_source_groups(
             checking.remove(group)
         return verified_groups[group]
 
-    def prepare(source: SourceFile, context: str) -> SourceFile:
+    def prepare(
+        source: SourceFile, context: str, extracted: SourceFile | None = None
+    ) -> SourceFile:
+        if ARCHIVED_MEMBER in source.details and (
+            store is not None
+            or for_trial
+            or extracted is None
+            or extracted.reference is None
+            or source.operation != "download"
+            or source.reference is None
+            or source.parents
+            or source.details[ARCHIVED_MEMBER] != extracted.reference.sha256
+            or source.reference.sha256 == extracted.reference.sha256
+        ):
+            raise ValueError(
+                f"{context}: ongeldige verwijzing naar uitgepakt archiefexemplaar."
+            )
         if source.problem in {"legacy", "unknown_conversion"}:
             raise ValueError(f"{context}: bewijs van eerdere verwerking ontbreekt.")
         if source.problem == "missing_download":
             raise ValueError(f"{context}: ontvangstbewijs van de download ontbreekt.")
+        extraction = (
+            source.operation == "conversion"
+            and source.details.get("conversion")
+            in (GEOPACKAGE_ZIP_CONVERSION, GEOPACKAGE_ZIP_CRS_CONVERSION)
+            and source.parents.keys() == {"input_1"}
+        )
         parents = {
-            name: prepare(parent, f"{context}/{name}")
+            name: prepare(parent, f"{context}/{name}", source if extraction else None)
             for name, parent in source.parents.items()
         }
         reference = source.reference
@@ -701,10 +735,30 @@ def _checked_source_groups(
             )
         if reference.sha256 not in verified_archive:
             archived = _archive_path(store, reference.sha256)
-            if not archived.is_file() or sha256_file(archived) != reference.sha256:
+            if not any(
+                location.is_file() and sha256_file(location) == reference.sha256
+                for location in _archive_locations(store, reference.sha256)
+            ):
                 if check_archive_path is not None:
                     check_archive_path(archived)
-                path = resolve_source_file(store, reference)
+                try:
+                    path = resolve_source_file(store, reference)
+                except FileNotFoundError:
+                    # Alleen een ontbrekende transport-ZIP kan worden verantwoord
+                    # met het daadwerkelijk gebruikte lid. Een hashfout blijft fataal.
+                    if extracted is None or extracted.reference is None:
+                        raise
+                    digest = extracted.reference.sha256
+                    if check_archive_path is not None:
+                        check_archive_path(_archive_path(store, digest))
+                    archive_extracted_geopackage(store, extracted)
+                    verified_archive.add(digest)
+                    return source.model_copy(
+                        update={
+                            "origin": origin,
+                            "details": {**source.details, ARCHIVED_MEMBER: digest},
+                        }
+                    )
                 _archive_file(store, path, reference.sha256)
             verified_archive.add(reference.sha256)
         return source.model_copy(update={"origin": origin, "parents": parents})

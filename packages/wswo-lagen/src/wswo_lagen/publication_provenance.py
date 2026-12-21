@@ -254,6 +254,20 @@ def _verify_inputs(inputs: PublicationInputs) -> None:
         validate_software_record(inputs.software)
     if any(finding.severity == "block" for finding in quality.findings):
         raise ValueError("Kwaliteitsbevinding blokkeert publicatie.")
+    steps = [inputs.software]
+    while steps:
+        current = steps.pop()
+        steps.extend(
+            child for child in current.dependencies.values() if child is not None
+        )
+        for package in current.software.packages.values():
+            if (
+                package.patch
+                and package.patch.quality_control_sha256 != quality.control_sha256
+            ):
+                raise ValueError(
+                    "Softwarepatch hoort bij een andere kwaliteitscontrole."
+                )
     missing_outputs = quality.products.keys() - inputs.software.outputs.keys()
     if missing_outputs:
         raise ValueError(

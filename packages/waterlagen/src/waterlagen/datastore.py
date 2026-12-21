@@ -92,6 +92,7 @@ class DataStore(BaseSettings):
     top10nl_file: Path | None = None
     ahn_download_dir: Path | None = None
     source_archive_dir: Path | None = None
+    source_archive_extra_dir: Path | None = None
     local_sources_dir: Path | None = None
     source_metadata_file: Path | None = None
     software_reference_dir: Path | None = None

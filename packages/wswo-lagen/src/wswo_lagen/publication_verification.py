@@ -9,6 +9,7 @@ from waterlagen.datastore import DataStore
 from waterlagen.logger import get_logger
 from waterlagen.software_provenance import check_release_references
 from waterlagen.source_provenance import (
+    ARCHIVED_MEMBER,
     SourceFile,
     archive_directory,
     resolve_source_file,
@@ -81,7 +82,24 @@ def _check_sources(
                     except (OSError, ValueError) as error:
                         cached[digest] = error
                 result = cached[digest]
-                if isinstance(result, Path):
+                # De openbare controle koppelt deze markering uitsluitend aan de
+                # bijbehorende extractie. Het uitgepakte bestand wordt zelf gehasht.
+                member = source.details.get(ARCHIVED_MEMBER)
+                if (
+                    isinstance(result, FileNotFoundError)
+                    and isinstance(member, str)
+                    and isinstance(cached.get(member), Path)
+                ):
+                    findings.append(
+                        PublicationFinding(
+                            code="bronbestand",
+                            status="ontbrekend",
+                            severity="waarschuwing",
+                            message=f"{label}: oorspronkelijke ZIP ontbreekt. Gebruikte GeoPackage met SHA-256 {member} gecontroleerd.",
+                            location=str(archive / member[:2] / member),
+                        )
+                    )
+                elif isinstance(result, Path):
                     findings.append(
                         PublicationFinding(
                             code="bronbestand",

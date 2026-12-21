@@ -179,3 +179,50 @@ een nieuwe run met de officiële software. Bereken onbewezen omzettingen en
 tussenproducten opnieuw. Gebruik `--refresh-sources` om bronnen opnieuw op te
 halen en hun ontvangst vast te leggen. Gebruik alleen referenties uit een vertrouwde
 kopie van PyPI en de GitHub-release. SHA-256 controleert de inhoud van bestanden.
+
+## Archief en uitgifte uit elkaar houden
+
+Een vastgelegd projectbesluit voor intern bewaren kan gelden voor meerdere
+leveringen van dezelfde bron. Noteer de reikwijdte, de grondslag en de
+besluitreferentie in `rights`. Benoem een onbekende bronlicentie uitdrukkelijk.
+Leg alleen na zo'n besluit `archive_allowed` vast voor de betrokken bronnen.
+Een expliciet verbod bij de bron, levering of ontvangst gaat voor. Een besluit
+over archivering geeft geen toestemming voor openbare herdistributie. Bij een
+open uitgiftebesluit blijven ook de aparte overdrachtseisen gelden.
+
+Bij ruimtegebrek kan een beheerder `SOURCE_ARCHIVE_EXTRA_DIR` opnemen in
+hetzelfde datastoreprofiel. Dit extra archief wordt alleen gelezen. Gebruik
+dezelfde indeling met de eerste twee tekens van de SHA-256 als mapnaam en de
+volledige hash als bestandsnaam. Een gecontroleerd exemplaar daar voorkomt een
+dubbele kopie. Neem beide locaties mee bij overdracht van het interne archief.
+
+Bij een ontbrekende transport-ZIP controleert de samenstelling ook de
+gearchiveerde GeoPackage en het gekoppelde ontvangstbewijs. De interne controle
+meldt de ontbrekende verpakking. Een afwijkende hash of een ontbrekende
+omzettingsstap blokkeert de samenstelling. Dit geldt ook als de nieuwe online
+levering inmiddels is veranderd.
+
+## Een gepatchte release verantwoorden
+
+Een openbaar beschikbare, reproduceerbare wijziging kan bij een stabiele
+basisrelease worden verantwoord. De patch beschrijft per Python-module de
+bytepositie, de verwijderde en ingevoegde UTF-8-tekst en beide bestandshashes.
+Leg de SHA-256 van de wheel en de volledige module-inventaris voor en na de
+wijziging vast. Publiceer de canonieke JSON in de softwarerepository onder
+`docs/reference/patches/<sha256>.json`. Gebruik de volledige Git-commit.
+
+1. Haal de openbare referentie op met
+   `waterlagen.software_patch.cache_public_patch(store, commit=commit, sha256=digest)`.
+   Bewaar de gecontroleerde kopie naast de releasereferenties.
+2. Leg in `PatchEvidence` ook de openbare URL via `patch_url(commit, digest)`,
+   de SHA-256 van de oorspronkelijke `run.json`, de hash van de controlekaart
+   uit het kwaliteitsrapport en de beoordeelde impact vast.
+3. Maak met `waterlagen.software_provenance.verified_patch_package(store, run, evidence)`
+   het aanvullende pakketbewijs. Geef voor een tussenstap ook het pad via
+   `dependency` als tuple van rollen mee. Bewaar dit bewijs in een aparte kopie
+   van de metadata. Behoud de oorspronkelijke run en het volledige rapport.
+4. Controleer het hele pakket. De openbare controle toetst de opgenomen patch
+   en kwaliteitskoppeling zonder netwerk. De interne controle reconstrueert alle
+   betrokken modules uit de officiële wheel en de afzonderlijke patchreferentie
+   zonder de code uit te voeren. Controleer actuele bereikbaarheid opnieuw bij
+   vrijgave. Alle reguliere eisen aan kwaliteit, licenties en uitgifte blijven gelden.
