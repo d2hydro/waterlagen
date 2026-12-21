@@ -165,6 +165,15 @@ def _describe_internal_limit(findings: list[PublicationFinding], recovery: str) 
         )
 
 
+def _package_snapshot(directory: Path) -> dict[str, tuple[int, int, int, int]]:
+    """Signaleer wijzigingen na de hashcontrole tijdens lange rastercontroles."""
+    files = {}
+    for entry in plain_path(directory).iterdir():
+        info = entry.lstat()
+        files[entry.name] = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
+    return files
+
+
 def verify_publication(
     directory: Path,
     *,
@@ -206,6 +215,7 @@ def verify_publication(
     try:
         if not isinstance(selection, Path):
             raise selection
+        before = _package_snapshot(selection)
         provenance = check_publication_package(
             selection, findings=findings, check_location=True, trial=trial
         )
@@ -365,6 +375,29 @@ def verify_publication(
                         recovery="Start de interne controle opnieuw.",
                     )
                 )
+    if provenance is not None and isinstance(selection, Path):
+        try:
+            after = _package_snapshot(selection)
+            changed = sorted(
+                name
+                for name in before.keys() | after.keys()
+                if before.get(name) != after.get(name)
+            )
+            if changed:
+                raise ValueError(
+                    "Pakket gewijzigd tijdens verificatie: " + ", ".join(changed)
+                )
+        except (OSError, ValueError) as error:
+            findings.append(
+                PublicationFinding(
+                    code="checksums",
+                    status=finding_status(error),
+                    severity="blokkade",
+                    message=str(error),
+                    location=str(directory),
+                    recovery="Controleer het ongewijzigde pakket opnieuw. Bewaar redactionele versies apart.",
+                )
+            )
     findings.append(
         PublicationFinding(
             code="authenticiteit",
