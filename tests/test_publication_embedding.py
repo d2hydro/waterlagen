@@ -2,7 +2,9 @@ import os
 import shutil
 import sqlite3
 from contextlib import closing
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
+from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import geopandas as gpd
 import pyarrow.parquet as pq
@@ -31,6 +33,50 @@ def gpkg_and_rights(tmp_path):
         {"naam": ["één"], "geometry": [Point(100000, 500000)]}, crs="EPSG:28992"
     ).to_file(gpkg, layer="inwoners", dataset_metadata={"bestaand": "één"})
     return gpkg, rights
+
+
+@pytest.mark.parametrize("same_file", [True, False])
+def test_sqlite_checks_drive_path_identity_on_all_platforms(
+    gpkg_and_rights, tmp_path, monkeypatch, same_file
+):
+    source, _ = gpkg_and_rights
+    replacement = tmp_path / "replacement.gpkg"
+    replacement.write_bytes(source.read_bytes())
+    extended = PureWindowsPath(r"\\?\D:\data\inwoners.gpkg")
+    requested = MagicMock(spec=Path)
+    resolved = requested.resolve.return_value
+    resolved.drive = extended.drive
+    resolved.__str__.return_value = str(extended)
+    resolved.stat.return_value = source.stat()
+
+    def local_drive_path(name):
+        assert name == r"D:\data\inwoners.gpkg"
+        return source if same_file else replacement
+
+    # Simuleer alleen de Windows-padnamen. Identiteit en SQLite zijn echt.
+    monkeypatch.setattr(_publication_formats, "os", SimpleNamespace(name="nt"))
+    monkeypatch.setattr(_publication_formats, "Path", local_drive_path)
+    if not same_file:
+        with pytest.raises(ValueError, match="Afwijkend GeoPackage-pad"):
+            _publication_formats._sqlite_readonly(requested)
+    else:
+        with closing(_publication_formats._sqlite_readonly(requested)) as db:
+            assert db.execute("SELECT COUNT(*) FROM inwoners").fetchone() == (1,)
+
+
+def test_tiff_link_replaced_by_another_file_is_rejected(tmp_path, monkeypatch):
+    source = tmp_path / "source.tif"
+    source.write_bytes(b"source")
+    target = tmp_path / "target.tif"
+
+    def replaced_link(original, destination):
+        destination.write_bytes(original.read_bytes())
+
+    monkeypatch.setattr(os, "link", replaced_link)
+    with pytest.raises(OSError, match="TIFF-hardlink kon niet worden bevestigd"):
+        _publication_formats._link_or_copy(source, target)
+    assert not target.samefile(source)
+    assert source.read_bytes() == target.read_bytes() == b"source"
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows-pad met uitgebreide prefix")
