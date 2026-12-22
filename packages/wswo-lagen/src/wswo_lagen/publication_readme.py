@@ -4,6 +4,7 @@ import re
 from html import escape
 
 from wswo_lagen.publication_config import Dataset
+from wswo_lagen.publication_editorial import render_transfer_document
 from wswo_lagen.publication_provenance import PublicationInputs
 from wswo_lagen.quality import CBSQuality
 
@@ -44,6 +45,8 @@ def _quantity(value: float | None) -> str:
 
 def render_publication_readme(inputs: PublicationInputs) -> str:
     """Render de gecontroleerde Nederlandstalige toelichting voor het pakket."""
+    if inputs.editorial is not None:
+        return render_transfer_document(inputs, "README.md")
     rights = inputs.rights
     trial = inputs.production.trial is not None
     version_date = "Proefdatum" if trial else "Uitgegeven op"

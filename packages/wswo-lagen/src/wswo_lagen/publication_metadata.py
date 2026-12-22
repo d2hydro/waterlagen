@@ -368,6 +368,10 @@ def render_publication_metadata(
         ],
         "dqv:hasQualityMeasurement": quality_measurements(provenance.quality, uri),
     }
+    if provenance.editorial is not None:
+        document["dct:accessRights"] = _eu(
+            "access-right", "NON_PUBLIC", "dct:RightsStatement"
+        )
     if provenance.production.trial is not None:
         if directory is None:
             raise ValueError("Kies de pakketmap voor de ruimtelijke proefdekking.")

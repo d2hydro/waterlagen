@@ -120,6 +120,36 @@ bestandslink gebruikt de vaste versie-URL. LVO kan `<basis-URL>/<laag>/latest/`
 laten verwijzen naar de nieuwste uitgifte. Samenstellen geeft het pakket
 lokaal vrij. De uitgifte op de website is een aparte handeling van LVO.
 
+## Teksten corrigeren vóór vrijgave
+
+Bij een nog niet vrijgegeven landelijke overdracht kan de datasetversie
+gelijk blijven als alleen de tekst wijzigt. Bewaar de vijf oorspronkelijke
+documenten apart, inclusief de eerder gecontroleerde SHA-256 van
+`SHA256SUMS.txt`. Bewaar ook de controlerapporten. Een open rechtentoets,
+waarschuwing of integriteitsblokkade blijft van kracht.
+
+De Python-functie
+`wswo_lagen.publication_revision.render_transfer_revision` krijgt de map
+met de vijf documenten, een `TransferRevision` en de nieuwe versietoelichting.
+Vul de oorspronkelijke toelichting en manifesthash in uit het bestaande
+bewijs. Gebruik het EPSG-nummer, de DEM-schaalfactor en zo nodig de
+LIWO-celgrootte uit de bestandskoppen. Neem de toepasselijke MIT-teksten
+uit de gebruikte softwareleveringen over.
+
+De functie geeft de vijf nieuwe documenten als bytes terug. Bekijk bijvoorbeeld
+`documenten["README.md"].decode("utf-8")`. De formuleringen voor deze
+overdracht liggen vast in de wheel onder `templates/publicatie/overdracht-v1`.
+Voor een latere tekstwijziging krijgt de template een eigen versie, zodat
+eerder opgebouwde pakketten verifieerbaar blijven.
+
+Gebruik een afzonderlijke stagingmap en controleer de identiteit van alle
+overige bestanden tegen het oorspronkelijke pakket. Behandel hardlinks als
+alleen-lezen. Een wijziging van de bestandsinhoud raakt beide mappen.
+Leg vast welke controles opnieuw zijn gedaan. De documentcontrole geeft
+geen nieuw oordeel over de bronbestanden of geografische gegevens. Gebruik
+voor reguliere verificatie een versie van de software die het vastgelegde
+templateprofiel ondersteunt.
+
 ## Een bestaand pakket verifiëren
 
 **Openbaar** controleert de pakketbestanden, SHA-256, versie, metadata,

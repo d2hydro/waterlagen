@@ -18229,6 +18229,7 @@ packages:
   - waterlagen
   - affine
   - geopandas
+  - jinja2>=3.1
   - numpy
   - pandas
   - pyogrio

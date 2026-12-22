@@ -1,0 +1,29 @@
+{% if ahn_generaties %}
+Het hoogtemodel is samengesteld uit de beschikbare hoogtegegevens van {{ ahn_generaties }}.
+
+{% endif %}
+Ontbrekende maaiveldhoogten zijn waar mogelijk geïnterpoleerd uit de omliggende hoogtegegevens. Ter plaatse van gebouwen is de maaiveldhoogte vervangen door een geschat vloerpeil, voor zover dit kon worden bepaald.
+
+De dataset bevat daarnaast een herkomstraster en een kaart met de geschatte vloerpeilen per pand.
+
+### Hoogtemodel
+
+Het hoogtemodel is beschikbaar in twee uitvoeringen met dezelfde hoogtegegevens.
+
+| Bestand | Opslag | Eenheid |
+|---|---|---|
+| `dem.tif` | Int16 met schaalfactor {{ schaalfactor }} | Meter ten opzichte van NAP |
+| `dem_float.tif` | Float32 | Meter ten opzichte van NAP |
+
+Gebruik `dem_float.tif` wanneer de gebruikte software de schaalfactor van het Int16-raster niet automatisch toepast.
+
+### Herkomst
+
+Het herkomstraster geeft per rastercel aan hoe de hoogte is bepaald.
+
+| Code | Betekenis |
+|---:|---|
+| 0 | Geen hoogte beschikbaar |
+| 1 | Oorspronkelijke maaiveldhoogte |
+| 2 | Geschat vloerpeil |
+| 3 | Geïnterpoleerde maaiveldhoogte |

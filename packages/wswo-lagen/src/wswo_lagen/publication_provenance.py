@@ -30,6 +30,7 @@ from waterlagen.source_provenance import (
 from wswo_lagen.production_chain import landuse_cell_area, validate_production_links
 from wswo_lagen.production_evidence import verify_production_evidence
 from wswo_lagen.publication_config import PublicationConfig, Text, WebAddress
+from wswo_lagen.publication_editorial import TransferRevision, render_transfer_document
 from wswo_lagen.publication_inventory import publication_inventory
 from wswo_lagen.publication_rights import (
     ResolvedPublicationRights,
@@ -110,6 +111,14 @@ class PublicationInputs(_Record):
     software: SoftwareStep
     source_files: dict[str, dict[str, dict[str, object]]]
     quality: QualityReport
+    editorial: TransferRevision | None = None
+
+    @model_serializer(mode="wrap")
+    def _serialize(self, handler: SerializerFunctionWrapHandler) -> dict[str, object]:
+        fields = dict(handler(self))
+        if self.editorial is None:
+            fields.pop("editorial", None)
+        return fields
 
     @property
     def documentation_uri(self) -> str:
@@ -416,6 +425,13 @@ def prepare_publication_inputs(
     return inputs
 
 
+def render_package_rights(inputs: PublicationInputs) -> str:
+    """Kies de vastgelegde tekstversie zonder de rechten zelf te wijzigen."""
+    if inputs.editorial is not None:
+        return render_transfer_document(inputs, "RIGHTS.txt")
+    return render_rights_text(inputs.rights)
+
+
 def _files(
     directory: Path, inputs: PublicationInputs
 ) -> tuple[PublishedFileEvidence, ...]:
@@ -462,9 +478,9 @@ def _files(
                 license=inputs.rights.license.uri if data else None,
             )
         )
-    if (directory / "RIGHTS.txt").read_bytes() != render_rights_text(
-        inputs.rights
-    ).encode("utf-8"):
+    if (directory / "RIGHTS.txt").read_bytes() != render_package_rights(inputs).encode(
+        "utf-8"
+    ):
         raise ValueError("RIGHTS.txt wijkt af van de vastgestelde openbare rechten.")
     return tuple(result)
 

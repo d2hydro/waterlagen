@@ -20,6 +20,7 @@ affine = "*"
 tqdm = "*"
 
 [feature.dev.dependencies]
+jinja2 = ">=3.1"
 mypy = "*"
 pillow = "*"
 pip = "*"
@@ -40,6 +41,7 @@ ipykernel = "*"
 pip = "*"
 
 [feature.wswo-wheel.dependencies]
+jinja2 = ">=3.1"
 pip = "*"
 
 [feature.wswo-wheel.pypi-dependencies]

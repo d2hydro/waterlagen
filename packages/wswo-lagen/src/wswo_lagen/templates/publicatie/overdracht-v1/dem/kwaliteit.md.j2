@@ -1,0 +1,17 @@
+{% if kwaliteit.nodata_cellen > 0 %}
+Binnen het landgebied is voor {{ kwaliteit.dekking_percentage }} van de rastercellen een hoogte beschikbaar.
+
+| Gebied | Oppervlakte zonder hoogte | Percentage |
+|---|---:|---:|
+{% if kwaliteit.open_water and kwaliteit.overig_land %}
+| Open water | {{ kwaliteit.open_water.nodata_km2 }} km² | {{ kwaliteit.open_water.nodata_percentage }} |
+| Overig landgebied | {{ kwaliteit.overig_land.nodata_km2 }} km² | {{ kwaliteit.overig_land.nodata_percentage }} |
+{% endif %}
+| Totaal | {{ kwaliteit.nodata_km2 }} km² | {{ kwaliteit.nodata_percentage }} |
+
+De percentages zijn berekend ten opzichte van de oppervlakte van het betreffende gebied.
+
+De locaties waar een hoogte ontbreekt zijn opgenomen in de [controlekaart](controle.gpkg).
+{% else %}
+Binnen het landgebied is voor alle rastercellen een hoogte beschikbaar.
+{% endif %}

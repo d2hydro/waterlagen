@@ -1,0 +1,374 @@
+"""Vastgelegde redactie voor bestaande, nog niet vrijgegeven overdrachten."""
+
+from __future__ import annotations
+
+import json
+import re
+from datetime import date
+from html import escape
+from importlib.resources import files
+from math import sqrt
+from typing import TYPE_CHECKING, Literal
+
+from jinja2 import Environment, PackageLoader, StrictUndefined
+from pydantic import BaseModel, ConfigDict, Field
+from waterlagen.source_provenance import Sha256
+
+from wswo_lagen.publication_config import License, Text
+from wswo_lagen.publication_rights import ResolvedSourceRights
+from wswo_lagen.quality import (
+    CBSQuality,
+    CellCounts,
+    MethodQuality,
+    QualityReport,
+    RasterQuality,
+)
+
+if TYPE_CHECKING:
+    from wswo_lagen.publication_provenance import PublicationInputs
+
+_DIRECTORY = "templates/publicatie/overdracht-v1"
+_MONTHS = "januari februari maart april mei juni juli augustus september oktober november december".split()
+_MISSING = "Niet beschikbaar"
+_ADDITIONAL = {
+    "landgebruik_met_code.csv": "Codetabel voor het functioneel landgebruik",
+    "drinkwater_beoordelingen.json": "Beoordelingen van drinkwaterlocaties",
+}
+_LICENSES = {
+    "CC-BY-4.0": ("CC BY 4.0", "Creative Commons Naamsvermelding 4.0 Internationaal"),
+    "CC-BY-SA-4.0": (
+        "CC BY-SA 4.0",
+        "Creative Commons Naamsvermelding-GelijkDelen 4.0 Internationaal",
+    ),
+    "CC0-1.0": ("CC0 1.0", "Creative Commons CC0 1.0 Universal"),
+    "PDM-1.0": ("PDM 1.0", "Public Domain Mark 1.0 (rechtenstatus)"),
+    "ODbL-1.0": ("ODbL 1.0", "Open Data Commons Open Database License 1.0"),
+    "MIT": ("MIT", "MIT License"),
+}
+
+
+class TransferRevision(BaseModel):
+    """Bewaar het vorige manifest en de aanvullende, uit de bestanden gelezen feiten."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    template: Literal["overdracht-v1"]
+    previous_manifest_sha256: Sha256
+    previous_version_notes: Text
+    epsg: Literal[28992, 7415]
+    dem_scale: float | None = Field(default=None, gt=0)
+    liwo_resolution_m: float | None = Field(default=None, gt=0)
+    mit_notices: dict[Text, Text] = Field(default_factory=dict)
+
+
+def _date(value: date) -> str:
+    return f"{value.day} {_MONTHS[value.month - 1]} {value.year}"
+
+
+def _number(value: float | None, decimals: int = 0) -> str:
+    if value is None:
+        return _MISSING
+    return f"{value:,.{decimals}f}".translate(str.maketrans(",.", ".,"))
+
+
+def _percentage(value: float | None) -> str:
+    return _MISSING if value is None else _number(value, 2) + "%"
+
+
+def _area(counts: CellCounts) -> dict[str, object]:
+    pct = counts.nodata_percentage
+    return {
+        "nodata_cellen": counts.nodata_cells,
+        "nodata_percentage": _percentage(pct),
+        "nodata_km2": _number(counts.nodata_area_m2 / 1_000_000, 2),
+        "dekking_percentage": _percentage(None if pct is None else 100 - pct),
+    }
+
+
+def _method(method: MethodQuality) -> dict[str, str]:
+    return {
+        "aantal": _number(method.result),
+        "afwijking_percentage": _percentage(method.difference_percentage),
+        "tekort": _number(method.shortage),
+    }
+
+
+def _counts(report: QualityReport, measurement: CBSQuality) -> dict[str, object]:
+    """Formatteer uitsluitend de resultaten en expliciete bevindingen van de run."""
+    methods = measurement.methods
+    main = methods.get("personenautos") or methods["inwoners_obv_woonvbo"]
+    warnings = {}
+    for item in report.findings:
+        match = re.match(r"(\d+) CBS-buurt(?:en)?:", item.message)
+        if match:
+            warnings[item.code] = int(match[1])
+    missing = warnings.get("zonder_woonvbo", 0)
+    if (
+        missing != main.different_neighbourhoods
+        or main.shortage is None
+        or main.excess is None
+        or main.excess > measurement.absolute_tolerance
+    ):
+        # Een landelijk saldo alleen bewijst de oorzaak niet.
+        missing = 0
+    difference = main.difference_percentage
+    return {
+        "aantal_buurten": _number(measurement.neighbourhoods),
+        "referentie": _number(main.reference),
+        "ontbrekende_buurtcijfers": main.unknown_reference_neighbourhoods,
+        "buurten_zonder_woonvbo": missing,
+        "buurten_zonder_huishoudens": warnings.get("zonder_huishoudennoemer", 0),
+        "woonvbo": _method(main),
+        "huishoudens": _method(methods["inwoners_obv_huishoudens"])
+        if "inwoners_obv_huishoudens" in methods
+        else None,
+        "toegekend": _number(main.result),
+        "tekort": _number(main.shortage),
+        "dekking_percentage": _percentage(100 + difference)
+        if main.reference and difference is not None
+        else None,
+    }
+
+
+def _join(values: list[str]) -> str:
+    if len(values) < 2:
+        return "".join(values)
+    return ", ".join(values[:-1]) + " en " + values[-1]
+
+
+def _map(inputs: PublicationInputs, revision: TransferRevision) -> dict[str, object]:
+    measurement = inputs.quality.measurement
+    dem = inputs.rights.dataset == "dem"
+    if revision.epsg != (7415 if dem else 28992) or revision.dem_scale != (
+        0.01 if dem else None
+    ):
+        raise ValueError("Coördinatenstelsel of schaalfactor past niet bij de laag.")
+    if isinstance(measurement, CBSQuality):
+        rows = json.loads(
+            files("wswo_lagen")
+            .joinpath(_DIRECTORY, "attributen.json")
+            .read_text(encoding="utf-8")
+        )
+        return {
+            "attributen": [
+                r for r in rows if r["laag"] in {"beide", inputs.rights.dataset}
+            ],
+            "kwaliteit": _counts(inputs.quality, measurement),
+            "cbs_jaar": measurement.year,
+            "epsg": revision.epsg,
+        }
+    assert isinstance(measurement, RasterQuality)
+    size = sqrt(measurement.cell_area_m2)
+    generations = sorted(
+        {s.source for s in inputs.rights.sources if re.fullmatch(r"AHN\d+", s.source)}
+    )
+    liwo = any(s.source.startswith("LIWO ") for s in inputs.rights.sources)
+    resolution = revision.liwo_resolution_m
+    if resolution is not None and not liwo:
+        raise ValueError("LIWO-resolutie zonder gebruikte LIWO-bron.")
+    quality = _area(measurement.inside_landgebied)
+    quality["open_water"] = (
+        _area(measurement.open_water) if measurement.open_water else None
+    )
+    quality["overig_land"] = (
+        _area(measurement.other_land) if measurement.other_land else None
+    )
+    return {
+        "attributen": [],
+        "kwaliteit": quality,
+        "resolutie": _number(size, 6).rstrip("0").rstrip(","),
+        "epsg": revision.epsg,
+        "schaalfactor": _number(revision.dem_scale, 2),
+        "hoogtebron": "het Actueel Hoogtebestand Nederland (AHN)",
+        "ahn_generaties": _join(generations),
+        "meerdere_inwinjaren": len(generations) > 1,
+        "liwo_gebruikt": liwo,
+        "liwo_resolutie": _number(resolution, 6).rstrip("0").rstrip(",")
+        if resolution
+        else None,
+        "liwo_grover": resolution is not None and resolution > size,
+    }
+
+
+def _license(value: License, text: str = "") -> dict[str, str]:
+    short, name = _LICENSES.get(value.identifier, (value.identifier, value.identifier))
+    return {
+        "naam": short,
+        "volledige_naam": name,
+        "url": value.uri,
+        "verplichte_licentietekst": text,
+    }
+
+
+def _source_dates(source: ResolvedSourceRights) -> dict[str, str | None]:
+    version = source.version or ""
+    reference = source.reference_date
+    dates = re.search(r"(\d{4}-\d{2}-\d{2})", version)
+    file_date = download_date = None
+    if dates and (
+        "gpkg_contents.last_change" in version or "ZIP-bestandsdatum" in version
+    ):
+        file_date = _date(date.fromisoformat(dates[1]))
+        version = ""
+    elif dates and version.startswith(("WCS-momentopname ", "ZIP-momentopname ")):
+        download_date = _date(date.fromisoformat(dates[1]))
+        version = ""
+    if reference and re.match(r"^\d{4}-\d{2}-\d{2}", reference):
+        reference = _date(date.fromisoformat(reference[:10]))
+    return {
+        "versie": version,
+        "peildatum": reference,
+        "bestandsdatum": file_date,
+        "leveringsdatum": None,
+        "downloaddatum": download_date,
+    }
+
+
+def _rights(inputs: PublicationInputs, revision: TransferRevision) -> dict[str, object]:
+    rights = inputs.rights
+    notices = revision.mit_notices
+    required = {
+        s.source for s in rights.sources if s.license and s.license.identifier == "MIT"
+    }
+    if set(notices) != required or any(
+        "Copyright " not in body or "Permission is hereby granted" not in body
+        for body in notices.values()
+    ):
+        raise ValueError("De MIT-vermeldingen passen niet bij de gebruikte bronnen.")
+    licenses = {rights.license.uri: _license(rights.license)}
+    additional = []
+    sources = []
+    seen = set()
+    reviews = [f"Overdracht aan {rights.publisher.abbreviation}"]
+    if rights.regulatory_review_pending:
+        reviews.append("Toepasselijke wetgeving en hoogwaardige datasets (HVD)")
+    reviews.extend(sorted({s.source for s in rights.sources if s.review_pending}))
+    for s in rights.sources:
+        # Bundel tegels alleen als alle weer te geven bronfeiten gelijk zijn.
+        key = (
+            s.source,
+            s.version,
+            s.supplier,
+            s.reference_date,
+            s.via_landuse,
+            s.attribution,
+            s.conditions,
+            s.license.identifier if s.license else None,
+            s.license.uri if s.license else None,
+        )
+        if key in seen:
+            continue
+        seen.add(key)
+        license_info = None
+        status = None
+        if s.license:
+            notice = ""
+            if s.license.identifier == "MIT":
+                notice = "\n\n".join(
+                    f"{name}\n{body}" for name, body in sorted(notices.items())
+                )
+            license_info = _license(s.license, notice)
+            licenses[s.license.uri] = license_info
+            if s.license.identifier == "PDM-1.0":
+                status = "Public Domain Mark 1.0"
+        common = {
+            "naam": s.source,
+            "licentie": license_info,
+            "verplichte_vermeldingen": s.attribution,
+            "voorwaarden": s.conditions,
+        }
+        if s.source in _ADDITIONAL:
+            additional.append(
+                {
+                    **common,
+                    "omschrijving": _ADDITIONAL[s.source],
+                    "herkomst": s.version or _MISSING,
+                    "rechthebbende": s.supplier
+                    if any(
+                        line.startswith("Copyright ")
+                        and line.endswith(" " + s.supplier)
+                        for line in notices.get(s.source, "").splitlines()
+                    )
+                    else None,
+                }
+            )
+        else:
+            sources.append(
+                {
+                    **common,
+                    **_source_dates(s),
+                    "via_landgebruik": s.via_landuse,
+                    "bronhouder": None,
+                    "leverancier": s.supplier,
+                    "rechtenstatus": status,
+                }
+            )
+    return {
+        "bronnen": sources,
+        "aanvullende_gegevens": additional,
+        "gebruikte_licenties": list(licenses.values()),
+        "verplichte_productvermeldingen": rights.attribution,
+        "openstaande_beoordelingen": reviews,
+    }
+
+
+def _markdown(text: str) -> str:
+    return re.sub(r"([\\\x60*{}\[\]_#|!])", r"\\\1", escape(text, quote=False))
+
+
+def render_transfer_document(
+    inputs: PublicationInputs, filename: Literal["README.md", "RIGHTS.txt"]
+) -> str:
+    """Render alleen een landelijke overdracht. Een vrijgave vergt een eigen besluit."""
+    rights = inputs.rights
+    revision = inputs.editorial
+    if (
+        revision is None
+        or not rights.transfer_pending
+        or inputs.production.trial is not None
+        or inputs.production.scope != "nederland"
+    ):
+        raise ValueError(
+            "Deze redactie vereist een nog niet vrijgegeven landelijke overdracht."
+        )
+    env = Environment(
+        loader=PackageLoader("wswo_lagen", _DIRECTORY),
+        undefined=StrictUndefined,
+        trim_blocks=True,
+        keep_trailing_newline=filename == "README.md",
+        lstrip_blocks=True,
+        autoescape=False,
+    )
+    env.filters["buurten"] = lambda n: _number(n) + (" buurt" if n == 1 else " buurten")
+    fmt = _markdown if filename == "README.md" else str
+    publisher = rights.publisher
+    context = {
+        "laag": rights.dataset,
+        "titel": fmt(rights.title),
+        "versie": rights.version,
+        "publicatiedatum": _date(rights.issued),
+        "publicatiejaar": rights.issued.year,
+        "proef": False,
+        "vrijgegeven": False,
+        "uitgever": {
+            "naam": fmt(publisher.name),
+            "afkorting": fmt(publisher.abbreviation),
+            "url": publisher.uri,
+            "contact_url": publisher.contact_point,
+        },
+        "versietoelichting": fmt(inputs.version_notes),
+        "licentie": _license(rights.license),
+        "documentatie_url": inputs.documentation_uri,
+        "versie_url": rights.version_uri,
+        "ontwikkelaars": _join(
+            [
+                fmt(c.name)
+                for c in rights.credits
+                if set(c.roles) & {"methodiek", "software"}
+            ]
+        ),
+        **_map(inputs, revision),
+    }
+    if filename == "RIGHTS.txt":
+        context.update(_rights(inputs, revision))
+    text = env.get_template(filename + ".j2").render(context)
+    return re.sub(r"\n{3,}", "\n\n", text).strip() + "\n"
