@@ -6,7 +6,12 @@ from pathlib import Path
 
 from pydantic import TypeAdapter
 
-from wswo_lagen.publication_config import Text
+from wswo_lagen.publication_config import PublicationConfig, Text
+from wswo_lagen.publication_embedding import _expected
+from wswo_lagen.publication_rights import (
+    resolve_publication_rights,
+    validate_resolved_source_rights,
+)
 from wswo_lagen.publication_editorial import TransferRevision
 from wswo_lagen.publication_inventory import publication_inventory
 from wswo_lagen.publication_metadata import render_publication_metadata
@@ -31,7 +36,11 @@ def _manifest(hashes: dict[str, str]) -> bytes:
 
 
 def render_transfer_revision(
-    previous: Path, revision: TransferRevision, version_notes: str
+    previous: Path,
+    revision: TransferRevision,
+    version_notes: str,
+    *,
+    config: PublicationConfig | None = None,
 ) -> dict[str, bytes]:
     """Maak de vijf nieuwe documenten uit een apart bewaarde documentenset.
 
@@ -45,14 +54,32 @@ def render_transfer_revision(
         for name in ("README.md", "RIGHTS.txt", "PROVENANCE.json", "METADATA.jsonld")
     }
     manifest = (previous / "SHA256SUMS.txt").read_bytes()
-    if sha256(manifest).hexdigest() != revision.previous_manifest_sha256:
+    decision = revision.decisions
+    anchor = (
+        decision.staging_manifest_sha256
+        if decision
+        else revision.previous_manifest_sha256
+    )
+    if sha256(manifest).hexdigest() != anchor:
         raise ValueError(
             "Het oorspronkelijke manifest wijkt af van het vastgelegde bewijs."
         )
     hashes = {name: sha256(content).hexdigest() for name, content in original.items()}
     old = PublicationProvenance.model_validate(json.loads(original["PROVENANCE.json"]))
-    if (
-        old.editorial is not None
+    if decision:
+        if (
+            config is None
+            or old.editorial is None
+            or old.editorial.decisions is not None
+            or old.editorial != revision.model_copy(update={"decisions": None})
+            or old.version_notes != version_notes
+        ):
+            raise ValueError(
+                "Het besluit moet aansluiten op de gecontroleerde stagingversie."
+            )
+    elif (
+        config is not None
+        or old.editorial is not None
         or old.version_notes != revision.previous_version_notes
     ):
         raise ValueError(
@@ -84,6 +111,36 @@ def render_transfer_revision(
     notes = TypeAdapter(Text).validate_python(version_notes)
     _assert_public_values([notes, revision.model_dump(mode="json")])
     revised = old.model_copy(update={"editorial": revision, "version_notes": notes})
+    if decision and config is not None:
+        previous_rights = old.rights
+        dataset = previous_rights.dataset
+        current = resolve_publication_rights(
+            config,
+            dataset,
+            previous_rights.version,
+            previous_rights.issued,
+            old.source_files,
+        )
+        validate_resolved_source_rights(current, old.source_files)
+        if (
+            decision.reference != config.publisher.decision.reference
+            or (decision.regulatory_question or "")
+            != " ".join(config.datasets[dataset].regulation.decision.open_issues)
+            or current.regulatory_review_pending
+            != previous_rights.regulatory_review_pending
+            or current.applicable_legislation != previous_rights.applicable_legislation
+            or current.hvd_categories != previous_rights.hvd_categories
+        ):
+            raise ValueError(
+                "Uitgeverbesluit of wettelijke beoordeling sluit niet aan."
+            )
+        for spec in publication_inventory(dataset):
+            if spec.embeds_metadata and _expected(
+                spec.name, previous_rights
+            ) != _expected(spec.name, current):
+                raise ValueError("Het besluit wijzigt ingebedde bestandsmetadata.")
+        _assert_public_values(current.model_dump(mode="json"))
+        revised = revised.model_copy(update={"rights": current})
     documents = {
         "README.md": render_publication_readme(revised).encode("utf-8"),
         "RIGHTS.txt": render_package_rights(revised).encode("utf-8"),

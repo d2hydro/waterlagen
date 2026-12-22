@@ -11,7 +11,13 @@ from math import sqrt
 from typing import TYPE_CHECKING, Literal
 
 from jinja2 import Environment, PackageLoader, StrictUndefined
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    model_serializer,
+)
 from waterlagen.source_provenance import Sha256
 
 from wswo_lagen.publication_config import License, Text
@@ -47,6 +53,16 @@ _LICENSES = {
 }
 
 
+class DecisionUpdate(BaseModel):
+    """Bewaar de bevestigde overdracht, open vragen en technische blokkades."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    reference: Text
+    staging_manifest_sha256: Sha256
+    regulatory_question: Text | None
+    technical_holds: tuple[Text, ...] = ()
+
+
 class TransferRevision(BaseModel):
     """Bewaar het vorige manifest en de aanvullende, uit de bestanden gelezen feiten."""
 
@@ -58,6 +74,14 @@ class TransferRevision(BaseModel):
     dem_scale: float | None = Field(default=None, gt=0)
     liwo_resolution_m: float | None = Field(default=None, gt=0)
     mit_notices: dict[Text, Text] = Field(default_factory=dict)
+    decisions: DecisionUpdate | None = None
+
+    @model_serializer(mode="wrap")
+    def _serialize(self, handler: SerializerFunctionWrapHandler) -> dict[str, object]:
+        fields = dict(handler(self))
+        if self.decisions is None:
+            fields.pop("decisions", None)
+        return fields
 
 
 def _date(value: date) -> str:
@@ -238,9 +262,15 @@ def _rights(inputs: PublicationInputs, revision: TransferRevision) -> dict[str, 
     additional = []
     sources = []
     seen = set()
-    reviews = [f"Overdracht aan {rights.publisher.abbreviation}"]
+    reviews = (
+        [f"Overdracht aan {rights.publisher.abbreviation}"]
+        if rights.transfer_pending
+        else []
+    )
     if rights.regulatory_review_pending:
         reviews.append("Toepasselijke wetgeving en hoogwaardige datasets (HVD)")
+        if revision.decisions and revision.decisions.regulatory_question:
+            reviews.append(revision.decisions.regulatory_question)
     reviews.extend(sorted({s.source for s in rights.sources if s.review_pending}))
     for s in rights.sources:
         # Bundel tegels alleen als alle weer te geven bronfeiten gelijk zijn.
@@ -323,7 +353,20 @@ def render_transfer_document(
     revision = inputs.editorial
     if (
         revision is None
-        or not rights.transfer_pending
+        or (not rights.transfer_pending and not revision.decisions)
+        or (
+            revision.decisions is not None
+            and (
+                rights.transfer_pending
+                or bool(revision.decisions.regulatory_question)
+                != rights.regulatory_review_pending
+                or not (
+                    rights.regulatory_review_pending
+                    or rights.pending_reviews
+                    or revision.decisions.technical_holds
+                )
+            )
+        )
         or inputs.production.trial is not None
         or inputs.production.scope != "nederland"
     ):

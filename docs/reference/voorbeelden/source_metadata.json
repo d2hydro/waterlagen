@@ -54,7 +54,15 @@
     "rights": "Actueel Hoogtebestand Nederland, AHN6 DTM. Vermeld bij delen de bron, de licentie en wijzigingen.",
     "archive_allowed": true
   },
-  "source:GKW HYDAMO": {},
-  "source:LIWO overstromingsgevoelige gebieden": {},
-  "source:Wijk- en Buurtkaart": {}
+  "source:GKW HYDAMO": {
+    "archive_allowed": true,
+    "rights": "Intern projectbesluit ADR-0004 voor reproduceerbaarheid en kwaliteitsborging. Openbare herdistributie niet vastgesteld."
+  },
+  "source:LIWO overstromingsgevoelige gebieden": {
+    "archive_allowed": true,
+    "rights": "Intern projectbesluit ADR-0004 voor reproduceerbaarheid en kwaliteitsborging. Openbare herdistributie niet vastgesteld."
+  },
+  "source:Wijk- en Buurtkaart": {
+    "archive_allowed": true
+  }
 }

@@ -13,8 +13,8 @@ bestandsverwijzing.
 
 ## Intern archief instellen
 
-Laat de beheerder vóór het downloaden vastleggen welke bronnen intern bewaard
-mogen worden. Neem ook de rechten van bronbestanden mee die vóór verwerking
+Volg het interne projectbesluit in [ADR-0004](../adr/0004-wswo-publicatiebesluiten.md).
+Controleer vóór het downloaden of een concrete beperking geldt. Neem ook de rechten van bronbestanden mee die vóór verwerking
 alleen tijdelijk beschikbaar zijn, zoals een ZIP-bestand of een antwoord van
 de CBS- of OSM-dienst. Voor bekende downloadbronnen kan in
 `source_metadata.json` vooraf een regel zoals `"source:Wijk- en Buurtkaart"`

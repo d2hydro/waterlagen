@@ -121,6 +121,80 @@ def revised_inputs(proof):
     )
 
 
+def test_confirmed_transfer_keeps_source_regulation_and_integrity_separate(tmp_path):
+    from wswo_lagen.publication_editorial import DecisionUpdate
+
+    old, rev = _original(tmp_path, "dem")
+    update = DecisionUpdate(
+        reference="Testbesluit",
+        staging_manifest_sha256="b" * 64,
+        regulatory_question="Toets de wettelijke reikwijdte.",
+        technical_holds=("Inconsistent leesresultaat",),
+    )
+    revision = rev.model_copy(update={"decisions": update})
+    rights = old.rights.model_copy(
+        update={
+            "transfer_pending": False,
+            "sources": tuple(
+                s.model_copy(update={"review_pending": True})
+                for s in old.rights.sources
+            ),
+        }
+    )
+    proof = old.model_copy(update={"rights": rights, "editorial": revision})
+    text = render_package_rights(proof)
+    assert (
+        "Overdracht aan LVO" not in text and "Toets de wettelijke reikwijdte." in text
+    )
+    assert "- Testbron" in text and "Beoogde licentie" in render_publication_readme(
+        proof
+    )
+    assert proof.model_dump()["editorial"]["decisions"]["technical_holds"] == (
+        "Inconsistent leesresultaat",
+    )
+    assert "decisions" not in rev.model_dump()
+    with pytest.raises(ValueError, match="landelijke overdracht"):
+        render_package_rights(old.model_copy(update={"editorial": revision}))
+
+
+def test_update_links_prior_manifest_and_rechecks_profile(tmp_path, monkeypatch):
+    from wswo_lagen.publication_editorial import DecisionUpdate
+    from wswo_lagen.publication_config import load_publication_config
+    from wswo_lagen import publication_revision as module
+
+    old, rev = _original(tmp_path, "inwoners")
+    for name, value in render_transfer_revision(tmp_path, rev, NOTES).items():
+        (tmp_path / name).write_bytes(value)
+    config = load_publication_config(
+        Path(__file__).parents[1] / "docs/reference/voorbeelden/publicatie.toml"
+    )
+    update = DecisionUpdate(
+        reference=config.publisher.decision.reference,
+        staging_manifest_sha256=sha256(
+            (tmp_path / "SHA256SUMS.txt").read_bytes()
+        ).hexdigest(),
+        regulatory_question=config.datasets["inwoners"].regulation.decision.open_issues[
+            0
+        ],
+    )
+    revised = rev.model_copy(update={"decisions": update})
+    with pytest.raises(ValueError, match="stagingversie"):
+        render_transfer_revision(tmp_path, revised, NOTES)
+    # Het echte profiel accepteert de fictieve Testbron niet.
+    with pytest.raises(ValueError, match="Testbron"):
+        render_transfer_revision(tmp_path, revised, NOTES, config=config)
+    current = old.rights.model_copy(update={"transfer_pending": False})
+    monkeypatch.setattr(module, "resolve_publication_rights", lambda *args: current)
+    docs = render_transfer_revision(tmp_path, revised, NOTES, config=config)
+    for name, value in docs.items():
+        (tmp_path / name).write_bytes(value)
+    proof = validate_publication_metadata(tmp_path)
+    assert proof.rights == current and proof.editorial.decisions == update
+    verify_inventory_checksums(tmp_path, "inwoners")
+    with pytest.raises(ValueError, match="manifest"):
+        render_transfer_revision(tmp_path, revised, NOTES, config=config)
+
+
 def test_revision_requires_the_old_proof_and_a_pending_transfer(tmp_path):
     old, rev = _original(tmp_path, "inwoners")
     with pytest.raises(ValueError, match="oorspronkelijke manifest"):

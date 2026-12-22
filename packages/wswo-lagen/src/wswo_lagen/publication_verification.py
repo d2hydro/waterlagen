@@ -255,6 +255,17 @@ def verify_publication(
             )
         if provenance.rights.pending_reviews:
             findings.append(transfer_warning(provenance.rights.pending_reviews))
+        if provenance.editorial and provenance.editorial.decisions:
+            for reason in provenance.editorial.decisions.technical_holds:
+                findings.append(
+                    PublicationFinding(
+                        code="integriteit",
+                        status="afwijkend",
+                        severity="blokkade",
+                        message=reason,
+                        recovery="Behandel de eerdere integriteitsbevinding onafhankelijk voor vrijgave.",
+                    )
+                )
         if provenance.rights.regulatory_review_pending:
             findings.append(regulatory_warning())
         findings.extend(publication_quality_warnings(provenance.quality))

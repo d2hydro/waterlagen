@@ -41,7 +41,16 @@ def test_example_register_only_supplements_documented_sources(tmp_path):
     assert resolved.version is None
     denied = SourceOrigin(source="AHN6", archive_allowed=False)
     assert complete_origin(store, "b" * 64, denied).archive_allowed is False
-    unknown = SourceOrigin(source="GKW HYDAMO")
+    for name in (
+        "GKW HYDAMO",
+        "LIWO overstromingsgevoelige gebieden",
+        "Wijk- en Buurtkaart",
+    ):
+        internal = complete_origin(store, "c" * 64, SourceOrigin(source=name))
+        assert internal.archive_allowed is True and internal.license is None
+        denied = SourceOrigin(source=name, archive_allowed=False)
+        assert complete_origin(store, "d" * 64, denied).archive_allowed is False
+    unknown = SourceOrigin(source="Onbekende bron")
     assert complete_origin(store, "c" * 64, unknown).archive_allowed is None
 
 

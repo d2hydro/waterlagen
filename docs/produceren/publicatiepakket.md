@@ -4,6 +4,8 @@ editorial_status: ai
 
 # Een publicatiepakket samenstellen
 
+Volg [ADR-0004](../adr/0004-wswo-publicatiebesluiten.md) voor de vastgestelde overdracht, voorwaarden en resterende uitgeverstoets per laag.
+
 [Installeer het WSWO-productiepakket](installatie.md). Kies één afgeronde
 landelijke run, de interne `.datastore` met het bron- en softwarebewijs en
 een [bevestigde `publicatie.toml`](publicatierechten.md). Controleer eerst

@@ -1,7 +1,7 @@
 # Kopieer als publicatie.toml naast de gekozen .datastore.
 # Controleer de basis-URL en besluitreferenties.
 # D2607, Licenties WSWO waterlagen, concept 04-12-2026.
-# De productkeuze is geen goedkeuring namens LVO of toets van de bronlevering.
+# Zie ADR-0004. Overdracht akkoord. Beoordeel de bronlevering en wetgeving afzonderlijk.
 base_url = "https://wswo-lagen.d2hydro.nl"
 
 [publisher]
@@ -9,7 +9,7 @@ name = "Landelijke Voorziening Overstromingsinformatie"
 abbreviation = "LVO"
 uri = "https://www.overstromingsinformatie.nl/"
 contact_point = "https://www.overstromingsinformatie.nl/contact"
-decision = { status = "unconfirmed", allow_transfer = true, open_issues = ["Overdracht en productieverantwoordelijkheid van LVO bevestigen."] }
+decision = { status = "confirmed", reference = "ADR-0004, Daniel Tollenaar, 22-12-2026, aanvulling D2607 — overdracht aan LVO" }
 
 [[credits]]
 name = "D2Hydro"
@@ -27,10 +27,10 @@ keywords = ["WSWO", "WaterSchadeSchatter", "overstromingsschade", "waterveilighe
 license = { identifier = "CC-BY-4.0", uri = "https://creativecommons.org/licenses/by/4.0/" }
 citation_preference = "Citeer de uitgifte met de vaste versie-URL."
 processing = ["Bronobjecten classificeren, rasteriseren en waar toegestaan cellen aanvullen."]
-rights_statement = "Deze dataset wordt beschikbaar gesteld onder CC BY 4.0. Vermeld bij hergebruik de bron, de licentie en eventuele wijzigingen. Zie RIGHTS.txt voor de bronvermeldingen."
-decision = { status = "confirmed", reference = "WSWO-productkeuze CC BY 4.0 op basis van D2607, concept 04-12-2026, p. 1" }
+rights_statement = "Bij openbare vrijgave geldt CC BY 4.0 voor zover verenigbaar met de bronvoorwaarden. Vermeld bij hergebruik de bron, de licentie en eventuele wijzigingen. Zie RIGHTS.txt voor de bronvermeldingen."
+decision = { status = "confirmed", reference = "ADR-0004, Daniel Tollenaar, 22-12-2026, aanvulling D2607 — CC BY 4.0 voor zover verenigbaar met de bronvoorwaarden" }
 regulation.defer_assessment = true
-regulation.decision = { status = "unconfirmed", open_issues = ["Toepasselijke wetgeving en HVD-status van dit resultaat vaststellen."] }
+regulation.decision = { status = "unconfirmed", open_issues = ["Landgebruik en bodembedekking vallen mogelijk onder bijlage 2.1 van EU 2023/138. Bepaal de reikwijdte voor deze afgeleide kaart en de houdende instelling."] }
 
 [datasets.dem]
 title = "HydroDEM Nederland"
@@ -40,10 +40,10 @@ keywords = ["WSWO", "WaterSchadeSchatter", "overstromingsschade", "waterveilighe
 license = { identifier = "CC-BY-4.0", uri = "https://creativecommons.org/licenses/by/4.0/" }
 citation_preference = "Citeer de uitgifte met de vaste versie-URL."
 processing = ["Maaiveldhoogte overnemen, gaten interpoleren en vloerpeilen schatten."]
-rights_statement = "Deze dataset wordt beschikbaar gesteld onder CC BY 4.0. Vermeld bij hergebruik de bron, de licentie en eventuele wijzigingen. Zie RIGHTS.txt voor de bronvermeldingen."
-decision = { status = "confirmed", reference = "WSWO-productkeuze CC BY 4.0 op basis van D2607, concept 04-12-2026, p. 1" }
+rights_statement = "Bij openbare vrijgave geldt CC BY 4.0 voor zover verenigbaar met de bronvoorwaarden. Vermeld bij hergebruik de bron, de licentie en eventuele wijzigingen. Zie RIGHTS.txt voor de bronvermeldingen."
+decision = { status = "confirmed", reference = "ADR-0004, Daniel Tollenaar, 22-12-2026, aanvulling D2607 — CC BY 4.0 voor zover verenigbaar met de bronvoorwaarden" }
 regulation.defer_assessment = true
-regulation.decision = { status = "unconfirmed", open_issues = ["Toepasselijke wetgeving en HVD-status van dit resultaat vaststellen."] }
+regulation.decision = { status = "unconfirmed", open_issues = ["Toets het hoogtemodel met geschatte vloerpeilen aan bijlage 2.1 van EU 2023/138 en bepaal de houdende instelling."] }
 
 [datasets.inwoners]
 title = "Inwoners Nederland"
@@ -53,10 +53,10 @@ keywords = ["WSWO", "WaterSchadeSchatter", "overstromingsschade", "waterveilighe
 license = { identifier = "CC-BY-4.0", uri = "https://creativecommons.org/licenses/by/4.0/" }
 citation_preference = "Citeer de uitgifte met de vaste versie-URL."
 processing = ["CBS-buurttotalen aan woonverblijfsobjecten koppelen en over de woonverblijfsobjecten verdelen."]
-rights_statement = "Deze dataset wordt beschikbaar gesteld onder CC BY 4.0. Vermeld bij hergebruik de bron, de licentie en eventuele wijzigingen. Zie RIGHTS.txt voor de bronvermeldingen."
-decision = { status = "confirmed", reference = "WSWO-productkeuze CC BY 4.0 op basis van D2607, concept 04-12-2026, p. 1" }
+rights_statement = "Bij openbare vrijgave geldt CC BY 4.0 voor zover verenigbaar met de bronvoorwaarden. Vermeld bij hergebruik de bron, de licentie en eventuele wijzigingen. Zie RIGHTS.txt voor de bronvermeldingen."
+decision = { status = "confirmed", reference = "ADR-0004, Daniel Tollenaar, 22-12-2026, aanvulling D2607 — CC BY 4.0 voor zover verenigbaar met de bronvoorwaarden" }
 regulation.defer_assessment = true
-regulation.decision = { status = "unconfirmed", open_issues = ["Toepasselijke wetgeving en HVD-status van dit resultaat vaststellen."] }
+regulation.decision = { status = "unconfirmed", open_issues = ["De verdeelschatting per woon-VBO is geen telling volgens tabel 3. Beoordeel de toepasselijke wetgeving en HVD-status van dit resultaat afzonderlijk."] }
 
 [datasets.autos]
 title = "Personenauto’s Nederland"
@@ -66,10 +66,10 @@ keywords = ["WSWO", "WaterSchadeSchatter", "overstromingsschade", "waterveilighe
 license = { identifier = "CC-BY-4.0", uri = "https://creativecommons.org/licenses/by/4.0/" }
 citation_preference = "Citeer de uitgifte met de vaste versie-URL."
 processing = ["CBS-buurttotalen aan woonverblijfsobjecten koppelen en over de woonverblijfsobjecten verdelen."]
-rights_statement = "Deze dataset wordt beschikbaar gesteld onder CC BY 4.0. Vermeld bij hergebruik de bron, de licentie en eventuele wijzigingen. Zie RIGHTS.txt voor de bronvermeldingen."
-decision = { status = "confirmed", reference = "WSWO-productkeuze CC BY 4.0 op basis van D2607, concept 04-12-2026, p. 1" }
+rights_statement = "Bij openbare vrijgave geldt CC BY 4.0 voor zover verenigbaar met de bronvoorwaarden. Vermeld bij hergebruik de bron, de licentie en eventuele wijzigingen. Zie RIGHTS.txt voor de bronvermeldingen."
+decision = { status = "confirmed", reference = "ADR-0004, Daniel Tollenaar, 22-12-2026, aanvulling D2607 — CC BY 4.0 voor zover verenigbaar met de bronvoorwaarden" }
 regulation.defer_assessment = true
-regulation.decision = { status = "unconfirmed", open_issues = ["Toepasselijke wetgeving en HVD-status van dit resultaat vaststellen."] }
+regulation.decision = { status = "unconfirmed", open_issues = ["Geen directe HVD-aanwijzing voor geschat autobezit per woon-VBO. Leg de toepasselijke wetgeving en de gemotiveerde uitkomst vast."] }
 
 # Gebruikte levering en rechten uit het bronbewijs. Ingevulde filters blijven gelden.
 # Leg aparte besluiten vast voor lokaal aangeleverde bestanden, rasterbijlagen,
@@ -78,36 +78,62 @@ regulation.decision = { status = "unconfirmed", open_issues = ["Toepasselijke we
 [[sources]]
 use_run_evidence = true
 source = "Waterketen DAMO"
+recorded_rights = "Bronvermelding en gelijk delen"
 supplier = "PDOK"
 license = { identifier = "CC-BY-SA-4.0", uri = "https://creativecommons.org/licenses/by-sa/4.0/" }
 evidence_urls = ["https://api.pdok.nl/hwh/waterschappen-waterketen-damo/ogc/v1"]
-uses.functioneel_landgebruik.decision = { status = "unconfirmed", allow_transfer = true, open_issues = ["Beoordeel gelijk delen bij RWZI-classificatie en begeleidende bestanden."] }
-uses.dem.decision = { status = "unconfirmed", allow_transfer = true, open_issues = ["Beoordeel doorwerking via landgebruik naar HydroDEM."] }
+uses.functioneel_landgebruik.attribution = ["Waterschappen Waterketen DAMO via PDOK (CC BY-SA 4.0)"]
+uses.functioneel_landgebruik.conditions = ["De kruising met RWZI-objecten bevestigt TOP10NL-terreinen. De classificatie gebruikt BAG-panden. Er zijn geen DAMO-geometrieën of bronattributen overgenomen."]
+uses.functioneel_landgebruik.product_license = { identifier = "CC-BY-4.0", uri = "https://creativecommons.org/licenses/by/4.0/" }
+uses.functioneel_landgebruik.decision = { status = "confirmed", reference = "ADR-0004, Daniel Tollenaar, 22-12-2026, aanvulling D2607" }
+uses.dem.attribution = ["Waterschappen Waterketen DAMO via PDOK (CC BY-SA 4.0)"]
+uses.dem.conditions = ["De RWZI-functie bepaalt geen gebouwidentiteit of hoogte."]
+uses.dem.product_license = { identifier = "CC-BY-4.0", uri = "https://creativecommons.org/licenses/by/4.0/" }
+uses.dem.decision = { status = "confirmed", reference = "ADR-0004, Daniel Tollenaar, 22-12-2026, aanvulling D2607" }
 
 [[sources]]
 use_run_evidence = true
 source = "OpenStreetMap"
+recorded_rights = "Bronvermelding en gelijk delen volgens de ODbL"
 supplier = "OpenStreetMap-bijdragers"
 license = { identifier = "ODbL-1.0", uri = "https://opendatacommons.org/licenses/odbl/1-0/" }
 evidence_urls = ["https://www.openstreetmap.org/copyright"]
-uses.functioneel_landgebruik.decision = { status = "unconfirmed", allow_transfer = true, open_issues = ["Beoordeel naamsvermelding en ODbL-verplichtingen voor de OSM-selectie, koppeling en uit te geven bestanden."] }
-uses.dem.decision = { status = "unconfirmed", allow_transfer = true, open_issues = ["Beoordeel doorwerking via landgebruik naar HydroDEM."] }
+uses.functioneel_landgebruik.attribution = ["© OpenStreetMap contributors · https://www.openstreetmap.org/copyright"]
+uses.functioneel_landgebruik.conditions = ["Geselecteerde OSM-vlakken zijn gekoppeld aan BAG-panden. Voor de bewerkte selectie geldt de ODbL 1.0.","Bied bij openbare uitgifte de afgeleide databank of alle wijzigingen inclusief aanvullende inhoud machinaal leesbaar aan volgens artikel 4.6 ODbL."]
+uses.functioneel_landgebruik.product_license = { identifier = "CC-BY-4.0", uri = "https://creativecommons.org/licenses/by/4.0/" }
+uses.functioneel_landgebruik.decision = { status = "unconfirmed", allow_transfer = true, open_issues = ["Borg het toegankelijke ODbL-aanbod van de gebruikte selectie of de volledige wijzigingen bij uitgifte."] }
+uses.dem.attribution = ["© OpenStreetMap contributors · https://www.openstreetmap.org/copyright"]
+uses.dem.conditions = ["De drinkwaterclassificatie en OSM-terreinen worden niet overgenomen in de hoogtelaag."]
+uses.dem.product_license = { identifier = "CC-BY-4.0", uri = "https://creativecommons.org/licenses/by/4.0/" }
+uses.dem.decision = { status = "confirmed", reference = "ADR-0004, Daniel Tollenaar, 22-12-2026, aanvulling D2607" }
 
 [[sources]]
 use_run_evidence = true
 source = "GKW HYDAMO"
 supplier = "NHI"
 evidence_urls = ["https://nhi.nu/data/oppervlaktewater/hydamo-regionaal/"]
-uses.functioneel_landgebruik.decision = { status = "unconfirmed", allow_transfer = true, open_issues = ["Stel de rechten op de gebruikte gemaalgegevens in de gebruikte ZIP-levering vast."] }
-uses.dem.decision = { status = "unconfirmed", allow_transfer = true, open_issues = ["Beoordeel doorwerking via landgebruik naar HydroDEM."] }
+uses.functioneel_landgebruik.attribution = ["GKW HyDAMO via NHI"]
+uses.functioneel_landgebruik.conditions = ["Capaciteitsklassen en afzonderlijke gemaalpunten zijn verwerkt."]
+uses.functioneel_landgebruik.product_license = { identifier = "CC-BY-4.0", uri = "https://creativecommons.org/licenses/by/4.0/" }
+uses.functioneel_landgebruik.decision = { status = "unconfirmed", allow_transfer = true, open_issues = ["Toets het openbaar afleiden van locaties en capaciteit uit de gebruikte GKW-levering."] }
+uses.dem.attribution = ["GKW HyDAMO via NHI"]
+uses.dem.conditions = ["Een los gemaalpunt kan een gebouwcel overschrijven en het hoogte- of watermasker beïnvloeden."]
+uses.dem.product_license = { identifier = "CC-BY-4.0", uri = "https://creativecommons.org/licenses/by/4.0/" }
+uses.dem.decision = { status = "unconfirmed", allow_transfer = true, open_issues = ["Beoordeel de doorwerking van de GKW-punten in het gebouw- en watermasker."] }
 
 [[sources]]
 use_run_evidence = true
 source = "LIWO overstromingsgevoelige gebieden"
 supplier = "WMCN"
 evidence_urls = ["https://iplo.nl/thema/water/applicaties-modellen/berichtgeving-crisismanagement/liwo/"]
-uses.functioneel_landgebruik.decision = { status = "unconfirmed", allow_transfer = true, open_issues = ["Stel de rechthebbende en uitgiftevoorwaarden voor de gebruikte WCS-dekking en de afgeleide selectie vast."] }
-uses.dem.decision = { status = "unconfirmed", allow_transfer = true, open_issues = ["Beoordeel doorwerking via landgebruik naar HydroDEM."] }
+uses.functioneel_landgebruik.attribution = ["LIWO · Watermanagementcentrum Nederland"]
+uses.functioneel_landgebruik.conditions = ["Het raster onderscheidt binnendijkse en buitendijkse functies."]
+uses.functioneel_landgebruik.product_license = { identifier = "CC-BY-4.0", uri = "https://creativecommons.org/licenses/by/4.0/" }
+uses.functioneel_landgebruik.decision = { status = "unconfirmed", allow_transfer = true, open_issues = ["Onderbouw de hergebruikgrond voor de afgeleide begrenzing uit de gebruikte WCS-dekking."] }
+uses.dem.attribution = ["LIWO · Watermanagementcentrum Nederland"]
+uses.dem.conditions = ["De bronvoorwaarden voor de afzonderlijke LIWO-levering blijven onveranderd."]
+uses.dem.product_license = { identifier = "CC-BY-4.0", uri = "https://creativecommons.org/licenses/by/4.0/" }
+uses.dem.decision = { status = "unconfirmed", allow_transfer = true, open_issues = ["Toets de binnen- en buitendijkse codeparen aan de daadwerkelijke water- en gebouwmaskers."] }
 
 [[sources]]
 use_run_evidence = true
@@ -125,21 +151,22 @@ uses.dem.decision = { status = "confirmed", reference = "WSWO-bronbeleid op basi
 [[sources]]
 use_run_evidence = true
 source = "BAG Light"
+recorded_rights = "Kadaster via PDOK, BAG Light GeoPackage. CC0 volgens het ATOM-bericht van deze levering."
 supplier = "PDOK"
-license = { identifier = "PDM-1.0", uri = "https://creativecommons.org/publicdomain/mark/1.0/" }
-evidence_urls = ["https://service.pdok.nl/lv/bag/atom/index.xml", "https://www.kadaster.nl/-/welke-voorwaarden-gelden-er-voor-het-gebruik-van-bag-data-7c-algemeen"]
+license = { identifier = "CC0-1.0", uri = "https://creativecommons.org/publicdomain/zero/1.0/" }
+evidence_urls = ["https://service.pdok.nl/lv/bag/atom/bag.xml", "https://www.kadaster.nl/-/welke-voorwaarden-gelden-er-voor-het-gebruik-van-bag-data-7c-algemeen"]
 uses.functioneel_landgebruik.attribution = ["BAG Light – Kadaster"]
 uses.functioneel_landgebruik.product_license = { identifier = "CC-BY-4.0", uri = "https://creativecommons.org/licenses/by/4.0/" }
-uses.functioneel_landgebruik.decision = { status = "confirmed", reference = "WSWO-bronbeleid op basis van D2607, concept 04-12-2026, tabel 1" }
+uses.functioneel_landgebruik.decision = { status = "confirmed", reference = "ADR-0004, Daniel Tollenaar, 22-12-2026, aanvulling D2607 — alleen bij aangetoonde CC0-levering" }
 uses.dem.attribution = ["BAG Light – Kadaster"]
 uses.dem.product_license = { identifier = "CC-BY-4.0", uri = "https://creativecommons.org/licenses/by/4.0/" }
-uses.dem.decision = { status = "confirmed", reference = "WSWO-bronbeleid op basis van D2607, concept 04-12-2026, tabel 1" }
+uses.dem.decision = { status = "confirmed", reference = "ADR-0004, Daniel Tollenaar, 22-12-2026, aanvulling D2607 — alleen bij aangetoonde CC0-levering" }
 uses.inwoners.attribution = ["BAG Light – Kadaster"]
 uses.inwoners.product_license = { identifier = "CC-BY-4.0", uri = "https://creativecommons.org/licenses/by/4.0/" }
-uses.inwoners.decision = { status = "confirmed", reference = "WSWO-bronbeleid op basis van D2607, concept 04-12-2026, tabel 1" }
+uses.inwoners.decision = { status = "confirmed", reference = "ADR-0004, Daniel Tollenaar, 22-12-2026, aanvulling D2607 — alleen bij aangetoonde CC0-levering" }
 uses.autos.attribution = ["BAG Light – Kadaster"]
 uses.autos.product_license = { identifier = "CC-BY-4.0", uri = "https://creativecommons.org/licenses/by/4.0/" }
-uses.autos.decision = { status = "confirmed", reference = "WSWO-bronbeleid op basis van D2607, concept 04-12-2026, tabel 1" }
+uses.autos.decision = { status = "confirmed", reference = "ADR-0004, Daniel Tollenaar, 22-12-2026, aanvulling D2607 — alleen bij aangetoonde CC0-levering" }
 
 [[sources]]
 use_run_evidence = true
@@ -190,11 +217,18 @@ uses.autos.decision = { status = "confirmed", reference = "WSWO-bronbeleid op ba
 use_run_evidence = true
 source = "Wijk- en Buurtkaart"
 supplier = "CBS"
-evidence_urls = ["https://www.cbs.nl/nl-nl/longread/diversen/2025/toelichting-wijk-en-buurtkaart-2023-2024-en-2025"]
-uses.inwoners.attribution = ["CBS en Kadaster – Wijk- en Buurtkaart"]
-uses.inwoners.decision = { status = "unconfirmed", allow_transfer = true, open_issues = ["Stel de vereiste vermeldingen vast voor geometrieën, cijfers en combinatie in de controlelaag."] }
-uses.autos.attribution = ["CBS en Kadaster – Wijk- en Buurtkaart"]
-uses.autos.decision = { status = "unconfirmed", allow_transfer = true, open_issues = ["Stel de vereiste vermeldingen vast voor geometrieën, cijfers en combinatie in de controlelaag."] }
+version = "2025 v1"
+recorded_rights = "CBS en Kadaster"
+license = { identifier = "Gebruiksvoorwaarden Wijk- en Buurtkaart 2023, 2024 en 2025, paragraaf 7", uri = "https://www.cbs.nl/nl-nl/longread/diversen/2025/toelichting-wijk-en-buurtkaart-2023-2024-en-2025/7-voorwaarden-gebruik" }
+evidence_urls = ["https://www.cbs.nl/nl-nl/longread/diversen/2025/toelichting-wijk-en-buurtkaart-2023-2024-en-2025/7-voorwaarden-gebruik", "https://www.cbs.nl/nl-nl/dossier/nederland-regionaal/geografische-data/wijk-en-buurtkaart"]
+uses.inwoners.attribution = ["CBS en Kadaster – Wijk- en Buurtkaart","© Kadaster / Centraal Bureau voor de Statistiek, 2024","Copyright: (c) Centraal Bureau voor de Statistiek, Den Haag/Heerlen, 2023"]
+uses.inwoners.conditions = ["Buurtgrenzen zijn gebruikt voor de ruimtelijke koppeling en de controlekaart. Behoud bij visualisatie de vermelding van Kadaster en CBS. Vermeld het CBS bij de cijfers. De bronvoorwaarden blijven van toepassing op de oorspronkelijke geometrie."]
+uses.inwoners.product_license = { identifier = "CC-BY-4.0", uri = "https://creativecommons.org/licenses/by/4.0/" }
+uses.inwoners.decision = { status = "confirmed", reference = "ADR-0004, Daniel Tollenaar, 22-12-2026, aanvulling D2607" }
+uses.autos.attribution = ["CBS en Kadaster – Wijk- en Buurtkaart","© Kadaster / Centraal Bureau voor de Statistiek, 2024","Copyright: (c) Centraal Bureau voor de Statistiek, Den Haag/Heerlen, 2023"]
+uses.autos.conditions = ["Buurtgrenzen zijn gebruikt voor de ruimtelijke koppeling en de controlekaart. Behoud bij visualisatie de vermelding van Kadaster en CBS. Vermeld het CBS bij de cijfers. De bronvoorwaarden blijven van toepassing op de oorspronkelijke geometrie."]
+uses.autos.product_license = { identifier = "CC-BY-4.0", uri = "https://creativecommons.org/licenses/by/4.0/" }
+uses.autos.decision = { status = "confirmed", reference = "ADR-0004, Daniel Tollenaar, 22-12-2026, aanvulling D2607" }
 
 [[sources]]
 use_run_evidence = true
@@ -241,3 +275,35 @@ evidence_urls = ["https://www.ahn.nl/eerste-deel-ahn-6-beschikbaar"]
 uses.dem.attribution = ["AHN6 – AHN"]
 uses.dem.product_license = { identifier = "CC-BY-4.0", uri = "https://creativecommons.org/licenses/by/4.0/" }
 uses.dem.decision = { status = "confirmed", reference = "WSWO-bronbeleid op basis van D2607, concept 04-12-2026, tabel 1" }
+
+[[sources]]
+use_run_evidence = true
+source = "landgebruik_met_code.csv"
+recorded_rights = "Configuratie uit wswo-lagen. Bewaar de volledige MIT-licentie en copyrightvermelding van De Staat der Nederlanden (Rijkswaterstaat) uit de wheel. Rechten op externe gegevens blijven afzonderlijk van toepassing."
+supplier = "De Staat der Nederlanden (Rijkswaterstaat)"
+license = { identifier = "MIT", uri = "https://opensource.org/license/mit" }
+evidence_urls = ["https://github.com/d2hydro/waterlagen/releases"]
+uses.functioneel_landgebruik.attribution = ["Copyright (c) 2026 De Staat der Nederlanden (Rijkswaterstaat)"]
+uses.functioneel_landgebruik.conditions = ["MIT License\n\nCopyright (c) 2026 De Staat der Nederlanden (Rijkswaterstaat)\nOntwikkeld voor de Landelijke Voorziening Overstromingsinformatie (LVO) en Hoogheemraadschap Hollands Noorderkwartier.\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE."]
+uses.functioneel_landgebruik.product_license = { identifier = "CC-BY-4.0", uri = "https://creativecommons.org/licenses/by/4.0/" }
+uses.functioneel_landgebruik.decision = { status = "confirmed", reference = "ADR-0004, Daniel Tollenaar, 22-12-2026, aanvulling D2607" }
+uses.dem.attribution = ["Copyright (c) 2026 De Staat der Nederlanden (Rijkswaterstaat)"]
+uses.dem.conditions = ["MIT License\n\nCopyright (c) 2026 De Staat der Nederlanden (Rijkswaterstaat)\nOntwikkeld voor de Landelijke Voorziening Overstromingsinformatie (LVO) en Hoogheemraadschap Hollands Noorderkwartier.\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE."]
+uses.dem.product_license = { identifier = "CC-BY-4.0", uri = "https://creativecommons.org/licenses/by/4.0/" }
+uses.dem.decision = { status = "confirmed", reference = "ADR-0004, Daniel Tollenaar, 22-12-2026, aanvulling D2607" }
+
+[[sources]]
+use_run_evidence = true
+source = "drinkwater_beoordelingen.json"
+recorded_rights = "Configuratie uit waterlagen. Bewaar de volledige MIT-licentie en copyrightvermelding van De Staat der Nederlanden (Rijkswaterstaat) uit de wheel. Rechten op externe gegevens blijven afzonderlijk van toepassing."
+supplier = "De Staat der Nederlanden (Rijkswaterstaat)"
+license = { identifier = "MIT", uri = "https://opensource.org/license/mit" }
+evidence_urls = ["https://github.com/d2hydro/waterlagen/releases"]
+uses.functioneel_landgebruik.attribution = ["Copyright (c) 2026 De Staat der Nederlanden (Rijkswaterstaat)"]
+uses.functioneel_landgebruik.conditions = ["MIT License\n\nCopyright (c) 2026 De Staat der Nederlanden (Rijkswaterstaat)\nOntwikkeld voor de Landelijke Voorziening Overstromingsinformatie (LVO), Hoogheemraadschap Hollands Noorderkwartier, Waterschap Aa en Maas en Waterschap Brabantse Delta.\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE."]
+uses.functioneel_landgebruik.product_license = { identifier = "CC-BY-4.0", uri = "https://creativecommons.org/licenses/by/4.0/" }
+uses.functioneel_landgebruik.decision = { status = "confirmed", reference = "ADR-0004, Daniel Tollenaar, 22-12-2026, aanvulling D2607" }
+uses.dem.attribution = ["Copyright (c) 2026 De Staat der Nederlanden (Rijkswaterstaat)"]
+uses.dem.conditions = ["MIT License\n\nCopyright (c) 2026 De Staat der Nederlanden (Rijkswaterstaat)\nOntwikkeld voor de Landelijke Voorziening Overstromingsinformatie (LVO), Hoogheemraadschap Hollands Noorderkwartier, Waterschap Aa en Maas en Waterschap Brabantse Delta.\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE."]
+uses.dem.product_license = { identifier = "CC-BY-4.0", uri = "https://creativecommons.org/licenses/by/4.0/" }
+uses.dem.decision = { status = "confirmed", reference = "ADR-0004, Daniel Tollenaar, 22-12-2026, aanvulling D2607" }
