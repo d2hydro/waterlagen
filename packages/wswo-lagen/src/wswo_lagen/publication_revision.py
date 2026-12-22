@@ -60,13 +60,29 @@ def render_transfer_revision(
         if decision
         else revision.previous_manifest_sha256
     )
+    correction = revision.corrected_manifest_sha256
+    if correction:
+        anchor = correction
     if sha256(manifest).hexdigest() != anchor:
         raise ValueError(
             "Het oorspronkelijke manifest wijkt af van het vastgelegde bewijs."
         )
     hashes = {name: sha256(content).hexdigest() for name, content in original.items()}
     old = PublicationProvenance.model_validate(json.loads(original["PROVENANCE.json"]))
-    if decision:
+    if correction:
+        if (
+            config is not None
+            or revision.template != "overdracht-v2"
+            or old.editorial
+            != revision.model_copy(
+                update={"template": "overdracht-v1", "corrected_manifest_sha256": None}
+            )
+            or old.version_notes != version_notes
+        ):
+            raise ValueError(
+                "Een tekstcorrectie mag geen eerdere besluiten of feiten wijzigen."
+            )
+    elif decision:
         if (
             config is None
             or old.editorial is None
@@ -111,7 +127,7 @@ def render_transfer_revision(
     notes = TypeAdapter(Text).validate_python(version_notes)
     _assert_public_values([notes, revision.model_dump(mode="json")])
     revised = old.model_copy(update={"editorial": revision, "version_notes": notes})
-    if decision and config is not None:
+    if not correction and decision and config is not None:
         previous_rights = old.rights
         dataset = previous_rights.dataset
         current = resolve_publication_rights(

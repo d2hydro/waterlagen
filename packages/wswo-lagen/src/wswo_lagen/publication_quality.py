@@ -47,7 +47,7 @@ from wswo_lagen.dem.exports import (
 from wswo_lagen.dem.herkomst import LABELS, PALETTE
 from wswo_lagen.functioneel_landgebruik.landgebruikstabel import load_landuse_table
 from wswo_lagen.functioneel_landgebruik.legenda import (
-    _SOURCE_PALETTE,
+    SOURCE_PALETTE,
     build_landuse_palette,
     build_landuse_source_rat,
 )
@@ -154,7 +154,7 @@ def _categorical_style_rat(path: Path, style_path: Path) -> gdal.RasterAttribute
         table = load_landuse_table(path.with_name("landgebruik_met_code.csv"))
         palette = tuple(build_landuse_palette(table))
     elif path.name == "functioneel_landgebruik_bronnen.tif":
-        palette = _SOURCE_PALETTE
+        palette = SOURCE_PALETTE
     elif path.name == "dem_bron.tif":
         palette = PALETTE
     else:

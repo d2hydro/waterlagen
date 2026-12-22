@@ -1,0 +1,36 @@
+{% if ahn_generaties %}
+Het hoogtemodel is samengesteld uit de beschikbare hoogtegegevens van {{ ahn_generaties }}.
+
+{% endif %}
+{% if interpolatie %}Ontbrekende maaiveldhoogten zijn waar mogelijk geïnterpoleerd met een maximale zoekafstand van {{ interpolatie }} m. {% endif %}Ter plaatse van gebouwen is de maaiveldhoogte vervangen door een geschat vloerpeil, voor zover dit kon worden bepaald.
+
+De dataset bevat daarnaast een herkomstraster en een kaart met de geschatte vloerpeilen per pand.
+
+### Hoogtemodel
+
+Het hoogtemodel is beschikbaar in twee uitvoeringen met dezelfde hoogtegegevens.
+
+| Bestand | Opslag | Eenheid |
+|---|---|---|
+| `dem.tif` | Int16 met schaalfactor {{ schaalfactor }} | Meter ten opzichte van NAP |
+| `dem_float.tif` | Float32 | Meter ten opzichte van NAP |
+
+Gebruik `dem_float.tif` wanneer de gebruikte software de schaalfactor van het Int16-raster niet automatisch toepast.
+
+### Geschat vloerpeil
+
+Voor elk pand zoekt het model in een strook van {{ eerste }} m rond de buitenzijde van het pand naar oorspronkelijke AHN-maaiveldhoogten. Cellen die een pand raken en geïnterpoleerde hoogten tellen niet mee.{% if eerste != laatste %} Als de strook geen bruikbare hoogte bevat, wordt deze in stappen van {{ stap }} m verbreed tot maximaal {{ laatste }} m.{% endif +%}
+
+Bij de eerste zoekafstand met bruikbare hoogten neemt het model het {{ percentiel }}e percentiel (P{{ percentiel }}) van die hoogten{% if offset > 0 %} en telt daar {{ opslag_cm }} cm bij op{% elif offset < 0 %} en trekt daar {{ opslag_cm }} cm van af{% endif %}. Dat geeft één geschat vloerpeil voor het pand. Zonder bruikbare hoogte blijft het vloerpeil onbekend en behoudt het raster de onderliggende maaiveldwaarde of NoData.
+
+De laag `gebouwen` in [gebouwhoogten.gpkg](gebouwhoogten.gpkg) bevat per pand de BAG-identificatie (`identificatie`), de interne sleutel (`gebouw_id`), het vloerpeil in meters ten opzichte van NAP (`hoogte_m`), de zoekafstand in meters (`zoekafstand_m`) en het aantal gebruikte cellen (`donor_aantal`).
+
+### Herkomst
+
+Het raster [dem_bron.tif](dem_bron.tif) geeft per cel aan hoe de hoogte is bepaald.
+
+| Code | Betekenis |
+|---:|---|
+{% for code, betekenis in legenda %}
+| {{ code }} | {{ betekenis }} |
+{% endfor %}

@@ -140,9 +140,30 @@ uit de gebruikte softwareleveringen over.
 
 De functie geeft de vijf nieuwe documenten als bytes terug. Bekijk bijvoorbeeld
 `documenten["README.md"].decode("utf-8")`. De formuleringen voor deze
-overdracht liggen vast in de wheel onder `templates/publicatie/overdracht-v1`.
-Voor een latere tekstwijziging krijgt de template een eigen versie, zodat
-eerder opgebouwde pakketten verifieerbaar blijven.
+overdracht liggen vast in de wheel onder `templates/publicatie`.
+Gebruik standaard `overdracht-v2`. Deze versie gebruikt de oorspronkelijke
+deeltemplates waar de tekst ongewijzigd is. Versie 1 blijft beschikbaar om
+bestaande pakketten met de toenmalige tekst te controleren.
+
+Neem voor een tekstcorrectie van versie 1 de bestaande `TransferRevision`
+over met `template="overdracht-v2"` en zet `corrected_manifest_sha256` op
+de vooraf gecontroleerde hash van de huidige `SHA256SUMS.txt`. Behoud het
+oorspronkelijke manifest, de versietoelichting en alle besluiten in de
+herkomst. Geef bij deze stap geen nieuwe configuratie mee.
+
+De conceptleeswijzer gebruikt de rasterpaletten en de opgeslagen
+productieparameters. Controleer de weergegeven codes tegen de bronselectie,
+de rasterattribuuttabellen en de stijlen. Vergelijk bij de puntlagen de
+veldnamen met beide bestandsformaten. De vloerpeilregel volgt de zoekstappen,
+het percentiel en de opslag van de run. De dekking buiten open water komt uit
+het oorspronkelijke kwaliteitsrapport.
+
+De conceptleeswijzer bevat geen interne statusmelding. Bij open bronvragen
+blijft de licentie beoogd. Dan verwijst de distributie in de metadata naar
+`RIGHTS.txt` zonder een definitieve licentie toe te kennen. De toegangsstatus
+blijft voor alle overdrachten `NON_PUBLIC`. Bewaar besluiten en technische
+blokkades in de herkomst en het interne dossier. Een redactionele aanpassing
+verleent geen vrijgave.
 
 Gebruik een afzonderlijke stagingmap en controleer de identiteit van alle
 overige bestanden tegen het oorspronkelijke pakket. Behandel hardlinks als

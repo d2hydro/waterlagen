@@ -163,6 +163,17 @@ def _distribution(
         "dct:license": _iri(rights.license.uri, "dct:LicenseDocument"),
         "dct:rights": _iri(rights.version_uri + "RIGHTS.txt", "dct:RightsStatement"),
     }
+    if (
+        provenance.editorial is not None
+        and provenance.editorial.template == "overdracht-v2"
+        and rights.pending_reviews
+    ):
+        # Een voorgenomen licentie is nog geen licentieverlening.
+        del result["dct:license"]
+        result["dct:rights"] = {
+            **_iri(rights.version_uri + "RIGHTS.txt", "dct:RightsStatement"),
+            "rdfs:label": _nl(f"Beoogde licentie · {rights.license.identifier}"),
+        }
     if isinstance(provenance.quality.measurement, RasterQuality):
         result["dcat:spatialResolutionInMeters"] = _resolution(
             provenance.quality.measurement

@@ -181,7 +181,7 @@ def write_qgis_style(raster_path: Path, table: LanduseTable) -> Path:
     return write_palette_qml(raster_path, build_landuse_palette(table))
 
 
-_SOURCE_PALETTE = (
+SOURCE_PALETTE = (
     PaletteEntry(0, "Geen bron", 0, 0, 0, 0),
     PaletteEntry(1, "Ondersteunend waterdeel", 44, 123, 182, 255),
     PaletteEntry(2, "Begroeid terreindeel", 125, 190, 90, 255),
@@ -200,10 +200,10 @@ _SOURCE_PALETTE = (
 
 def build_landuse_source_rat() -> gdal.RasterAttributeTable:
     """Build the land-use source table with labels and donor eligibility."""
-    rat = build_palette_rat(_SOURCE_PALETTE)
+    rat = build_palette_rat(SOURCE_PALETTE)
     rat.CreateColumn("Source", gdal.GFT_String, gdal.GFU_Generic)
     rat.CreateColumn("DonorAllowed", gdal.GFT_Integer, gdal.GFU_Generic)
-    for row, entry in enumerate(_SOURCE_PALETTE):
+    for row, entry in enumerate(SOURCE_PALETTE):
         rat.SetValueAsString(row, 6, SOURCE_LAYERS.get(entry.value, ""))
         rat.SetValueAsInt(row, 7, int(DONOR_ALLOWED.get(entry.value, False)))
     return rat
@@ -215,5 +215,5 @@ def create_landuse_source_cog(
     """Publish the source codes together with labels and donor eligibility."""
     rat = build_landuse_source_rat()
     publish_cog_with_rat(vrt_path, raster_path, rat, overwrite=overwrite)
-    write_palette_qml(raster_path, _SOURCE_PALETTE)
+    write_palette_qml(raster_path, SOURCE_PALETTE)
     return raster_path

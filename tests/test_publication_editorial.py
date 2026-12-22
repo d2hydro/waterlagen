@@ -310,3 +310,190 @@ def test_shortage_only_with_a_corresponding_quality_finding(tmp_path):
     assert "waardoor 3" not in render_publication_readme(proof)
     method.reference = 0
     assert "(100,00%)" not in render_publication_readme(proof)
+
+
+@pytest.mark.parametrize("dataset", NAMES)
+def test_public_draft_keeps_checked_documents_and_restrictions(tmp_path, dataset):
+    old, rev = _original(tmp_path, dataset)
+    first = render_transfer_revision(tmp_path, rev, NOTES)
+    for name, value in first.items():
+        (tmp_path / name).write_bytes(value)
+    prior = validate_publication_metadata(tmp_path)
+    anchor = sha256(first["SHA256SUMS.txt"]).hexdigest()
+    new = rev.model_copy(
+        update={"template": "overdracht-v2", "corrected_manifest_sha256": anchor}
+    )
+    with pytest.raises(ValueError, match="tekstcorrectie"):
+        render_transfer_revision(tmp_path, new, "Andere versie")
+    with pytest.raises(ValueError, match="manifest"):
+        render_transfer_revision(
+            tmp_path,
+            new.model_copy(update={"corrected_manifest_sha256": "a" * 64}),
+            NOTES,
+        )
+    result = render_transfer_revision(tmp_path, new, NOTES)
+    for name, value in result.items():
+        (tmp_path / name).write_bytes(value)
+    proof = validate_publication_metadata(tmp_path)
+    verify_inventory_checksums(tmp_path, dataset)
+    assert proof.rights == prior.rights == old.rights
+    assert proof.quality == prior.quality == old.quality
+    assert proof.editorial == new
+    assert render_publication_readme(prior).encode() == first["README.md"]
+    md = result["README.md"].decode()
+    assert "interne overdracht" not in md and "vrijgegeven" not in md
+    assert "Beoogde licentie" in md
+    meta = json.loads(result["METADATA.jsonld"])
+    assert meta["dct:accessRights"]["@id"].endswith("/NON_PUBLIC")
+    assert all("dct:license" not in d for d in meta["dcat:distribution"])
+    assert "\n\n## Kwaliteit en volledigheid" in md
+    if dataset in {"inwoners", "autos"}:
+        from wswo_lagen.inwoners import build as people
+        from wswo_lagen.autos import build as cars
+
+        common = {
+            people.VBO_ID_COLUMN,
+            people.PAND_ID_COLUMN,
+            people.HILBERT_COLUMN,
+            people.CBS_BUURTCODE_COLUMN,
+            people.AANTAL_WOONVBO_COLUMN,
+        }
+        metrics = (
+            {
+                people.AANTAL_INWONERS_COLUMN,
+                people.AANTAL_HUISHOUDENS_COLUMN,
+                people.INWONERS_OBV_HUISHOUDENS_COLUMN,
+                people.INWONERS_OBV_WOONVBO_COLUMN,
+            }
+            if dataset == "inwoners"
+            else {cars.PERSONENAUTOS_COLUMN, cars.PERSONENAUTOS_TOTAAL_COLUMN}
+        )
+        assert {
+            line.split("`")[1] for line in md.splitlines() if line.startswith("| `")
+        } == common | metrics
+        assert str(old.software.parameters["cbs_year"]) in md
+    elif dataset == "functioneel_landgebruik":
+        from wswo_lagen.functioneel_landgebruik.legenda import SOURCE_PALETTE
+
+        for e in SOURCE_PALETTE:
+            assert f"| {e.value} | {e.label} |" in md
+        assert "maximaal 1 m" in md
+    else:
+        assert "EPSG:7415" in md and "EPSG:28992" in md
+        assert "P75" in md and "5 cm" in md and "maximaal 5 m" in md
+
+
+@pytest.mark.parametrize("pending", [True, False])
+def test_license_is_independent_of_access_and_technical_hold(tmp_path, pending):
+    from wswo_lagen.publication_editorial import DecisionUpdate
+    from wswo_lagen.publication_metadata import render_publication_metadata
+
+    old, rev = _original(tmp_path, "dem")
+    decision = DecisionUpdate(
+        reference="Besluit",
+        staging_manifest_sha256="b" * 64,
+        regulatory_question="Toets HVD",
+        technical_holds=("Inconsistent leesresultaat",),
+    )
+    rights = old.rights.model_copy(
+        update={
+            "transfer_pending": False,
+            "sources": tuple(
+                s.model_copy(update={"review_pending": pending})
+                for s in old.rights.sources
+            ),
+        }
+    )
+    proof = old.model_copy(
+        update={
+            "rights": rights,
+            "editorial": rev.model_copy(
+                update={"template": "overdracht-v2", "decisions": decision}
+            ),
+        }
+    )
+    md = render_publication_readme(proof)
+    txt = render_package_rights(proof)
+    meta = render_publication_metadata(proof, "a" * 64)
+    assert "Inconsistent leesresultaat" not in md and "Toets HVD" not in md
+    assert "Toets HVD" in txt and "niet vrijgegeven" in txt
+    assert ("Beoogde licentie" in md) == pending
+    assert ("De beoogde licentie" in txt) == pending
+    assert meta["dct:accessRights"]["@id"].endswith("/NON_PUBLIC")
+    for d in meta["dcat:distribution"]:
+        if pending:
+            assert (
+                "dct:license" not in d
+                and "Beoogde licentie" in d["dct:rights"]["rdfs:label"]["@value"]
+            )
+        else:
+            assert d["dct:license"]["@id"] == rights.license.uri
+            assert "Licentie ·" in md and "Licentie van deze dataset" in txt
+
+
+def test_dem_legend_and_floor_level_follow_recorded_run(tmp_path):
+    import re
+    from wswo_lagen.dem import herkomst
+
+    old, rev = _original(tmp_path, "dem")
+    proof = old.model_copy(
+        update={"editorial": rev.model_copy(update={"template": "overdracht-v2"})},
+        deep=True,
+    )
+    params = proof.software.parameters
+    params["ahn_versions"] = [6, 5, 4]
+    quality = proof.quality.measurement
+    counts = quality.inside_landgebied
+    quality2 = quality.model_copy(
+        update={"other_land": counts.model_copy(update={"nodata_percentage": 0.17})}
+    )
+    proof = proof.model_copy(
+        update={"quality": proof.quality.model_copy(update={"measurement": quality2})}
+    )
+    md = render_publication_readme(proof)
+
+    def codes(text):
+        return [int(c) for c in re.findall(r"^\| (\d+) \|", text, re.M)]
+
+    assert codes(md) == [0, 4, 5, 6, herkomst.INTERPOLATED, herkomst.BUILDING]
+    assert "| 6 | Oorspronkelijke maaiveldhoogte AHN6 |" in md
+    assert md.index("99,83%") < md.index("75,00%")
+    params["ahn_versions"] = [5]
+    params["config"].update(
+        building_percentile=60,
+        building_offset_m=-0.08,
+        building_initial_buffer_m=2,
+        building_buffer_step_m=0.5,
+        building_max_search_distance_m=4,
+        interpolation_max_distance_m=0,
+    )
+    md = render_publication_readme(proof)
+    assert codes(md) == [0, 5, herkomst.BUILDING]
+    assert "P60" in md and "8 cm van af" in md and "P75" not in md
+    assert "strook van 2 m" in md and "stappen van 0,5 m" in md and "maximaal 4 m" in md
+    del params["config"]["building_offset_m"]
+    with pytest.raises(ValueError, match="productieparameters"):
+        render_publication_readme(proof)
+
+
+@pytest.mark.parametrize(
+    "dataset,key,value",
+    [
+        ("inwoners", "cbs_year", 1999),
+        ("autos", "cbs_year", None),
+        ("functioneel_landgebruik", "resolution_m", 17),
+        ("functioneel_landgebruik", "gap_fill_distance_m", -1),
+        ("dem", "ahn_versions", [99]),
+    ],
+)
+def test_concept_rejects_inconsistent_run_evidence(tmp_path, dataset, key, value):
+    old, rev = _original(tmp_path, dataset)
+    proof = old.model_copy(
+        update={"editorial": rev.model_copy(update={"template": "overdracht-v2"})},
+        deep=True,
+    )
+    proof.software.parameters[key] = value
+    with pytest.raises(
+        ValueError, match="CBS-jaar|Resolutie|zoekafstand|AHN-generatie"
+    ):
+        render_publication_readme(proof)

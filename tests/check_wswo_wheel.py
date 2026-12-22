@@ -68,12 +68,12 @@ def check_installation() -> None:
         license_path.read_bytes()
         == (REPOSITORY / "packages/wswo-lagen/LICENSE").read_bytes()
     )
-    templates = Path("wswo_lagen/templates/publicatie/overdracht-v1")
+    templates = Path("wswo_lagen/templates/publicatie")
     checkout = REPOSITORY / "packages/wswo-lagen/src" / templates
     installed_templates = Path(product.locate_file(templates))
-    assert (
-        installed_templates.is_dir()
-        and (installed_templates / "README.md.j2").is_file()
+    assert installed_templates.is_dir() and all(
+        (installed_templates / version / "README.md.j2").is_file()
+        for version in ("overdracht-v1", "overdracht-v2")
     )
     for template in checkout.rglob("*"):
         if template.is_file():

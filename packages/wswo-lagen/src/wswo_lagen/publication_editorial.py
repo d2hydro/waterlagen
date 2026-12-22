@@ -10,7 +10,7 @@ from importlib.resources import files
 from math import sqrt
 from typing import TYPE_CHECKING, Literal
 
-from jinja2 import Environment, PackageLoader, StrictUndefined
+from jinja2 import ChoiceLoader, Environment, PackageLoader, StrictUndefined
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -67,7 +67,8 @@ class TransferRevision(BaseModel):
     """Bewaar het vorige manifest en de aanvullende, uit de bestanden gelezen feiten."""
 
     model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
-    template: Literal["overdracht-v1"]
+    template: Literal["overdracht-v1", "overdracht-v2"] = "overdracht-v2"
+    corrected_manifest_sha256: Sha256 | None = None
     previous_manifest_sha256: Sha256
     previous_version_notes: Text
     epsg: Literal[28992, 7415]
@@ -79,6 +80,8 @@ class TransferRevision(BaseModel):
     @model_serializer(mode="wrap")
     def _serialize(self, handler: SerializerFunctionWrapHandler) -> dict[str, object]:
         fields = dict(handler(self))
+        if self.corrected_manifest_sha256 is None:
+            fields.pop("corrected_manifest_sha256", None)
         if self.decisions is None:
             fields.pop("decisions", None)
         return fields
@@ -159,8 +162,86 @@ def _join(values: list[str]) -> str:
     return ", ".join(values[:-1]) + " en " + values[-1]
 
 
+def _decimal(value: float) -> str:
+    return _number(value, 6).rstrip("0").rstrip(",")
+
+
+def _dem_details(
+    parameters: dict[str, object], generations: list[str]
+) -> dict[str, object]:
+    from waterlagen.ahn.download import CM_NODATA
+    from wswo_lagen.dem import herkomst
+    from wswo_lagen.dem.config import DemConfig
+
+    versions = parameters.get("ahn_versions", [])
+    if not isinstance(versions, list) or any(
+        type(v) is not int or herkomst.LABELS.get(v) != f"AHN{v} DTM" for v in versions
+    ):
+        raise ValueError("Onbekende AHN-generatie voor de DEM-legenda.")
+    labels = {0: "Geen hoogte beschikbaar"}
+    if generations and not set(generations) <= {f"AHN{v}" for v in versions}:
+        raise ValueError("AHN-generaties wijken af van de bronvermeldingen.")
+    for generation in versions:
+        if not generations or f"AHN{generation}" in generations:
+            labels[generation] = f"Oorspronkelijke maaiveldhoogte AHN{generation}"
+    config = parameters.get("config")
+    keys = (
+        "building_initial_buffer_m",
+        "building_buffer_step_m",
+        "building_max_search_distance_m",
+        "building_percentile",
+        "building_offset_m",
+        "interpolation_max_distance_m",
+    )
+    if not isinstance(config, dict) or any(
+        type(config.get(k)) not in (int, float) for k in keys
+    ):
+        raise ValueError("Onvolledige productieparameters voor de vloerpeilen.")
+    settings = DemConfig(**{k: config[k] for k in keys})
+    if settings.interpolation_max_distance_m:
+        labels[herkomst.INTERPOLATED] = "Geïnterpoleerde maaiveldhoogte"
+    labels[herkomst.BUILDING] = herkomst.LABELS[herkomst.BUILDING]
+    return {
+        "legenda": [
+            (e.value, labels[e.value]) for e in herkomst.PALETTE if e.value in labels
+        ],
+        "dem_nodata": str(CM_NODATA).replace("-", "−"),
+        "percentiel": _decimal(settings.building_percentile),
+        "opslag_cm": _decimal(abs(settings.building_offset_m) * 100),
+        "offset": settings.building_offset_m,
+        "eerste": _decimal(settings.building_initial_buffer_m),
+        "stap": _decimal(settings.building_buffer_step_m),
+        "laatste": _decimal(settings.building_max_search_distance_m),
+        "interpolatie": _decimal(settings.interpolation_max_distance_m)
+        if settings.interpolation_max_distance_m
+        else None,
+    }
+
+
+def _landuse_details(parameters: dict[str, object]) -> dict[str, object]:
+    from wswo_lagen.functioneel_landgebruik.aanvullen import SOURCE_LAYERS
+    from wswo_lagen.functioneel_landgebruik.legenda import SOURCE_PALETTE
+
+    distance = parameters.get("gap_fill_distance_m")
+    if (
+        isinstance(distance, bool)
+        or not isinstance(distance, (int, float))
+        or distance < 0
+    ):
+        raise ValueError("Ongeldige zoekafstand voor landgebruik.")
+    return {
+        "legenda": [
+            (e.value, e.label, SOURCE_LAYERS[e.value].split(":")[0] if e.value else "—")
+            for e in SOURCE_PALETTE
+        ],
+        "aanvulafstand": _decimal(distance) if distance else None,
+    }
+
+
 def _map(inputs: PublicationInputs, revision: TransferRevision) -> dict[str, object]:
     measurement = inputs.quality.measurement
+    parameters = inputs.software.parameters
+    concept = revision.template == "overdracht-v2"
     dem = inputs.rights.dataset == "dem"
     if revision.epsg != (7415 if dem else 28992) or revision.dem_scale != (
         0.01 if dem else None
@@ -172,6 +253,27 @@ def _map(inputs: PublicationInputs, revision: TransferRevision) -> dict[str, obj
             .joinpath(_DIRECTORY, "attributen.json")
             .read_text(encoding="utf-8")
         )
+        if concept:
+            from wswo_lagen.vbo_buurt.build import PAND_ID_COLUMN
+            from wswo_lagen.vbo_buurt.hilbert import HILBERT_COLUMN
+
+            if parameters.get("cbs_year") != measurement.year:
+                raise ValueError("CBS-jaar wijkt af van het kwaliteitsbewijs.")
+            rows.insert(
+                1,
+                {
+                    "laag": "beide",
+                    "naam": PAND_ID_COLUMN,
+                    "beschrijving": "BAG-identificatie van het gekoppelde pand of de gekoppelde panden, indien beschikbaar",
+                },
+            )
+            rows.append(
+                {
+                    "laag": "beide",
+                    "naam": HILBERT_COLUMN,
+                    "beschrijving": "Technische sorteersleutel voor de ruimtelijke volgorde",
+                }
+            )
         return {
             "attributen": [
                 r for r in rows if r["laag"] in {"beide", inputs.rights.dataset}
@@ -181,10 +283,19 @@ def _map(inputs: PublicationInputs, revision: TransferRevision) -> dict[str, obj
             "epsg": revision.epsg,
         }
     assert isinstance(measurement, RasterQuality)
+    details: dict[str, object] = {}
     size = sqrt(measurement.cell_area_m2)
+    if concept and not dem and parameters.get("resolution_m") != size:
+        raise ValueError("Resolutie wijkt af van het kwaliteitsbewijs.")
     generations = sorted(
         {s.source for s in inputs.rights.sources if re.fullmatch(r"AHN\d+", s.source)}
     )
+    if concept:
+        details = (
+            _dem_details(parameters, generations)
+            if dem
+            else _landuse_details(parameters)
+        )
     liwo = any(s.source.startswith("LIWO ") for s in inputs.rights.sources)
     resolution = revision.liwo_resolution_m
     if resolution is not None and not liwo:
@@ -197,6 +308,7 @@ def _map(inputs: PublicationInputs, revision: TransferRevision) -> dict[str, obj
         _area(measurement.other_land) if measurement.other_land else None
     )
     return {
+        **details,
         "attributen": [],
         "kwaliteit": quality,
         "resolutie": _number(size, 6).rstrip("0").rstrip(","),
@@ -373,8 +485,14 @@ def render_transfer_document(
         raise ValueError(
             "Deze redactie vereist een nog niet vrijgegeven landelijke overdracht."
         )
+    concept = revision.template == "overdracht-v2"
+    loaders = [PackageLoader("wswo_lagen", _DIRECTORY)]
+    if concept:
+        loaders.insert(
+            0, PackageLoader("wswo_lagen", "templates/publicatie/overdracht-v2")
+        )
     env = Environment(
-        loader=PackageLoader("wswo_lagen", _DIRECTORY),
+        loader=ChoiceLoader(loaders),
         undefined=StrictUndefined,
         trim_blocks=True,
         keep_trailing_newline=filename == "README.md",
@@ -392,6 +510,7 @@ def render_transfer_document(
         "publicatiejaar": rights.issued.year,
         "proef": False,
         "vrijgegeven": False,
+        "licentie_vast": concept and not rights.pending_reviews,
         "uitgever": {
             "naam": fmt(publisher.name),
             "afkorting": fmt(publisher.abbreviation),
