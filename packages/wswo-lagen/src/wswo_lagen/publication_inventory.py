@@ -114,6 +114,12 @@ _COMMON_FILES = (
 )
 
 
-def publication_inventory(dataset: Dataset) -> tuple[PublicationFile, ...]:
+HTML_PAGE = PublicationFile("index.html", "Landingspagina van deze versie", "support")
+
+
+def publication_inventory(
+    dataset: Dataset, *, html: bool = False
+) -> tuple[PublicationFile, ...]:
     """Geef de exacte inventaris en distributies van een laag."""
-    return (*_LAYER_FILES[dataset], *_COMMON_FILES)
+    common = (*_LAYER_FILES[dataset], *_COMMON_FILES)
+    return (*common, HTML_PAGE) if html else common

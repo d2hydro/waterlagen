@@ -1,0 +1,21 @@
+{% if kwaliteit.nodata_cellen > 0 %}
+{% if kwaliteit.overig_land and kwaliteit.overig_land.dekking_percentage != 'Niet beschikbaar' %}
+Buiten open water is binnen het landgebied voor {{ kwaliteit.overig_land.dekking_percentage }} van de rastercellen een hoogte beschikbaar. Inclusief open water is dat {{ kwaliteit.dekking_percentage }}.
+{% else %}
+Binnen het landgebied is voor {{ kwaliteit.dekking_percentage }} van de rastercellen een hoogte beschikbaar.
+{% endif +%}
+
+| Gebied | Oppervlakte zonder hoogte | Percentage |
+|---|---:|---:|
+{% if kwaliteit.open_water and kwaliteit.overig_land %}
+| Open water | {{ kwaliteit.open_water.nodata_km2 }} km² | {{ kwaliteit.open_water.nodata_percentage }} |
+| Overig landgebied | {{ kwaliteit.overig_land.nodata_km2 }} km² | {{ kwaliteit.overig_land.nodata_percentage }} |
+{% endif %}
+| Totaal | {{ kwaliteit.nodata_km2 }} km² | {{ kwaliteit.nodata_percentage }} |
+
+De percentages zijn berekend ten opzichte van de oppervlakte van het betreffende gebied.{% if kwaliteit.open_water and kwaliteit.overig_land %} Open water is bepaald aan de hand van de waterklassen in functioneel landgebruik.{% endif +%}
+
+De locaties waar een hoogte ontbreekt zijn opgenomen in de [controlekaart](controle.gpkg).
+{% else %}
+Binnen het landgebied is voor alle rastercellen een hoogte beschikbaar.
+{% endif %}

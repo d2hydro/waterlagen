@@ -466,7 +466,9 @@ def test_example_profile_limits_transfer_to_matched_sources(rights_store):
         "inwoners",
         "autos",
     }
-    source = _recorded_source(rights_store, "bron.gpkg")
+    source = _recorded_source(
+        rights_store, "bron.gpkg", rights="Bronvermelding en gelijk delen"
+    )
     sources = prepare_public_source_files(rights_store, {"invoer": {"bron": source}})
     for name, layer in config.datasets.items():
         assert layer.decision.status == "confirmed"
@@ -479,7 +481,9 @@ def test_example_profile_limits_transfer_to_matched_sources(rights_store):
             )
             assert rights.base_url == "https://wswo-lagen.d2hydro.nl"
             assert rights.publisher.abbreviation == "LVO"
-            assert rights.pending_reviews == ("Overdracht aan LVO", "Waterketen DAMO")
+            assert not rights.pending_reviews
+            assert rights.regulatory_review_pending
+            assert not rights.transfer_pending
         else:
             with pytest.raises(PublicationRightsError, match="uitgiftebesluit"):
                 resolve_publication_rights(config, name, _VERSION, _ISSUED, sources)
@@ -488,9 +492,13 @@ def test_example_profile_limits_transfer_to_matched_sources(rights_store):
 def test_wswo_profile_keeps_unresolved_sources_open():
     config = load_publication_config(_EXAMPLE_PROFILE)
     sources = {policy.source: policy for policy in config.sources}
+    assert (
+        sources["OpenStreetMap"]
+        .uses["functioneel_landgebruik"]
+        .decision.pending_transfer
+    )
+    assert sources["OpenStreetMap"].uses["dem"].decision.status == "confirmed"
     for name in (
-        "Waterketen DAMO",
-        "OpenStreetMap",
         "GKW HYDAMO",
         "LIWO overstromingsgevoelige gebieden",
     ):
@@ -504,6 +512,41 @@ def test_wswo_profile_keeps_unresolved_sources_open():
                 assert use.decision.reference
                 assert policy.license and use.attribution
                 assert use.product_license == config.datasets[dataset].license
+
+
+@pytest.mark.parametrize("version", ["2026.12.0", "2027.01.0"])
+def test_decisions_follow_matching_deliveries_only(rights_store, version):
+    config = load_publication_config(_EXAMPLE_PROFILE)
+    policies = {p.source: p for p in config.sources}
+    assert config.publisher.decision.status == "confirmed"
+    assert (
+        config.publisher.contact_point
+        == "https://www.overstromingsinformatie.nl/contact"
+    )
+    for name in ("landgebruik_met_code.csv", "drinkwater_beoordelingen.json"):
+        policy = policies[name]
+        assert policy.license.identifier == "MIT"
+        assert "Permission is hereby granted" in policy.uses["dem"].conditions[0]
+    assert policies["Wijk- en Buurtkaart"].version == "2025 v1"
+    assert "paragraaf 7" in policies["Wijk- en Buurtkaart"].license.identifier
+    policy = policies["BAG Light"]
+
+    def resolve(license, rights):
+        source = _recorded_source(
+            rights_store, "bag.gpkg", source="BAG Light", rights=rights, license=license
+        )
+        sources = prepare_public_source_files(
+            rights_store, {"invoer": {"bron": source}}
+        )
+        return resolve_publication_rights(config, "inwoners", version, _ISSUED, sources)
+
+    result = resolve("CC0-1.0", policy.recorded_rights)
+    assert not result.pending_reviews and result.regulatory_review_pending
+    assert result.version == version
+    with pytest.raises(PublicationRightsError):
+        resolve("PDM-1.0", policy.recorded_rights)
+    with pytest.raises(PublicationRightsError):
+        resolve("CC0-1.0", "Andere voorwaarden")
 
 
 def test_run_evidence_supplies_delivery_and_rights(rights_store, publication_data):

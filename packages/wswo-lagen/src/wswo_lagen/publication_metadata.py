@@ -12,6 +12,7 @@ from waterlagen._filesystem import sha256_file, write_json
 from waterlagen.source_provenance import Sha256
 
 from wswo_lagen.publication_dqv import quality_measurements
+from wswo_lagen.publication_editorial import osm_references
 from wswo_lagen.publication_inventory import PublicationFile, publication_inventory
 from wswo_lagen.publication_provenance import (
     DCAT_AP_NL,
@@ -163,6 +164,18 @@ def _distribution(
         "dct:license": _iri(rights.license.uri, "dct:LicenseDocument"),
         "dct:rights": _iri(rights.version_uri + "RIGHTS.txt", "dct:RightsStatement"),
     }
+    if (
+        provenance.editorial is not None
+        and provenance.editorial.template == "overdracht-v2"
+        and rights.pending_reviews
+        and provenance.editorial.product_license is None
+    ):
+        # Een voorgenomen licentie is nog geen licentieverlening.
+        del result["dct:license"]
+        result["dct:rights"] = {
+            **_iri(rights.version_uri + "RIGHTS.txt", "dct:RightsStatement"),
+            "rdfs:label": _nl(f"Beoogde licentie · {rights.license.identifier}"),
+        }
     if isinstance(provenance.quality.measurement, RasterQuality):
         result["dcat:spatialResolutionInMeters"] = _resolution(
             provenance.quality.measurement
@@ -319,7 +332,7 @@ def render_publication_metadata(
         "dct:title": _nl("Productieherkomst en bestandsidentiteiten"),
         "spdx:checksum": _checksum(provenance_sha256),
     }
-    inventory = publication_inventory(rights.dataset)
+    inventory = publication_inventory(rights.dataset, html=provenance.has_html)
     files = {item.name: item for item in provenance.files}
     theme, keywords = _findability(provenance)
     document: dict[str, object] = {
@@ -365,9 +378,24 @@ def render_publication_metadata(
             }
             for spec in inventory
             if spec.role != "distribution" and spec.name != "METADATA.jsonld"
-        ],
+        ]
+        + [_iri(url) for url in osm_references(provenance).values()],
         "dqv:hasQualityMeasurement": quality_measurements(provenance.quality, uri),
     }
+    if provenance.editorial and provenance.editorial.product_license:
+        if (
+            not provenance.editorial.public_access
+            or provenance.editorial.product_license.license != rights.license
+        ):
+            raise ValueError("Het productlicentiebesluit wijkt af van het pakket.")
+        document["dct:license"] = {
+            **_iri(rights.license.uri, "dct:LicenseDocument"),
+            "rdfs:label": _nl(provenance.editorial.product_license.label),
+        }
+    if provenance.editorial is not None and provenance.editorial.public_access is None:
+        document["dct:accessRights"] = _eu(
+            "access-right", "NON_PUBLIC", "dct:RightsStatement"
+        )
     if provenance.production.trial is not None:
         if directory is None:
             raise ValueError("Kies de pakketmap voor de ruimtelijke proefdekking.")
@@ -443,7 +471,10 @@ def validate_publication_metadata(directory: Path) -> PublicationProvenance:
     proof = directory / "PROVENANCE.json"
     provenance = validate_provenance(directory, read_publication_json(proof))
     expected_names = {
-        item.name for item in publication_inventory(provenance.rights.dataset)
+        item.name
+        for item in publication_inventory(
+            provenance.rights.dataset, html=provenance.has_html
+        )
     }
     if {path.name for path in directory.iterdir()} - expected_names:
         raise ValueError("De publicatiemap bevat bestanden buiten de vaste inventaris.")

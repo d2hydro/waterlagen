@@ -7,14 +7,15 @@ editorial_status: ai
 Kopieer het [voorbeeldprofiel](../reference/voorbeelden/publicatie.toml) als
 `publicatie.toml` naast de gekozen `.datastore`. Het profiel bevat de vaste
 publicatiegegevens en besluiten per laag. Het [downloadbare profiel](https://raw.githubusercontent.com/d2hydro/waterlagen/main/docs/reference/voorbeelden/publicatie.toml)
-volgt de productkeuze uit de conceptnotitie *Licenties WSWO waterlagen*
-(D2607, 4 december 2026, p. 1–2). Een bevestigde productkeuze is geen
-verklaring dat LVO de overdracht heeft geaccepteerd.
+volgt [ADR-0004](../adr/0004-wswo-publicatiebesluiten.md), de leidende
+aanvulling op D2607. Daniel Tollenaar bevestigde de overdracht aan LVO op
+22 december 2026. Hergebruik het besluit bij volgende versies zolang de
+toepassing, voorwaarden, wetgeving en bevoegdheden overeenkomen.
 
 De basis-URL is `https://wswo-lagen.d2hydro.nl`. Het profiel bevat onder `[publisher]`
 de [organisatie-URI van LVO](https://www.overstromingsinformatie.nl/) en de
 [contactpagina](https://www.overstromingsinformatie.nl/contact).
-Leg de bevestiging van de overdracht apart vast.
+Beoordeel de uitgifte van iedere laag afzonderlijk.
 
 Gebruik het geverifieerde bronbewijs van de run voor de leveringsgegevens.
 Bij een afwijking van tabel 1 blijft de uitgifte geblokkeerd.
@@ -27,15 +28,13 @@ toestemming voor interne archivering.
 
 ## Uitgever en productlicentie
 
-Leg de overdracht en productieverantwoordelijkheid vast. Na bevestiging is
-Landelijke Voorziening Overstromingsinformatie (LVO) creator en publisher.
+De Landelijke Voorziening Overstromingsinformatie (LVO) is creator en publisher.
 Controleer de uitgeversgegevens en vul de basis-URL van de uitgiften in.
 D2Hydro en Hoes Wateradvies krijgen bij iedere laag credits voor methodiek en
 software. De datasetcitatie gebruikt LVO, het uitgiftejaar en de vaste
 versie-URL. Wettelijk verplichte vermeldingen worden afzonderlijk opgenomen.
 
-Het profiel kiest CC BY 4.0 voor de vier lagen. Laat LVO/RWS de productlicentie en
-voorwaarden per laag bevestigen en stem ze af met RWS/STOWA. De MIT-licentie
+Voor de vier lagen geldt CC BY 4.0 voor zover verenigbaar met de toepasselijke bronvoorwaarden. De MIT-licentie
 geldt voor de software. Controleer de vooraf ingevulde `rights_statement`. Beoordeel per resultaat ook de toepasselijke wetgeving
 en HVD-status. Leg de uitkomst met onderbouwing vast, inclusief wanneer een
 verplichting niet van toepassing is.
@@ -65,18 +64,15 @@ de versiemappen via de ingestelde basis-URL daadwerkelijk bereikbaar zijn.
 
 Beoordeel alle gebruikte bronbestanden voor de volledige uitgifte, inclusief
 herkomstrasters en controlebestanden. Beoordeel bij HydroDEM ook de bronnen die
-via de gebruikte landgebruikrun doorwerken. De notitie veronderstelt dat DAMO- en OSM-geometrieën alleen voor
-identificatie dienen. Bevestig de gevolgen voor gelijk delen vóór definitieve
-publicatie. Controleer ook de voorwaarden bij de bronhouders van GKW HyDAMO
-en LIWO. Voor HydroDEM veronderstelt de notitie uitsluitend doorwerking van
-BAG en BGT via landgebruik. Toets dit aan de gebruikte run, inclusief de
-controlebestanden.
+via de gebruikte landgebruikrun doorwerken. Zie de technische toets in ADR-0004. DAMO bevestigt de selectie van TOP10NL-terreinen.
+OSM heeft een afzonderlijke tussenbank. Gemaalpunten kunnen de gebouwselectie
+beïnvloeden. Beoordeel wijzigingen ook voor de controlebestanden.
 
 Onderstaande tabel beschrijft de controles per levering.
 
 | Gebruikte invoer | Vast te stellen vóór uitgifte |
 | --- | --- |
-| [Waterketen DAMO](../bronlagen/waterketen-damo.md) | De feed vermeldt CC BY-SA 4.0. Beoordeel bronvermelding en gelijk delen bij RWZI-classificatie en doorwerking naar HydroDEM. |
+| [Waterketen DAMO](../bronlagen/waterketen-damo.md) | Behoud de CC BY-SA-vermelding en herbeoordeel bij overname van brongeometrie of records. |
 | [OSM-drinkwaterlocaties](../bronlagen/osm-drinkwater.md) | Beoordeel naamsvermelding en ODbL-verplichtingen voor de Overpass-selectie, de koppeling met BAG en de uit te geven bestanden. Beoordeel ook rechten op het beoordelingenbestand. |
 | [GKW HYDAMO](../bronlagen/hydamo.md) | Stel de voorwaarden vast van de gebruikte landelijke ZIP-levering en de gemaalgegevens daarin. |
 | [LIWO](../bronlagen/liwo.md) | Stel rechthebbende en uitgiftevoorwaarden vast voor de WCS-dekking en de afgeleide buitendijkse selectie. |

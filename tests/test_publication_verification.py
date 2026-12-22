@@ -632,3 +632,28 @@ def test_pub09_r2_checks_second_boundary_after_regular_file(
     assert examined == [normalized, invalid]
     assert not reports.exists()
     assert file.read_bytes() == b"{}"
+
+
+def test_edit_during_verification_blocks_the_report(dem_package, tmp_path, monkeypatch):
+    example, _ = dem_package
+    package = tmp_path / "ontvangen" / example.name
+    copytree(example, package)
+    check = publication_verification.check_publication_package
+
+    def change_after_checks(directory, **kwargs):
+        result = check(directory, **kwargs)
+        (package / "README.md").write_text("Bewerkte toelichting", encoding="utf-8")
+        return result
+
+    monkeypatch.setattr(
+        publication_verification, "check_publication_package", change_after_checks
+    )
+    result = verify_publication(package, reports_root=tmp_path / "controle")
+    assert result.report.verdict == "geblokkeerd"
+    assert not result.report.checks_complete
+    assert any(
+        item.code == "checksums"
+        and item.severity == "blokkade"
+        and "tijdens verificatie: README.md" in item.message
+        for item in result.report.findings
+    )

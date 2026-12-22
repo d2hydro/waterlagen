@@ -1,0 +1,61 @@
+# {{ titel }}
+
+**Versie {{ versie }} · {% if proef %}Proefdatum {% endif %}{{ publicatiedatum }}**
+
+**{% if proef %}Proefprofiel{% else %}Uitgever{% endif %}** · {{ uitgever.naam }} ({{ uitgever.afkorting }})
+
+{% if proef %}
+> Proefuitgave. Niet vrijgegeven voor openbare publicatie.
+{% elif not vrijgegeven %}
+> Deze versie is bestemd voor interne overdracht en is nog niet vrijgegeven voor openbare publicatie.
+{% endif %}
+
+{% include laag ~ "/beschrijving.md.j2" %}
+
+## Versietoelichting
+
+{{ versietoelichting }}
+
+## Kaartinhoud
+
+{% include laag ~ "/kaartinhoud.md.j2" %}
+
+## Kwaliteit en volledigheid
+
+{% include laag ~ "/kwaliteit.md.j2" %}
+
+## Aandachtspunten bij gebruik
+
+{% include laag ~ "/aandachtspunten.md.j2" %}
+
+## Bestanden
+
+{% include laag ~ "/bestanden.md.j2" %}
+
+{% if attributen %}
+## Belangrijkste attributen
+
+| Veld | Betekenis |
+|---|---|
+{% for attribuut in attributen %}
+| `{{ attribuut.naam }}` | {{ attribuut.beschrijving }} |
+{% endfor %}
+{% endif %}
+
+## Gebruiksrechten
+
+{% if proef %}Proefvoorwaarden{% elif vrijgegeven %}Licentie{% else %}Beoogde licentie{% endif %} · [{{ licentie.naam }}]({{ licentie.url }})
+
+Zie de [rechtenverklaring](RIGHTS.txt) voor de gebruiksvoorwaarden en bronvermeldingen.
+
+## Bronvermelding
+
+Verwijzing in de tekst: ({{ uitgever.afkorting }}, {{ publicatiejaar }}).
+
+{{ uitgever.naam }} ({{ publicatiejaar }}). *{{ titel }}* (versie {{ versie }}) [Dataset]. {{ versie_url }}
+
+[Functionele documentatie]({{ documentatie_url }}) · [Metadata](METADATA.jsonld) · [Herkomst](PROVENANCE.json)
+
+{% if ontwikkelaars %}
+*Bijdrage aan methodiek en software · {{ ontwikkelaars }}*
+{% endif %}

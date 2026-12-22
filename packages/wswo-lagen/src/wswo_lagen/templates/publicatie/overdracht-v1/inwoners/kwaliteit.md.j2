@@ -1,0 +1,21 @@
+De kaart is gecontroleerd aan de hand van de CBS-cijfers voor {{ kwaliteit.aantal_buurten }} buurten ({{ cbs_jaar }}).
+
+| Berekeningsmethode | Aantal inwoners | Afwijking t.o.v. CBS |
+|---|---:|---:|
+| CBS-referentie | {{ kwaliteit.referentie }} | — |
+| Woonverblijfsobjecten | {{ kwaliteit.woonvbo.aantal }} | {{ kwaliteit.woonvbo.afwijking_percentage }} |
+| Huishoudens | {{ kwaliteit.huishoudens.aantal }} | {{ kwaliteit.huishoudens.afwijking_percentage }} |
+
+{% if kwaliteit.ontbrekende_buurtcijfers > 0 %}
+- Voor {{ kwaliteit.ontbrekende_buurtcijfers | buurten }} ontbreekt het aantal inwoners in de CBS-brongegevens.
+{% endif %}
+{% if kwaliteit.buurten_zonder_woonvbo > 0 %}
+- In {{ kwaliteit.buurten_zonder_woonvbo | buurten }} ontbreken woon-VBO’s, waardoor bij de verdeling over woon-VBO’s {{ kwaliteit.woonvbo.tekort }} inwoners niet konden worden toegekend.
+{% endif %}
+{% if kwaliteit.buurten_zonder_huishoudens > 0 %}
+- Voor {{ kwaliteit.buurten_zonder_huishoudens | buurten }} ontbreekt het aantal huishoudens of is dit gelijk aan nul.
+{% endif %}
+
+De landelijke afwijkingen zijn het saldo van lokale verschillen. Met name bij de huishoudensmethode kunnen de afwijkingen per buurt aanzienlijk groter zijn.
+
+De resultaten per buurt zijn opgenomen in de [controlekaart](controle.gpkg).

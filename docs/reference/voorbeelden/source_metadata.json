@@ -1,0 +1,68 @@
+{
+  "source:Bestuurlijke Gebieden": {
+    "license": "CC-BY-4.0",
+    "rights": "Kadaster, Bestuurlijke Gebieden via PDOK. Vermeld bij delen de bron, de licentie en wijzigingen.",
+    "archive_allowed": true
+  },
+  "source:BGT": {
+    "license": "CC-BY-4.0",
+    "rights": "Kadaster, Basisregistratie Grootschalige Topografie, landelijke GML-download. Vermeld bij delen de bron, de licentie en wijzigingen.",
+    "archive_allowed": true
+  },
+  "source:BAG Light": {
+    "license": "CC0-1.0",
+    "rights": "Kadaster via PDOK, BAG Light GeoPackage. CC0 volgens het ATOM-bericht van deze levering.",
+    "archive_allowed": true
+  },
+  "source:BRP": {
+    "license": "PDM-1.0",
+    "rights": "RVO, Basisregistratie Gewaspercelen. Gemarkeerd als publiek domein, geen bekende auteursrechtelijke beperkingen.",
+    "archive_allowed": true
+  },
+  "source:TOP10NL": {
+    "license": "CC-BY-4.0",
+    "rights": "Kadaster, BRT TOP10NL via PDOK. Vermeld bij delen de bron, de licentie en wijzigingen.",
+    "archive_allowed": true
+  },
+  "source:Waterketen DAMO": {
+    "license": "CC-BY-SA-4.0",
+    "rights": "Het Waterschapshuis en waterschappen via PDOK. Vermeld bij delen de bron, de licentie en wijzigingen. Deel bewerkingen onder dezelfde of een compatibele licentie.",
+    "archive_allowed": true
+  },
+  "source:OpenStreetMap": {
+    "license": "ODbL-1.0",
+    "rights": "© OpenStreetMap-bijdragers. Behoud rechtenvermeldingen. Toets bij openbaar gebruik de bronvermelding en de verplichtingen voor afgeleide databanken.",
+    "archive_allowed": true
+  },
+  "source:Kerncijfers wijken en buurten": {
+    "license": "CC-BY-4.0",
+    "rights": "Centraal Bureau voor de Statistiek, Kerncijfers wijken en buurten. Vermeld bij delen de bron, de licentie en wijzigingen.",
+    "archive_allowed": true
+  },
+  "source:AHN4": {
+    "license": "CC0-1.0",
+    "rights": "Actueel Hoogtebestand Nederland, AHN4 DTM. Hergebruik onder CC0.",
+    "archive_allowed": true
+  },
+  "source:AHN5": {
+    "license": "CC-BY-4.0",
+    "rights": "Actueel Hoogtebestand Nederland, AHN5 DTM. Vermeld bij delen de bron, de licentie en wijzigingen.",
+    "archive_allowed": true
+  },
+  "source:AHN6": {
+    "license": "CC-BY-4.0",
+    "rights": "Actueel Hoogtebestand Nederland, AHN6 DTM. Vermeld bij delen de bron, de licentie en wijzigingen.",
+    "archive_allowed": true
+  },
+  "source:GKW HYDAMO": {
+    "archive_allowed": true,
+    "rights": "Intern projectbesluit ADR-0004 voor reproduceerbaarheid en kwaliteitsborging. Openbare herdistributie niet vastgesteld."
+  },
+  "source:LIWO overstromingsgevoelige gebieden": {
+    "archive_allowed": true,
+    "rights": "Intern projectbesluit ADR-0004 voor reproduceerbaarheid en kwaliteitsborging. Openbare herdistributie niet vastgesteld."
+  },
+  "source:Wijk- en Buurtkaart": {
+    "archive_allowed": true
+  }
+}

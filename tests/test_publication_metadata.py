@@ -1949,3 +1949,25 @@ def test_dem_keeps_equal_tile_hashes_tied_to_all_output_roles(tmp_path):
     group["landuse_1"]["details"]["upstream_output"] = _DEM_OUTPUTS["landuse_0"]
     with pytest.raises(ValueError, match="bronrol landuse_1"):
         write_publication_metadata(tmp_path, inputs)
+
+
+def test_provenance_diagnoses_mismatched_hash_and_fields(tmp_path):
+    inputs = prepare_metadata_fixture(tmp_path, "dem")
+    proof = write_publication_metadata(tmp_path, inputs)
+    raster = tmp_path / "dem_float.tif"
+    digest = next(entry.sha256 for entry in proof.files if entry.name == raster.name)
+    original = raster.read_bytes()
+    raster.write_bytes(b"andere bytes")
+    with pytest.raises(
+        ValueError, match="PROVENANCE.json wijkt af.*dem_float.tif"
+    ) as error:
+        validate_publication_metadata(tmp_path)
+    assert digest in str(error.value)
+    assert sha256(raster.read_bytes()).hexdigest() in str(error.value)
+    raster.write_bytes(original)
+    path = tmp_path / "PROVENANCE.json"
+    payload = json.loads(path.read_bytes())
+    payload["version_notes"] = " " + payload["version_notes"]
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(ValueError, match="version_notes"):
+        validate_publication_metadata(tmp_path)

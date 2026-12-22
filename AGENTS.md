@@ -1,5 +1,9 @@
 # AGENTS.md
 
+## WSWO publication decisions
+
+Read [ADR-0004](docs/adr/0004-wswo-publicatiebesluiten.md) before working on WSWO publication, source rights, archiving or transfer. It is the authoritative project decision record. Reuse confirmed decisions across dataset versions without requesting confirmation again. Reassess only when relevant terms, application, law or authority change. Check the actual delivery against the profile and run evidence. Keep open obligations and technical blocks separate from transfer approval. Never infer a source licence from an internal archiving decision.
+
 ## Project Context
 
 - `waterlagen` is a Python package for downloading, processing, and producing standardized GIS base layers for water-management use cases.

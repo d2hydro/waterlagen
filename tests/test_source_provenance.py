@@ -1,6 +1,7 @@
 import json
 import os
 import shutil
+from pathlib import Path
 
 import pytest
 
@@ -18,9 +19,39 @@ from waterlagen.source_provenance import (
     archive_directory,
     archive_local_source,
     capture_source_file,
+    complete_origin,
     prepare_public_source_files,
     resolve_source_file,
 )
+
+
+def test_example_register_only_supplements_documented_sources(tmp_path):
+    register = (
+        Path(__file__).resolve().parents[1]
+        / "docs/reference/voorbeelden/source_metadata.json"
+    )
+    store = DataStore(_env_file=(), data_dir=tmp_path, source_metadata_file=register)
+    for key, fields in json.loads(register.read_text(encoding="utf-8")).items():
+        assert key.startswith("source:")
+        SourceOrigin.model_validate(fields)
+    origin = SourceOrigin(source="AHN6")
+    resolved = complete_origin(store, "a" * 64, origin)
+    assert resolved.archive_allowed is True
+    assert resolved.license == "CC-BY-4.0"
+    assert resolved.version is None
+    denied = SourceOrigin(source="AHN6", archive_allowed=False)
+    assert complete_origin(store, "b" * 64, denied).archive_allowed is False
+    for name in (
+        "GKW HYDAMO",
+        "LIWO overstromingsgevoelige gebieden",
+        "Wijk- en Buurtkaart",
+    ):
+        internal = complete_origin(store, "c" * 64, SourceOrigin(source=name))
+        assert internal.archive_allowed is True and internal.license is None
+        denied = SourceOrigin(source=name, archive_allowed=False)
+        assert complete_origin(store, "d" * 64, denied).archive_allowed is False
+    unknown = SourceOrigin(source="Onbekende bron")
+    assert complete_origin(store, "c" * 64, unknown).archive_allowed is None
 
 
 def test_logical_locations_survive_move_and_replacement(tmp_path):
@@ -286,3 +317,61 @@ def test_original_download_required_is_recorded_if_receipt_is_missing(tmp_path):
     assert source.details["acquisition_mode"] == "download"
     with pytest.raises(ValueError, match="example/archive: ontvangstbewijs"):
         prepare_public_source_files(store, {"example": sources})
+
+
+def test_explicit_restriction_overrides_internal_decision(tmp_path):
+    register = tmp_path / "register.json"
+    store = DataStore(_env_file=(), data_dir=tmp_path, source_metadata_file=register)
+    digest = "c" * 64
+    for generic in (False, True):
+        register.write_text(
+            json.dumps(
+                {
+                    "source:WCS": {"archive_allowed": generic},
+                    digest: {"archive_allowed": not generic},
+                }
+            )
+        )
+        assert (
+            complete_origin(store, digest, SourceOrigin(source="WCS")).archive_allowed
+            is False
+        )
+
+
+def test_extra_read_only_archive_checks_hash_and_avoids_duplicate(tmp_path):
+    from waterlagen.source_provenance import SourceFile
+    from hashlib import sha256
+
+    profile = tmp_path / "profiel"
+    profile.write_text("SOURCE_ARCHIVE_EXTRA_DIR=./vervolg\n", encoding="utf-8")
+    store = DataStore(_env_file=profile)
+    assert store.source_archive_extra_dir == tmp_path / "vervolg"
+    digest = sha256(b"historisch").hexdigest()
+    reference = FileReference(
+        datastore_key="source_archive", relative_path=digest, sha256=digest
+    )
+    source = SourceFile(
+        operation="use",
+        reference=reference,
+        origin=SourceOrigin(
+            source="kaart",
+            supplier="bron",
+            original_filename="kaart.tif",
+            license="CC0",
+            rights="CC0",
+            archive_allowed=True,
+            version="1",
+        ),
+    )
+    group = {"groep": {"kaart": source}}
+    extra = store.source_archive_extra_dir / digest[:2] / digest
+    extra.parent.mkdir(parents=True)
+    extra.write_bytes(b"historisch")
+    assert resolve_source_file(store, reference) == extra
+    prepare_public_source_files(store, group)
+    assert not archive_directory(store).exists()
+    extra.write_bytes(b"defect")
+    with pytest.raises(ValueError, match="afwijkende SHA-256"):
+        prepare_public_source_files(store, group)
+    assert extra.read_bytes() == b"defect"
+    assert not archive_directory(store).exists()

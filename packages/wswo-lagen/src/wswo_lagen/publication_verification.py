@@ -9,6 +9,7 @@ from waterlagen.datastore import DataStore
 from waterlagen.logger import get_logger
 from waterlagen.software_provenance import check_release_references
 from waterlagen.source_provenance import (
+    ARCHIVED_MEMBER,
     SourceFile,
     archive_directory,
     resolve_source_file,
@@ -81,7 +82,24 @@ def _check_sources(
                     except (OSError, ValueError) as error:
                         cached[digest] = error
                 result = cached[digest]
-                if isinstance(result, Path):
+                # De openbare controle koppelt deze markering uitsluitend aan de
+                # bijbehorende extractie. Het uitgepakte bestand wordt zelf gehasht.
+                member = source.details.get(ARCHIVED_MEMBER)
+                if (
+                    isinstance(result, FileNotFoundError)
+                    and isinstance(member, str)
+                    and isinstance(cached.get(member), Path)
+                ):
+                    findings.append(
+                        PublicationFinding(
+                            code="bronbestand",
+                            status="ontbrekend",
+                            severity="waarschuwing",
+                            message=f"{label}: oorspronkelijke ZIP ontbreekt. Gebruikte GeoPackage met SHA-256 {member} gecontroleerd.",
+                            location=str(archive / member[:2] / member),
+                        )
+                    )
+                elif isinstance(result, Path):
                     findings.append(
                         PublicationFinding(
                             code="bronbestand",
@@ -147,6 +165,15 @@ def _describe_internal_limit(findings: list[PublicationFinding], recovery: str) 
         )
 
 
+def _package_snapshot(directory: Path) -> dict[str, tuple[int, int, int, int]]:
+    """Signaleer wijzigingen na de hashcontrole tijdens lange rastercontroles."""
+    files = {}
+    for entry in plain_path(directory).iterdir():
+        info = entry.lstat()
+        files[entry.name] = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
+    return files
+
+
 def verify_publication(
     directory: Path,
     *,
@@ -188,6 +215,7 @@ def verify_publication(
     try:
         if not isinstance(selection, Path):
             raise selection
+        before = _package_snapshot(selection)
         provenance = check_publication_package(
             selection, findings=findings, check_location=True, trial=trial
         )
@@ -227,6 +255,17 @@ def verify_publication(
             )
         if provenance.rights.pending_reviews:
             findings.append(transfer_warning(provenance.rights.pending_reviews))
+        if provenance.editorial and provenance.editorial.decisions:
+            for reason in provenance.editorial.decisions.technical_holds:
+                findings.append(
+                    PublicationFinding(
+                        code="integriteit",
+                        status="afwijkend",
+                        severity="blokkade",
+                        message=reason,
+                        recovery="Behandel de eerdere integriteitsbevinding onafhankelijk voor vrijgave.",
+                    )
+                )
         if provenance.rights.regulatory_review_pending:
             findings.append(regulatory_warning())
         findings.extend(publication_quality_warnings(provenance.quality))
@@ -347,6 +386,29 @@ def verify_publication(
                         recovery="Start de interne controle opnieuw.",
                     )
                 )
+    if provenance is not None and isinstance(selection, Path):
+        try:
+            after = _package_snapshot(selection)
+            changed = sorted(
+                name
+                for name in before.keys() | after.keys()
+                if before.get(name) != after.get(name)
+            )
+            if changed:
+                raise ValueError(
+                    "Pakket gewijzigd tijdens verificatie: " + ", ".join(changed)
+                )
+        except (OSError, ValueError) as error:
+            findings.append(
+                PublicationFinding(
+                    code="checksums",
+                    status=finding_status(error),
+                    severity="blokkade",
+                    message=str(error),
+                    location=str(directory),
+                    recovery="Controleer het ongewijzigde pakket opnieuw. Bewaar redactionele versies apart.",
+                )
+            )
     findings.append(
         PublicationFinding(
             code="authenticiteit",

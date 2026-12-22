@@ -14,7 +14,7 @@ import pyproj
 import rasterio
 import tomllib
 from osgeo import gdal
-from pydantic import BaseModel
+from pydantic import BaseModel, SerializerFunctionWrapHandler, model_serializer
 
 from waterlagen._filesystem import sha256_file
 from waterlagen.datastore import DataStore
@@ -28,6 +28,7 @@ from waterlagen.official_releases import (
     validate_wheel_identity,
     wheel_reference,
 )
+from waterlagen.software_patch import PatchEvidence
 
 _MODULES = {
     "waterlagen": ("waterlagen", "waterlagen_paths", "waterlagen_run_script"),
@@ -41,7 +42,15 @@ class PackageEvidence(BaseModel):
     version: str
     content_sha256: Sha256 | None = None
     release: WheelRelease | None = None
+    patch: PatchEvidence | None = None
     problem: str | None = None
+
+    @model_serializer(mode="wrap")
+    def _serialize(self, handler: SerializerFunctionWrapHandler) -> dict[str, object]:
+        fields = dict(handler(self))
+        if self.patch is None:
+            fields.pop("patch", None)
+        return fields
 
 
 class RuntimeVersions(BaseModel):
@@ -101,6 +110,10 @@ def _archive_file_hash(archive: ZipFile, item: ZipInfo) -> str:
 
 
 def _wheel_content(wheel: Path, package: PackageName) -> str:
+    return _inventory_hash(_wheel_inventory(wheel, package))
+
+
+def _wheel_inventory(wheel: Path, package: PackageName) -> dict[str, str]:
     root, *modules = _MODULES[package]
     files = {}
     with ZipFile(wheel) as archive:
@@ -116,7 +129,7 @@ def _wheel_content(wheel: Path, package: PackageName) -> str:
             files[item.filename] = _archive_file_hash(archive, item)
     if not {f"{root}/__init__.py", *(f"{name}.py" for name in modules)} <= files.keys():
         raise ValueError(f"Wheel voor {package} mist pakketbestanden")
-    return _inventory_hash(files)
+    return files
 
 
 def _module_path(name: str) -> Path:
@@ -289,6 +302,57 @@ def capture_software(
     )
 
 
+def verified_patch_package(
+    store: DataStore,
+    run: Path,
+    evidence: PatchEvidence,
+    *,
+    dependency: tuple[str, ...] = (),
+) -> PackageEvidence:
+    """Maak aanvullend pakketbewijs uit de originele run zonder die te wijzigen."""
+    original = (run / "run.json").read_bytes()
+    if hashlib.sha256(original).hexdigest() != evidence.original_run_sha256:
+        raise ValueError("Softwarepatch hoort bij een andere productie.")
+    metadata = json.loads(original)
+    quality = (run / "kwaliteit.json").read_bytes()
+    control = metadata["quality_control"]
+    if (
+        control["status"] != "complete"
+        or hashlib.sha256(quality).hexdigest() != control["report_sha256"]
+        or json.loads(quality)["control_sha256"] != evidence.quality_control_sha256
+    ):
+        raise ValueError("Afwijkende kwaliteitscontrole voor softwarepatch.")
+    step = metadata["software_provenance"]
+    for role in dependency:
+        step = step["dependencies"][role]
+    name = evidence.patch.package
+    package = PackageEvidence.model_validate(step["software"]["packages"][name])
+    release, wheel = wheel_reference(store, name, package.version)
+    if (
+        package.content_sha256 is None
+        or package.release not in (None, release)
+        or package.patch not in (None, evidence)
+    ):
+        raise ValueError("Afwijkend pakketbewijs voor softwarepatch.")
+    evidence.verify_identity(release, package.content_sha256)
+    inventory = _wheel_inventory(wheel, name)
+    rebuilt = _reconstructed_content(store, evidence, wheel, inventory)
+    if rebuilt != package.content_sha256:
+        raise ValueError("Gereconstrueerde inhoud wijkt af van de productierun.")
+    return package.model_copy(
+        update={"release": release, "patch": evidence, "problem": None}
+    )
+
+
+def _reconstructed_content(
+    store: DataStore, evidence: PatchEvidence, wheel: Path, inventory: dict[str, str]
+) -> str:
+    if evidence.patch.base_content_sha256 != _inventory_hash(inventory):
+        raise ValueError("Basisinhoud van softwarepatch wijkt af.")
+    rebuilt = evidence.reconstruct(_reference_directory(store), wheel, inventory)
+    return _inventory_hash(rebuilt)
+
+
 def _validated_environments(
     step: SoftwareStep | None,
     *,
@@ -324,6 +388,10 @@ def _validated_environments(
                         "Gebruik een aantoonbare release en bereken deze stap opnieuw."
                     )
                 validate_wheel_identity(package.release, name, package.version)
+                if package.patch is not None:
+                    package.patch.verify_identity(
+                        package.release, package.content_sha256
+                    )
                 if stable_only and (
                     "rc" in package.version or ".dev" in package.version
                 ):
@@ -404,14 +472,24 @@ def check_release_references(
         location = root / "wheels" / name / package_version
         try:
             official, wheel = wheel_reference(store, name, package_version)
-            content_sha256 = _wheel_content(wheel, name)
+            inventory = _wheel_inventory(wheel, name)
+            content_sha256 = _inventory_hash(inventory)
         except (OSError, ValueError, BadZipFile) as error:
             paths = [path for _, affected in claims.values() for path in affected]
             yield f"{', '.join(paths)}, {name} {package_version}", location, error
             continue
         for package, paths in claims.values():
             label = f"{', '.join(paths)}, {name} {package_version}"
-            if official != package.release or content_sha256 != package.content_sha256:
+            expected = content_sha256
+            if package.patch is not None:
+                try:
+                    expected = _reconstructed_content(
+                        store, package.patch, wheel, inventory
+                    )
+                except (OSError, ValueError, BadZipFile) as error:
+                    yield label, location, error
+                    continue
+            if official != package.release or expected != package.content_sha256:
                 yield label, location, ValueError("wheel of bestandsinhoud wijkt af")
             else:
                 yield label, wheel, None

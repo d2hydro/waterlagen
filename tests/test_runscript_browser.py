@@ -27,6 +27,58 @@ maps = importlib.import_module("runscript_tool_tests.map_data")
 tiles = importlib.import_module("runscript_tool_tests.map_tiles")
 
 
+def test_map_downloads_keep_production_receipts(tmp_path, monkeypatch):
+    from test_administratieve_gebieden import FakeResponse
+    from waterlagen.administratieve_gebieden.download import (
+        WATERSCHAPSGRENZEN_URL,
+        bestuurlijke_gebieden_url,
+    )
+    from waterlagen.source_provenance import has_source_receipt, read_evidence
+
+    store = maps.DataStore(data_dir=tmp_path / "data")
+    monkeypatch.setattr(maps, "DataStore", lambda: store)
+    frame = gpd.GeoDataFrame(
+        {
+            "naam": ["Test"],
+            "code": ["01"],
+            "waterbeheerdercode": ["01"],
+            "nen3610id": ["NL.WBHCODE.01.test.1"],
+        },
+        geometry=[box(100000, 400000, 101000, 401000)],
+        crs="EPSG:28992",
+    )
+    payloads = {}
+    for url, layer in [
+        (WATERSCHAPSGRENZEN_URL, "waterschap"),
+        (bestuurlijke_gebieden_url(2026), "landgebied"),
+    ]:
+        path = tmp_path / f"{layer}.gpkg"
+        frame.to_file(path, layer=layer)
+        payloads[url] = path.read_bytes()
+
+    def get(url, **kwargs):
+        return FakeResponse(payloads.pop(url))
+
+    monkeypatch.setattr("waterlagen._http.requests.get", get)
+    for _ in range(2):
+        result = maps.map_boundaries({"01": "Test"}, lambda message: None)
+        assert result["country"]["geometry"]
+    assert not payloads
+    for name, source in [
+        (maps.WATERSCHAPSGRENZEN_FILENAME, "Waterschapsgrenzen"),
+        ("BestuurlijkeGebieden_2026.gpkg", "Bestuurlijke Gebieden"),
+    ]:
+        receipt = read_evidence(store.administratieve_gebieden_dir / name)
+        assert has_source_receipt(receipt, "conversion")
+        assert receipt.origin.source == source
+        assert receipt.origin.supplier == "PDOK"
+        assert receipt.software.outputs["file"] == receipt.reference.sha256
+        assert (
+            receipt.software.inputs["input_1"]
+            == receipt.parents["input_1"].reference.sha256
+        )
+
+
 class Dialogs:
     def __init__(self, path):
         self.path = path

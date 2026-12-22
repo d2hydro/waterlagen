@@ -1,0 +1,47 @@
+[
+  {
+    "laag": "beide",
+    "naam": "identificatie",
+    "beschrijving": "BAG-identificatie van het verblijfsobject"
+  },
+  {
+    "laag": "beide",
+    "naam": "buurtcode",
+    "beschrijving": "CBS-buurtcode"
+  },
+  {
+    "laag": "beide",
+    "naam": "aantal_woonvbo",
+    "beschrijving": "Aantal woon-VBO’s in de buurt"
+  },
+  {
+    "laag": "inwoners",
+    "naam": "aantal_inwoners",
+    "beschrijving": "Aantal inwoners in de buurt volgens het CBS"
+  },
+  {
+    "laag": "inwoners",
+    "naam": "aantal_huishoudens",
+    "beschrijving": "Aantal huishoudens in de buurt volgens het CBS"
+  },
+  {
+    "laag": "inwoners",
+    "naam": "inwoners_obv_woonvbo",
+    "beschrijving": "Geschat aantal inwoners op basis van woon-VBO’s"
+  },
+  {
+    "laag": "inwoners",
+    "naam": "inwoners_obv_huishoudens",
+    "beschrijving": "Geschat aantal inwoners op basis van huishoudens"
+  },
+  {
+    "laag": "autos",
+    "naam": "personenautos_totaal",
+    "beschrijving": "Aantal personenauto’s in de buurt volgens het CBS"
+  },
+  {
+    "laag": "autos",
+    "naam": "personenautos",
+    "beschrijving": "Geschat aantal personenauto’s per woon-VBO"
+  }
+]

@@ -1,0 +1,12 @@
+De kaart is gecontroleerd aan de hand van de CBS-cijfers voor {{ kwaliteit.aantal_buurten }} buurten ({{ cbs_jaar }}).
+
+Van de {{ kwaliteit.referentie }} personenauto’s uit de beschikbare buurtcijfers zijn er {{ kwaliteit.toegekend }} aan woon-VBO’s toegekend{% if kwaliteit.dekking_percentage %} ({{ kwaliteit.dekking_percentage }}){% endif %}.
+
+{% if kwaliteit.ontbrekende_buurtcijfers > 0 %}
+- Voor {{ kwaliteit.ontbrekende_buurtcijfers | buurten }} ontbreekt het aantal personenauto’s in de CBS-brongegevens.
+{% endif %}
+{% if kwaliteit.buurten_zonder_woonvbo > 0 %}
+- In {{ kwaliteit.buurten_zonder_woonvbo | buurten }} ontbreken woon-VBO’s, waardoor {{ kwaliteit.tekort }} personenauto’s niet konden worden toegekend.
+{% endif %}
+
+De resultaten per buurt zijn opgenomen in de [controlekaart](controle.gpkg).

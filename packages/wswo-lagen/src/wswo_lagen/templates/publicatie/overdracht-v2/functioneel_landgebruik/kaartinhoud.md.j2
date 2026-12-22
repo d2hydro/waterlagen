@@ -1,0 +1,14 @@
+De dataset bevat twee rasters.
+
+- **Functioneel landgebruik** – De landgebruiksklasse per rastercel. Voor iedere klasse wordt onderscheid gemaakt tussen binnendijkse en buitendijkse ligging.
+- **Herkomst** – De bronlaag van de landgebruiksklasse per cel.{% if aangevuld %} Bij aangevulde cellen is dit de bronlaag van de cel waarvan de klasse is overgenomen.{% endif +%}
+
+De bijbehorende codetabel beschrijft de landgebruiksklassen en hun betekenis.
+
+{% if bronlegenda %}
+| Code | Bronlaag |
+|---:|---|
+{% for item in bronlegenda %}
+| {{ item[0] }} | {{ item[1] }} |
+{% endfor %}
+{% endif %}

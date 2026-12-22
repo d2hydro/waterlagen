@@ -1,0 +1,162 @@
+{{ titel }}
+Versie {{ versie }} – {% if proef %}Proefdatum {% endif %}{{ publicatiedatum }}
+
+{% if proef %}PROEFPROFIEL{% else %}UITGEVER{% endif +%}
+{{ uitgever.naam }} ({{ uitgever.afkorting }})
+{{ uitgever.url }}
+
+{% if proef %}
+Proefuitgave. Niet vrijgegeven voor openbare publicatie.
+{% elif not vrijgegeven %}
+Deze versie is bestemd voor interne overdracht en is nog
+niet vrijgegeven voor openbare publicatie.
+{% endif %}
+
+Contact
+{{ uitgever.contact_url }}
+
+{{ versie_url }}
+
+
+GEBRUIKSRECHTEN
+===============
+
+{% if proef %}
+Proefvoorwaarden
+{% elif vrijgegeven %}
+Deze dataset wordt beschikbaar gesteld onder de volgende
+licentie:
+{% else %}
+De beoogde licentie voor deze dataset is:
+{% endif %}
+
+{{ licentie.volledige_naam }} ({{ licentie.naam }})
+{{ licentie.url }}
+
+{% if vrijgegeven and not proef %}
+{{ licentie.gebruiksvoorwaarden }}
+{% endif %}
+
+De oorspronkelijke brongegevens hebben hun eigen
+gebruiksvoorwaarden. De gebruikte bronnen en bijbehorende
+licenties zijn hieronder vermeld.
+
+
+BRONVERMELDING
+==============
+
+{{ uitgever.naam }} ({{ publicatiejaar }}).
+{{ titel }} (versie {{ versie }}) [Dataset].
+{{ versie_url }}
+
+Verwijzing in de tekst: ({{ uitgever.afkorting }}, {{ publicatiejaar }}).
+
+{% for vermelding in verplichte_productvermeldingen %}
+{{ vermelding }}
+{% endfor %}
+
+BRONGEGEVENS
+============
+
+{% for bron in bronnen %}
+{{ bron.naam }}{% if bron.via_landgebruik %} (via functioneel landgebruik){% endif +%}
+{% if bron.bronhouder %}
+  Bron: {{ bron.bronhouder }}
+{% endif %}
+{% if bron.leverancier %}
+  Leverancier: {{ bron.leverancier }}
+{% endif %}
+{% if bron.versie %}
+  Versie: {{ bron.versie }}
+{% endif %}
+{% if bron.peildatum %}
+  Peildatum: {{ bron.peildatum }}
+{% elif bron.leveringsdatum %}
+  Levering: {{ bron.leveringsdatum }}
+{% elif bron.bestandsdatum %}
+  Bestandsdatum: {{ bron.bestandsdatum }}
+{% elif bron.downloaddatum %}
+  Gedownload op: {{ bron.downloaddatum }}
+{% endif %}
+{% if bron.rechtenstatus %}
+  Rechtenstatus: {{ bron.rechtenstatus }}
+{% elif bron.licentie %}
+  Licentie: {{ bron.licentie.naam }}
+{% else %}
+  Gebruiksvoorwaarden: nog vast te stellen
+{% endif %}
+{% for vermelding in bron.verplichte_vermeldingen %}
+  {{ vermelding }}
+{% endfor %}
+{% for voorwaarde in bron.voorwaarden %}
+  {{ voorwaarde }}
+{% endfor %}
+
+{% endfor %}
+{% if aanvullende_gegevens %}
+
+AANVULLENDE GEGEVENS
+====================
+
+Bij de productie zijn de volgende aanvullende bestanden
+gebruikt.
+
+{% for bestand in aanvullende_gegevens %}
+{{ bestand.naam }}
+  Omschrijving: {{ bestand.omschrijving }}
+  Herkomst: {{ bestand.herkomst }}
+{% if bestand.rechthebbende %}
+  Rechthebbende: {{ bestand.rechthebbende }}
+{% endif %}
+{% if bestand.licentie %}
+  Licentie: {{ bestand.licentie.naam }}
+{% else %}
+  Gebruiksvoorwaarden: nog vast te stellen
+{% endif %}
+{% for vermelding in bestand.verplichte_vermeldingen %}
+  {{ vermelding }}
+{% endfor %}
+{% for voorwaarde in bestand.voorwaarden %}
+  {{ voorwaarde }}
+{% endfor %}
+
+{% endfor %}
+{% endif %}
+
+BEWERKINGEN
+===========
+
+{% include laag ~ "/bewerkingen.txt.j2" %}
+
+De gebruikte bronbestanden, bronversies en uitgevoerde
+bewerkingen zijn vastgelegd in PROVENANCE.json.
+
+
+LICENTIES
+=========
+
+{% for item in gebruikte_licenties %}
+{{ item.volledige_naam }}
+{{ item.naam }}
+{{ item.url }}
+
+{% if item.verplichte_licentietekst %}
+{{ item.verplichte_licentietekst }}
+
+{% endif %}
+{% endfor %}
+{% if not vrijgegeven and openstaande_beoordelingen %}
+OPENSTAANDE BEOORDELINGEN
+=========================
+
+De volgende onderwerpen vragen nog om een definitieve
+beoordeling:
+
+{% for beoordeling in openstaande_beoordelingen %}
+- {{ beoordeling }}
+{% endfor %}
+{% endif %}
+{% if ontwikkelaars %}
+
+Bijdrage aan methodiek en software · {{ ontwikkelaars }}
+{% endif %}

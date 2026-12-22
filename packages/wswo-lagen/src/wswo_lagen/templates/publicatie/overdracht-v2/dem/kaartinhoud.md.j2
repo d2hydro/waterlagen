@@ -1,0 +1,38 @@
+{% if ahn_generaties %}
+Het hoogtemodel is samengesteld uit de beschikbare hoogtegegevens van {{ ahn_generaties }}.
+
+{% endif %}
+{% if interpolatie_toegepast %}Ontbrekende maaiveldhoogten zijn waar mogelijk geïnterpoleerd uit de omliggende hoogtegegevens.{% endif +%}
+
+### Vloerpeilen
+
+Per pand wordt één vloerpeil geschat. Dit vervangt de maaiveldhoogte alleen in cellen die in het herkomstraster van functioneel landgebruik als BAG-pand zijn aangemerkt en waarvoor een vloerpeil beschikbaar is.
+
+{% if vloerpeil %}
+De schatting gebruikt oorspronkelijke terreinhoogten rondom het pand. Cellen die het pand of omliggende panden raken, blijven buiten beschouwing. De zoekafstand begint bij {{ vloerpeil.start_m }} meter.{% if vloerpeil.uitbreiden %} Zolang bruikbare hoogten ontbreken, wordt de zoekafstand met {{ vloerpeil.stap_m }} meter vergroot tot maximaal {{ vloerpeil.maximum_m }} meter.{% endif +%}
+
+Bij de eerste zoekafstand met bruikbare hoogten wordt het {{ vloerpeil.percentiel }}e percentiel bepaald.{% if vloerpeil.toeslag_cm > 0 %} Voor het vloerpeil wordt daar {{ vloerpeil.absolute_cm }} cm bij opgeteld.{% elif vloerpeil.toeslag_cm < 0 %} Voor het vloerpeil wordt daar {{ vloerpeil.absolute_cm }} cm van afgetrokken.{% endif %}
+{% endif +%}
+
+De dataset bevat daarnaast een herkomstraster en een kaart met de geschatte vloerpeilen per pand.
+
+### Hoogtemodel
+
+Het hoogtemodel is beschikbaar in twee uitvoeringen met dezelfde hoogtegegevens.
+
+| Bestand | Opslag | Eenheid |
+|---|---|---|
+| `dem.tif` | {{ opslag }}{% if schaal_toepassen %} met schaalfactor {{ schaalfactor }}{% endif %} | Meter ten opzichte van NAP |
+| `dem_float.tif` | Float32 | Meter ten opzichte van NAP |
+
+{% if schaal_toepassen %}Gebruik `dem_float.tif` wanneer de gebruikte software de schaalfactor van `dem.tif` niet automatisch toepast.{% endif +%}
+
+### Herkomst
+
+Het herkomstraster geeft per rastercel aan hoe de hoogte is bepaald.
+
+| Code | Betekenis |
+|---:|---|
+{% for item in herkomstlegenda %}
+| {{ item[0] }} | {{ item[1] }} |
+{% endfor %}

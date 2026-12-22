@@ -359,3 +359,18 @@ def test_failed_lock_keeps_existing_product_zip(tmp_path, monkeypatch):
             tmp_path,
         )
     assert (tmp_path / "wswo-productie.zip").read_bytes() == b"previous"
+
+
+def test_offline_wswo_manifest_includes_template_and_html_dependencies():
+    root = Path(__file__).resolve().parents[1]
+    declared = tomllib.loads((root / "pixi.toml").read_text(encoding="utf-8"))
+    versions = {"waterlagen": "2026.12.3", "wswo-lagen": "2026.12.3"}
+    manifest = tomllib.loads(
+        builder.render_manifest(root, "wswo", versions, {}, "2026.12.3")
+    )
+    for name in ("jinja2", "markdown-it-py"):
+        assert (
+            manifest["dependencies"][name]
+            == declared["feature"]["wswo-wheel"]["dependencies"][name]
+        )
+    assert "pip" not in manifest["dependencies"]

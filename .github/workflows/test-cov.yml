@@ -86,9 +86,11 @@ jobs:
         run: npm ci --ignore-scripts --no-audit --no-fund
 
       - name: Install and verify QGIS LTR for the offline tests
+        timeout-minutes: 15
         run: |
           sudo install -d -m 0755 /etc/apt/keyrings
-          curl --fail --silent --show-error --location \
+          # QGIS may throttle concurrent runners with HTTP 503 SlowDown.
+          curl --fail --silent --show-error --location --retry 7 --retry-max-time 180 --connect-timeout 20 --max-time 60 \
             https://download.qgis.org/downloads/qgis-archive-keyring.gpg \
             --output "$RUNNER_TEMP/qgis-archive-keyring.gpg"
           sudo install -m 0644 "$RUNNER_TEMP/qgis-archive-keyring.gpg" \
@@ -101,8 +103,8 @@ jobs:
           Components: main
           Signed-By: /etc/apt/keyrings/qgis-archive-keyring.gpg
           EOF
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends python3-qgis qgis-providers
+          sudo apt-get -o Acquire::Retries=6 update
+          sudo apt-get -o Acquire::Retries=6 install -y --no-install-recommends python3-qgis qgis-providers
           pixi run --locked --environment afwateringseenheden python - <<'PY'
           import os
           import subprocess

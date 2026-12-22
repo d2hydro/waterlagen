@@ -100,7 +100,11 @@ def _link_or_copy(source: Path, target: Path) -> None:
         os.link(source, target)
     except FileExistsError:
         raise
-    except OSError:
+    except OSError as error:
+        if os.environ.get("WSWO_TIFF_HARDLINKS_VERPLICHT") == "1":
+            raise OSError(
+                f"Verplichte TIFF-hardlink mislukt voor {target.name}: {error}"
+            ) from error
         output = target.open("xb")
         try:
             with output, source.open("rb") as original:
@@ -108,6 +112,9 @@ def _link_or_copy(source: Path, target: Path) -> None:
         except BaseException:
             target.unlink()
             raise
+    else:
+        if not source.samefile(target):
+            raise OSError(f"TIFF-hardlink kon niet worden bevestigd: {target.name}")
 
 
 def _write_tiff(source: Path, target: Path, payload: str) -> None:
@@ -152,7 +159,18 @@ def _require_closed_geopackage(path: Path) -> None:
 
 
 def _sqlite_readonly(path: Path) -> sqlite3.Connection:
-    return sqlite3.connect(path.resolve().as_uri() + "?mode=ro&immutable=1", uri=True)
+    resolved = path.resolve(strict=True)
+    # SQLite interprets the extended Windows prefix as a URI authority.
+    if (
+        os.name == "nt"
+        and resolved.drive.startswith("\\\\?\\")
+        and resolved.drive.endswith(":")
+    ):
+        ordinary = Path(str(resolved).removeprefix("\\\\?\\"))
+        if not ordinary.samefile(resolved):
+            raise ValueError(f"Afwijkend GeoPackage-pad: {path}")
+        resolved = ordinary
+    return sqlite3.connect(resolved.as_uri() + "?mode=ro&immutable=1", uri=True)
 
 
 def _data_schema(database: sqlite3.Connection) -> list[tuple]:

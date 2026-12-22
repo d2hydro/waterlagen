@@ -30,6 +30,7 @@ from waterlagen.source_provenance import (
 from wswo_lagen.production_chain import landuse_cell_area, validate_production_links
 from wswo_lagen.production_evidence import verify_production_evidence
 from wswo_lagen.publication_config import PublicationConfig, Text, WebAddress
+from wswo_lagen.publication_editorial import TransferRevision, render_transfer_document
 from wswo_lagen.publication_inventory import publication_inventory
 from wswo_lagen.publication_rights import (
     ResolvedPublicationRights,
@@ -110,6 +111,19 @@ class PublicationInputs(_Record):
     software: SoftwareStep
     source_files: dict[str, dict[str, dict[str, object]]]
     quality: QualityReport
+    editorial: TransferRevision | None = None
+
+    @model_serializer(mode="wrap")
+    def _serialize(self, handler: SerializerFunctionWrapHandler) -> dict[str, object]:
+        fields = dict(handler(self))
+        if self.editorial is None:
+            fields.pop("editorial", None)
+        return fields
+
+    @property
+    def has_html(self) -> bool:
+        """Alleen de nieuwe tekstversie bevat een landingspagina."""
+        return self.editorial is not None and self.editorial.template == "overdracht-v2"
 
     @property
     def documentation_uri(self) -> str:
@@ -254,6 +268,20 @@ def _verify_inputs(inputs: PublicationInputs) -> None:
         validate_software_record(inputs.software)
     if any(finding.severity == "block" for finding in quality.findings):
         raise ValueError("Kwaliteitsbevinding blokkeert publicatie.")
+    steps = [inputs.software]
+    while steps:
+        current = steps.pop()
+        steps.extend(
+            child for child in current.dependencies.values() if child is not None
+        )
+        for package in current.software.packages.values():
+            if (
+                package.patch
+                and package.patch.quality_control_sha256 != quality.control_sha256
+            ):
+                raise ValueError(
+                    "Softwarepatch hoort bij een andere kwaliteitscontrole."
+                )
     missing_outputs = quality.products.keys() - inputs.software.outputs.keys()
     if missing_outputs:
         raise ValueError(
@@ -402,11 +430,18 @@ def prepare_publication_inputs(
     return inputs
 
 
+def render_package_rights(inputs: PublicationInputs) -> str:
+    """Kies de vastgelegde tekstversie zonder de rechten zelf te wijzigen."""
+    if inputs.editorial is not None:
+        return render_transfer_document(inputs, "RIGHTS.txt")
+    return render_rights_text(inputs.rights)
+
+
 def _files(
     directory: Path, inputs: PublicationInputs
 ) -> tuple[PublishedFileEvidence, ...]:
     result = []
-    for item in publication_inventory(inputs.rights.dataset):
+    for item in publication_inventory(inputs.rights.dataset, html=inputs.has_html):
         if item.role == "manifest":
             continue
         path = directory / item.name
@@ -448,10 +483,17 @@ def _files(
                 license=inputs.rights.license.uri if data else None,
             )
         )
-    if (directory / "RIGHTS.txt").read_bytes() != render_rights_text(
-        inputs.rights
-    ).encode("utf-8"):
+    if (directory / "RIGHTS.txt").read_bytes() != render_package_rights(inputs).encode(
+        "utf-8"
+    ):
         raise ValueError("RIGHTS.txt wijkt af van de vastgestelde openbare rechten.")
+    if inputs.has_html:
+        from wswo_lagen.publication_editorial import render_concept_html
+
+        if (directory / "index.html").read_bytes() != render_concept_html(
+            inputs
+        ).encode():
+            raise ValueError("index.html wijkt af van de vastgestelde toelichting.")
     return tuple(result)
 
 
@@ -487,8 +529,25 @@ def validate_provenance(directory: Path, payload: object) -> PublicationProvenan
         )
     )
     expected = build_publication_provenance(directory, inputs)
-    if canonical_json(payload) != canonical_json(expected.model_dump(mode="json")):
+    comparison = expected.model_dump(mode="json")
+    if canonical_json(payload) != canonical_json(comparison):
+        hashes = {item.name: item.sha256 for item in recorded.files}
+        for item in expected.files:
+            if hashes.get(item.name) != item.sha256:
+                raise ValueError(
+                    f"PROVENANCE.json wijkt af van de definitieve bestanden voor {item.name}. "
+                    f"SHA-256 vastgelegd {hashes.get(item.name)}, gemeten {item.sha256}."
+                )
+        differing = sorted(
+            name
+            for name in comparison.keys() | payload.keys()
+            if name not in comparison
+            or name not in payload
+            or canonical_json(payload[name]) != canonical_json(comparison[name])
+        )
         raise ValueError(
-            "PROVENANCE.json wijkt af van het veldcontract of de definitieve bestanden."
+            "PROVENANCE.json wijkt af van het veldcontract of de definitieve bestanden. "
+            + "Controleer de volgende velden: "
+            + ", ".join(differing)
         )
     return expected
