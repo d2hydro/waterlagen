@@ -119,8 +119,11 @@ def test_no_gaps_is_valid_but_missing_or_changed_control_blocks(tmp_path):
     assert report.layers["raster_nodata"] == 0
     assert report.findings == []
     _raster(raster, np.array([[0]], dtype="uint8"), 0)
-    with pytest.raises(ValueError, match="Gecontroleerde eindbestanden"):
+    with pytest.raises(ValueError, match="Gecontroleerde eindbestanden") as error:
         verify_quality_for_publication(run.path)
+    assert raster.name in str(error.value)
+    assert report.products[raster.name] in str(error.value)
+    assert sha256_file(raster) in str(error.value)
 
 
 def test_failed_quality_keeps_completed_production_available(tmp_path):

@@ -228,12 +228,21 @@ def verify_quality_for_publication(run_directory: Path) -> QualityReport:
         required = _required_products(report)
         if meta.get("parameters", {}).get("write_geoparquet"):
             required.add(report.dataset + ".parquet")
-        expected = report.products.keys()
-        if not required <= expected or any(
-            Path(name).name != name or sha256_file(run_directory / name) != checksum
-            for name, checksum in report.products.items()
-        ):
-            raise ValueError("Gecontroleerde eindbestanden ontbreken of wijken af")
+        if missing := required - report.products.keys():
+            raise ValueError(
+                "Gecontroleerde eindbestanden ontbreken: " + ", ".join(sorted(missing))
+            )
+        for name, checksum in report.products.items():
+            if Path(name).name != name:
+                raise ValueError(
+                    f"Ongeldige naam van gecontroleerd eindbestand: {name}"
+                )
+            actual = sha256_file(run_directory / name)
+            if actual != checksum:
+                raise ValueError(
+                    f"Gecontroleerde eindbestanden wijken af voor {name}. "
+                    f"SHA-256 verwacht {checksum}, gemeten {actual}."
+                )
         if report.control_sha256 != sha256_file(
             control
         ) or report.layers != _layer_counts(control):
