@@ -40,8 +40,14 @@ def render_manifest(
     dependencies.update(
         {"python": "3.13.*", "pandas": "*", "python-dotenv": "*", "pillow": "*"}
     )
-    if product == "afwateringseenheden":
-        dependencies.update({"pcraster": "*", "scipy": "*"})
+    # Match the product wheel environment when resolving the offline archive.
+    dependencies.update(
+        (name, value)
+        for name, value in workspace["feature"][f"{product}-wheel"][
+            "dependencies"
+        ].items()
+        if name != "pip"
+    )
     package = PRODUCT_PACKAGES[product]
     pins = [
         f"{name} = {{ path = {json.dumps(wheels[name])} }}"
