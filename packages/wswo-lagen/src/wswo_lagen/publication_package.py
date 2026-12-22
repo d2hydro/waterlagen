@@ -31,7 +31,11 @@ from wswo_lagen.publication_embedding import (
     embed_publication_file,
     validate_embedded_metadata,
 )
-from wswo_lagen.publication_inventory import LAYER_DIRECTORIES, publication_inventory
+from wswo_lagen.publication_inventory import (
+    LAYER_DIRECTORIES,
+    OSM_DATABASE,
+    publication_inventory,
+)
 from wswo_lagen.publication_metadata import (
     validate_publication_metadata,
     write_publication_metadata,
@@ -70,18 +74,23 @@ _SUMS = "SHA256SUMS.txt"
 _SPLIT_SUM = re.compile(r"([0-9a-f]{64})  ([a-zA-Z0-9_.]+)")
 
 
-def _has_html(directory: Path) -> bool:
-    proof = plain_path(directory / "PROVENANCE.json")
-    data = read_publication_json(proof)
+def _options(data: object) -> dict[str, bool]:
     editorial = data.get("editorial") if isinstance(data, dict) else None
-    return isinstance(editorial, dict) and editorial.get("template") == "overdracht-v2"
+    delivery = editorial.get("delivery") if isinstance(editorial, dict) else None
+    return {
+        "html": isinstance(editorial, dict)
+        and editorial.get("template") == "overdracht-v2",
+        "osm": isinstance(delivery, dict) and bool(delivery.get("osm_sha256")),
+    }
 
 
 def _write_checksums(directory: Path, dataset: Dataset) -> None:
     names = sorted(
         item.name
         for item in publication_inventory(
-            dataset, html=(directory / "index.html").exists()
+            dataset,
+            html=(directory / "index.html").exists(),
+            osm=(directory / OSM_DATABASE.name).exists(),
         )
         if item.name != _SUMS
     )
@@ -90,9 +99,11 @@ def _write_checksums(directory: Path, dataset: Dataset) -> None:
 
 
 def _check_inventory(
-    directory: Path, dataset: Dataset, *, html: bool = False
+    directory: Path, dataset: Dataset, *, html: bool = False, osm: bool = False
 ) -> set[str]:
-    inventory = {item.name for item in publication_inventory(dataset, html=html)}
+    inventory = {
+        item.name for item in publication_inventory(dataset, html=html, osm=osm)
+    }
     actual = {file.name for file in directory.iterdir()}
     if actual != inventory:
         missing, extra = sorted(inventory - actual), sorted(actual - inventory)
@@ -113,7 +124,14 @@ def _check_inventory(
 def verify_inventory_checksums(directory: Path, dataset: Dataset) -> None:
     """Controleer de exacte inventaris en SHA-256 behalve de controlelijst zelf."""
     _check_file_digests(
-        directory, _check_inventory(directory, dataset, html=_has_html(directory))
+        directory,
+        _check_inventory(
+            directory,
+            dataset,
+            **_options(
+                read_publication_json(plain_path(directory / "PROVENANCE.json"))
+            ),
+        ),
     )
 
 
@@ -176,11 +194,7 @@ def check_publication_package(
         "De pakketinventaris is volledig.",
         "Gebruik de volledige, ongewijzigde uitgifte.",
     ):
-        editorial = data.get("editorial")
-        html = (
-            isinstance(editorial, dict) and editorial.get("template") == "overdracht-v2"
-        )
-        inventory = _check_inventory(directory, dataset, html=html)
+        inventory = _check_inventory(directory, dataset, **_options(data))
     with report_check(
         findings,
         "checksums",
@@ -252,7 +266,9 @@ def check_publication_package(
 
         if point_evidence(directory, provenance.quality) != provenance.editorial.points:
             raise ValueError("Puntschema of oorzaken wijken af van de leeswijzer.")
-    _check_inventory(directory, dataset, html=provenance.has_html)
+    _check_inventory(
+        directory, dataset, html=provenance.has_html, osm=provenance.has_osm
+    )
     return provenance
 
 

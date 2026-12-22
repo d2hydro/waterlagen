@@ -117,9 +117,26 @@ _COMMON_FILES = (
 HTML_PAGE = PublicationFile("index.html", "Landingspagina van deze versie", "support")
 
 
+OSM_DATABASE = PublicationFile(
+    "drinkwaterlocaties.gpkg",
+    "Afgeleide OpenStreetMap-databank met drinkwaterlocaties",
+    "distribution",
+    "GPKG",
+    "application/geopackage+sqlite3",
+)
+OSM_INPUT = "landuse_inputs/drinking_water_gpkg"
+ODBL = "https://opendatacommons.org/licenses/odbl/1-0/"
+
+
 def publication_inventory(
-    dataset: Dataset, *, html: bool = False
+    dataset: Dataset, *, html: bool = False, osm: bool = False
 ) -> tuple[PublicationFile, ...]:
     """Geef de exacte inventaris en distributies van een laag."""
     common = (*_LAYER_FILES[dataset], *_COMMON_FILES)
-    return (*common, HTML_PAGE) if html else common
+    if html:
+        common = (*common, HTML_PAGE)
+    if osm:
+        if dataset != "functioneel_landgebruik" or not html:
+            raise ValueError("OSM-databank buiten de levering van landgebruik.")
+        return (*common, OSM_DATABASE)
+    return common

@@ -199,6 +199,20 @@ toepasselijkheid van wetgeving. Het kwaliteitsbewijs blijft gekoppeld
 aan de oorspronkelijke productie. Eerdere integriteitsbevindingen blijven
 van kracht bij verificatie. Deze stap verzorgt geen externe uitgifte.
 
+De eindredactie met `Delivery` sluit aan op de SHA-256 van het manifest na
+het productbesluit. Bewaar het hoofdstuk met openstaande beoordelingen in
+het interne overdrachtsrapport met `render_internal_reviews`. De onderliggende
+besluiten blijven behouden.
+Bij inwoners komt de vergelijkbare CBS-referentie rechtstreeks uit
+`comparable_reference` van de huishoudensmethode.
+
+Bij landgebruik met de ODbL-bron OpenStreetMap hoort ook de gebruikte
+`drinkwaterlocaties.gpkg` bij de levering. Geef de SHA-256 op als
+`osm_sha256` en de ongewijzigde bytes als `osm_database` aan de renderer.
+Neem het bestand naast de documenten op. De herkomstcontrole vergelijkt de
+hash met `landuse_inputs/drinking_water_gpkg`. De downloadlink gebruikt de
+versie-URL. De distributie heeft eigen voorwaarden onder ODbL 1.0.
+
 Gebruik een afzonderlijke stagingmap en controleer de identiteit van alle
 overige bestanden tegen het oorspronkelijke pakket. Behandel hardlinks als
 alleen-lezen. Een wijziging van de bestandsinhoud raakt beide mappen.

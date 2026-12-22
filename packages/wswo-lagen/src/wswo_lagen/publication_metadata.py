@@ -12,7 +12,12 @@ from waterlagen._filesystem import sha256_file, write_json
 from waterlagen.source_provenance import Sha256
 
 from wswo_lagen.publication_dqv import quality_measurements
-from wswo_lagen.publication_inventory import PublicationFile, publication_inventory
+from wswo_lagen.publication_inventory import (
+    ODBL,
+    OSM_DATABASE,
+    PublicationFile,
+    publication_inventory,
+)
 from wswo_lagen.publication_provenance import (
     DCAT_AP_NL,
     PublicationInputs,
@@ -163,6 +168,12 @@ def _distribution(
         "dct:license": _iri(rights.license.uri, "dct:LicenseDocument"),
         "dct:rights": _iri(rights.version_uri + "RIGHTS.txt", "dct:RightsStatement"),
     }
+    if spec == OSM_DATABASE:
+        result["dct:license"] = {
+            **_iri(ODBL, "dct:LicenseDocument"),
+            "rdfs:label": _nl("ODbL 1.0"),
+        }
+        return result
     if (
         provenance.editorial is not None
         and provenance.editorial.template == "overdracht-v2"
@@ -331,7 +342,9 @@ def render_publication_metadata(
         "dct:title": _nl("Productieherkomst en bestandsidentiteiten"),
         "spdx:checksum": _checksum(provenance_sha256),
     }
-    inventory = publication_inventory(rights.dataset, html=provenance.has_html)
+    inventory = publication_inventory(
+        rights.dataset, html=provenance.has_html, osm=provenance.has_osm
+    )
     files = {item.name: item for item in provenance.files}
     theme, keywords = _findability(provenance)
     document: dict[str, object] = {
@@ -471,7 +484,7 @@ def validate_publication_metadata(directory: Path) -> PublicationProvenance:
     expected_names = {
         item.name
         for item in publication_inventory(
-            provenance.rights.dataset, html=provenance.has_html
+            provenance.rights.dataset, html=provenance.has_html, osm=provenance.has_osm
         )
     }
     if {path.name for path in directory.iterdir()} - expected_names:

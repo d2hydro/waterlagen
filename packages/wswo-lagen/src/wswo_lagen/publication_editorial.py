@@ -24,6 +24,7 @@ from pydantic import (
 from waterlagen.source_provenance import Sha256
 
 from wswo_lagen.publication_config import License, Text
+from wswo_lagen.publication_inventory import OSM_DATABASE, OSM_INPUT, ODBL
 from wswo_lagen.publication_rights import ResolvedSourceRights
 from wswo_lagen.quality import (
     CBSQuality,
@@ -175,6 +176,14 @@ class ProductLicenseDecision(BaseModel):
         return _license(self.license)["naam"]
 
 
+class Delivery(BaseModel):
+    """Eindredactie met een eventuele afzonderlijk gelicentieerde OSM-bijlage."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    previous_manifest_sha256: Sha256
+    osm_sha256: Sha256 | None = None
+
+
 class TransferRevision(BaseModel):
     """Bewaar het vorige manifest en de aanvullende, uit de bestanden gelezen feiten."""
 
@@ -184,6 +193,7 @@ class TransferRevision(BaseModel):
     points: PointEvidence | None = None
     public_access: PublicAccess | None = None
     product_license: ProductLicenseDecision | None = None
+    delivery: Delivery | None = None
     previous_manifest_sha256: Sha256
     previous_version_notes: Text
     epsg: Literal[28992, 7415]
@@ -195,6 +205,8 @@ class TransferRevision(BaseModel):
     @model_serializer(mode="wrap")
     def _serialize(self, handler: SerializerFunctionWrapHandler) -> dict[str, object]:
         fields = dict(handler(self))
+        if self.delivery is None:
+            fields.pop("delivery", None)
         if self.product_license is None:
             fields.pop("product_license", None)
         if self.public_access is None:
@@ -235,6 +247,13 @@ def _area(counts: CellCounts) -> dict[str, object]:
 def _method(method: MethodQuality) -> dict[str, str]:
     return {
         "aantal": _number(method.result),
+        "vergelijkbaar": _number(method.comparable_reference),
+        "afwijking_met_teken": (
+            ("+" if method.difference_percentage > 0 else "")
+            + _percentage(method.difference_percentage)
+            if method.difference_percentage is not None and method.comparable_reference
+            else ""
+        ),
         "afwijking_percentage": _percentage(method.difference_percentage),
         "tekort": _number(method.shortage),
     }
@@ -662,6 +681,21 @@ def render_transfer_document(
         raise ValueError(
             "Deze redactie vereist een nog niet vrijgegeven landelijke overdracht."
         )
+    delivery = revision.delivery
+    osm_url = None
+    if delivery:
+        if not revision.product_license:
+            raise ValueError("Eindredactie vereist de vastgestelde productlicentie.")
+        uses_osm = rights.dataset == "functioneel_landgebruik" and any(
+            s.source == "OpenStreetMap" and s.license and s.license.uri == ODBL
+            for s in rights.sources
+        )
+        if uses_osm != bool(delivery.osm_sha256) or (
+            uses_osm and delivery.osm_sha256 != inputs.software.inputs.get(OSM_INPUT)
+        ):
+            raise ValueError("OSM-aanbod wijkt af van de gebruikte databank.")
+        if uses_osm:
+            osm_url = rights.version_uri + OSM_DATABASE.name
     concept = revision.template == "overdracht-v2"
     loaders = [PackageLoader("wswo_lagen", _DIRECTORY)]
     if concept:
@@ -690,6 +724,8 @@ def render_transfer_document(
         "licentie_vastgesteld": revision.product_license is not None
         or not rights.pending_reviews,
         "productbesluit": revision.product_license is not None,
+        "eindredactie": delivery is not None,
+        "osm_url": osm_url,
         "interne_overdracht": revision.public_access is None,
         "publieke_toegang": revision.public_access is not None,
         "uitgever": {
@@ -715,6 +751,29 @@ def render_transfer_document(
         context.update(_rights(inputs, revision))
     text = env.get_template(filename + ".j2").render(context)
     return re.sub(r"\n{3,}", "\n\n", text).strip() + "\n"
+
+
+def render_internal_reviews(inputs: PublicationInputs) -> str:
+    """Render het afzonderlijke hoofdstuk voor het interne overdrachtsrapport."""
+    revision = inputs.editorial
+    if not revision or revision.template != "overdracht-v2":
+        raise ValueError("Het overdrachtsrapport vereist de tweede tekstversie.")
+    reviews = _rights(inputs, revision)["openstaande_beoordelingen"]
+    if not reviews:
+        return ""
+    env = Environment(
+        loader=PackageLoader("wswo_lagen", "templates/publicatie/overdracht-v2"),
+        undefined=StrictUndefined,
+        trim_blocks=True,
+        lstrip_blocks=True,
+        autoescape=False,
+    )
+    return (
+        env.get_template("beoordelingen.txt.j2")
+        .render(openstaande_beoordelingen=reviews)
+        .strip()
+        + "\n"
+    )
 
 
 def render_concept_html(inputs: PublicationInputs) -> str:

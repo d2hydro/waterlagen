@@ -95,8 +95,16 @@ BRONGEGEVENS
   {{ vermelding }}
 {% endfor %}
 {% for voorwaarde in bron.voorwaarden %}
+{% if not (osm_url and bron.naam == "OpenStreetMap" and voorwaarde == "Bied bij openbare uitgifte de afgeleide databank of alle wijzigingen inclusief aanvullende inhoud machinaal leesbaar aan volgens artikel 4.6 ODbL.") %}
   {{ voorwaarde }}
+{% endif %}
 {% endfor %}
+{% if osm_url and bron.naam == "OpenStreetMap" %}
+  Download de afgeleide databank (GeoPackage, ODbL 1.0, artikel 4.6):
+  {{ osm_url }}
+  De productlicentie geldt niet voor deze afzonderlijke databank.
+  Voor de aanvullende beoordelingen geldt de onderstaande MIT-vermelding.
+{% endif %}
 
 {% endfor %}
 {% if aanvullende_gegevens %}
@@ -151,16 +159,8 @@ LICENTIES
 
 {% endif %}
 {% endfor %}
-{% if not vrijgegeven and openstaande_beoordelingen %}
-OPENSTAANDE BEOORDELINGEN
-=========================
-
-De volgende onderwerpen vragen nog om een definitieve
-beoordeling:
-
-{% for beoordeling in openstaande_beoordelingen %}
-- {{ beoordeling }}
-{% endfor %}
+{% if not eindredactie and not vrijgegeven and openstaande_beoordelingen %}
+{% include "beoordelingen.txt.j2" %}
 {% endif %}
 {% if ontwikkelaars %}
 

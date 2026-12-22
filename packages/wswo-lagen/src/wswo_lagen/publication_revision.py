@@ -19,6 +19,7 @@ from wswo_lagen.publication_provenance import (
     PublicationProvenance,
     PublishedFileEvidence,
     _assert_public_values,
+    osm_evidence,
     render_package_rights,
 )
 from wswo_lagen.publication_readme import render_publication_readme
@@ -42,6 +43,7 @@ def render_transfer_revision(
     version_notes: str,
     *,
     config: PublicationConfig | None = None,
+    osm_database: bytes | None = None,
 ) -> dict[str, bytes]:
     """Maak de versiespecifieke documenten uit een apart bewaarde documentenset.
 
@@ -70,6 +72,9 @@ def render_transfer_revision(
     product = revision.product_license
     if product:
         anchor = product.previous_manifest_sha256
+    delivery = revision.delivery
+    if delivery:
+        anchor = delivery.previous_manifest_sha256
     if sha256(manifest).hexdigest() != anchor:
         raise ValueError(
             "Het oorspronkelijke manifest wijkt af van het vastgelegde bewijs."
@@ -79,7 +84,20 @@ def render_transfer_revision(
     if old.has_html:
         original[HTML_PAGE.name] = (previous / HTML_PAGE.name).read_bytes()
         hashes[HTML_PAGE.name] = sha256(original[HTML_PAGE.name]).hexdigest()
-    if product:
+    if delivery:
+        if (
+            config is not None
+            or not product
+            or not access
+            or not old.has_html
+            or old.production.trial is not None
+            or old.editorial != revision.model_copy(update={"delivery": None})
+            or old.version_notes != version_notes
+        ):
+            raise ValueError(
+                "Eindredactie mag eerdere besluiten of feiten niet wijzigen."
+            )
+    elif product:
         if (
             config is not None
             or not access
@@ -229,6 +247,14 @@ def render_transfer_revision(
                 license=None,
             ),
         )
+    if revised.has_osm != (osm_database is not None):
+        raise ValueError("De OSM-databank ontbreekt of hoort niet bij deze levering.")
+    if osm_database is not None:
+        evidence = osm_evidence(
+            revised, sha256(osm_database).hexdigest(), len(osm_database)
+        )
+        hashes[evidence.name] = evidence.sha256
+        records += (evidence,)
     revised = revised.model_copy(update={"files": records})
     documents["PROVENANCE.json"] = _json(revised.model_dump(mode="json"))
     hashes["PROVENANCE.json"] = sha256(documents["PROVENANCE.json"]).hexdigest()

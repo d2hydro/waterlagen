@@ -743,3 +743,102 @@ def test_explicit_access_preserves_restrictions_and_previous_evidence(
     assert verified.editorial.product_license == product
     with pytest.raises(ValueError, match="manifest"):
         render_transfer_revision(tmp_path, final, prior.version_notes)
+
+    from wswo_lagen.publication_editorial import Delivery
+    from wswo_lagen.publication_inventory import ODBL, OSM_DATABASE, OSM_INPUT
+    from wswo_lagen.publication_config import License
+    from wswo_lagen.publication_provenance import osm_evidence
+
+    manifest = sha256(documents["SHA256SUMS.txt"]).hexdigest()
+    delivery = Delivery(previous_manifest_sha256=manifest)
+    release = final.model_copy(update={"delivery": delivery})
+    corrected = render_transfer_revision(tmp_path, release, prior.version_notes)
+    assert b"OPENSTAANDE BEOORDELINGEN" in documents["RIGHTS.txt"]
+    assert b"OPENSTAANDE BEOORDELINGEN" not in corrected["RIGHTS.txt"]
+    assert b"Bijdrage aan methodiek" in corrected["RIGHTS.txt"]
+    for name, value in corrected.items():
+        (tmp_path / name).write_bytes(value)
+    verify_inventory_checksums(tmp_path, dataset)
+    edited = validate_publication_metadata(tmp_path)
+    from wswo_lagen.publication_editorial import render_internal_reviews
+
+    internal = render_internal_reviews(edited)
+    assert internal.startswith("OPENSTAANDE BEOORDELINGEN")
+    assert internal.encode() in documents["RIGHTS.txt"]
+    assert "Oordeel uitgever" in internal
+    assert edited.rights == verified.rights
+    assert edited.editorial.decisions == verified.editorial.decisions
+    if dataset == "inwoners":
+        assert b"in vergelijkbare buurten" not in corrected["README.md"]
+        methods = edited.quality.measurement.methods
+        for count, percentage, expected in (
+            (
+                18035265,
+                0.4566857770378795,
+                "+0,46% bij de huishoudensmethode is berekend ten opzichte van 18.035.265",
+            ),
+            (
+                1100,
+                -0.5,
+                "-0,50% bij de huishoudensmethode is berekend ten opzichte van 1.100",
+            ),
+        ):
+            key = "inwoners_obv_huishoudens"
+            methods[key] = methods[key].model_copy(
+                update={
+                    "comparable_reference": count,
+                    "difference_percentage": percentage,
+                }
+            )
+            for text in (
+                render_publication_readme(edited),
+                render_concept_html(edited),
+            ):
+                assert expected + " inwoners in vergelijkbare buurten" in text
+    if dataset == "functioneel_landgebruik":
+        data = b"OSM fixture"
+        digest = sha256(data).hexdigest()
+        source = rights.sources[0].model_copy(
+            update={
+                "source": "OpenStreetMap",
+                "license": License(identifier="ODbL-1.0", uri=ODBL),
+                "conditions": ("Extra bronvoorwaarde",),
+            }
+        )
+        edited = edited.model_copy(
+            update={
+                "rights": rights.model_copy(
+                    update={"sources": (*rights.sources, source)}
+                ),
+                "software": edited.software.model_copy(
+                    update={"inputs": {**edited.software.inputs, OSM_INPUT: digest}}
+                ),
+            }
+        )
+        with pytest.raises(ValueError, match="OSM-aanbod"):
+            render_package_rights(edited)
+        delivery = delivery.model_copy(update={"osm_sha256": digest})
+        edited = edited.model_copy(
+            update={"editorial": release.model_copy(update={"delivery": delivery})}
+        )
+        with pytest.raises(ValueError, match="OSM-databank"):
+            osm_evidence(edited, "f" * 64, len(data))
+        record = osm_evidence(edited, digest, len(data))
+        assert record.license == ODBL
+        edited = edited.model_copy(update={"files": (*edited.files, record)})
+        url = rights.version_uri + OSM_DATABASE.name
+        assert "Extra bronvoorwaarde" in render_package_rights(edited)
+        for text in (
+            render_package_rights(edited),
+            render_publication_readme(edited),
+            render_concept_html(edited),
+        ):
+            assert url in text and "ODbL 1.0" in text
+        from wswo_lagen.publication_metadata import render_publication_metadata
+
+        meta = render_publication_metadata(edited, "e" * 64)
+        dist = meta["dcat:distribution"][-1]
+        assert dist["dcat:downloadURL"]["@id"] == url
+        assert dist["dct:license"]["@id"] == ODBL
+        assert meta["dct:license"]["@id"] == rights.license.uri
+        assert "dcat:spatialResolutionInMeters" not in dist
