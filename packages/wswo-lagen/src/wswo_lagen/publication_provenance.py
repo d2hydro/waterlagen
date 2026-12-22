@@ -121,6 +121,11 @@ class PublicationInputs(_Record):
         return fields
 
     @property
+    def has_html(self) -> bool:
+        """Alleen de nieuwe tekstversie bevat een landingspagina."""
+        return self.editorial is not None and self.editorial.template == "overdracht-v2"
+
+    @property
     def documentation_uri(self) -> str:
         """Geef de functionele documentatie van de laag."""
         return _DOCUMENTATION_ROOT + _DOCUMENTATION[self.rights.dataset]
@@ -436,7 +441,7 @@ def _files(
     directory: Path, inputs: PublicationInputs
 ) -> tuple[PublishedFileEvidence, ...]:
     result = []
-    for item in publication_inventory(inputs.rights.dataset):
+    for item in publication_inventory(inputs.rights.dataset, html=inputs.has_html):
         if item.role == "manifest":
             continue
         path = directory / item.name
@@ -482,6 +487,13 @@ def _files(
         "utf-8"
     ):
         raise ValueError("RIGHTS.txt wijkt af van de vastgestelde openbare rechten.")
+    if inputs.has_html:
+        from wswo_lagen.publication_editorial import render_concept_html
+
+        if (directory / "index.html").read_bytes() != render_concept_html(
+            inputs
+        ).encode():
+            raise ValueError("index.html wijkt af van de vastgestelde toelichting.")
     return tuple(result)
 
 

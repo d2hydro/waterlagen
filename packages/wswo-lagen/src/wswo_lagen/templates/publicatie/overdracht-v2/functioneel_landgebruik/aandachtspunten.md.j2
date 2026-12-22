@@ -1,0 +1,5 @@
+Het functioneel landgebruik is afgeleid uit verschillende bronregistraties. Het werkelijke gebruik van een gebouw of terrein kan hiervan afwijken.
+
+{% if liwo_resolutie %}
+De begrenzing van buitendijkse gebieden is gebaseerd op een LIWO-raster met een resolutie van {{ liwo_resolutie }} × {{ liwo_resolutie }} meter.{% if liwo_grover %} De cellen van dit bronraster zijn groter dan die van de landgebruikskaart.{% endif %}
+{% endif %}

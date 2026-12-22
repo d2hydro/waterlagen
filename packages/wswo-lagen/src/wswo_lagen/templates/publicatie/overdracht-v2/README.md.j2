@@ -4,6 +4,10 @@
 
 **{% if proef %}Proefprofiel{% else %}Uitgever{% endif %}** · {{ uitgever.naam }} ({{ uitgever.afkorting }})
 
+{% if proef %}
+> Proefuitgave. Niet vrijgegeven voor openbare publicatie.
+{% endif +%}
+
 {% include laag ~ "/beschrijving.md.j2" %}
 
 ## Versietoelichting
@@ -34,11 +38,15 @@
 {% for attribuut in attributen %}
 | `{{ attribuut.naam }}` | {{ attribuut.beschrijving }} |
 {% endfor %}
-{% endif %}
+{% endif +%}
 
 ## Gebruiksrechten
 
-{% if proef %}Proefvoorwaarden{% elif licentie_vast %}Licentie{% else %}Beoogde licentie{% endif %} · [{{ licentie.naam }}]({{ licentie.url }})
+{% if proef %}Proefvoorwaarden · [{{ licentie.naam }}]({{ licentie.url }})
+
+{% elif licentie_vastgesteld %}Licentie · [{{ licentie.naam }}]({{ licentie.url }})
+
+{% endif +%}
 
 Zie de [rechtenverklaring](RIGHTS.txt) voor de gebruiksvoorwaarden en bronvermeldingen.
 

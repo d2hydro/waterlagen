@@ -1,11 +1,11 @@
 | Bestand | Beschrijving |
 |---|---|
-| [dem.tif](dem.tif) | Hoogtemodel met schaalfactor, NoData {{ dem_nodata }} |
-| [dem_float.tif](dem_float.tif) | Hoogtemodel in meters ten opzichte van NAP, NoData NaN |
+| [dem.tif](dem.tif) | Hoogtemodel{% if schaal_toepassen %} met schaalfactor{% endif %} |
+| [dem_float.tif](dem_float.tif) | Hoogtemodel in meters ten opzichte van NAP |
 | [dem_bron.tif](dem_bron.tif) | Herkomst per rastercel |
 | [gebouwhoogten.gpkg](gebouwhoogten.gpkg) | Gebouwen en geschatte vloerpeilen |
 | [controle.gpkg](controle.gpkg) | Ruimtelijke kwaliteitscontrole |
 
-De rasters zijn beschikbaar als Cloud Optimized GeoTIFF (COG). De hoogterasters gebruiken RD met NAP (EPSG:{{ epsg }}). Het herkomstraster en de GeoPackages gebruiken RD (EPSG:28992).
+De rasters zijn beschikbaar als Cloud Optimized GeoTIFF (COG). De hoogterasters gebruiken het Rijksdriehoeksstelsel met hoogten ten opzichte van NAP (EPSG:{{ epsg }}). Het herkomstraster bevat codes en gebruikt het horizontale stelsel (EPSG:{{ horizontale_epsg }}).
 
 Bij ieder raster zijn een QGIS-stijlbestand (.qml) en een bestand met aanvullende rasterinformatie (.tif.aux.xml) opgenomen. Bewaar deze bestanden bij het bijbehorende raster.

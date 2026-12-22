@@ -12,11 +12,12 @@ from wswo_lagen.publication_rights import (
     resolve_publication_rights,
     validate_resolved_source_rights,
 )
-from wswo_lagen.publication_editorial import TransferRevision
-from wswo_lagen.publication_inventory import publication_inventory
+from wswo_lagen.publication_editorial import TransferRevision, render_concept_html
+from wswo_lagen.publication_inventory import HTML_PAGE, publication_inventory
 from wswo_lagen.publication_metadata import render_publication_metadata
 from wswo_lagen.publication_provenance import (
     PublicationProvenance,
+    PublishedFileEvidence,
     _assert_public_values,
     render_package_rights,
 )
@@ -42,7 +43,7 @@ def render_transfer_revision(
     *,
     config: PublicationConfig | None = None,
 ) -> dict[str, bytes]:
-    """Maak de vijf nieuwe documenten uit een apart bewaarde documentenset.
+    """Maak de versiespecifieke documenten uit een apart bewaarde documentenset.
 
     Gebruik de eerder vastgelegde SHA-256 van het originele manifest als anker.
     Lees geen geobestanden en schrijf niets. De aanroeper borgt de identiteit
@@ -69,13 +70,20 @@ def render_transfer_revision(
         )
     hashes = {name: sha256(content).hexdigest() for name, content in original.items()}
     old = PublicationProvenance.model_validate(json.loads(original["PROVENANCE.json"]))
+    if old.has_html:
+        original[HTML_PAGE.name] = (previous / HTML_PAGE.name).read_bytes()
+        hashes[HTML_PAGE.name] = sha256(original[HTML_PAGE.name]).hexdigest()
     if correction:
         if (
             config is not None
             or revision.template != "overdracht-v2"
             or old.editorial
             != revision.model_copy(
-                update={"template": "overdracht-v1", "corrected_manifest_sha256": None}
+                update={
+                    "template": "overdracht-v1",
+                    "corrected_manifest_sha256": None,
+                    "points": None,
+                }
             )
             or old.version_notes != version_notes
         ):
@@ -113,7 +121,7 @@ def render_transfer_revision(
             hashes[record.name] = record.sha256
     inventory = {
         item.name
-        for item in publication_inventory(old.rights.dataset)
+        for item in publication_inventory(old.rights.dataset, html=old.has_html)
         if item.role != "manifest"
     }
     if (
@@ -161,6 +169,8 @@ def render_transfer_revision(
         "README.md": render_publication_readme(revised).encode("utf-8"),
         "RIGHTS.txt": render_package_rights(revised).encode("utf-8"),
     }
+    if revised.has_html:
+        documents[HTML_PAGE.name] = render_concept_html(revised).encode()
     hashes.update({n: sha256(content).hexdigest() for n, content in documents.items()})
     records = tuple(
         record.model_copy(
@@ -173,6 +183,20 @@ def render_transfer_revision(
         else record
         for record in old.files
     )
+    if revised.has_html and not old.has_html:
+        records += (
+            PublishedFileEvidence(
+                name=HTML_PAGE.name,
+                meaning=HTML_PAGE.title,
+                sha256=hashes[HTML_PAGE.name],
+                size_bytes=len(documents[HTML_PAGE.name]),
+                production_sha256=None,
+                source_inputs=(),
+                derived_from_files=(),
+                software_step=None,
+                license=None,
+            ),
+        )
     revised = revised.model_copy(update={"files": records})
     documents["PROVENANCE.json"] = _json(revised.model_dump(mode="json"))
     hashes["PROVENANCE.json"] = sha256(documents["PROVENANCE.json"]).hexdigest()

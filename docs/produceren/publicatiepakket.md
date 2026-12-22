@@ -138,7 +138,7 @@ bewijs. Gebruik het EPSG-nummer, de DEM-schaalfactor en zo nodig de
 LIWO-celgrootte uit de bestandskoppen. Neem de toepasselijke MIT-teksten
 uit de gebruikte softwareleveringen over.
 
-De functie geeft de vijf nieuwe documenten als bytes terug. Bekijk bijvoorbeeld
+De functie geeft de documenten als bytes terug. Versie 2 voegt `index.html` toe aan de inventaris en het manifest. Bekijk bijvoorbeeld
 `documenten["README.md"].decode("utf-8")`. De formuleringen voor deze
 overdracht liggen vast in de wheel onder `templates/publicatie`.
 Gebruik standaard `overdracht-v2`. Deze versie gebruikt de oorspronkelijke
@@ -150,6 +150,22 @@ over met `template="overdracht-v2"` en zet `corrected_manifest_sha256` op
 de vooraf gecontroleerde hash van de huidige `SHA256SUMS.txt`. Behoud het
 oorspronkelijke manifest, de versietoelichting en alle besluiten in de
 herkomst. Geef bij deze stap geen nieuwe configuratie mee.
+
+Lees voor de puntlagen de velden en bestaande controletellingen met
+`point_evidence(pakketmap, bewijs.quality)` en vul daarmee `points` in.
+De functie leest de bestandsschema’s en de bestaande buurtcontroletabel.
+Voer geen nieuwe toedeling uit. De applicatie valideert bij reguliere
+pakketcontrole ook deze oorzaken. Een tekort zonder onderbouwde oorzaak
+wordt niet als een gevolg van ontbrekende woon-VBO’s beschreven.
+
+Wijzig bijvoorbeeld een aandachtspunt in
+`overdracht-v2/dem/aandachtspunten.md.j2` tijdens het ontwerp van deze
+tekstversie. Bekijk met `documenten["README.md"].decode("utf-8")` het
+resultaat en schrijf de bijbehorende pagina met
+`(voorbeeldmap / "index.html").write_bytes(documenten["index.html"])`
+naar een afzonderlijke voorbeeldmap. De HTML gebruikt dezelfde inhoud,
+zonder externe scripts of stijlen. Gebruik na uitgifte voor wijzigingen
+een volgende templateversie.
 
 De conceptleeswijzer gebruikt de rasterpaletten en de opgeslagen
 productieparameters. Controleer de weergegeven codes tegen de bronselectie,

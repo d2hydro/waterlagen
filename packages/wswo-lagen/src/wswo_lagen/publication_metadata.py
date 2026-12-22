@@ -330,7 +330,7 @@ def render_publication_metadata(
         "dct:title": _nl("Productieherkomst en bestandsidentiteiten"),
         "spdx:checksum": _checksum(provenance_sha256),
     }
-    inventory = publication_inventory(rights.dataset)
+    inventory = publication_inventory(rights.dataset, html=provenance.has_html)
     files = {item.name: item for item in provenance.files}
     theme, keywords = _findability(provenance)
     document: dict[str, object] = {
@@ -458,7 +458,10 @@ def validate_publication_metadata(directory: Path) -> PublicationProvenance:
     proof = directory / "PROVENANCE.json"
     provenance = validate_provenance(directory, read_publication_json(proof))
     expected_names = {
-        item.name for item in publication_inventory(provenance.rights.dataset)
+        item.name
+        for item in publication_inventory(
+            provenance.rights.dataset, html=provenance.has_html
+        )
     }
     if {path.name for path in directory.iterdir()} - expected_names:
         raise ValueError("De publicatiemap bevat bestanden buiten de vaste inventaris.")

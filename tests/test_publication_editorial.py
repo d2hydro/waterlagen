@@ -342,7 +342,18 @@ def test_public_draft_keeps_checked_documents_and_restrictions(tmp_path, dataset
     assert render_publication_readme(prior).encode() == first["README.md"]
     md = result["README.md"].decode()
     assert "interne overdracht" not in md and "vrijgegeven" not in md
-    assert "Beoogde licentie" in md
+    assert "Beoogde licentie" not in md and "CC BY" not in md
+    html = result["index.html"].decode()
+    assert "<table>" in html and "<h1>" in html and 'href="RIGHTS.txt"' in html
+    assert "interne overdracht" not in html and "Beoogde licentie" not in html
+    assert result["SHA256SUMS.txt"].count(b"  index.html\n") == 1
+    (tmp_path / "index.html").write_bytes(b"Gewijzigd")
+    _write_checksums(tmp_path, dataset)
+    with pytest.raises(ValueError, match=r"index\.html"):
+        validate_publication_metadata(tmp_path)
+    (tmp_path / "index.html").unlink()
+    with pytest.raises(FileNotFoundError, match=r"index\.html"):
+        verify_inventory_checksums(tmp_path, dataset)
     meta = json.loads(result["METADATA.jsonld"])
     assert meta["dct:accessRights"]["@id"].endswith("/NON_PUBLIC")
     assert all("dct:license" not in d for d in meta["dcat:distribution"])
@@ -353,8 +364,6 @@ def test_public_draft_keeps_checked_documents_and_restrictions(tmp_path, dataset
 
         common = {
             people.VBO_ID_COLUMN,
-            people.PAND_ID_COLUMN,
-            people.HILBERT_COLUMN,
             people.CBS_BUURTCODE_COLUMN,
             people.AANTAL_WOONVBO_COLUMN,
         }
@@ -376,11 +385,11 @@ def test_public_draft_keeps_checked_documents_and_restrictions(tmp_path, dataset
         from wswo_lagen.functioneel_landgebruik.legenda import SOURCE_PALETTE
 
         for e in SOURCE_PALETTE:
-            assert f"| {e.value} | {e.label} |" in md
-        assert "maximaal 1 m" in md
+            assert f"| {e.value} |" in md and f"{e.label} |" in md
+        assert "Bij aangevulde cellen" in md
     else:
         assert "EPSG:7415" in md and "EPSG:28992" in md
-        assert "P75" in md and "5 cm" in md and "maximaal 5 m" in md
+        assert "75e percentiel" in md and "5 cm" in md and "maximaal 5 meter" in md
 
 
 @pytest.mark.parametrize("pending", [True, False])
@@ -417,7 +426,7 @@ def test_license_is_independent_of_access_and_technical_hold(tmp_path, pending):
     meta = render_publication_metadata(proof, "a" * 64)
     assert "Inconsistent leesresultaat" not in md and "Toets HVD" not in md
     assert "Toets HVD" in txt and "niet vrijgegeven" in txt
-    assert ("Beoogde licentie" in md) == pending
+    assert "Beoogde licentie" not in md and ("Licentie ·" in md) != pending
     assert ("De beoogde licentie" in txt) == pending
     assert meta["dct:accessRights"]["@id"].endswith("/NON_PUBLIC")
     for d in meta["dcat:distribution"]:
@@ -428,7 +437,10 @@ def test_license_is_independent_of_access_and_technical_hold(tmp_path, pending):
             )
         else:
             assert d["dct:license"]["@id"] == rights.license.uri
-            assert "Licentie ·" in md and "Licentie van deze dataset" in txt
+            assert (
+                "Licentie ·" in md
+                and "De vastgestelde productlicentie bij openbare uitgifte" in txt
+            )
 
 
 def test_dem_legend_and_floor_level_follow_recorded_run(tmp_path):
@@ -469,10 +481,18 @@ def test_dem_legend_and_floor_level_follow_recorded_run(tmp_path):
     )
     md = render_publication_readme(proof)
     assert codes(md) == [0, 5, herkomst.BUILDING]
-    assert "P60" in md and "8 cm van af" in md and "P75" not in md
-    assert "strook van 2 m" in md and "stappen van 0,5 m" in md and "maximaal 4 m" in md
+    assert (
+        "60e percentiel" in md
+        and "8 cm van afgetrokken" in md
+        and "75e percentiel" not in md
+    )
+    assert (
+        "begint bij 2 meter" in md
+        and "met 0,5 meter" in md
+        and "maximaal 4 meter" in md
+    )
     del params["config"]["building_offset_m"]
-    with pytest.raises(ValueError, match="productieparameters"):
+    with pytest.raises(ValueError, match="config"):
         render_publication_readme(proof)
 
 
@@ -497,3 +517,114 @@ def test_concept_rejects_inconsistent_run_evidence(tmp_path, dataset, key, value
         ValueError, match="CBS-jaar|Resolutie|zoekafstand|AHN-generatie"
     ):
         render_publication_readme(proof)
+
+
+def test_point_schema_and_shortage_use_the_control_layer(tmp_path):
+    import sqlite3
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    from wswo_lagen.publication_editorial import point_evidence
+
+    old, rev = _original(tmp_path / "pakket", "inwoners")
+    fields = [
+        "identificatie",
+        "buurtcode",
+        "pand_identificatie",
+        "aantal_inwoners",
+        "aantal_huishoudens",
+        "aantal_woonvbo",
+        "inwoners_obv_woonvbo",
+        "inwoners_obv_huishoudens",
+    ]
+    pq.write_table(
+        pa.table({name: [1] for name in fields}), tmp_path / "inwoners.parquet"
+    )
+    with sqlite3.connect(tmp_path / "inwoners.gpkg") as db:
+        db.execute(f"create table inwoners ({','.join(fields)})")
+    db.close()
+    with sqlite3.connect(tmp_path / "controle.gpkg") as db:
+        db.execute(
+            "create table cbs_buurtcontrole (methode,reden,referentie,berekende_som,verschil,woonvbos,uitgevoerde_woonvbos)"
+        )
+        db.execute(
+            "insert into cbs_buurtcontrole values ('inwoners_obv_woonvbo','zonder_woonvbo',21,0,-21,0,0)"
+        )
+        db.execute(
+            "insert into cbs_buurtcontrole values ('inwoners_obv_huishoudens','zonder_woonvbo',21,0,-21,0,0)"
+        )
+        for method in old.quality.measurement.methods:
+            db.execute(
+                "insert into cbs_buurtcontrole values (?, 'onbekend_cbs',null,null,null,2,2)",
+                (method,),
+            )
+        db.execute(
+            "insert into cbs_buurtcontrole values ('inwoners_obv_woonvbo','gelijk',0,0,0,1,1)"
+        )
+        db.execute(
+            "insert into cbs_buurtcontrole values ('inwoners_obv_huishoudens','zonder_huishoudennoemer',0,null,null,1,1)"
+        )
+    db.close()
+    methods = {
+        k: v.model_copy(
+            update={
+                "unknown_reference_neighbourhoods": 1,
+                "shortage": 21.0,
+                "excess": 0.0,
+                "different_neighbourhoods": 1,
+            }
+        )
+        for k, v in old.quality.measurement.methods.items()
+    }
+    report = old.quality.model_copy(
+        update={
+            "measurement": old.quality.measurement.model_copy(
+                update={"neighbourhoods": 3, "methods": methods}
+            )
+        }
+    )
+    points = point_evidence(tmp_path, report)
+    assert (
+        points.has_pand
+        and points.missing_households == points.missing_vbos == 1
+        and points.shortage_without_vbos == 21
+    )
+    proof = old.model_copy(
+        update={
+            "quality": report,
+            "editorial": rev.model_copy(
+                update={"template": "overdracht-v2", "points": points}
+            ),
+        }
+    )
+    md = render_publication_readme(proof)
+    assert "21 inwoners" in md and ".- In" not in md and "pand_identificatie" in md
+    assert "1 buurt " in md and "1 buurten" not in md
+    methods["inwoners_obv_woonvbo"].shortage = 17
+    assert "Daardoor konden" not in render_publication_readme(proof)
+    pq.write_table(pa.table({"identificatie": [1]}), tmp_path / "inwoners.parquet")
+    with pytest.raises(ValueError, match="Veld ontbreekt"):
+        point_evidence(tmp_path, report)
+
+
+def test_no_gap_filling_and_no_inferred_survey_dates(tmp_path):
+    from wswo_lagen.publication_editorial import render_concept_html
+
+    for dataset in ("functioneel_landgebruik", "dem"):
+        old, rev = _original(tmp_path / dataset, dataset)
+        proof = old.model_copy(
+            update={
+                "version_notes": "<script>alert(1)</script>",
+                "editorial": rev.model_copy(update={"template": "overdracht-v2"}),
+            },
+            deep=True,
+        )
+        if dataset == "dem":
+            proof.software.parameters["config"]["building_offset_m"] = 0
+            assert "Extern DTM" in render_publication_readme(proof)
+            proof.software.parameters["ahn_versions"] = [4, 5]
+        else:
+            proof.software.parameters["gap_fill_distance_m"] = 0
+        html = render_concept_html(proof)
+        assert "<script>" not in html and "&lt;script&gt;" in html
+        assert "Bij aangevulde cellen" not in html and "cm bij opgeteld" not in html
+        assert "verschillende jaren" not in html and "Extern DTM" not in html

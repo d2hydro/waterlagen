@@ -1,22 +1,14 @@
-De dataset bestaat uit twee rasters:
+De dataset bevat twee rasters.
 
 - **Functioneel landgebruik** – De landgebruiksklasse per rastercel. Voor iedere klasse wordt onderscheid gemaakt tussen binnendijkse en buitendijkse ligging.
-- **Herkomst** – De gegevensbron waaruit de landgebruiksklasse van iedere rastercel is afgeleid.
+- **Herkomst** – De bronlaag van de landgebruiksklasse per cel.{% if aangevuld %} Bij aangevulde cellen is dit de bronlaag van de cel waarvan de klasse is overgenomen.{% endif +%}
 
 De bijbehorende codetabel beschrijft de landgebruiksklassen en hun betekenis.
 
-De kolommen `LGB-code_binnendijks` en `LGB-code_buitendijks` in [landgebruik_met_code.csv](landgebruik_met_code.csv) geven de klassecodes voor beide liggingen. De waarde 0 betekent NoData. Beide rasters slaan gehele waarden op als UInt8.
-
-{% if aanvulafstand %}
-Voor cellen zonder klasse en zonder bron is binnen het landgebied gezocht naar de dichtstbijzijnde toegestane broncel op maximaal {{ aanvulafstand }} m afstand, gemeten tussen celmiddens. Bij aanvulling zijn zowel de klasse als de broncode overgenomen.
-
-{% endif %}
-### Herkomst
-
-De codes in [functioneel_landgebruik_bronnen.tif](functioneel_landgebruik_bronnen.tif) verwijzen naar de bronlaag. Ze staan los van de klassecodes.
-
-| Code | Betekenis | Bron |
-|---:|---|---|
-{% for code, betekenis, bron in legenda %}
-| {{ code }} | {{ betekenis }} | {{ bron }} |
+{% if bronlegenda %}
+| Code | Bronlaag |
+|---:|---|
+{% for item in bronlegenda %}
+| {{ item[0] }} | {{ item[1] }} |
 {% endfor %}
+{% endif %}

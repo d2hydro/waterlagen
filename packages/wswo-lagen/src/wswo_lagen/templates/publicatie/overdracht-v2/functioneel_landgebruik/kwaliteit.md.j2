@@ -1,0 +1,9 @@
+{% if kwaliteit.nodata_cellen > 0 %}
+Binnen het landgebied is aan {{ kwaliteit.dekking_percentage }} van de rastercellen een landgebruiksklasse toegekend.
+
+Voor de overige {{ kwaliteit.nodata_percentage }} ({{ kwaliteit.nodata_km2 }} km²) ontbreekt een geldige landgebruiksklasse (NoData).
+
+De betreffende locaties zijn opgenomen in de [controlekaart](controle.gpkg).
+{% else %}
+Binnen het landgebied is aan alle rastercellen een landgebruiksklasse toegekend.
+{% endif %}

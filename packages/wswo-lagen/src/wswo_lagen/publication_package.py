@@ -70,16 +70,29 @@ _SUMS = "SHA256SUMS.txt"
 _SPLIT_SUM = re.compile(r"([0-9a-f]{64})  ([a-zA-Z0-9_.]+)")
 
 
+def _has_html(directory: Path) -> bool:
+    proof = plain_path(directory / "PROVENANCE.json")
+    data = read_publication_json(proof)
+    editorial = data.get("editorial") if isinstance(data, dict) else None
+    return isinstance(editorial, dict) and editorial.get("template") == "overdracht-v2"
+
+
 def _write_checksums(directory: Path, dataset: Dataset) -> None:
     names = sorted(
-        item.name for item in publication_inventory(dataset) if item.name != _SUMS
+        item.name
+        for item in publication_inventory(
+            dataset, html=(directory / "index.html").exists()
+        )
+        if item.name != _SUMS
     )
     lines = [f"{sha256_file(directory / name)}  {name}\n" for name in names]
     (directory / _SUMS).write_text("".join(lines), encoding="ascii", newline="\n")
 
 
-def _check_inventory(directory: Path, dataset: Dataset) -> set[str]:
-    inventory = {item.name for item in publication_inventory(dataset)}
+def _check_inventory(
+    directory: Path, dataset: Dataset, *, html: bool = False
+) -> set[str]:
+    inventory = {item.name for item in publication_inventory(dataset, html=html)}
     actual = {file.name for file in directory.iterdir()}
     if actual != inventory:
         missing, extra = sorted(inventory - actual), sorted(actual - inventory)
@@ -99,7 +112,9 @@ def _check_inventory(directory: Path, dataset: Dataset) -> set[str]:
 
 def verify_inventory_checksums(directory: Path, dataset: Dataset) -> None:
     """Controleer de exacte inventaris en SHA-256 behalve de controlelijst zelf."""
-    _check_file_digests(directory, _check_inventory(directory, dataset))
+    _check_file_digests(
+        directory, _check_inventory(directory, dataset, html=_has_html(directory))
+    )
 
 
 def _check_file_digests(directory: Path, inventory: set[str]) -> None:
@@ -161,7 +176,11 @@ def check_publication_package(
         "De pakketinventaris is volledig.",
         "Gebruik de volledige, ongewijzigde uitgifte.",
     ):
-        inventory = _check_inventory(directory, dataset)
+        editorial = data.get("editorial")
+        html = (
+            isinstance(editorial, dict) and editorial.get("template") == "overdracht-v2"
+        )
+        inventory = _check_inventory(directory, dataset, html=html)
     with report_check(
         findings,
         "checksums",
@@ -224,7 +243,16 @@ def check_publication_package(
             "Gebruik de geobestanden en controlekaart uit dezelfde gecontroleerde productie.",
         ):
             verify_package_quality(directory, provenance.quality)
-    _check_inventory(directory, dataset)
+    if (
+        provenance.has_html
+        and provenance.editorial
+        and provenance.editorial.points is not None
+    ):
+        from wswo_lagen.publication_editorial import point_evidence
+
+        if point_evidence(directory, provenance.quality) != provenance.editorial.points:
+            raise ValueError("Puntschema of oorzaken wijken af van de leeswijzer.")
+    _check_inventory(directory, dataset, html=provenance.has_html)
     return provenance
 
 

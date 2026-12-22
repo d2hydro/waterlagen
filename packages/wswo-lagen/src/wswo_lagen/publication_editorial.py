@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import json
 import re
+from contextlib import closing
 from datetime import date
+from pathlib import Path
+import sqlite3
 from html import escape
 from importlib.resources import files
-from math import sqrt
+from math import sqrt, isclose
 from typing import TYPE_CHECKING, Literal
 
 from jinja2 import ChoiceLoader, Environment, PackageLoader, StrictUndefined
@@ -63,12 +66,101 @@ class DecisionUpdate(BaseModel):
     technical_holds: tuple[Text, ...] = ()
 
 
+class PointEvidence(BaseModel):
+    """Oorzaken uit de bestaande controlelaag en velden uit beide bestandskoppen."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
+    has_pand: bool
+    missing_vbos: int = Field(ge=0)
+    missing_households: int = Field(ge=0)
+    shortage_without_vbos: float = Field(ge=0)
+
+
+def point_evidence(directory: Path, report: QualityReport) -> PointEvidence:
+    """Lees de schema's en de bestaande buurtcontrole zonder de puntdata in te lezen."""
+    import pyarrow.parquet as pq
+    from wswo_lagen.inwoners import build as people
+    from wswo_lagen.autos import build as cars
+
+    dataset = report.dataset
+    measure = report.measurement
+    if dataset not in {"autos", "inwoners"} or not isinstance(measure, CBSQuality):
+        raise ValueError("Puntlaag met CBS-kwaliteit vereist.")
+    primary = (
+        cars.PERSONENAUTOS_COLUMN
+        if dataset == "autos"
+        else people.INWONERS_OBV_WOONVBO_COLUMN
+    )
+    required = {
+        people.VBO_ID_COLUMN,
+        people.CBS_BUURTCODE_COLUMN,
+        people.AANTAL_WOONVBO_COLUMN,
+        primary,
+    }
+    if dataset == "autos":
+        required.add(cars.PERSONENAUTOS_TOTAAL_COLUMN)
+    else:
+        required.update(
+            {
+                people.AANTAL_INWONERS_COLUMN,
+                people.AANTAL_HUISHOUDENS_COLUMN,
+                people.INWONERS_OBV_HUISHOUDENS_COLUMN,
+            }
+        )
+
+    def connect(name: str) -> sqlite3.Connection:
+        path = (directory / name).resolve(strict=True)
+        return sqlite3.connect(path.as_uri() + "?mode=ro&immutable=1", uri=True)
+
+    with closing(connect(dataset + ".gpkg")) as db:
+        fields = {r[1] for r in db.execute(f'PRAGMA table_info("{dataset}")')}
+    parquet = set(pq.read_schema(directory / (dataset + ".parquet")).names)
+    has_pand = people.PAND_ID_COLUMN in fields
+    if not required <= fields & parquet or has_pand != (
+        people.PAND_ID_COLUMN in parquet
+    ):
+        raise ValueError("Veld ontbreekt in het GeoPackage of GeoParquet.")
+    with closing(connect("controle.gpkg")) as db:
+        counts = {}
+        for method, result in measure.methods.items():
+            rows, unknown, empty, total, households, invalid = db.execute(
+                """
+                SELECT count(*),sum(reden='onbekend_cbs'),
+                  sum(reden='zonder_woonvbo'),
+                  sum(CASE WHEN reden='zonder_woonvbo' THEN referentie ELSE 0 END),
+                  sum(reden='zonder_huishoudennoemer'),
+                  sum(CASE WHEN reden='zonder_woonvbo' AND
+                     (referentie>0 AND woonvbos=0 AND uitgevoerde_woonvbos=0 AND berekende_som=0 AND verschil=-referentie) IS NOT TRUE THEN 1 ELSE 0 END)
+                FROM cbs_buurtcontrole WHERE methode=?
+            """,
+                (method,),
+            ).fetchone()
+            if (
+                rows != measure.neighbourhoods
+                or unknown != result.unknown_reference_neighbourhoods
+                or invalid
+            ):
+                raise ValueError(
+                    "Oorzaak of buurtcontrole wijkt af van het kwaliteitsbewijs."
+                )
+            counts[method] = (empty, total, households)
+    return PointEvidence(
+        has_pand=has_pand,
+        missing_vbos=counts[primary][0],
+        shortage_without_vbos=counts[primary][1],
+        missing_households=counts.get(
+            people.INWONERS_OBV_HUISHOUDENS_COLUMN, (0, 0, 0)
+        )[2],
+    )
+
+
 class TransferRevision(BaseModel):
     """Bewaar het vorige manifest en de aanvullende, uit de bestanden gelezen feiten."""
 
     model_config = ConfigDict(frozen=True, extra="forbid", allow_inf_nan=False)
     template: Literal["overdracht-v1", "overdracht-v2"] = "overdracht-v2"
     corrected_manifest_sha256: Sha256 | None = None
+    points: PointEvidence | None = None
     previous_manifest_sha256: Sha256
     previous_version_notes: Text
     epsg: Literal[28992, 7415]
@@ -80,6 +172,8 @@ class TransferRevision(BaseModel):
     @model_serializer(mode="wrap")
     def _serialize(self, handler: SerializerFunctionWrapHandler) -> dict[str, object]:
         fields = dict(handler(self))
+        if self.points is None:
+            fields.pop("points", None)
         if self.corrected_manifest_sha256 is None:
             fields.pop("corrected_manifest_sha256", None)
         if self.decisions is None:
@@ -156,6 +250,47 @@ def _counts(report: QualityReport, measurement: CBSQuality) -> dict[str, object]
     }
 
 
+def _point_counts(
+    measure: CBSQuality, points: PointEvidence | None
+) -> dict[str, object]:
+    main = (
+        measure.methods.get("personenautos") or measure.methods["inwoners_obv_woonvbo"]
+    )
+    household = measure.methods.get("inwoners_obv_huishoudens")
+    covered = (
+        100 * main.result / main.reference
+        if main.reference and main.result is not None
+        else None
+    )
+    supported = bool(
+        points
+        and points.missing_vbos
+        and main.shortage is not None
+        and main.excess is not None
+        and main.excess <= measure.absolute_tolerance
+        and main.different_neighbourhoods == points.missing_vbos
+        and isclose(
+            main.shortage,
+            points.shortage_without_vbos,
+            abs_tol=measure.absolute_tolerance,
+            rel_tol=0,
+        )
+    )
+    return {
+        "aantal_buurten": measure.neighbourhoods,
+        "referentie": _number(main.reference),
+        "ontbrekende_buurtcijfers": main.unknown_reference_neighbourhoods,
+        "buurten_zonder_woonvbo": points.missing_vbos if points else 0,
+        "buurten_zonder_huishoudens": points.missing_households if points else 0,
+        "woonvbo": _method(main),
+        "huishoudens": _method(household) if household else None,
+        "toegekend": _number(main.result),
+        "tekort": _number(main.shortage),
+        "tekort_onderbouwd": supported,
+        "dekking_percentage": _percentage(covered) if covered is not None else None,
+    }
+
+
 def _join(values: list[str]) -> str:
     if len(values) < 2:
         return "".join(values)
@@ -167,12 +302,15 @@ def _decimal(value: float) -> str:
 
 
 def _dem_details(
-    parameters: dict[str, object], generations: list[str]
+    inputs: PublicationInputs, generations: list[str]
 ) -> dict[str, object]:
-    from waterlagen.ahn.download import CM_NODATA
+    from wswo_lagen.production_parameters import _dem_config
     from wswo_lagen.dem import herkomst
-    from wswo_lagen.dem.config import DemConfig
 
+    parameters = inputs.software.parameters
+
+    if not isinstance(parameters.get("ahn_m_to_cm"), bool):
+        raise ValueError("Opslag van het DEM ontbreekt in het runbewijs.")
     versions = parameters.get("ahn_versions", [])
     if not isinstance(versions, list) or any(
         type(v) is not int or herkomst.LABELS.get(v) != f"AHN{v} DTM" for v in versions
@@ -184,37 +322,30 @@ def _dem_details(
     for generation in versions:
         if not generations or f"AHN{generation}" in generations:
             labels[generation] = f"Oorspronkelijke maaiveldhoogte AHN{generation}"
-    config = parameters.get("config")
-    keys = (
-        "building_initial_buffer_m",
-        "building_buffer_step_m",
-        "building_max_search_distance_m",
-        "building_percentile",
-        "building_offset_m",
-        "interpolation_max_distance_m",
-    )
-    if not isinstance(config, dict) or any(
-        type(config.get(k)) not in (int, float) for k in keys
-    ):
-        raise ValueError("Onvolledige productieparameters voor de vloerpeilen.")
-    settings = DemConfig(**{k: config[k] for k in keys})
+    settings = _dem_config(inputs.software)
+    if not versions:
+        labels[herkomst.EXTERNAL] = herkomst.LABELS[herkomst.EXTERNAL]
     if settings.interpolation_max_distance_m:
         labels[herkomst.INTERPOLATED] = "Geïnterpoleerde maaiveldhoogte"
     labels[herkomst.BUILDING] = herkomst.LABELS[herkomst.BUILDING]
     return {
-        "legenda": [
+        "herkomstlegenda": [
             (e.value, labels[e.value]) for e in herkomst.PALETTE if e.value in labels
         ],
-        "dem_nodata": str(CM_NODATA).replace("-", "−"),
-        "percentiel": _decimal(settings.building_percentile),
-        "opslag_cm": _decimal(abs(settings.building_offset_m) * 100),
-        "offset": settings.building_offset_m,
-        "eerste": _decimal(settings.building_initial_buffer_m),
-        "stap": _decimal(settings.building_buffer_step_m),
-        "laatste": _decimal(settings.building_max_search_distance_m),
-        "interpolatie": _decimal(settings.interpolation_max_distance_m)
-        if settings.interpolation_max_distance_m
-        else None,
+        "opslag": "Int16" if parameters.get("ahn_m_to_cm") else "Float32",
+        "schaal_toepassen": bool(parameters.get("ahn_m_to_cm")),
+        "horizontale_epsg": 28992,
+        "interpolatie_toegepast": settings.interpolation_max_distance_m > 0,
+        "vloerpeil": {
+            "percentiel": _decimal(settings.building_percentile),
+            "absolute_cm": _decimal(abs(settings.building_offset_m) * 100),
+            "toeslag_cm": settings.building_offset_m * 100,
+            "start_m": _decimal(settings.building_initial_buffer_m),
+            "stap_m": _decimal(settings.building_buffer_step_m),
+            "maximum_m": _decimal(settings.building_max_search_distance_m),
+            "uitbreiden": settings.building_initial_buffer_m
+            < settings.building_max_search_distance_m,
+        },
     }
 
 
@@ -230,11 +361,16 @@ def _landuse_details(parameters: dict[str, object]) -> dict[str, object]:
     ):
         raise ValueError("Ongeldige zoekafstand voor landgebruik.")
     return {
-        "legenda": [
-            (e.value, e.label, SOURCE_LAYERS[e.value].split(":")[0] if e.value else "—")
+        "bronlegenda": [
+            (
+                e.value,
+                f"{SOURCE_LAYERS[e.value].split(':')[0]} – {e.label}"
+                if e.value
+                else e.label,
+            )
             for e in SOURCE_PALETTE
         ],
-        "aanvulafstand": _decimal(distance) if distance else None,
+        "aangevuld": distance > 0,
     }
 
 
@@ -243,42 +379,30 @@ def _map(inputs: PublicationInputs, revision: TransferRevision) -> dict[str, obj
     parameters = inputs.software.parameters
     concept = revision.template == "overdracht-v2"
     dem = inputs.rights.dataset == "dem"
-    if revision.epsg != (7415 if dem else 28992) or revision.dem_scale != (
-        0.01 if dem else None
+    scaled = dem and (not concept or parameters.get("ahn_m_to_cm") is True)
+    expected_scale = 0.01 if scaled else 1.0 if dem else None
+    if (
+        revision.epsg != (7415 if dem else 28992)
+        or revision.dem_scale != expected_scale
     ):
         raise ValueError("Coördinatenstelsel of schaalfactor past niet bij de laag.")
     if isinstance(measurement, CBSQuality):
+        if concept and parameters.get("cbs_year") != measurement.year:
+            raise ValueError("CBS-jaar wijkt af van het kwaliteitsbewijs.")
         rows = json.loads(
             files("wswo_lagen")
-            .joinpath(_DIRECTORY, "attributen.json")
+            .joinpath("templates/publicatie", revision.template, "attributen.json")
             .read_text(encoding="utf-8")
         )
-        if concept:
-            from wswo_lagen.vbo_buurt.build import PAND_ID_COLUMN
-            from wswo_lagen.vbo_buurt.hilbert import HILBERT_COLUMN
-
-            if parameters.get("cbs_year") != measurement.year:
-                raise ValueError("CBS-jaar wijkt af van het kwaliteitsbewijs.")
-            rows.insert(
-                1,
-                {
-                    "laag": "beide",
-                    "naam": PAND_ID_COLUMN,
-                    "beschrijving": "BAG-identificatie van het gekoppelde pand of de gekoppelde panden, indien beschikbaar",
-                },
-            )
-            rows.append(
-                {
-                    "laag": "beide",
-                    "naam": HILBERT_COLUMN,
-                    "beschrijving": "Technische sorteersleutel voor de ruimtelijke volgorde",
-                }
-            )
+        if concept and (not revision.points or not revision.points.has_pand):
+            rows = [r for r in rows if r["naam"] != "pand_identificatie"]
         return {
             "attributen": [
                 r for r in rows if r["laag"] in {"beide", inputs.rights.dataset}
             ],
-            "kwaliteit": _counts(inputs.quality, measurement),
+            "kwaliteit": _point_counts(measurement, revision.points)
+            if concept
+            else _counts(inputs.quality, measurement),
             "cbs_jaar": measurement.year,
             "epsg": revision.epsg,
         }
@@ -292,10 +416,14 @@ def _map(inputs: PublicationInputs, revision: TransferRevision) -> dict[str, obj
     )
     if concept:
         details = (
-            _dem_details(parameters, generations)
-            if dem
-            else _landuse_details(parameters)
+            _dem_details(inputs, generations) if dem else _landuse_details(parameters)
         )
+    years = set()
+    if concept and dem:
+        for record in inputs.source_files.get("ahn_selection", {}).values():
+            metadata = record.get("details")
+            if isinstance(metadata, dict) and metadata.get("survey_year"):
+                years.add(str(metadata["survey_year"]))
     liwo = any(s.source.startswith("LIWO ") for s in inputs.rights.sources)
     resolution = revision.liwo_resolution_m
     if resolution is not None and not liwo:
@@ -314,9 +442,11 @@ def _map(inputs: PublicationInputs, revision: TransferRevision) -> dict[str, obj
         "resolutie": _number(size, 6).rstrip("0").rstrip(","),
         "epsg": revision.epsg,
         "schaalfactor": _number(revision.dem_scale, 2),
-        "hoogtebron": "het Actueel Hoogtebestand Nederland (AHN)",
+        "hoogtebron": "een extern terreinmodel"
+        if concept and dem and not parameters.get("ahn_versions")
+        else "het Actueel Hoogtebestand Nederland (AHN)",
         "ahn_generaties": _join(generations),
-        "meerdere_inwinjaren": len(generations) > 1,
+        "meerdere_inwinjaren": len(years) > 1 if concept else len(generations) > 1,
         "liwo_gebruikt": liwo,
         "liwo_resolutie": _number(resolution, 6).rstrip("0").rstrip(",")
         if resolution
@@ -510,7 +640,8 @@ def render_transfer_document(
         "publicatiejaar": rights.issued.year,
         "proef": False,
         "vrijgegeven": False,
-        "licentie_vast": concept and not rights.pending_reviews,
+        "licentie_vastgesteld": not rights.pending_reviews,
+        "interne_overdracht": True,
         "uitgever": {
             "naam": fmt(publisher.name),
             "afkorting": fmt(publisher.abbreviation),
@@ -534,3 +665,25 @@ def render_transfer_document(
         context.update(_rights(inputs, revision))
     text = env.get_template(filename + ".j2").render(context)
     return re.sub(r"\n{3,}", "\n\n", text).strip() + "\n"
+
+
+def render_concept_html(inputs: PublicationInputs) -> str:
+    """Maak de offline landingspagina uit dezelfde gecontroleerde Markdown."""
+    from markdown_it import MarkdownIt
+    from markupsafe import Markup
+
+    if inputs.editorial is None or inputs.editorial.template != "overdracht-v2":
+        raise ValueError("Voor deze tekstversie is geen HTML vastgelegd.")
+    text = render_transfer_document(inputs, "README.md")
+    renderer = MarkdownIt("commonmark", {"html": False}).enable("table")
+    env = Environment(
+        loader=PackageLoader("wswo_lagen", "templates/publicatie/overdracht-v2"),
+        undefined=StrictUndefined,
+        autoescape=True,
+        keep_trailing_newline=True,
+    )
+    return env.get_template("index.html.j2").render(
+        titel=inputs.rights.title,
+        versie=inputs.rights.version,
+        inhoud=Markup(renderer.render(text)),
+    )
