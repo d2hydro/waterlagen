@@ -21,10 +21,10 @@ from pydantic import (
     SerializerFunctionWrapHandler,
     model_serializer,
 )
+from waterlagen.official_releases import validate_wheel_identity
 from waterlagen.source_provenance import Sha256
 
 from wswo_lagen.publication_config import License, Text
-from wswo_lagen.publication_inventory import OSM_DATABASE, OSM_INPUT, ODBL
 from wswo_lagen.publication_rights import ResolvedSourceRights
 from wswo_lagen.quality import (
     CBSQuality,
@@ -177,7 +177,7 @@ class ProductLicenseDecision(BaseModel):
 
 
 class Delivery(BaseModel):
-    """Eindredactie met een eventuele afzonderlijk gelicentieerde OSM-bijlage."""
+    """Eindredactie met optionele hash van de interne OSM-invoer."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
     previous_manifest_sha256: Sha256
@@ -637,6 +637,48 @@ def _markdown(text: str) -> str:
     return re.sub(r"([\\\x60*{}\[\]_#|!])", r"\\\1", escape(text, quote=False))
 
 
+def osm_references(inputs: PublicationInputs) -> dict[str, str]:
+    """Koppel de bronverwijzingen aan de release van de gebruikte OSM-omzetting."""
+    delivery = inputs.editorial.delivery if inputs.editorial else None
+    if not delivery:
+        return {}
+    key = "landuse_inputs/drinking_water_gpkg"
+    source_hash = inputs.software.inputs.get(key)
+    if delivery.osm_sha256 is not None and delivery.osm_sha256 != source_hash:
+        raise ValueError("De interne OSM-hash wijkt af van de productie-invoer.")
+    if inputs.rights.dataset != "functioneel_landgebruik" or not any(
+        s.source == "OpenStreetMap" for s in inputs.rights.sources
+    ):
+        return {}
+    steps = [
+        step
+        for name, step in inputs.software.dependencies.items()
+        if name.startswith(key + "/")
+        and step is not None
+        and source_hash
+        and step.outputs.get("file") == source_hash
+    ]
+    if len(steps) != 1:
+        raise ValueError("Geen eenduidige omzetting voor de gebruikte OSM-invoer.")
+    step = steps[0]
+    package = step.software.packages.get("waterlagen")
+    if not package or not package.release:
+        raise ValueError("De versiegebonden broncode van de OSM-omzetting ontbreekt.")
+    release = package.release
+    validate_wheel_identity(release, "waterlagen", package.version)
+    filename = "drinkwater_beoordelingen.json"
+    if not any(
+        s.source == filename and s.sha256 in step.inputs.values()
+        for s in inputs.rights.sources
+    ):
+        raise ValueError("Drinkwaterbeoordelingen wijken af van de OSM-omzetting.")
+    url = (
+        release.release_url.replace("/releases/tag/", "/blob/")
+        + "/packages/waterlagen/src/waterlagen/osm_drinkwater/"
+    )
+    return {"code": url + "download.py", "beoordelingen": url + filename}
+
+
 def render_transfer_document(
     inputs: PublicationInputs, filename: Literal["README.md", "RIGHTS.txt"]
 ) -> str:
@@ -682,20 +724,8 @@ def render_transfer_document(
             "Deze redactie vereist een nog niet vrijgegeven landelijke overdracht."
         )
     delivery = revision.delivery
-    osm_url = None
-    if delivery:
-        if not revision.product_license:
-            raise ValueError("Eindredactie vereist de vastgestelde productlicentie.")
-        uses_osm = rights.dataset == "functioneel_landgebruik" and any(
-            s.source == "OpenStreetMap" and s.license and s.license.uri == ODBL
-            for s in rights.sources
-        )
-        if uses_osm != bool(delivery.osm_sha256) or (
-            uses_osm and delivery.osm_sha256 != inputs.software.inputs.get(OSM_INPUT)
-        ):
-            raise ValueError("OSM-aanbod wijkt af van de gebruikte databank.")
-        if uses_osm:
-            osm_url = rights.version_uri + OSM_DATABASE.name
+    if delivery and not revision.product_license:
+        raise ValueError("Eindredactie vereist de vastgestelde productlicentie.")
     concept = revision.template == "overdracht-v2"
     loaders = [PackageLoader("wswo_lagen", _DIRECTORY)]
     if concept:
@@ -725,7 +755,7 @@ def render_transfer_document(
         or not rights.pending_reviews,
         "productbesluit": revision.product_license is not None,
         "eindredactie": delivery is not None,
-        "osm_url": osm_url,
+        "osm": osm_references(inputs),
         "interne_overdracht": revision.public_access is None,
         "publieke_toegang": revision.public_access is not None,
         "uitgever": {

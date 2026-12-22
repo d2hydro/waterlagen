@@ -745,9 +745,7 @@ def test_explicit_access_preserves_restrictions_and_previous_evidence(
         render_transfer_revision(tmp_path, final, prior.version_notes)
 
     from wswo_lagen.publication_editorial import Delivery
-    from wswo_lagen.publication_inventory import ODBL, OSM_DATABASE, OSM_INPUT
     from wswo_lagen.publication_config import License
-    from wswo_lagen.publication_provenance import osm_evidence
 
     manifest = sha256(documents["SHA256SUMS.txt"]).hexdigest()
     delivery = Delivery(previous_manifest_sha256=manifest)
@@ -796,49 +794,78 @@ def test_explicit_access_preserves_restrictions_and_previous_evidence(
             ):
                 assert expected + " inwoners in vergelijkbare buurten" in text
     if dataset == "functioneel_landgebruik":
-        data = b"OSM fixture"
-        digest = sha256(data).hexdigest()
+        from wswo_lagen.publication_metadata import render_publication_metadata
+
+        key = "landuse_inputs/drinking_water_gpkg"
+        digest = sha256(b"interne selectie").hexdigest()
+        reviews_hash = sha256(b"beoordelingen").hexdigest()
         source = rights.sources[0].model_copy(
             update={
                 "source": "OpenStreetMap",
-                "license": License(identifier="ODbL-1.0", uri=ODBL),
+                "license": License(
+                    identifier="ODbL-1.0",
+                    uri="https://opendatacommons.org/licenses/odbl/1-0/",
+                ),
                 "conditions": ("Extra bronvoorwaarde",),
+                "attribution": ("© OpenStreetMap contributors",),
+            }
+        )
+        reviews = rights.sources[0].model_copy(
+            update={
+                "source": "drinkwater_beoordelingen.json",
+                "sha256": reviews_hash,
+            }
+        )
+        step = edited.software.model_copy(
+            update={
+                "outputs": {"file": digest},
+                "inputs": {"input_1": reviews_hash},
             }
         )
         edited = edited.model_copy(
             update={
                 "rights": rights.model_copy(
-                    update={"sources": (*rights.sources, source)}
+                    update={"sources": (*rights.sources, source, reviews)}
                 ),
                 "software": edited.software.model_copy(
-                    update={"inputs": {**edited.software.inputs, OSM_INPUT: digest}}
+                    update={
+                        "inputs": {**edited.software.inputs, key: digest},
+                        "dependencies": {key + "/ontvangst-1": step},
+                    }
                 ),
             }
         )
-        with pytest.raises(ValueError, match="OSM-aanbod"):
-            render_package_rights(edited)
-        delivery = delivery.model_copy(update={"osm_sha256": digest})
-        edited = edited.model_copy(
-            update={"editorial": release.model_copy(update={"delivery": delivery})}
-        )
-        with pytest.raises(ValueError, match="OSM-databank"):
-            osm_evidence(edited, "f" * 64, len(data))
-        record = osm_evidence(edited, digest, len(data))
-        assert record.license == ODBL
-        edited = edited.model_copy(update={"files": (*edited.files, record)})
-        url = rights.version_uri + OSM_DATABASE.name
+        (tmp_path / "drinkwaterlocaties.gpkg").write_bytes(b"interne selectie")
+        with pytest.raises(ValueError, match="buiten de publicatie-inventaris"):
+            verify_inventory_checksums(tmp_path, dataset)
         assert "Extra bronvoorwaarde" in render_package_rights(edited)
+        tag = step.software.packages["waterlagen"].release.release_url.split("/")[-1]
+        url = f"https://github.com/d2hydro/waterlagen/blob/{tag}/packages/waterlagen/src/waterlagen/osm_drinkwater/"
+        meta = render_publication_metadata(edited, "e" * 64)
+        for text in (
+            render_package_rights(edited),
+            render_publication_readme(edited),
+            render_concept_html(edited),
+            json.dumps(meta),
+        ):
+            assert "drinkwaterlocaties.gpkg" not in text
+            assert url + "download.py" in text
+            assert url + "drinkwater_beoordelingen.json" in text
         for text in (
             render_package_rights(edited),
             render_publication_readme(edited),
             render_concept_html(edited),
         ):
-            assert url in text and "ODbL 1.0" in text
-        from wswo_lagen.publication_metadata import render_publication_metadata
-
-        meta = render_publication_metadata(edited, "e" * 64)
-        dist = meta["dcat:distribution"][-1]
-        assert dist["dcat:downloadURL"]["@id"] == url
-        assert dist["dct:license"]["@id"] == ODBL
+            assert "ODbL 1.0" in text and "OpenStreetMap" in text
         assert meta["dct:license"]["@id"] == rights.license.uri
-        assert "dcat:spatialResolutionInMeters" not in dist
+        assert meta["dct:accessRights"]["@id"].endswith("/PUBLIC")
+        assert all(
+            d["dct:license"]["@id"] == rights.license.uri
+            for d in meta["dcat:distribution"]
+        )
+        step.inputs["input_1"] = "f" * 64
+        with pytest.raises(ValueError, match="Drinkwaterbeoordelingen"):
+            render_package_rights(edited)
+        step.outputs.clear()
+        with pytest.raises(ValueError, match="eenduidige omzetting"):
+            render_package_rights(edited)

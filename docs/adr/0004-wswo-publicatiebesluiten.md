@@ -21,6 +21,18 @@ Pas de bevestigde besluiten bij iedere volgende datasetversie opnieuw toe zolang
 
 Voor de eerste landelijke versie 2026.12.0 luidt de toelichting *Eerste landelijke uitgave van de WSWO-basislagen.* Neem bij latere versies de eigen toelichting over. Volg de [vastgestelde redactie](https://github.com/d2hydro/waterlagen/issues/241). Overdracht, archivering, de rechtentoets van het product en technische vrijgave zijn afzonderlijke besluiten.
 
+## Aanvullend pakketbesluit voor functioneel landgebruik 2026.12.0
+
+De opdrachtgever heeft op 22 december 2026 de eerdere keuze om de afgeleide
+OSM-databank mee te leveren ingetrokken. Bewaar `drinkwaterlocaties.gpkg`
+intern met de productiehash. Het eindproduct behoudt PUBLIC en CC BY 4.0.
+Behoud de bronvermelding voor OpenStreetMap, de ODbL 1.0 en de MIT-tekst.
+Verwijs naar de [selectiecode](https://github.com/d2hydro/waterlagen/blob/2026.12.3/packages/waterlagen/src/waterlagen/osm_drinkwater/download.py)
+en de [drinkwaterbeoordelingen](https://github.com/d2hydro/waterlagen/blob/2026.12.3/packages/waterlagen/src/waterlagen/osm_drinkwater/drinkwater_beoordelingen.json)
+van de gebruikte waterlagen-release 2026.12.3. De beoordeling van de
+bronvoorwaarden door LVO blijft afzonderlijk vastgelegd. Het pakketbesluit
+doet geen uitspraak over de toereikendheid van deze verwijzingen voor de ODbL.
+
 ## Leveringsgebonden beoordeling
 
 - **BAG Light.** Het vastgestelde CC0-besluit betreft de gebruikte GeoPackage met het [PDOK-bericht](https://service.pdok.nl/lv/bag/atom/bag.xml). Pas het profiel alleen toe bij aantoonbaar dezelfde voorwaarden. Een PDM-label is geen CC0-verklaring.

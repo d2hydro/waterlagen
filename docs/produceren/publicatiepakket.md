@@ -206,12 +206,14 @@ besluiten blijven behouden.
 Bij inwoners komt de vergelijkbare CBS-referentie rechtstreeks uit
 `comparable_reference` van de huishoudensmethode.
 
-Bij landgebruik met de ODbL-bron OpenStreetMap hoort ook de gebruikte
-`drinkwaterlocaties.gpkg` bij de levering. Geef de SHA-256 op als
-`osm_sha256` en de ongewijzigde bytes als `osm_database` aan de renderer.
-Neem het bestand naast de documenten op. De herkomstcontrole vergelijkt de
-hash met `landuse_inputs/drinking_water_gpkg`. De downloadlink gebruikt de
-versie-URL. De distributie heeft eigen voorwaarden onder ODbL 1.0.
+Bij functioneel landgebruik blijft de gebruikte OSM-tussenbank
+`drinkwaterlocaties.gpkg` in het interne bronarchief. De openbare inventaris
+bevat uitsluitend de productbestanden en documentatie. Geef de OSM-vermelding,
+de ODbL-verwijzing en links naar de gebruikte code en beoordelingen op in de
+leeswijzer, HTML en rechtenverklaring. De metadata vermeldt beide links
+als relaties. De renderer ontleent de tag aan de waterlagen-release van de
+omzettingsstap en vergelijkt de invoerhash van de beoordelingen met het
+bronbewijs. Zie ook [ADR-0004](../adr/0004-wswo-publicatiebesluiten.md).
 
 Gebruik een afzonderlijke stagingmap en controleer de identiteit van alle
 overige bestanden tegen het oorspronkelijke pakket. Behandel hardlinks als

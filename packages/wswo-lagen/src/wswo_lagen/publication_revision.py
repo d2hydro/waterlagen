@@ -19,7 +19,6 @@ from wswo_lagen.publication_provenance import (
     PublicationProvenance,
     PublishedFileEvidence,
     _assert_public_values,
-    osm_evidence,
     render_package_rights,
 )
 from wswo_lagen.publication_readme import render_publication_readme
@@ -43,7 +42,6 @@ def render_transfer_revision(
     version_notes: str,
     *,
     config: PublicationConfig | None = None,
-    osm_database: bytes | None = None,
 ) -> dict[str, bytes]:
     """Maak de versiespecifieke documenten uit een apart bewaarde documentenset.
 
@@ -247,14 +245,6 @@ def render_transfer_revision(
                 license=None,
             ),
         )
-    if revised.has_osm != (osm_database is not None):
-        raise ValueError("De OSM-databank ontbreekt of hoort niet bij deze levering.")
-    if osm_database is not None:
-        evidence = osm_evidence(
-            revised, sha256(osm_database).hexdigest(), len(osm_database)
-        )
-        hashes[evidence.name] = evidence.sha256
-        records += (evidence,)
     revised = revised.model_copy(update={"files": records})
     documents["PROVENANCE.json"] = _json(revised.model_dump(mode="json"))
     hashes["PROVENANCE.json"] = sha256(documents["PROVENANCE.json"]).hexdigest()

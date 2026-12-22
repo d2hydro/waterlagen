@@ -95,15 +95,17 @@ BRONGEGEVENS
   {{ vermelding }}
 {% endfor %}
 {% for voorwaarde in bron.voorwaarden %}
-{% if not (osm_url and bron.naam == "OpenStreetMap" and voorwaarde == "Bied bij openbare uitgifte de afgeleide databank of alle wijzigingen inclusief aanvullende inhoud machinaal leesbaar aan volgens artikel 4.6 ODbL.") %}
+{% if not (osm and bron.naam == "OpenStreetMap" and voorwaarde == "Bied bij openbare uitgifte de afgeleide databank of alle wijzigingen inclusief aanvullende inhoud machinaal leesbaar aan volgens artikel 4.6 ODbL.") %}
   {{ voorwaarde }}
 {% endif %}
 {% endfor %}
-{% if osm_url and bron.naam == "OpenStreetMap" %}
-  Download de afgeleide databank (GeoPackage, ODbL 1.0, artikel 4.6):
-  {{ osm_url }}
-  De productlicentie geldt niet voor deze afzonderlijke databank.
-  Voor de aanvullende beoordelingen geldt de onderstaande MIT-vermelding.
+{% if osm and bron.naam == "OpenStreetMap" %}
+  Openbare broncode voor de selectie en verwerking:
+  {{ osm.code }}
+  Gebruikte drinkwaterbeoordelingen (MIT):
+  {{ osm.beoordelingen }}
+  De ODbL 1.0 geldt voor de bewerkte OSM-selectie.
+  Voor de beoordelingen geldt de onderstaande MIT-vermelding.
 {% endif %}
 
 {% endfor %}

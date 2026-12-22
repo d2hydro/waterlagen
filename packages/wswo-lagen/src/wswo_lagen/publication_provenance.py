@@ -31,12 +31,7 @@ from wswo_lagen.production_chain import landuse_cell_area, validate_production_l
 from wswo_lagen.production_evidence import verify_production_evidence
 from wswo_lagen.publication_config import PublicationConfig, Text, WebAddress
 from wswo_lagen.publication_editorial import TransferRevision, render_transfer_document
-from wswo_lagen.publication_inventory import (
-    ODBL,
-    OSM_DATABASE,
-    OSM_INPUT,
-    publication_inventory,
-)
+from wswo_lagen.publication_inventory import publication_inventory
 from wswo_lagen.publication_rights import (
     ResolvedPublicationRights,
     render_rights_text,
@@ -129,14 +124,6 @@ class PublicationInputs(_Record):
     def has_html(self) -> bool:
         """Alleen de nieuwe tekstversie bevat een landingspagina."""
         return self.editorial is not None and self.editorial.template == "overdracht-v2"
-
-    @property
-    def has_osm(self) -> bool:
-        return bool(
-            self.editorial
-            and self.editorial.delivery
-            and self.editorial.delivery.osm_sha256
-        )
 
     @property
     def documentation_uri(self) -> str:
@@ -450,38 +437,11 @@ def render_package_rights(inputs: PublicationInputs) -> str:
     return render_rights_text(inputs.rights)
 
 
-def osm_evidence(
-    inputs: PublicationInputs, digest: str, size: int
-) -> PublishedFileEvidence:
-    """Bind de afzonderlijke databank aan de aantoonbaar gebruikte productie-invoer."""
-    if (
-        inputs.rights.dataset != "functioneel_landgebruik"
-        or not inputs.editorial
-        or not inputs.editorial.delivery
-        or inputs.editorial.delivery.osm_sha256 != digest
-        or inputs.software.inputs.get(OSM_INPUT) != digest
-    ):
-        raise ValueError("OSM-databank wijkt af van de productie-invoer.")
-    return PublishedFileEvidence(
-        name=OSM_DATABASE.name,
-        meaning=OSM_DATABASE.title,
-        size_bytes=size,
-        sha256=digest,
-        production_sha256=digest,
-        source_inputs=(OSM_INPUT,),
-        derived_from_files=(),
-        software_step=None,
-        license=ODBL,
-    )
-
-
 def _files(
     directory: Path, inputs: PublicationInputs
 ) -> tuple[PublishedFileEvidence, ...]:
     result = []
-    for item in publication_inventory(
-        inputs.rights.dataset, html=inputs.has_html, osm=inputs.has_osm
-    ):
+    for item in publication_inventory(inputs.rights.dataset, html=inputs.has_html):
         if item.role == "manifest":
             continue
         path = directory / item.name
@@ -494,9 +454,6 @@ def _files(
         source_inputs: tuple[str, ...] = ()
         derived_from: tuple[str, ...] = ()
         digest = sha256_file(path)
-        if item == OSM_DATABASE:
-            result.append(osm_evidence(inputs, digest, path.stat().st_size))
-            continue
         if data:
             original = inputs.software.outputs.get(item.name)
             source_inputs = tuple(sorted(inputs.software.inputs))
