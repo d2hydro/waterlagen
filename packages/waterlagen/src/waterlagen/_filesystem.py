@@ -4,6 +4,7 @@ import hashlib
 import json
 import mmap
 import os
+import re
 import sys
 from io import FileIO
 from pathlib import Path
@@ -16,9 +17,9 @@ logger = get_logger(__name__)
 
 
 def _direct_reader(path: Path) -> FileIO:
-    """Open een bestaande TIFF op Windows zonder de systeembestandsbuffer."""
+    """Open een bestaand bestand op Windows zonder de systeembestandsbuffer."""
     if sys.platform != "win32":
-        raise OSError("Directe TIFF-lezing vereist Windows.")
+        raise OSError("Directe lezing vereist Windows.")
     import _winapi
     import msvcrt
 
@@ -41,7 +42,7 @@ def _aligned_digest(stream: FileIO, size: int) -> str:
         while remaining:
             received = stream.readinto(buffer)
             if received is None or received != min(block_size, remaining):
-                raise OSError("Afwijkende bloklengte bij directe TIFF-lezing.")
+                raise OSError("Afwijkende bloklengte bij directe lezing.")
             digest.update(data[:received])
             remaining -= received
     return digest.hexdigest()
@@ -49,10 +50,16 @@ def _aligned_digest(stream: FileIO, size: int) -> str:
 
 def sha256_file(path: Path) -> str:
     """Bereken de SHA-256 van het hele bestand."""
-    if (
+    direct_tiff = (
         path.suffix.lower() == ".tif"
         and os.getenv("WATERLAGEN_TIFF_DIRECT_LEZEN") == "1"
-    ):
+    )
+    direct_archive = (
+        os.getenv("WATERLAGEN_ARCHIEF_DIRECT_LEZEN") == "1"
+        and path.parent.name == path.name[:2]
+        and re.fullmatch(r"[a-f0-9]{64}", path.name) is not None
+    )
+    if direct_tiff or direct_archive:
         with _direct_reader(path) as direct:
             before = os.fstat(direct.fileno())
             result = _aligned_digest(direct, before.st_size)
@@ -62,7 +69,7 @@ def sha256_file(path: Path) -> str:
                 or before.st_size != after.st_size
                 or before.st_mtime_ns != after.st_mtime_ns
             ):
-                raise ValueError(f"TIFF gewijzigd tijdens hashcontrole: {path.name}")
+                raise ValueError(f"Bestand gewijzigd tijdens hashcontrole: {path.name}")
             return result
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()

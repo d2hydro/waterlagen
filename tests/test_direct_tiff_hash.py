@@ -64,3 +64,26 @@ def test_native_tiff_read(tmp_path, monkeypatch):
     else:
         with pytest.raises(OSError, match="Windows"):
             _filesystem.sha256_file(path)
+
+
+def test_direct_archive_only_for_digest_in_matching_subdirectory(tmp_path, monkeypatch):
+    data = b"originele download"
+    digest = hashlib.sha256(data).hexdigest()
+    folder = tmp_path / digest[:2]
+    folder.mkdir()
+    archived = folder / digest
+    paths = [archived, tmp_path / digest, folder / (digest + "z"), folder / "bron.tif"]
+    for path in paths:
+        path.write_bytes(data)
+    calls = []
+
+    def observe(path):
+        calls.append(path)
+        return path.open("rb", buffering=0)
+
+    monkeypatch.setattr(_filesystem, "_direct_reader", observe)
+    monkeypatch.delenv("WATERLAGEN_TIFF_DIRECT_LEZEN", raising=False)
+    monkeypatch.setenv("WATERLAGEN_ARCHIEF_DIRECT_LEZEN", "1")
+    for path in paths:
+        assert _filesystem.sha256_file(path) == digest
+    assert calls == [archived]

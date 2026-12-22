@@ -233,6 +233,9 @@ Bij tegenstrijdige lezingen van dezelfde TIFF kan de beheerder op Windows
 voor de duur van een controle `WATERLAGEN_TIFF_DIRECT_LEZEN=1` instellen.
 De hashcontrole leest dan het volledige bestand in uitgelijnde blokken buiten
 de Windows-bestandscache. Zie [Microsoft over file buffering](https://learn.microsoft.com/en-us/windows/win32/fileio/file-buffering).
+Voor de bestanden zonder extensie in het bronarchief kan afzonderlijk
+`WATERLAGEN_ARCHIEF_DIRECT_LEZEN=1` worden ingesteld. Dit geldt alleen voor
+de indeling met de volledige SHA-256 als naam in de bijbehorende prefixmap.
 De inhoudelijke rastercontrole blijft via GDAL lopen. Een leesfout, een
 veranderde bestandsidentiteit of een afwijkende controlesom blokkeert nog
 steeds de verificatie. Er is geen automatische terugval naar gebufferd lezen.
