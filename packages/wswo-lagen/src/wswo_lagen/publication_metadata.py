@@ -167,6 +167,7 @@ def _distribution(
         provenance.editorial is not None
         and provenance.editorial.template == "overdracht-v2"
         and rights.pending_reviews
+        and provenance.editorial.product_license is None
     ):
         # Een voorgenomen licentie is nog geen licentieverlening.
         del result["dct:license"]
@@ -379,6 +380,16 @@ def render_publication_metadata(
         ],
         "dqv:hasQualityMeasurement": quality_measurements(provenance.quality, uri),
     }
+    if provenance.editorial and provenance.editorial.product_license:
+        if (
+            not provenance.editorial.public_access
+            or provenance.editorial.product_license.license != rights.license
+        ):
+            raise ValueError("Het productlicentiebesluit wijkt af van het pakket.")
+        document["dct:license"] = {
+            **_iri(rights.license.uri, "dct:LicenseDocument"),
+            "rdfs:label": _nl(provenance.editorial.product_license.label),
+        }
     if provenance.editorial is not None and provenance.editorial.public_access is None:
         document["dct:accessRights"] = _eu(
             "access-right", "NON_PUBLIC", "dct:RightsStatement"

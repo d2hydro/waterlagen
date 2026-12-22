@@ -697,3 +697,49 @@ def test_explicit_access_preserves_restrictions_and_previous_evidence(
     )
     with pytest.raises(ValueError, match="manifest"):
         render_transfer_revision(tmp_path, new, prior.version_notes)
+
+    from wswo_lagen.publication_editorial import ProductLicenseDecision
+
+    product = ProductLicenseDecision(
+        reference="Vaststelling productlicentie",
+        previous_manifest_sha256=sha256(result["SHA256SUMS.txt"]).hexdigest(),
+        license=rights.license,
+    )
+    final = new.model_copy(update={"product_license": product})
+    with pytest.raises(ValueError, match="productlicentiebesluit"):
+        render_transfer_revision(
+            tmp_path, final.model_copy(update={"decisions": None}), prior.version_notes
+        )
+    wrong = product.model_copy(
+        update={"license": rights.license.model_copy(update={"identifier": "CC0"})}
+    )
+    with pytest.raises(ValueError, match="productlicentiebesluit"):
+        render_transfer_revision(
+            tmp_path,
+            new.model_copy(update={"product_license": wrong}),
+            prior.version_notes,
+        )
+    documents = render_transfer_revision(tmp_path, final, prior.version_notes)
+    for name in ("README.md", "index.html", "RIGHTS.txt", "METADATA.jsonld"):
+        assert b"CC BY 4.0" in documents[name]
+        assert b"beoogde licentie" not in documents[name].lower()
+        assert rights.license.uri.encode() in documents[name]
+    sources = b"De oorspronkelijke brongegevens"
+    assert (
+        documents["RIGHTS.txt"].split(sources)[1]
+        == result["RIGHTS.txt"].split(sources)[1]
+    )
+    metadata = json.loads(documents["METADATA.jsonld"])
+    for item in [metadata, *metadata["dcat:distribution"]]:
+        assert item["dct:license"]["@id"] == rights.license.uri
+    for name, value in documents.items():
+        (tmp_path / name).write_bytes(value)
+    verify_inventory_checksums(tmp_path, dataset)
+    verified = validate_publication_metadata(tmp_path)
+    assert verified.rights == after.rights
+    assert verified.quality == after.quality
+    assert verified.editorial.decisions == decision
+    assert verified.editorial.public_access == request
+    assert verified.editorial.product_license == product
+    with pytest.raises(ValueError, match="manifest"):
+        render_transfer_revision(tmp_path, final, prior.version_notes)

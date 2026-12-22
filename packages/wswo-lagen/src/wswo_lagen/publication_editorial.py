@@ -162,6 +162,19 @@ class PublicAccess(BaseModel):
     previous_manifest_sha256: Sha256
 
 
+class ProductLicenseDecision(BaseModel):
+    """Bevestiging van de productlicentie, los van de voorwaarden per bron."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    reference: Text
+    previous_manifest_sha256: Sha256
+    license: License
+
+    @property
+    def label(self) -> str:
+        return _license(self.license)["naam"]
+
+
 class TransferRevision(BaseModel):
     """Bewaar het vorige manifest en de aanvullende, uit de bestanden gelezen feiten."""
 
@@ -170,6 +183,7 @@ class TransferRevision(BaseModel):
     corrected_manifest_sha256: Sha256 | None = None
     points: PointEvidence | None = None
     public_access: PublicAccess | None = None
+    product_license: ProductLicenseDecision | None = None
     previous_manifest_sha256: Sha256
     previous_version_notes: Text
     epsg: Literal[28992, 7415]
@@ -181,6 +195,8 @@ class TransferRevision(BaseModel):
     @model_serializer(mode="wrap")
     def _serialize(self, handler: SerializerFunctionWrapHandler) -> dict[str, object]:
         fields = dict(handler(self))
+        if self.product_license is None:
+            fields.pop("product_license", None)
         if self.public_access is None:
             fields.pop("public_access", None)
         if self.points is None:
@@ -611,6 +627,13 @@ def render_transfer_document(
     if (
         revision is None
         or (
+            revision.product_license
+            and (
+                not revision.public_access
+                or revision.product_license.license != rights.license
+            )
+        )
+        or (
             revision.public_access
             and (
                 revision.template != "overdracht-v2"
@@ -664,7 +687,9 @@ def render_transfer_document(
         "publicatiejaar": rights.issued.year,
         "proef": False,
         "vrijgegeven": False,
-        "licentie_vastgesteld": not rights.pending_reviews,
+        "licentie_vastgesteld": revision.product_license is not None
+        or not rights.pending_reviews,
+        "productbesluit": revision.product_license is not None,
         "interne_overdracht": revision.public_access is None,
         "publieke_toegang": revision.public_access is not None,
         "uitgever": {

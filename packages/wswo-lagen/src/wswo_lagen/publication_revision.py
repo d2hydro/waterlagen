@@ -67,6 +67,9 @@ def render_transfer_revision(
     access = revision.public_access
     if access:
         anchor = access.previous_manifest_sha256
+    product = revision.product_license
+    if product:
+        anchor = product.previous_manifest_sha256
     if sha256(manifest).hexdigest() != anchor:
         raise ValueError(
             "Het oorspronkelijke manifest wijkt af van het vastgelegde bewijs."
@@ -76,7 +79,21 @@ def render_transfer_revision(
     if old.has_html:
         original[HTML_PAGE.name] = (previous / HTML_PAGE.name).read_bytes()
         hashes[HTML_PAGE.name] = sha256(original[HTML_PAGE.name]).hexdigest()
-    if access:
+    if product:
+        if (
+            config is not None
+            or not access
+            or not old.has_html
+            or old.production.trial is not None
+            or old.rights.transfer_pending
+            or product.license != old.rights.license
+            or old.editorial != revision.model_copy(update={"product_license": None})
+            or old.version_notes != version_notes
+        ):
+            raise ValueError(
+                "Het productlicentiebesluit moet aansluiten op het openbare pakket en de bestaande licentie."
+            )
+    elif access:
         if (
             config is not None
             or not old.has_html

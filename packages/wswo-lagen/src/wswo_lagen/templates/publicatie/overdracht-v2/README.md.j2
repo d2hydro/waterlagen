@@ -44,6 +44,8 @@
 
 {% if proef %}Proefvoorwaarden · [{{ licentie.naam }}]({{ licentie.url }})
 
+{% elif productbesluit %}Productlicentie · [{{ licentie.naam }}]({{ licentie.url }})
+
 {% elif licentie_vastgesteld %}Licentie · [{{ licentie.naam }}]({{ licentie.url }})
 
 {% endif +%}

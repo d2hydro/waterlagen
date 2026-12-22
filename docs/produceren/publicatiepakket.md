@@ -175,8 +175,17 @@ het percentiel en de opslag van de run. De dekking buiten open water komt uit
 het oorspronkelijke kwaliteitsrapport.
 
 De conceptleeswijzer bevat geen interne statusmelding. Bij open bronvragen
-blijft de licentie beoogd. Dan verwijst de distributie in de metadata naar
+zonder afzonderlijk productbesluit blijft de licentie beoogd. Dan verwijst de distributie in de metadata naar
 `RIGHTS.txt` zonder een definitieve licentie toe te kennen. De toegangsstatus van de interne documenten is standaard `NON_PUBLIC`.
+
+Een afzonderlijke bevestiging van de productlicentie voor het openbare pakket
+wordt vastgelegd met `ProductLicenseDecision`. Voeg aan de bestaande redactie
+`product_license` toe met de besluitreferentie, de SHA-256 van het huidige
+manifest en de bestaande licentie uit `rights.license`. Pas
+`render_transfer_revision` toe op de bestaande documenten. De leeswijzer,
+HTML, rechtenverklaring, dataset en distributies vermelden dan de vastgestelde
+licentie. De voorwaarden en beoordelingen van de bronnen blijven apart staan.
+
 Bij een expliciete keuze voor een definitief lokaal pakket met `PUBLIC`
 kan de uitgever de bestaande versie 2 afzonderlijk omzetten met
 `render_transfer_revision`. Behoud de vastgelegde redactie en voeg alleen
