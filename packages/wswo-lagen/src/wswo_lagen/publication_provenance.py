@@ -501,8 +501,25 @@ def validate_provenance(directory: Path, payload: object) -> PublicationProvenan
         )
     )
     expected = build_publication_provenance(directory, inputs)
-    if canonical_json(payload) != canonical_json(expected.model_dump(mode="json")):
+    comparison = expected.model_dump(mode="json")
+    if canonical_json(payload) != canonical_json(comparison):
+        hashes = {item.name: item.sha256 for item in recorded.files}
+        for item in expected.files:
+            if hashes.get(item.name) != item.sha256:
+                raise ValueError(
+                    f"PROVENANCE.json wijkt af van de definitieve bestanden voor {item.name}. "
+                    f"SHA-256 vastgelegd {hashes.get(item.name)}, gemeten {item.sha256}."
+                )
+        differing = sorted(
+            name
+            for name in comparison.keys() | payload.keys()
+            if name not in comparison
+            or name not in payload
+            or canonical_json(payload[name]) != canonical_json(comparison[name])
+        )
         raise ValueError(
-            "PROVENANCE.json wijkt af van het veldcontract of de definitieve bestanden."
+            "PROVENANCE.json wijkt af van het veldcontract of de definitieve bestanden. "
+            + "Controleer de volgende velden: "
+            + ", ".join(differing)
         )
     return expected
