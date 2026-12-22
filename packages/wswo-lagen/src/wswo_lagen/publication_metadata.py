@@ -379,7 +379,7 @@ def render_publication_metadata(
         ],
         "dqv:hasQualityMeasurement": quality_measurements(provenance.quality, uri),
     }
-    if provenance.editorial is not None:
+    if provenance.editorial is not None and provenance.editorial.public_access is None:
         document["dct:accessRights"] = _eu(
             "access-right", "NON_PUBLIC", "dct:RightsStatement"
         )

@@ -176,10 +176,19 @@ het oorspronkelijke kwaliteitsrapport.
 
 De conceptleeswijzer bevat geen interne statusmelding. Bij open bronvragen
 blijft de licentie beoogd. Dan verwijst de distributie in de metadata naar
-`RIGHTS.txt` zonder een definitieve licentie toe te kennen. De toegangsstatus
-blijft voor alle overdrachten `NON_PUBLIC`. Bewaar besluiten en technische
-blokkades in de herkomst en het interne dossier. Een redactionele aanpassing
-verleent geen vrijgave.
+`RIGHTS.txt` zonder een definitieve licentie toe te kennen. De toegangsstatus van de interne documenten is standaard `NON_PUBLIC`.
+Bij een expliciete keuze voor een definitief lokaal pakket met `PUBLIC`
+kan de uitgever de bestaande versie 2 afzonderlijk omzetten met
+`render_transfer_revision`. Behoud de vastgelegde redactie en voeg alleen
+`public_access=PublicAccess(reference=opdracht, previous_manifest_sha256=manifesthash)`
+toe. Gebruik de vastgelegde SHA-256 van het direct voorgaande manifest.
+De leeswijzer en HTML blijven gelijk. De rechtenverklaring noemt de
+openstaande bronvragen en de uitgever die de HVD-beoordeling doet.
+
+Deze aanduiding wijzigt geen productlicentie, technisch oordeel of
+toepasselijkheid van wetgeving. Het kwaliteitsbewijs blijft gekoppeld
+aan de oorspronkelijke productie. Eerdere integriteitsbevindingen blijven
+van kracht bij verificatie. Deze stap verzorgt geen externe uitgifte.
 
 Gebruik een afzonderlijke stagingmap en controleer de identiteit van alle
 overige bestanden tegen het oorspronkelijke pakket. Behandel hardlinks als

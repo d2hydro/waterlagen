@@ -64,6 +64,9 @@ def render_transfer_revision(
     correction = revision.corrected_manifest_sha256
     if correction:
         anchor = correction
+    access = revision.public_access
+    if access:
+        anchor = access.previous_manifest_sha256
     if sha256(manifest).hexdigest() != anchor:
         raise ValueError(
             "Het oorspronkelijke manifest wijkt af van het vastgelegde bewijs."
@@ -73,7 +76,19 @@ def render_transfer_revision(
     if old.has_html:
         original[HTML_PAGE.name] = (previous / HTML_PAGE.name).read_bytes()
         hashes[HTML_PAGE.name] = sha256(original[HTML_PAGE.name]).hexdigest()
-    if correction:
+    if access:
+        if (
+            config is not None
+            or not old.has_html
+            or old.production.trial is not None
+            or old.rights.transfer_pending
+            or old.editorial != revision.model_copy(update={"public_access": None})
+            or old.version_notes != version_notes
+        ):
+            raise ValueError(
+                "Publieke toegang mag de productie, eerdere besluiten of blokkades niet wijzigen."
+            )
+    elif correction:
         if (
             config is not None
             or revision.template != "overdracht-v2"
@@ -135,7 +150,7 @@ def render_transfer_revision(
     notes = TypeAdapter(Text).validate_python(version_notes)
     _assert_public_values([notes, revision.model_dump(mode="json")])
     revised = old.model_copy(update={"editorial": revision, "version_notes": notes})
-    if not correction and decision and config is not None:
+    if not access and not correction and decision and config is not None:
         previous_rights = old.rights
         dataset = previous_rights.dataset
         current = resolve_publication_rights(

@@ -7,7 +7,7 @@ Versie {{ versie }} – {% if proef %}Proefdatum {% endif %}{{ publicatiedatum }
 
 {% if proef %}
 Proefuitgave. Niet vrijgegeven voor openbare publicatie.
-{% elif not vrijgegeven %}
+{% elif not vrijgegeven and not publieke_toegang %}
 {% if interne_overdracht %}Deze versie is bestemd voor interne overdracht en is nog
 niet vrijgegeven voor openbare publicatie.
 {% else %}Deze versie is niet vrijgegeven voor openbare publicatie.

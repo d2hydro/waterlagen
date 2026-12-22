@@ -154,6 +154,14 @@ def point_evidence(directory: Path, report: QualityReport) -> PointEvidence:
     )
 
 
+class PublicAccess(BaseModel):
+    """Expliciete opdracht voor de toegangsaanduiding van de lokale levering."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+    reference: Text
+    previous_manifest_sha256: Sha256
+
+
 class TransferRevision(BaseModel):
     """Bewaar het vorige manifest en de aanvullende, uit de bestanden gelezen feiten."""
 
@@ -161,6 +169,7 @@ class TransferRevision(BaseModel):
     template: Literal["overdracht-v1", "overdracht-v2"] = "overdracht-v2"
     corrected_manifest_sha256: Sha256 | None = None
     points: PointEvidence | None = None
+    public_access: PublicAccess | None = None
     previous_manifest_sha256: Sha256
     previous_version_notes: Text
     epsg: Literal[28992, 7415]
@@ -172,6 +181,8 @@ class TransferRevision(BaseModel):
     @model_serializer(mode="wrap")
     def _serialize(self, handler: SerializerFunctionWrapHandler) -> dict[str, object]:
         fields = dict(handler(self))
+        if self.public_access is None:
+            fields.pop("public_access", None)
         if self.points is None:
             fields.pop("points", None)
         if self.corrected_manifest_sha256 is None:
@@ -510,7 +521,11 @@ def _rights(inputs: PublicationInputs, revision: TransferRevision) -> dict[str, 
         else []
     )
     if rights.regulatory_review_pending:
-        reviews.append("Toepasselijke wetgeving en hoogwaardige datasets (HVD)")
+        reviews.append(
+            f"{rights.publisher.abbreviation} beoordeelt de toepasselijke wetgeving en hoogwaardige datasets (HVD)."
+            if revision.public_access
+            else "Toepasselijke wetgeving en hoogwaardige datasets (HVD)"
+        )
         if revision.decisions and revision.decisions.regulatory_question:
             reviews.append(revision.decisions.regulatory_question)
     reviews.extend(sorted({s.source for s in rights.sources if s.review_pending}))
@@ -595,6 +610,14 @@ def render_transfer_document(
     revision = inputs.editorial
     if (
         revision is None
+        or (
+            revision.public_access
+            and (
+                revision.template != "overdracht-v2"
+                or rights.transfer_pending
+                or revision.decisions is None
+            )
+        )
         or (not rights.transfer_pending and not revision.decisions)
         or (
             revision.decisions is not None
@@ -603,7 +626,8 @@ def render_transfer_document(
                 or bool(revision.decisions.regulatory_question)
                 != rights.regulatory_review_pending
                 or not (
-                    rights.regulatory_review_pending
+                    revision.public_access
+                    or rights.regulatory_review_pending
                     or rights.pending_reviews
                     or revision.decisions.technical_holds
                 )
@@ -641,7 +665,8 @@ def render_transfer_document(
         "proef": False,
         "vrijgegeven": False,
         "licentie_vastgesteld": not rights.pending_reviews,
-        "interne_overdracht": True,
+        "interne_overdracht": revision.public_access is None,
+        "publieke_toegang": revision.public_access is not None,
         "uitgever": {
             "naam": fmt(publisher.name),
             "afkorting": fmt(publisher.abbreviation),

@@ -628,3 +628,72 @@ def test_no_gap_filling_and_no_inferred_survey_dates(tmp_path):
         assert "<script>" not in html and "&lt;script&gt;" in html
         assert "Bij aangevulde cellen" not in html and "cm bij opgeteld" not in html
         assert "verschillende jaren" not in html and "Extern DTM" not in html
+
+
+@pytest.mark.parametrize("dataset", NAMES)
+def test_explicit_access_preserves_restrictions_and_previous_evidence(
+    tmp_path, dataset
+):
+    from wswo_lagen.publication_editorial import DecisionUpdate, PublicAccess
+
+    old, rev = _original(tmp_path, dataset)
+    holds = ("Afwijkende metingen",) if dataset == "dem" else ()
+    decision = DecisionUpdate(
+        reference="Overdracht",
+        staging_manifest_sha256="b" * 64,
+        regulatory_question="Oordeel uitgever",
+        technical_holds=holds,
+    )
+    first = rev.model_copy(update={"template": "overdracht-v2", "decisions": decision})
+    pending = dataset in ("functioneel_landgebruik", "dem")
+    rights = old.rights.model_copy(
+        update={
+            "transfer_pending": False,
+            "sources": tuple(
+                s.model_copy(update={"review_pending": pending})
+                for s in old.rights.sources
+            ),
+        }
+    )
+    before = revised_inputs(old).model_copy(
+        update={"rights": rights, "editorial": first}
+    )
+    from wswo_lagen.publication_editorial import render_concept_html
+
+    md = render_publication_readme(before).encode()
+    html = render_concept_html(before).encode()
+    (tmp_path / "README.md").write_bytes(md)
+    (tmp_path / "index.html").write_bytes(html)
+    (tmp_path / "RIGHTS.txt").write_bytes(render_package_rights(before).encode())
+    prior = write_publication_metadata(tmp_path, before)
+    _write_checksums(tmp_path, dataset)
+    source = sha256((tmp_path / "SHA256SUMS.txt").read_bytes()).hexdigest()
+    request = PublicAccess(
+        reference="Opdracht openbare toegang", previous_manifest_sha256=source
+    )
+    new = first.model_copy(update={"public_access": request})
+    with pytest.raises(ValueError, match="Publieke toegang"):
+        render_transfer_revision(
+            tmp_path, new.model_copy(update={"decisions": None}), prior.version_notes
+        )
+    result = render_transfer_revision(tmp_path, new, prior.version_notes)
+    assert result["README.md"] == md and result["index.html"] == html
+    assert b"interne overdracht" not in result["RIGHTS.txt"]
+    assert b"beoordeelt" in result["RIGHTS.txt"]
+    for name, value in result.items():
+        (tmp_path / name).write_bytes(value)
+    verify_inventory_checksums(tmp_path, dataset)
+    after = validate_publication_metadata(tmp_path)
+    assert after.rights == prior.rights and after.quality == prior.quality
+    assert (
+        after.production == prior.production
+        and after.applicability == prior.applicability
+    )
+    assert after.editorial.decisions.technical_holds == holds
+    meta = json.loads(result["METADATA.jsonld"])
+    assert meta["dct:accessRights"]["@id"].endswith("/PUBLIC")
+    assert all(
+        ("dct:license" not in item) == pending for item in meta["dcat:distribution"]
+    )
+    with pytest.raises(ValueError, match="manifest"):
+        render_transfer_revision(tmp_path, new, prior.version_notes)
