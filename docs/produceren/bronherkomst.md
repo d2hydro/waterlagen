@@ -226,3 +226,17 @@ wijziging vast. Publiceer de canonieke JSON in de softwarerepository onder
    betrokken modules uit de officiële wheel en de afzonderlijke patchreferentie
    zonder de code uit te voeren. Controleer actuele bereikbaarheid opnieuw bij
    vrijgave. Alle reguliere eisen aan kwaliteit, licenties en uitgifte blijven gelden.
+
+## Een wisselende TIFF-hash onderzoeken
+
+Bij tegenstrijdige lezingen van dezelfde TIFF kan de beheerder op Windows
+voor de duur van een controle `WATERLAGEN_TIFF_DIRECT_LEZEN=1` instellen.
+De hashcontrole leest dan het volledige bestand in uitgelijnde blokken buiten
+de Windows-bestandscache. Zie [Microsoft over file buffering](https://learn.microsoft.com/en-us/windows/win32/fileio/file-buffering).
+De inhoudelijke rastercontrole blijft via GDAL lopen. Een leesfout, een
+veranderde bestandsidentiteit of een afwijkende controlesom blokkeert nog
+steeds de verificatie. Er is geen automatische terugval naar gebufferd lezen.
+
+Vergelijk de uitkomsten met het oorspronkelijke bewijs. Bewaar afwijkende
+metingen apart en onderzoek de computer bij wisselende uitkomsten. De directe
+leeswijze levert geen diagnose van het geheugen of de opslaghardware.
